@@ -4967,7 +4967,7 @@ def tmdb_candidates(parsed, extra_query=None):
         score = max(0.0, min(1.0, sim * 0.88 + yb + pop * 0.06))
         out.append({"tmdb_id": r["id"], "kind": "show" if kind == "tv" else "movie", "title": name, "year": year,
                     "overview": (r.get("overview") or "")[:220], "poster": img(r.get("poster_path"), "w185"),
-                    "score": round(score, 3), "sim": round(sim, 3)})
+                    "score": round(score, 3), "sim": round(sim, 3), "votes": r.get("vote_count") or 0})
     out.sort(key=lambda c: -c["score"])
     return out[:6]
 
@@ -4982,6 +4982,132 @@ def decide(cands, threshold):
     if top["score"] >= threshold and top["score"] - second >= 0.08 and not (twins and top["score"] - second < 0.15):
         return top
     return None
+
+
+def _episode_exists(tmdb_id, season, episode):
+    """Does this show have that SxxEyy on TMDB? None when unknown (no data / error)."""
+    try:
+        sd = tmdb_cached(f"/tv/{int(tmdb_id)}/season/{int(season)}", ttl=7 * 86400)
+    except NoKey:
+        raise
+    except Exception:
+        return False
+    eps = sd.get("episodes") if isinstance(sd, dict) else None
+    if not eps:
+        return False
+    return any(e.get("episode_number") == int(episode) for e in eps)
+
+
+def decide_smart(cands, threshold, parsed):
+    """decide() plus tie-breakers for the 'Sherlock 94% vs SHErlock 89%' case: exact title equality, the
+    file's year, whether the show actually has that season/episode on TMDB, then a clear popularity lead."""
+    pick = decide(cands, threshold)
+    if pick or not cands or not parsed:
+        return pick
+    want = " ".join(norm_title(parsed.get("title") or parsed.get("hint") or ""))
+    if not want:
+        return None
+    near = [c for c in cands[:4] if c["score"] >= threshold - 0.12]
+    exact = [c for c in near if " ".join(norm_title(c["title"])) == want]
+    if not exact:
+        return None
+    if parsed.get("year"):
+        same_year = [c for c in exact if c.get("year") == parsed["year"]]
+        if len(same_year) == 1:
+            return same_year[0]
+    if parsed.get("kind") == "episode" and parsed.get("season") and parsed.get("episode"):
+        has = [c for c in exact if _episode_exists(c["tmdb_id"], parsed["season"], parsed["episode"])]
+        if len(has) == 1:
+            return has[0]
+        if has:
+            exact = has
+    if len(exact) == 1 and exact[0]["score"] >= threshold - 0.05:
+        return exact[0]
+    exact = sorted(exact, key=lambda c: -(c.get("votes") or 0))
+    if len(exact) >= 2 and (exact[0].get("votes") or 0) >= 10 * max(1, exact[1].get("votes") or 0) and exact[0]["score"] >= threshold - 0.08:
+        return exact[0]
+    return None
+
+
+MATCH_MEMORY = DATA / "match_memory.json"
+_memory_lock = threading.Lock()
+
+
+def _mem_keys(parsed):
+    """Memory keys for a parsed file name: shows by name; films by name + year."""
+    if not parsed:
+        return []
+    kind = "show" if parsed.get("kind") == "episode" else "movie"
+    keys = []
+    for t in (parsed.get("title"), parsed.get("hint")):
+        n = " ".join(norm_title(t or ""))
+        if not n:
+            continue
+        k = f"{kind}|{n}" + (f"|{parsed.get('year')}" if kind == "movie" and parsed.get("year") else "")
+        if k not in keys:
+            keys.append(k)
+    return keys
+
+
+def load_memory():
+    return (read_json(MATCH_MEMORY).get("matches") or {}) if MATCH_MEMORY.exists() else {}
+
+
+def remember_match(parsed, cand):
+    keys = _mem_keys(parsed)
+    if not keys or not cand.get("tmdb_id"):
+        return
+    with _memory_lock:
+        mem = load_memory()
+        for k in keys:
+            mem[k] = {"tmdb_id": int(cand["tmdb_id"]), "kind": cand.get("kind") or ("show" if k.startswith("show|") else "movie"),
+                      "title": cand.get("title") or "", "at": time.time()}
+        DATA.mkdir(parents=True, exist_ok=True)
+        write_json(MATCH_MEMORY, {"matches": mem})
+
+
+def recall_match(parsed, mem=None):
+    mem = load_memory() if mem is None else mem
+    for k in _mem_keys(parsed):
+        m = mem.get(k)
+        if m:
+            return {"tmdb_id": m["tmdb_id"], "kind": m["kind"], "title": m.get("title", ""), "score": 1.0, "memory": True}
+    return None
+
+
+def show_folder_match(vr):
+    """An episode inside a show folder whose info.json is already linked to TMDB belongs to that show."""
+    try:
+        f = lib_path(vr)
+        root = root_of(f)[0] or root_by_id("main")
+        _m, shows = root_dirs(root)
+        par = f.parent
+        sdir = par if par.parent == shows else par.parent if par.parent.parent == shows else None
+        if not sdir:
+            return None
+        info = read_json(sdir / "info.json") if (sdir / "info.json").exists() else {}
+        if info.get("tmdb_id"):
+            return {"tmdb_id": int(info["tmdb_id"]), "kind": "show", "title": info.get("title") or sdir.name, "score": 1.0, "folder": True}
+    except Exception:
+        return None
+    return None
+
+
+def review_group_key(vr, parsed):
+    """Files that are clearly the same thing share one review question: episodes by show name + folder,
+    films by name + year + folder (multi-part / duplicate copies)."""
+    p = parsed or {}
+    n = " ".join(norm_title(p.get("title") or p.get("hint") or "")) or Path(vr).stem.lower()
+    parts = vr.split("/")
+    if p.get("kind") == "episode":
+        # show folder (shows/<Show>/...), or the folder a loose batch was dropped into
+        try:
+            i = parts.index("shows")
+            place = "/".join(parts[:i + 2]) if len(parts) > i + 2 else "/".join(parts[:i + 1])
+        except ValueError:
+            place = "/".join(parts[:-1])
+        return f"show|{n}|{place.split('/')[0] if place.startswith('@') else ''}"
+    return f"movie|{n}|{p.get('year') or ''}|{'/'.join(parts[:-1])}"
 
 
 RENAME_LOG = DATA / "rename_log.json"
@@ -5252,7 +5378,11 @@ def save_review(items):
 
 
 def tidy_status():
-    return {"job": TIDY_JOB, "review": load_review(), "settings": tidy_settings(),
+    rv = load_review()
+    for r in rv:
+        if not r.get("group"):
+            r["group"] = review_group_key(r["video"], r.get("parsed"))
+    return {"job": TIDY_JOB, "review": rv, "settings": tidy_settings(),
             "canUndo": bool(RENAME_LOG.exists() and read_json(RENAME_LOG).get("logs")), "tmdb": bool(load_config().get("tmdb_api_key"))}
 
 
@@ -5307,9 +5437,14 @@ def _tidy_run(videos, mode):
     log = new_log("tidy")
     review = [r for r in load_review() if r["video"] not in videos]
 
+    mem = load_memory()
+
     def analyse(vr):
         parsed = parse_media_name(vr)
-        cands = tmdb_candidates(parsed)
+        known = recall_match(parsed, mem) or (show_folder_match(vr) if parsed.get("kind") == "episode" else None)
+        cands = [known] if known else tmdb_candidates(parsed)
+        if not known and parsed.get("kind") == "episode" and cands:
+            decide_smart(cands, st["threshold"], parsed)   # warms the season lookups off the main loop
         return vr, parsed, cands
 
     try:
@@ -5324,7 +5459,8 @@ def _tidy_run(videos, mode):
                     TIDY_JOB["errors"].append(str(e)[:200])
                     TIDY_JOB["done"] += 1
                     continue
-                pick = decide(cands, st["threshold"])
+                pick = (recall_match(parsed, mem) if parsed.get("kind") != "episode" else
+                        (show_folder_match(vr) or recall_match(parsed, mem))) or decide_smart(cands, st["threshold"], parsed)
                 vroot = root_of_rel(vr)
                 if mode == "preview":
                     to = None
@@ -5342,7 +5478,8 @@ def _tidy_run(videos, mode):
                     except Exception as e:
                         TIDY_JOB["errors"].append(f"{Path(vr).name}: {e}"[:200])
                 else:
-                    review.append({"video": vr, "name": Path(vr).name, "parsed": parsed, "candidates": cands, "at": time.time()})
+                    review.append({"video": vr, "name": Path(vr).name, "parsed": parsed, "candidates": cands, "at": time.time(),
+                                   "group": review_group_key(vr, parsed)})
                     TIDY_JOB["review"] += 1
                 TIDY_JOB["done"] += 1
     finally:
@@ -5362,6 +5499,7 @@ def apply_choices(items):
     log = new_log("manual")
     review = load_review()
     results = []
+    confirmed = []
     for it in items:
         vr = it["video"]
         try:
@@ -5380,13 +5518,36 @@ def apply_choices(items):
                 if cand["kind"] == "show" and parsed["kind"] != "episode":
                     parsed = {**parsed, "kind": "episode", "season": parsed.get("season") or 1, "episode": parsed.get("episode") or 1}
                 new = apply_match(vr, cand, parsed, log)
+                remember_match(parsed, cand)
+                confirmed.append((parsed, cand))
                 results.append({"video": vr, "ok": True, "to": new})
             review = [r for r in review if r["video"] != vr]
         except Exception as e:
             results.append({"video": vr, "ok": False, "error": str(e)[:200]})
+    # Anything else waiting for review that is clearly the same show/film is filed the same way, no more questions.
+    auto = []
+    if confirmed and review:
+        mem = load_memory()
+        for r in list(review):
+            pick = recall_match(r.get("parsed"), mem)
+            if not pick:
+                continue
+            try:
+                parsed = r.get("parsed") or parse_media_name(r["video"])
+                if pick["kind"] == "show" and parsed.get("kind") != "episode":
+                    continue
+                new = apply_match(r["video"], pick, parsed, log)
+                auto.append({"video": r["video"], "to": new, "title": pick.get("title", "")})
+                review = [x for x in review if x["video"] != r["video"]]
+            except Exception:
+                pass
     save_log(log)
     save_review(review)
-    return {"ok": True, "results": results}
+    out = {"ok": True, "results": results}
+    if auto:
+        titles = sorted({a["title"] for a in auto if a["title"]})
+        out["auto"] = {"count": len(auto), "titles": titles, "videos": [a["video"] for a in auto], "undo": log["id"]}
+    return out
 
 
 _auto_tidy_last = [0.0]
