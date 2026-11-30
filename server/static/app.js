@@ -1364,6 +1364,7 @@ function refreshContinueRow() {
   fresh ? old.replaceWith(fresh) : old.remove();
 }
 function refreshListRow() {
+  if (window.NimbusLists) { window.NimbusLists.refreshHome(); window.NimbusLists.refreshPage(); return; }
   const old = $('[data-row="mylist"]');
   const kind = old?.dataset.kind || null;
   const items = myListTitles().filter((t) => !kind || t.type === kind);
@@ -2182,10 +2183,13 @@ function renderBrowse(app, kind) {
     if (filterActive(f)) return filteredGrid(body, f, { kind });
     const add = (r) => r && body.append(r);
     add(rowEl("Continue Watching", continueItems().filter((x) => !kind || x.t.type === kind), { key: "continue" }));
-    body.append(h(`<i class="row-anchor-list"></i>`));
-    const ml = rowEl("My List", myListTitles().filter((t) => !kind || t.type === kind), { key: "mylist", mark: true });
-    if (ml) { if (kind) ml.dataset.kind = kind; add(ml); }
-    resolveIds(listIds()).then((n) => { if (n && my === token && document.body.contains(body)) refreshListRow(); });
+    const anchor = h(`<i class="row-anchor-list"></i>`);
+    if (kind) anchor.dataset.kind = kind;
+    body.append(anchor);
+    // lists appear on Home only when switched on in My List ("Show on Home") — lists.js
+    (window.NimbusLists?.homeRows(kind) || []).forEach(add);
+    const homeKeys = (STATE.lists || []).filter((l) => l.showOnHome).flatMap((l) => l.items.map((x) => x.key));
+    if (homeKeys.length) resolveIds(homeKeys).then((n) => { if (n && my === token && document.body.contains(body)) refreshListRow(); });
     add(rowEl("Your Downloads", [...avail].sort((a, b) => b.added - a.added).slice(0, 30), { mark: true }));
     if (!ONLINE) { genreRows(avail, body); return; }
     const sk = skeletonRows(3);

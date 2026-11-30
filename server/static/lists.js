@@ -1,5 +1,5 @@
 /* Nimbus — named lists ("My List", "MCU", "Watch soon"…), the "+" picker, and drag-to-reorder rows.
-   Lists live on the My List page only (never on Home).
+   Lists live on the My List page; a list shows as a row on Home only when its showOnHome flag is on.
    Loaded before app.js; uses app.js globals (STATE, PROFILE, rowEl, getAny, resolveIds, catId, h, esc, I, toast,
    hidePreview, PV, route) only at call time. Server API: GET/POST /api/lists (see API_NOTES.md). */
 (() => {
@@ -122,6 +122,27 @@
       if (reorder) enableReorder(row, track, l);
     }
     return row;
+  }
+
+  // Home: only lists the user switched on ("Show on Home"), in their list order, right after Continue Watching
+  function homeRows(kind) {
+    return lists().filter((l) => l.showOnHome).map((l) => {
+      const row = listRow(l, kind);
+      if (!row) return null;
+      row.classList.add("ls-home-row");
+      row.querySelector(".row-title").insertAdjacentHTML("beforeend", `<a class="row-more" href="#/mylist">View more <span>›</span></a>`);
+      if (kind) row.dataset.kind = kind;
+      return row;
+    }).filter(Boolean);
+  }
+  // redraw the Home list rows in place (after a list changes)
+  function refreshHome() {
+    const anchor = document.querySelector(".rows .row-anchor-list");
+    if (!anchor) return;
+    const kind = anchor.dataset.kind || null;
+    document.querySelectorAll(".rows .ls-home-row").forEach((r) => r.remove());
+    let after = anchor;
+    homeRows(kind).forEach((r) => { after.after(r); after = r; });
   }
 
   function refreshPage() {
@@ -252,7 +273,8 @@
       lists().forEach((l, i) => {
         const row = listRow(l, null, { reorder: true, empty: i === 0 ? "Nothing here yet — tap ＋ on anything you want to keep." : "Empty for now — tap ＋ on a title and tick this list." });
         const head = row.querySelector(".row-head");
-        head.querySelector(".row-title").insertAdjacentHTML("beforeend", `<span class="ls-count">${l.items.length}</span>`);
+        head.querySelector(".row-title").insertAdjacentHTML("beforeend", `<span class="ls-count">${l.items.length}</span>` +
+          (l.showOnHome ? `<span class="ls-home-badge" title="Shown on Home"><svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 9.8V20h13V9.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>On Home</span>` : ""));
         const menuBtn = h(`<button class="ls-menu-btn" type="button" aria-label="List options">⋯</button>`);
         head.append(menuBtn);
         menuBtn.onclick = (e) => { e.stopPropagation(); listMenu(l, menuBtn, i, fill); };
@@ -278,6 +300,7 @@
     const last = index === lists().length - 1;
     const m = h(`<div class="ls-menu" role="menu">
       <button data-m="edit">Rename / edit subtitle</button>
+      <button data-m="home">${l.showOnHome ? "Hide from Home" : "Show on Home"}</button>
       ${index > 1 ? `<button data-m="up">Move list up</button>` : ""}
       ${index > 0 && !last ? `<button data-m="down">Move list down</button>` : ""}
       ${l.id !== DEFAULT ? `<button data-m="delete" class="danger">Delete list</button>` : ""}</div>`);
@@ -294,6 +317,11 @@
       close();
       try {
         if (a === "edit") return editDialog(l, refill);
+        if (a === "home") {
+          const on = !l.showOnHome;
+          await api({ action: "home", id: l.id, on });
+          toast(on ? `“${l.title}” now shows on Home` : `“${l.title}” hidden from Home`);
+        }
         if (a === "up" || a === "down") {
           const ids = lists().slice(1).map((x) => x.id), i = ids.indexOf(l.id), j = a === "up" ? i - 1 : i + 1;
           if (i < 0 || j < 0 || j >= ids.length) return;
@@ -332,5 +360,5 @@
     f.title.focus();
   }
 
-  window.NimbusLists = { picker, closePicker, refreshPage, renderPage, syncDefault, lists };
+  window.NimbusLists = { picker, closePicker, refreshPage, refreshHome, homeRows, renderPage, syncDefault, lists };
 })();
