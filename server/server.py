@@ -1116,6 +1116,143 @@ def _keepalive_get(url, headers, timeout=5):
         return body
 
 
+
+# ---- local image cache (/img?u=...): TMDB / fanart.tv pictures are kept on disk so a picture seen once shows
+# instantly afterwards, even on bad Wi-Fi (WKWebView's own cache doesn't survive app restarts reliably).
+# Only image hosts Nimbus itself uses are allowed (not an open proxy). LRU by file access time, size-capped.
+IMGCACHE_DIR = DATA / "imgcache"
+_img_lock = threading.Lock()
+_img_inflight = {}
+_img_total = [None]          # bytes on disk (lazily counted)
+_IMG_EXT = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/svg+xml": ".svg", "image/gif": ".gif"}
+
+
+def img_cache_enabled():
+    return load_config().get("img_cache", True) is not False
+
+
+def img_cache_cap():
+    try:
+        return max(50, int(load_config().get("img_cache_mb", 1500))) * 1024 * 1024
+    except (TypeError, ValueError):
+        return 1500 * 1024 * 1024
+
+
+def img_host_allowed(url):
+    try:
+        u = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    if u.scheme not in ("http", "https") or not u.netloc:
+        return False
+    allowed = {"image.tmdb.org", "assets.fanart.tv", "fanart.tv", urllib.parse.urlsplit(TMDB_IMG).netloc}
+    return u.netloc.lower() in allowed
+
+
+def _img_paths(url):
+    h = hashlib.sha1(url.encode("utf-8")).hexdigest()
+    return h, IMGCACHE_DIR / h[:2] / h
+
+
+def _img_sweep():
+    """Delete least-recently-used pictures until the cache is under ~90% of its cap."""
+    cap = img_cache_cap()
+    files = []
+    total = 0
+    for f in IMGCACHE_DIR.glob("*/*"):
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        files.append((st.st_atime, st.st_size, f))
+        total += st.st_size
+    if total > cap:
+        files.sort()
+        for _, size, f in files:
+            if total <= cap * 0.9:
+                break
+            try:
+                f.unlink()
+                total -= size
+            except OSError:
+                pass
+    _img_total[0] = total
+
+
+def img_cache_get(url):
+    """(bytes, content-type, etag) for an allowed image URL, from disk or fetched once (concurrent requests share one fetch)."""
+    h, base = _img_paths(url)
+    for f in (base.with_suffix(x) for x in dict.fromkeys(_IMG_EXT.values())):
+        if not f.is_file():
+            continue
+        try:
+            data = f.read_bytes()
+            try:
+                os.utime(f, None)          # mark as recently used (LRU)
+            except OSError:
+                pass
+            ctype = next((k for k, v in _IMG_EXT.items() if v == f.suffix), "image/jpeg")
+            return data, ctype, h
+        except OSError:
+            break
+    with _img_lock:
+        ev = _img_inflight.get(h)
+        owner = ev is None
+        if owner:
+            ev = _img_inflight[h] = {"event": threading.Event(), "result": None}
+    if not owner:
+        ev["event"].wait(30)
+        if ev["result"] is None:
+            raise urllib.error.URLError("image fetch failed")
+        return ev["result"]
+    try:
+        u = urllib.parse.urlsplit(url)
+        body = None
+        last = None
+        for attempt in (0, 1):
+            try:
+                c_hdrs = {"Accept": "image/avif,image/webp,image/*,*/*"}
+                body = _keepalive_get(url, c_hdrs, timeout=15)
+                break
+            except urllib.error.HTTPError:
+                raise
+            except Exception as e:      # flaky Wi-Fi: one retry
+                last = e
+        if body is None:
+            raise last or urllib.error.URLError("image fetch failed")
+        head = body[:16]
+        if head.startswith(b"\x89PNG"):
+            ctype = "image/png"
+        elif head[:4] == b"RIFF" and body[8:12] == b"WEBP":
+            ctype = "image/webp"
+        elif head.startswith(b"GIF8"):
+            ctype = "image/gif"
+        elif b"<svg" in body[:200]:
+            ctype = "image/svg+xml"
+        else:
+            ctype = "image/jpeg"
+        result = (body, ctype, h)
+        try:
+            base.parent.mkdir(parents=True, exist_ok=True)
+            tmp = base.with_suffix(".part%d" % threading.get_ident())
+            tmp.write_bytes(body)
+            os.replace(tmp, base.with_suffix(_IMG_EXT.get(ctype, ".jpg")))
+            with _img_lock:
+                if _img_total[0] is not None:
+                    _img_total[0] += len(body)
+                need_count = _img_total[0] is None
+            if need_count or (_img_total[0] or 0) > img_cache_cap():
+                threading.Thread(target=_img_sweep, daemon=True).start()
+        except OSError:
+            pass
+        ev["result"] = result
+        return result
+    finally:
+        ev["event"].set()
+        with _img_lock:
+            _img_inflight.pop(h, None)
+
+
 def tmdb_get(path, params=None):
     key = clean_key(load_config().get("tmdb_api_key", ""))
     if not key:
@@ -6010,7 +6147,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(fanart_status())
             if path == "/api/status":
                 return self.send_json({"online": net_online(), "tmdb": bool(clean_key(load_config().get("tmdb_api_key", ""))),
-                                       "ffmpeg": bool(FFMPEG), "fanart": fanart_on(), "version": APP_VERSION})
+                                       "ffmpeg": bool(FFMPEG), "fanart": fanart_on(), "version": APP_VERSION,
+                                       # pictures through the local cache: on for this computer / LAN / your own tailnet,
+                                       # off for public Funnel visitors (TMDB's CDN is faster for them than your upload)
+                                       "imgProxy": img_cache_enabled() and not self.headers.get("Tailscale-Funnel-Request")})
+            if path == "/img":
+                src = qs_get(url, "u")
+                if not src or not img_host_allowed(src):
+                    return self.send_error_json(400, "Not an image Nimbus serves")
+                inm = self.headers.get("If-None-Match", "")
+                etag_guess = '"' + hashlib.sha1(src.encode("utf-8")).hexdigest() + '"'
+                if inm and inm.strip() == etag_guess:
+                    self.send_response(304)
+                    self.send_header("ETag", etag_guess)
+                    self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+                    self.end_headers()
+                    return
+                try:
+                    data, ctype, h = img_cache_get(src)
+                except urllib.error.HTTPError as e:
+                    return self.send_error_json(404 if e.code == 404 else 502, "Image unavailable")
+                except Exception:
+                    return self.send_error_json(502, "Image unavailable")
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+                self.send_header("ETag", '"' + h + '"')
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+                return
             if path == "/api/ratings":
                 return self.send_json(batch_ratings([x for x in qs_get(url, "ids").split(",") if x]))
             if path == "/api/art/candidates":
