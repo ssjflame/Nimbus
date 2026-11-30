@@ -1894,6 +1894,7 @@ function setAmbient(target, prefix, rgb) {
 // region lightness: top corners glow brightest (behind the nav), centre a touch darker, bottom corners darkest
 const AMB_REGION_L = [26, 26, 22, 17, 17];
 function setPalette(target, prefix, pal) {
+  if (window.NimbusTheme) pal = NimbusTheme.ambient(pal);   // colour scheme: banner / theme colours / plain (theme.js)
   if (!pal) pal = [AMB_FALLBACK, AMB_FALLBACK, AMB_FALLBACK, AMB_FALLBACK, AMB_FALLBACK];
   pal.forEach((rgb, i) => target.style.setProperty(`${prefix}${i + 1}`, mutedHsl(rgb, AMB_REGION_L[i], 0.38)));
   setAmbient(target, prefix, pal[2]);   // the centre colour stays available as the single tint (--amb / --mamb)
@@ -1940,7 +1941,10 @@ function samplePalette(src, cb) {
 }
 // single-colour sampler kept for callers that want one tint
 function sampleColor(src, cb) { samplePalette(src, (pal) => cb(pal ? pal[2] : null)); }
+let LAST_TINT_SRC = null;
+window.reapplyAmbient = () => setTint(LAST_TINT_SRC);   // theme.js calls this when the colour scheme changes
 function setTint(src, t) {
+  LAST_TINT_SRC = src;
   const root = document.documentElement;
   if (!src) return setPalette(root, "--amb", null);
   samplePalette(src, (pal) => setPalette(root, "--amb", pal));
@@ -4260,6 +4264,7 @@ function renderManage(app, tab) {
   if (onTab && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft = onTab.offsetLeft - (tabs.clientWidth - onTab.offsetWidth) / 2;
   const body = page.querySelector(".tab-body");
   ({ movie: manageMovie, show: manageShow, library: manageLibrary, settings: manageSettings }[tab] || manageMovie)(body);
+  if (tab === "settings") window.NimbusTheme?.mountSettings(body);   // Settings → Appearance (theme.js)
   if (tab === "settings") window.NimbusFilters?.mountData(body);   // Settings → Data (filters.js)
   if (tab === "settings") window.NimbusLang?.mountPlayback(body);   // Settings → Playback · audio language (lang.js)
 }
@@ -5465,6 +5470,10 @@ async function selectProfile(p, quiet) {
   try { STATE = await (await fetch("/api/state?p=" + encodeURIComponent(p.id), { cache: "no-store" })).json(); }
   catch { STATE = { progress: {}, mylist: [], likes: {}, plays: {}, prefs: {} }; }
   STATE.prefs = STATE.prefs || {};
+  if (window.NimbusTheme) {   // per-profile colour scheme (theme.js)
+    NimbusTheme.persist = (th) => { STATE.prefs = { ...(STATE.prefs || {}), theme: th }; queueState({ prefs: { theme: th } }); };
+    NimbusTheme.load(STATE.prefs.theme);
+  }
   for (const k of ["progress", "likes", "plays"]) STATE[k] = STATE[k] || {};
   STATE.mylist = STATE.mylist || [];
   STATE.lists = Array.isArray(STATE.lists) ? STATE.lists : [];
@@ -5571,6 +5580,7 @@ function profileEditor(p) {
       m.append(b);
     });
     const items = [["Manage Profiles", () => showProfileGate(true)], ["Switch Profile", () => showProfileGate(false)]];
+    if (window.NimbusTheme) items.push(["Appearance", () => NimbusTheme.openPanel()]);
     if (CAN_MANAGE) items.push(["Add & Manage Titles", () => (location.hash = "#/manage")]);
     if (m.children.length) m.append(h(`<hr>`));
     items.forEach(([label, fn]) => { const b = h(`<button>${label}</button>`); b.onclick = () => { m.remove(); fn(); }; m.append(b); });
