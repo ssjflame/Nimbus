@@ -4,7 +4,14 @@
 # Change these if you named things differently:
 REMOTE="${NIMBUS_REMOTE:-gdrive}"          # the name you gave the remote in `rclone config`
 FOLDER="${NIMBUS_DRIVE_FOLDER:-Nimbus}"    # the folder in your Drive that holds movies/ and shows/
-CACHE_GB="${NIMBUS_CACHE_GB:-60}"          # how much disk the local cache may use
+# How much disk the Drive cache may use (GB): NIMBUS_CACHE_GB, else "drive_cache_gb" in config.json, else 100.
+# A big cache = films you've started play back from your Mac's disk, so seeking a 4K film doesn't re-download it.
+_cfg_cache_gb() {
+  _c="${NIMBUS_CONFIG:-$(cd "$(dirname "$0")" && pwd)/config.json}"
+  [ -f "$_c" ] && python3 -c 'import json,sys;v=json.load(open(sys.argv[1])).get("drive_cache_gb");print(int(v) if v else "")' "$_c" 2>/dev/null
+}
+CACHE_GB="${NIMBUS_CACHE_GB:-$(_cfg_cache_gb)}"
+CACHE_GB="${CACHE_GB:-100}"
 MNT="$HOME/NimbusDrive"
 
 if ! command -v rclone >/dev/null 2>&1; then
@@ -27,8 +34,8 @@ else
   echo "  Connecting Google Drive…"
   rclone mount "${REMOTE}:" "$MNT" \
     --vfs-cache-mode full --vfs-cache-max-size "${CACHE_GB}G" --vfs-cache-max-age 336h \
-    --vfs-read-chunk-size 32M --vfs-read-chunk-size-limit 1G --vfs-read-ahead 256M --buffer-size 64M \
-    --dir-cache-time 1000h --poll-interval 30s --attr-timeout 30s \
+    --vfs-read-chunk-size 32M --vfs-read-chunk-size-limit 2G --vfs-read-ahead 2G --buffer-size 256M \
+    --dir-cache-time 1000h --poll-interval 1m --attr-timeout 30s \
     --cache-dir "$HOME/.cache/nimbus-rclone" --volname "Google Drive" --allow-non-empty --daemon
   for _ in $(seq 1 40); do mount | grep -qF " on ${MNT} " && break; sleep 0.5; done
 fi

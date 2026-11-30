@@ -238,16 +238,30 @@ result's `hashMatch`) to skip it.
 ### GET /api/markers?id=<video id>   (same id as /api/play `v`, e.g. `shows/X/Season 1/X - S01E03.mkv`, `@gdrive/...`)
 ```json
 {"intro": {"start": 30.12, "end": 55.25} | null, "recap": {"start","end"} | null, "credits": {"start": 205.1} | null,
- "source": "manual"|"chapters"|"fingerprint"|"heuristic"|"none", "sources": {"intro": "...", "credits": "..."}, "pending": false}
+ "source": "manual"|"chapters"|"fingerprint"|"heuristic"|"none", "sources": {"intro": "...", "credits": "..."}, "pending": false,
+ "queuePosition": null}
 ```
+- `queuePosition` (only while `pending`): 0 = being worked out right now, 1.. = jobs ahead of it + 1.
 - `source` = best source used (manual > chapters > fingerprint > heuristic); `sources` says per marker.
 - `pending: true` = still being worked out in the background → poll again in ~5–10 s (the first call starts the job).
   Starting playback (`/api/play`) also starts it for that episode's season.
 - Order: host corrections → container chapters (Intro/Opening/OP, Recap/Previously, Credits/Ending/ED/Outro) →
   audio fingerprints shared by episodes of the same season (intro 15–150 s near the start, credits = shared audio near the end)
-  → credits heuristic (last black keyframe 15–240 s before the end, else runtime − 45 s). Films: no intro unless chapters
+  → a second, looser pass that looks for an intro already found in the season inside the episodes no pair matched
+  (quiet mix, long cold open; verified by fingerprint, never guessed) → credits heuristic (last black keyframe 15–240 s
+  before the end, else the last silence gap 15–240 s before the end, else runtime − 60 s). Films: no intro unless chapters
   name one; credits via chapters / black frames / ~6% of the runtime (min 150 s, max 10 min) before the end.
 - Recap only comes from chapters.
+- **Precomputed**: after every library scan (at most every 10 min unless the library changed) every *local* season with
+  ≥ 2 episodes and no cached markers is queued in the background — so Skip Intro / Next Episode are there the first
+  time you press play. Background jobs pause while a stream is being remuxed/transcoded. Playing an episode queues an
+  urgent mini-job (that episode + the next two) first, then the rest of its season (upcoming episodes first).
+### GET /api/markers/status
+`{"queue": 2, "running": true, "paused": false, "done": 14, "pendingFiles": 9, "ffmpeg": true,
+  "current": {"key": "season:...", "episodes": 10, "background": true} | null}` — for a debug HUD.
+### GET /api/markers/prefetch?title=<library title id>[&season=N]
+The details window opened on a show: queue its season(s) urgently (Drive seasons too, windowed). `{"ok": true}` /
+`{"ok": false, "error": "Unknown show"}`. Optional — precompute covers local shows anyway.
 - Drive/remote folders: only the played episode and its neighbours are fingerprinted, windows 5 min (start) / 4 min (end);
   local: whole season, 10 min / 6 min. One job at a time, ffmpeg runs under `nice`. Cached in `data/markers/` per file version.
 - Unknown / outside-library id → 404 `{"error"}`.
@@ -381,3 +395,17 @@ details `moods`) or `tagsPending: true` (not known yet; it's being fetched in th
 show a placeholder, don't show genres and swap). List and details tags come from one function (`title_tags`) and
 are stored in `data/meta.json`, so they never differ. Library titles without a TMDB id get genre-based tags
 immediately (they can never change).
+
+## Playback & streaming
+### GET /api/play?v=<video id>&caps=<json> — `localPath` (host only)
+For requests from this computer only (loopback, no `Tailscale-Funnel-Request` / `X-Forwarded-For` header — and
+`allow_remote_manage` does NOT widen this) the plan also carries `"localPath": "/abs/path/to/file.mkv"`, so the native
+app can hand the file straight to mpv (instant seeks, no HTTP). Visitors never see it.
+### Streaming notes
+- `/media/<path>` byte ranges are sent with `sendfile()` (zero-copy) where available, else 2 MiB reads; sockets use
+  TCP_NODELAY; keep-alive as before.
+- `/api/stream` (remux `vc=1`): restarts ffmpeg at the keyframe at/before `start` (looked up in a 12 s window, 32 s
+  fallback, cached per file+time) and kills the previous stream for the same `sid` immediately. `X-Stream-Start` = real
+  start. Transcodes keep ffmpeg's accurate seek (measured faster end-to-end than `-noaccurate_seek`, even for 4K).
+- Google Drive mount (nimbus.sh / mount-drive.sh): `--vfs-cache-mode full`, read chunks 32M→2G, read-ahead 2G,
+  buffer 256M, cache 100 GB (`drive_cache_gb` in config.json or `NIMBUS_CACHE_GB`), kept 14 days, dir cache 1000h, poll 1m.
