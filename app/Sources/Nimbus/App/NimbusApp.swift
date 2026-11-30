@@ -10,9 +10,10 @@ struct NimbusMacApp: App {
         Window("Nimbus", id: "main") {
             MainWindowView()
                 .environmentObject(model)
-                .frame(minWidth: 960, minHeight: 600)
+                .frame(minWidth: 720, minHeight: 480)   // small enough for Split View / tiling on a 14" screen
         }
         .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentMinSize)        // freely resizable above the minimum (never locked to content size)
         .defaultSize(width: 1440, height: 900)
         .commands {
             CommandGroup(replacing: .newItem) {}
