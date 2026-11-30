@@ -41,11 +41,29 @@ final class MPVMetalView: NSView {
         updateDrawable()
     }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateDrawable()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateDrawable()
+    }
+
+    /// Keep the drawable exactly the view's size in pixels. Implicit Core Animation actions are disabled,
+    /// otherwise every frame change animates over 0.25 s and the video wobbles/stretches while resizing
+    /// or entering full screen.
     private func updateDrawable() {
+        guard bounds.width >= 2, bounds.height >= 2 else { return }
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        metalLayer.contentsScale = scale
-        metalLayer.frame = bounds
-        metalLayer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        let pixels = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if metalLayer.contentsScale != scale { metalLayer.contentsScale = scale }
+        if metalLayer.frame != bounds { metalLayer.frame = bounds }
+        if metalLayer.drawableSize != pixels { metalLayer.drawableSize = pixels }
+        CATransaction.commit()
     }
 }
 
