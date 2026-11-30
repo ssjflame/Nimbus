@@ -157,15 +157,21 @@ async function resolveIds(ids) {
   }));
   return missing.length;
 }
-const inList = (t) => [t.id, catId(t)].some((i) => i && STATE.mylist.includes(i));
+const inList = (t) => [t.id, catId(t)].some((i) => i && (STATE.mylist.includes(i) || (STATE.lists || []).some((l) => l.items.some((x) => x.key === i))));
 function toggleList(t) {
   const ids = [t.id, catId(t)].filter(Boolean);
   const has = ids.some((i) => STATE.mylist.includes(i));
   STATE.mylist = has ? STATE.mylist.filter((x) => !ids.includes(x)) : [t.id, ...STATE.mylist];
   queueState({ mylist: STATE.mylist });
+  window.NimbusLists?.syncDefault();   // lists.js: keep the "My List" list in step with the classic array
   toast(has ? "Removed from My List" : "Added to My List ✨");
   has ? SFX.remove() : SFX.add();
   return !has;
+}
+// "+" buttons: open the lists picker (lists.js) when available, else the classic My List toggle
+function listBtn(t, btn, render) {
+  if (window.NimbusLists && STATE.lists?.length) return window.NimbusLists.picker(t, btn, (on) => { render(on); refreshListRow(); });
+  render(toggleList(t)); refreshListRow();
 }
 const likes = () => STATE.likes;
 function toggleLike(id) {
@@ -1031,7 +1037,7 @@ function showPreview(cardEl, t, opts = {}) {
     const a = e.target.closest("[data-a]")?.dataset.a;
     if (e.target.closest(".mute-toggle")) return;
     if (a === "play") return playTitle(t);
-    if (a === "list") { const b = e.target.closest("button"); b.innerHTML = toggleList(t) ? I.check : I.plus; refreshListRow(); return; }
+    if (a === "list") { const b = e.target.closest("button"); listBtn(t, b, (on) => { b.innerHTML = on ? I.check : I.plus; }); return; }
     if (a === "remind") { const b = e.target.closest("button"); const on = toggleList(t); b.innerHTML = on ? I.check : BELL(); b.classList.toggle("on", on); b.title = on ? "Reminder set" : "Remind me"; refreshListRow(); return; }
     if (a === "like") { e.target.closest("button").innerHTML = toggleLike(t.id) ? I.thumbOn : I.thumb; return; }
     if (a === "more" || e.target.closest(".pv-media")) { hidePreview(); openModal(t); }
@@ -1268,6 +1274,7 @@ function refreshListRow() {
   if (fresh && kind) fresh.dataset.kind = kind;
   if (old) { fresh ? old.replaceWith(fresh) : old.remove(); }
   else if (fresh && $(".rows .row-anchor-list")) $(".rows .row-anchor-list").after(fresh);
+  window.NimbusLists?.refreshPage();   // redraw the My Lists page if it's open
 }
 /* ---------------------------------------------------------------- catalog (TMDB) */
 const DETAILS = new Map();
@@ -2003,7 +2010,7 @@ function heroEl(pool, key) {
   ambientDrift(el, t);
   if (frame.classList.contains("art-pending") || !frame.classList.contains("has-img")) setTint(null, t);
   el.querySelector('[data-a="play"]')?.addEventListener("click", () => playTitle(t));
-  el.querySelector('[data-a="list"]')?.addEventListener("click", (e) => { e.currentTarget.innerHTML = (toggleList(t) ? I.check : I.plus) + "My List"; refreshListRow(); });
+  el.querySelector('[data-a="list"]')?.addEventListener("click", (e) => { const b = e.currentTarget; listBtn(t, b, (on) => { b.innerHTML = (on ? I.check : I.plus) + "My List"; }); });
   el.querySelector('[data-a="info"]').onclick = () => openModal(t);
   frame.addEventListener("click", (e) => { if (e.target === e.currentTarget || e.target.closest(".hero-media, .hero-shade")) openModal(t); });
   const v = el.querySelector("video");
@@ -2162,6 +2169,7 @@ function suggestionsRow(body, title) {
   });
 }
 function renderMyList(app) {
+  if (window.NimbusLists) return window.NimbusLists.renderPage(app);   // named lists with drag-to-reorder (lists.js)
   const wrap = h(`<div class="rows page-top fade-in"><h1 class="page-title">My List</h1><p class="page-sub">Everything you've saved with ＋ or given a 👍.</p></div>`);
   const f = getFilter("mylist");
   const body = h(`<div class="page-body"></div>`);
@@ -2374,7 +2382,7 @@ function openModal(t, keepScroll, scrollTo) {
     if (a === "edit") openEditor(t);
     if (a === "artpick") openArtPicker(t);
     if (a === "shrink") window.NimbusEncode?.openShrink(t);
-    if (a === "list") { btn.innerHTML = toggleList(t) ? I.check : I.plus; refreshListRow(); }
+    if (a === "list") listBtn(t, btn, (on) => { btn.innerHTML = on ? I.check : I.plus; });
     if (a === "like") btn.innerHTML = toggleLike(t.id) ? I.thumbOn : I.thumb;
     if (e.target.closest(".md-close")) closeModal();
   };
@@ -2488,7 +2496,7 @@ function renderModalBody(t, d) {
         <button class="round-btn mc-add" title="${inList(y) ? "Remove from My List" : "Add to My List"}">${inList(y) ? I.check : I.plus}</button></div>
         <p>${esc((y.description || "").slice(0, 150))}${(y.description || "").length > 150 ? "…" : ""}</p></div></div>`);
     c.querySelector(".mc-img").append(cardEl(y, { noOpen: true, runtime: true }));
-    c.querySelector(".mc-add").onclick = (e) => { e.stopPropagation(); e.currentTarget.innerHTML = toggleList(y) ? I.check : I.plus; refreshListRow(); };
+    c.querySelector(".mc-add").onclick = (e) => { e.stopPropagation(); const b = e.currentTarget; listBtn(y, b, (on) => { b.innerHTML = on ? I.check : I.plus; }); };
     c.onclick = () => { $("#modalWrap").scrollTo({ top: 0, behavior: "smooth" }); openModal(y, true); };
     mg.append(c);
   });
@@ -5277,6 +5285,7 @@ async function selectProfile(p, quiet) {
   STATE.prefs = STATE.prefs || {};
   for (const k of ["progress", "likes", "plays"]) STATE[k] = STATE[k] || {};
   STATE.mylist = STATE.mylist || [];
+  STATE.lists = Array.isArray(STATE.lists) ? STATE.lists : [];
   $(".avatar").innerHTML = avatarSVG(p);
   $("#gate")?.classList.add("leaving");
   setTimeout(() => $("#gate")?.remove(), 450);
