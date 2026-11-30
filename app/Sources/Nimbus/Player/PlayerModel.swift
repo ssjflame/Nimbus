@@ -220,6 +220,14 @@ final class PlayerModel: ObservableObject {
         window?.toggleFullScreen(nil)
     }
 
+    /// The video area changed size. While playing, mpv/libplacebo rebuild the swapchain on the next frame; while
+    /// paused nothing is drawn, so ask for the current frame again (a zero-length exact seek) to repaint it at the
+    /// new size instead of leaving a stretched/small picture.
+    func videoResized() {
+        guard paused, duration > 0 else { return }
+        mpv?.command(["seek", "0", "relative+exact"])
+    }
+
     /// Mouse moved / key pressed → show controls, hide again after 3 s of stillness while playing.
     func poke() {
         showControls()
