@@ -2476,6 +2476,65 @@ def _rank_videos(vids, orig_lang=None):
     return vids
 
 
+_hero_cache = {}
+_hero_lock = threading.Lock()
+_hero_pool = concurrent.futures.ThreadPoolExecutor(max_workers=6)
+
+
+def hero_candidates(page="home", limit=20):
+    """Popular, released titles that make a good hero: a trailer to play and a hero still (clean backdrop + logo or
+    designed key art). Built from this week's trending list for the page's kind, in trending order. Details are
+    cached by catalog_details, so after the first build this is instant; a cold build returns whatever finished
+    within a few seconds and keeps warming the rest for next time. Cached in memory for 30 minutes per page."""
+    page = page if page in ("home", "movies", "shows") else "home"
+    now = time.time()
+    with _hero_lock:
+        c = _hero_cache.get(page)
+        if c and now - c["at"] < 1800 and c["items"]:
+            return c["items"]
+    path = {"movies": "/trending/movie/week", "shows": "/trending/tv/week"}.get(page, "/trending/all/week")
+    kind = {"movies": "movie", "shows": "tv"}.get(page)
+    pool = []
+    for pg in (1, 2):
+        try:
+            pool += norm_list(tmdb_cached(path, {"page": pg} if pg > 1 else {}).get("results"), kind, 40)
+        except Offline:
+            break
+    seen, ranked = set(), []
+    for x in pool:   # TMDB trending order is already "most popular this week first"
+        if x["id"] in seen or x.get("released") is False or not x.get("backdrop"):
+            continue
+        seen.add(x["id"])
+        ranked.append(x)
+    ranked = ranked[:limit + 10]
+
+    def check(x):
+        d = catalog_details("tv" if x["type"] == "show" else "movie", x["tmdbId"])
+        if not d.get("trailers") or not d.get("heroImage") or d.get("released") is False:
+            return None
+        out = dict(x)
+        for k in ("trailers", "trailer", "heroImage", "heroImageHd", "heroKind", "heroLogo", "logo", "tags", "ageRating"):
+            if d.get(k) is not None:
+                out[k] = d[k]
+        return out
+    futs = [_hero_pool.submit(check, x) for x in ranked]
+    done, _ = concurrent.futures.wait(futs, timeout=4.0)
+    items = []
+    for f in futs:   # keep popularity order
+        if f in done:
+            try:
+                r = f.result()
+            except Exception:
+                r = None
+            if r:
+                items.append(r)
+    items = items[:limit]
+    with _hero_lock:
+        if len(done) == len(futs) or not (_hero_cache.get(page) or {}).get("items"):
+            _hero_cache[page] = {"at": now if len(done) == len(futs) else now - 1500, "items": items}
+    return items
+
+
 def trailer_candidates(k, tid, d=None):
     """Up to 6 YouTube keys, best first. The front end tries the next key when YouTube refuses to embed one
     (errors 101/150). Shows with no videos of their own fall back to their latest season's videos."""
@@ -6679,6 +6738,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self.send_json({"rows": rows_, "ratingPending": meta_pending(), "artPending": art_pending()})
                     if what == "details":
                         return self.send_json(catalog_details(qs.get("type", "movie"), qs["id"]))
+                    if what == "hero":
+                        return self.send_json({"items": hero_candidates(qs.get("page", "home"))})
                     if what == "person":
                         return self.send_json(catalog_person(qs.get("id")))
                     if what == "season":

@@ -484,3 +484,10 @@ Safety: work happens in `<data>/encode/work/<job>/` on this Mac; each finished c
 `<data>/encode/queue.json`, so a crash/quit/restart resumes from the last finished chunk. The original is only moved to
 the Trash after the new file passed verification (duration ±0.5 s, same stream counts, decodes cleanly at start and end).
 Watch progress, artwork choice and manual markers move to the new file's id.
+
+## Hero picks — `GET /api/catalog/hero?page=home|movies|shows`
+Returns `{items: [...]}`: up to 20 popular titles for the page's kind (TMDB trending this week, trending order), only
+ones that are released, have at least one trailer key (`trailers`) and a hero still (`heroImage`, `heroKind`,
+`heroLogo`). Normal catalogue item shape plus those fields. Cached in memory 30 min per page; a cold build returns
+what finished within ~4 s and keeps warming the rest. The front end picks ~72% from this pool and ~28% from the
+user's own library (titles with art), skipping the profile's last 10 heroes; one choice per page per page load.
