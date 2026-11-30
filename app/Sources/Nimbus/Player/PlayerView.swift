@@ -14,10 +14,17 @@ struct PlayerView: View {
                 .onTapGesture { model.togglePause() }
 
             if model.buffering && model.errorText == nil {
-                ProgressView()
-                    .controlSize(.large)
-                    .tint(.white)
-                    .allowsHitTesting(false)
+                VStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.large)
+                        .tint(.white)
+                    if let pct = model.cachePercent {
+                        Text("Buffering \(pct)%")
+                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                }
+                .allowsHitTesting(false)
             }
 
             if let error = model.errorText {
@@ -125,7 +132,8 @@ private struct BottomArea: View {
     var body: some View {
         VStack(spacing: 14) {
             HStack(spacing: 14) {
-                Scrubber(position: model.position, duration: model.duration, cached: model.cachedUntil) { t in
+                Scrubber(position: model.position, duration: model.duration, cached: model.cachedUntil,
+                         onScrub: { t in model.scrub(to: t) }) { t in
                     model.seek(to: t)
                 }
                 Text(formatTime(max(0, model.duration - model.position)))
@@ -196,6 +204,7 @@ private struct Scrubber: View {
     let position: Double
     let duration: Double
     let cached: Double
+    var onScrub: ((Double) -> Void)? = nil
     let onSeek: (Double) -> Void
 
     @State private var dragFraction: Double?
@@ -234,7 +243,12 @@ private struct Scrubber: View {
                 }
             }
             .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { v in dragFraction = min(max(v.location.x / w, 0), 1) }
+                .onChanged { v in
+                    let f = min(max(v.location.x / w, 0), 1)
+                    dragFraction = f
+                    // Only preview-seek on real drags, not on a plain click (that seeks exactly on release).
+                    if abs(v.translation.width) > 3, duration > 0 { onScrub?(f * duration) }
+                }
                 .onEnded { v in
                     let f = min(max(v.location.x / w, 0), 1)
                     dragFraction = nil
