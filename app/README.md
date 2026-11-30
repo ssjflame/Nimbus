@@ -10,6 +10,18 @@ A real Mac app for Nimbus:
 - **Lives in the menu bar.** Close the window and Nimbus keeps running up there (server, Google Drive, and later the encoding queue). Optional *Open at Login*.
 - Connects **Google Drive** with rclone (same settings as `nimbus.sh`) if you've set up the `gdrive` remote.
 
+## Install (first time)
+
+1. Open the latest release: <https://github.com/ssjflame/Nimbus/releases/latest> and download **Nimbus.app.zip**.
+2. Unzip it and drag **Nimbus.app** into your **Applications** folder (it needs to live there to update itself).
+3. First launch: right-click Nimbus.app → **Open** → **Open** (it's ad-hoc signed, not notarised). If macOS says it's
+   damaged, run once in Terminal: `xattr -dr com.apple.quarantine /Applications/Nimbus.app`
+4. On first launch Nimbus copies your profiles, progress and keys from your old Nimbus folder (if it finds one in
+   Downloads, Desktop, Documents or your home folder) into `~/Library/Application Support/Nimbus`. Your old folder is
+   left untouched. If it doesn't find it: menu-bar icon → Developer → Choose Nimbus Folder… once.
+
+After that, updates are one click (see **Updates** below) — you never copy `config.json` or `data/` again.
+
 ## Build it (about 10 minutes the first time)
 
 You need **Xcode** (you have it) and **Homebrew**.
