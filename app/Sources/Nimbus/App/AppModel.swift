@@ -204,6 +204,7 @@ final class AppModel: ObservableObject {
     /// Stops what we started (server, Drive) — then quits.
     func shutdown(completion: @escaping () -> Void) {
         EncodeMonitor.shared.stop()
+        PlaybackSleepGuard.shared.releaseAll()
         PlayerWindowManager.shared.closeAll()
         healthTimer?.invalidate()
         let drive = self.drive

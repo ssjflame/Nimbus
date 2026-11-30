@@ -27,7 +27,7 @@ final class PlayerModel: ObservableObject {
     // playback
     @Published var position: Double = 0
     @Published var duration: Double = 0
-    @Published var paused = false
+    @Published var paused = false { didSet { updateSleepGuard() } }
     @Published var buffering = true
     @Published var cachedUntil: Double = 0
     @Published var cacheSeconds: Double = 0       // how much is buffered ahead of the playhead
@@ -68,6 +68,8 @@ final class PlayerModel: ObservableObject {
     private var externalSubOffsets: [String: Double] = [:]
     private var closed = false
     private var pausedForCache = false
+    /// mpv reached the end of the file (keep-open: it sits paused-ish on the last frame).
+    private var atEnd = false
     private var isSeeking = false
     private var loadTask: Task<Void, Never>?
     private var markersRefetchedLate = false
@@ -123,6 +125,8 @@ final class PlayerModel: ObservableObject {
         hdrLabel = nil
         externalSubOffsets = [:]
         pausedForCache = false
+        atEnd = false
+        updateSleepGuard()
         isSeeking = false
         cachePercent = nil
         cacheSeconds = 0
@@ -181,7 +185,8 @@ final class PlayerModel: ObservableObject {
             muted = (value as? Bool) ?? false
         case "eof-reached":
             // keep-open=yes: mpv pauses on the last frame instead of ending the file
-            if (value as? Bool) == true { finishedItem() }
+            if (value as? Bool) == true { atEnd = true; updateSleepGuard(); finishedItem() }
+            else if (value as? Bool) == false, atEnd { atEnd = false; updateSleepGuard() }
         case "sub-delay":
             if let v = value as? Double { subDelay = v }
         case "video-params/primaries":
@@ -208,7 +213,7 @@ final class PlayerModel: ObservableObject {
                 errorText = "This file couldn't be played (\(error)). Check that Google Drive is still connected."
                 return
             }
-            if eof { finishedItem() }
+            if eof { atEnd = true; updateSleepGuard(); finishedItem() }
         case .shutdown:
             break
         }
@@ -715,9 +720,15 @@ final class PlayerModel: ObservableObject {
 
     // MARK: closing
 
+    /// Display + system stay awake only while the video is really playing (not paused, not at the end, not closed).
+    private func updateSleepGuard() {
+        PlaybackSleepGuard.shared.set(.native, playing: !closed && !paused && !atEnd)
+    }
+
     func close() {
         guard !closed else { return }
         closed = true
+        PlaybackSleepGuard.shared.set(.native, playing: false)
         reportProgress("closed")
         progressTimer?.invalidate()
         hideTimer?.invalidate()

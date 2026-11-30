@@ -30,6 +30,9 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             if let s = msg["url"] as? String, let url = URL(string: s) { NSWorkspace.shared.open(url) }
         case "revealInFinder":
             if let p = msg["path"] as? String { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
+        case "playback":
+            // The page's own player (#player <video>) started/stopped — trailers and previews never send this.
+            PlaybackSleepGuard.shared.set(.web, playing: (msg["playing"] as? Bool) ?? false)
         case "log":
             NSLog("Nimbus page: %@", String(describing: msg["message"] ?? ""))
         default:
@@ -92,10 +95,12 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        PlaybackSleepGuard.shared.set(.web, playing: false)   // a freshly loaded page isn't playing anything yet
         pushSettings()
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        PlaybackSleepGuard.shared.set(.web, playing: false)
         webView.reload()
     }
 

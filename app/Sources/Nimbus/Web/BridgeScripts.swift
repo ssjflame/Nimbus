@@ -40,6 +40,29 @@ enum BridgeScripts {
           } catch (e) {}
         };
       }
+      // Keep the Mac awake only while the main web player (#player) is playing a library video —
+      // hero trailers, hover previews and modal trailers live outside #player and are ignored.
+      (function () {
+        var awake = false;
+        function mainVideoPlaying() {
+          var vs = document.querySelectorAll("#player video");
+          for (var i = 0; i < vs.length; i++) { var v = vs[i]; if (!v.paused && !v.ended) return true; }
+          return false;
+        }
+        function sync() {
+          var p = mainVideoPlaying();
+          if (p !== awake) { awake = p; post({ action: "playback", playing: p }); }
+        }
+        ["play", "playing", "pause", "ended", "emptied", "abort", "error"].forEach(function (ev) {
+          document.addEventListener(ev, function (e) {
+            var t = e.target;
+            if (t && t.tagName === "VIDEO" && t.closest && t.closest("#player")) setTimeout(sync, 0);
+          }, true);
+        });
+        // The player can be torn down without a pause event (closing it removes the <video>).
+        setInterval(function () { if (awake) sync(); }, 5000);
+        window.addEventListener("pagehide", function () { if (awake) { awake = false; post({ action: "playback", playing: false }); } });
+      })();
       function enabled() { return !!(window.NimbusApp && window.NimbusApp.nativePlayer) && !N.handlesBridge; }
       function abs(u) { if (!u) return null; try { return new URL(u, location.href).href; } catch (e) { return u; } }
       function mediaUrl(path) { return location.origin + "/media/" + path.split("/").map(encodeURIComponent).join("/"); }
