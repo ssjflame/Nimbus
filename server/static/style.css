@@ -1832,6 +1832,16 @@ img.img-broken { visibility: hidden; }
 @property --amb-low { syntax: "<color>"; inherits: true; initial-value: #0d1119; }
 @property --mamb { syntax: "<color>"; inherits: true; initial-value: #1c2433; }
 @property --mamb-low { syntax: "<color>"; inherits: true; initial-value: #0d1119; }
+@property --amb1 { syntax: "<color>"; inherits: true; initial-value: #1c2433; }
+@property --amb2 { syntax: "<color>"; inherits: true; initial-value: #1c2433; }
+@property --amb3 { syntax: "<color>"; inherits: true; initial-value: #1c2433; }
+@property --amb4 { syntax: "<color>"; inherits: true; initial-value: #1c2433; }
+@property --amb5 { syntax: "<color>"; inherits: true; initial-value: #1c2433; }
+@property --mamb1 { syntax: "<color>"; inherits: true; initial-value: #1c2433; }
+@property --mamb2 { syntax: "<color>"; inherits: true; initial-value: #1c2433; }
+@property --mamb3 { syntax: "<color>"; inherits: true; initial-value: #1c2433; }
+@property --mamb4 { syntax: "<color>"; inherits: true; initial-value: #1c2433; }
+@property --mamb5 { syntax: "<color>"; inherits: true; initial-value: #1c2433; }
 :root {
   --pad: max(14px, 3.3vw);            /* 39px at 1190, 59px at 1800 – same as Netflix */
   --gap: clamp(4px, .42vw, 8px);
@@ -1839,7 +1849,7 @@ img.img-broken { visibility: hidden; }
   --tile-w: calc((100% - 5 * var(--gap)) / 6);
   --hero-r: clamp(12px, 1vw, 18px);
   --nav-h: clamp(60px, 4.5vw, 80px);
-  transition: --amb .7s ease, --amb-low .7s ease;
+  transition: --amb .8s ease, --amb-low .8s ease, --amb1 .8s ease, --amb2 .8s ease, --amb3 .8s ease, --amb4 .8s ease, --amb5 .8s ease;
 }
 @media (max-width: 1399px) { :root { --tile-w: calc((100% - 4 * var(--gap)) / 5); } }
 @media (max-width: 1099px) { :root { --tile-w: calc((100% - 3 * var(--gap)) / 4); } }
@@ -1906,10 +1916,15 @@ body { background: radial-gradient(1100px 520px at 50% -160px, rgba(90,140,220,.
 
 /* ---- hero: inset rounded billboard, page tinted with the art's colour around it */
 .hero.hero-card { padding: calc(var(--nav-h) + 8px) var(--pad) 0; }
+/* five soft glows sampled from the hero picture (corners + centre), layered like Netflix's ambient light; fades into #141414 by ~70vh */
 .hero.hero-card::before { top: 0; height: calc(100% + 30vh);
   background:
-    radial-gradient(ellipse 70% 42% at 50% calc(var(--nav-h) + 8px), color-mix(in srgb, var(--amb) 85%, transparent) 0%, transparent 72%),
-    linear-gradient(180deg, color-mix(in srgb, var(--amb) 40%, #141414) 0px, var(--amb) calc(var(--nav-h) + 8px), color-mix(in srgb, var(--amb) 45%, #141414) 45%, #141414 92%);
+    radial-gradient(ellipse 52% 40% at 8% 4%, color-mix(in srgb, var(--amb1) 92%, transparent) 0%, transparent 70%),
+    radial-gradient(ellipse 52% 40% at 92% 4%, color-mix(in srgb, var(--amb2) 92%, transparent) 0%, transparent 70%),
+    radial-gradient(ellipse 66% 44% at 50% calc(var(--nav-h) + 8px), color-mix(in srgb, var(--amb3) 80%, transparent) 0%, transparent 72%),
+    radial-gradient(ellipse 46% 38% at 4% 58%, color-mix(in srgb, var(--amb4) 75%, transparent) 0%, transparent 70%),
+    radial-gradient(ellipse 46% 38% at 96% 58%, color-mix(in srgb, var(--amb5) 75%, transparent) 0%, transparent 70%),
+    linear-gradient(180deg, color-mix(in srgb, var(--amb3) 42%, #141414) 0px, color-mix(in srgb, var(--amb3) 70%, #141414) calc(var(--nav-h) + 8px), color-mix(in srgb, var(--amb3) 30%, #141414) 48%, #141414 90%);
   transition: none; }
 .hero-frame { height: clamp(320px, min(43vw, calc(100vh - var(--nav-h) - 120px)), 1100px); border-radius: var(--hero-r);
   background: linear-gradient(135deg, hsl(var(--h, 210) 30% 20%), hsl(calc(var(--h, 210) + 40) 36% 8%)); box-shadow: 0 18px 50px rgba(0,0,0,.35); }
@@ -1945,7 +1960,7 @@ body { background: radial-gradient(1100px 520px at 50% -160px, rgba(90,140,220,.
 /* ---- details modal: Netflix layout */
 .modal-wrap { padding-top: 32px; padding-bottom: 32px; }
 .modal { width: min(958px, calc(100vw - 24px)); border-radius: 8px; background: #181818; overflow: hidden;
-  --mbg: color-mix(in srgb, var(--mamb) 20%, #181818); transition: transform .3s var(--spring), opacity .25s, --mamb .6s ease; }
+  --mbg: color-mix(in srgb, var(--mamb) 20%, #181818); transition: transform .3s var(--spring), opacity .25s, --mamb .8s ease, --mamb1 .8s ease, --mamb2 .8s ease, --mamb3 .8s ease, --mamb4 .8s ease, --mamb5 .8s ease; }
 .md-hero { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 8px 8px 0 0; background: #141414; }
 .md-hero.art-pending { animation: artShimmer 1.8s linear infinite; }
 .md-hero.art-text:not(.has-img), .md-hero.art-logo:not(.has-img) { background: linear-gradient(135deg, hsl(var(--h, 210) 30% 22%), hsl(calc(var(--h, 210) + 40) 36% 9%)); }
@@ -1971,7 +1986,11 @@ body { background: radial-gradient(1100px 520px at 50% -160px, rgba(90,140,220,.
 .md-media-btns { margin-left: auto; gap: 8px; }
 .md-media-btns .round-btn { border-color: rgba(255,255,255,.35); background: transparent; }
 .na-pill { height: 40px; padding: 0 20px; border-radius: 4px; background: rgba(255,255,255,.14); color: #c8c8c8; font-size: 16px; font-weight: 600; }
-.md-body { padding: 18px 48px 40px; background: linear-gradient(180deg, var(--mbg) 0, #181818 380px); }
+.md-body { padding: 18px 48px 40px;
+  background:
+    radial-gradient(ellipse 55% 300px at 10% 0, color-mix(in srgb, var(--mamb4) 34%, transparent) 0%, transparent 70%),
+    radial-gradient(ellipse 55% 300px at 90% 0, color-mix(in srgb, var(--mamb5) 34%, transparent) 0%, transparent 70%),
+    linear-gradient(180deg, var(--mbg) 0, #181818 380px); }
 .md-grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); column-gap: 32px; }
 .md-line1 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 16px; color: #bcbcbc; font-weight: 500; }
 .md-line1 .hd { font-size: 11px; color: #bcbcbc; border-color: rgba(255,255,255,.4); padding: 0 5px; }
