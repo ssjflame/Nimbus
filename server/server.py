@@ -525,14 +525,44 @@ def mtime(p):
 
 # ---------------------------------------------------------------- scanning
 def prefer_native(files):
-    """If 'Film.mkv' and 'Film.mp4' both exist (e.g. after Optimise), keep only the browser-friendly one."""
+    """If 'Film.mkv' and 'Film.mp4' both exist, keep the ORIGINAL (best-quality) file as the one Nimbus plays.
+
+    The native app plays MKV/HEVC/TrueHD directly, so an MP4 twin is treated as a lesser copy: prefer
+    non-MP4 containers, then the larger file. Twins are remembered in TWIN_COPIES (primary path -> others)."""
     best = {}
     for f in files:
         k = (str(f.parent), f.stem)
         cur = best.get(k)
-        if cur is None or (f.suffix.lower() in NATIVE_EXT and cur.suffix.lower() not in NATIVE_EXT):
+        if cur is None or _original_rank(f) > _original_rank(cur):
             best[k] = f
+    for f in files:
+        b = best.get((str(f.parent), f.stem))
+        if b is not None and b != f:
+            TWIN_COPIES.setdefault(str(b), set()).add(str(f))
     return [f for f in files if best.get((str(f.parent), f.stem)) == f]
+
+
+TWIN_COPIES = {}  # str(primary video) -> {str(other copies with the same name)}
+
+
+def _original_rank(f):
+    try:
+        size = f.stat().st_size
+    except OSError:
+        size = 0
+    return (f.suffix.lower() not in NATIVE_EXT, size)
+
+
+def twin_copies(video):
+    """Library ids of same-named lesser copies of a video (e.g. an old MP4 next to the MKV original)."""
+    out = []
+    for o in sorted(TWIN_COPIES.get(str(video), ())):
+        try:
+            if Path(o).exists():
+                out.append(rel(Path(o)))
+        except ValueError:
+            pass
+    return out
 
 
 def thumb_url(video, width=640):
@@ -571,7 +601,7 @@ def scan_movie_folder(d, pretty=False, deep=False):
     found = [f for f in d.iterdir() if is_video(f)]
     if not found and deep:
         found = videos_in(d, 3)
-    videos = sorted(prefer_native(found), key=lambda f: (f.suffix.lower() not in NATIVE_EXT, -f.stat().st_size))
+    videos = sorted(prefer_native(found), key=lambda f: -f.stat().st_size)  # biggest file = the movie
     info = title_info(d)
     if not videos and not info.get("tmdb_id"):
         return None
@@ -584,9 +614,9 @@ def scan_movie_folder(d, pretty=False, deep=False):
 
 
 def scan_loose_movie(f, pretty=False):
-    for ext in NATIVE_EXT:  # a browser-friendly twin exists -> that one wins
-        if f.suffix.lower() not in NATIVE_EXT and f.with_suffix(ext).exists():
-            return None
+    twins = [f] + [t for t in (f.with_suffix(e) for e in VIDEO_EXT if e != f.suffix.lower()) if t.exists() and is_video(t)]
+    if len(twins) > 1 and f not in prefer_native(twins):
+        return None  # a same-named original (e.g. the MKV) wins over this copy
     info = title_info(f)
     title, year = pretty_name(f.stem) if pretty else split_title_year(f.stem)
     poster = find_image(f.parent, [f.stem + ".poster", f.stem])
@@ -613,6 +643,7 @@ def build_movie(node, video, info, title, year, poster, backdrop, logo):
         "native": bool(video) and video.suffix.lower() in NATIVE_EXT,
         "video": media_url(video) if video else None,
         "videoPath": rel(video) if video else None,
+        "altVideos": twin_copies(video) if video else [],   # same-named lesser copies (original above wins)
         "subtitles": subtitles_for(video) if video else [],
         "added": info.get("added") or mtime(video or node),
         "tmdbId": info.get("tmdb_id"),
@@ -4703,108 +4734,6 @@ def stop_stream(sid):
             pass
 
 
-# ---- "Make browser-friendly copy" jobs
-JOBS = []
-_jobs_lock = threading.Lock()
-_job_event = threading.Event()
-_job_worker = None
-
-
-def queue_optimise(videos, replace):
-    global _job_worker
-    added = []
-    with _jobs_lock:
-        busy = {j["video"] for j in JOBS if j["status"] in ("queued", "running")}
-        for vr in videos:
-            f = lib_path(vr)
-            if vr in busy or not inside_lib(f) or not is_video(f) or f.suffix.lower() in NATIVE_EXT:
-                continue
-            j = {"id": hashlib.sha1(f"{vr}{time.time()}".encode()).hexdigest()[:10], "video": vr, "name": f.name,
-                 "status": "queued", "progress": 0, "error": "", "replace": bool(replace), "at": time.time()}
-            JOBS.append(j)
-            added.append(j["id"])
-    if _job_worker is None or not _job_worker.is_alive():
-        _job_worker = threading.Thread(target=_run_jobs, daemon=True)
-        _job_worker.start()
-    _job_event.set()
-    return added
-
-
-def _run_jobs():
-    while True:
-        with _jobs_lock:
-            job = next((j for j in JOBS if j["status"] == "queued"), None)
-        if not job:
-            _job_event.clear()
-            _job_event.wait(30)
-            continue
-        job["status"] = "running"
-        try:
-            _optimise(job)
-            job["status"], job["progress"] = "done", 100
-        except Exception as e:
-            job["status"], job["error"] = "error", str(e)[:300]
-
-
-def _optimise(job):
-    f = lib_path(job["video"])
-    p = probe(f)
-    if not p:
-        raise ValueError("ffmpeg/ffprobe isn't installed")
-    v = p.get("video") or {}
-    out = f.with_suffix(".mp4")
-    if out.exists():
-        raise ValueError(f"{out.name} already exists")
-    tmp = f.with_name(f.stem + ".nimbus-part.mp4")
-    cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(f), "-map", "0:v:0", "-map", "0:a?"]
-    if v.get("codec") == "h264" and not v.get("tenbit"):
-        cmd += ["-c:v", "copy"]
-    elif v.get("codec") == "hevc":
-        cmd += ["-c:v", "copy", "-tag:v", "hvc1"]
-    elif HW_ENCODER:
-        cmd += ["-vf", "format=yuv420p", "-c:v", HW_ENCODER, "-b:v", "8M", "-profile:v", "high", "-allow_sw", "1"]
-    else:
-        cmd += ["-vf", "format=yuv420p", "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-profile:v", "high"]
-    all_aac = all(a["codec"] == "aac" for a in p.get("audio") or [])
-    cmd += ["-c:a", "copy"] if all_aac else ["-c:a", "aac", "-ac", "2", "-b:a", "192k"]
-    cmd += ["-sn", "-dn", "-movflags", "+faststart", "-f", "mp4", "-progress", "pipe:1", "-nostats", "-y", str(tmp)]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    dur = p.get("duration") or 0
-    for line in proc.stdout:
-        if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
-            try:
-                us = int(line.split("=")[1])
-                if dur:
-                    job["progress"] = min(99, round(us / 1e6 / dur * 100, 1))
-            except ValueError:
-                pass
-    proc.wait()
-    if proc.returncode != 0:
-        err = proc.stderr.read()[-300:] if proc.stderr else ""
-        tmp.unlink(missing_ok=True)
-        raise ValueError("ffmpeg failed: " + err.strip())
-    # keep embedded text subtitles as .srt files next to the new copy
-    used = set()
-    for sb in p.get("subs") or []:
-        if not sb["text"]:
-            continue
-        code = (sb["lang"] if sb["lang"] != "und" else "en")[:3]
-        name = f"{out.stem}.{code}" + (".forced" if sb["forced"] else "")
-        n = 2
-        while name in used or f.with_name(name + ".srt").exists():
-            name = f"{out.stem}.{code}" + (".forced" if sb["forced"] else "") + f".{n}"
-            n += 1
-        used.add(name)
-        subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(f), "-map", f"0:s:{sb['index']}",
-                        "-f", "srt", "-y", str(f.with_name(name + ".srt"))], capture_output=True, timeout=900)
-    tmp.replace(out)
-    if job["replace"]:
-        try:
-            f.unlink()
-        except OSError as e:
-            job["error"] = f"Copy made, but couldn't delete the original ({e.strerror})"
-
-
 # ---------------------------------------------------------------- auto-match & tidy (TMDB)
 # Works out what each file is from its messy name, finds it on TMDB, and - when it's sure -
 # renames/moves it to "Title (Year)/Title (Year).ext" or "Show/Season N/Show - S01E02 - Name.ext".
@@ -6689,10 +6618,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json({"results": tmdb_candidates(p_)})
                 except NoKey:
                     return self.send_json({"results": [], "error": "no_key"})
-            if path == "/api/jobs":
-                with _jobs_lock:
-                    jobs = [dict(j) for j in JOBS[-200:]]
-                return self.send_json({"jobs": jobs, "ffmpeg": bool(FFMPEG), "hw": HW_ENCODER})
             if path == "/api/media-info":
                 return self.send_json({"ffmpeg": bool(FFMPEG), "ffprobe": bool(FFPROBE), "hw": HW_ENCODER,
                                        "path": FFMPEG, "install": "brew install ffmpeg"})
@@ -6823,15 +6748,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     cfg["match_threshold"] = body["match_threshold"]
                 save_config(cfg)
                 return self.send_json({"ok": True, "settings": tidy_settings()})
-            if path == "/api/optimise":
-                body = self.read_body_json()
-                if not FFMPEG:
-                    raise ValueError("Install ffmpeg first:  brew install ffmpeg")
-                vids = body.get("videos") or []
-                if body.get("all"):
-                    vids = [t["videoPath"] for t in scan_library()["titles"] if t["type"] == "movie" and t.get("videoPath")] + \
-                           [e["videoPath"] for t in scan_library()["titles"] if t["type"] == "show" for e in t["episodes"]]
-                return self.send_json({"ok": True, "queued": queue_optimise(vids, body.get("replace"))})
             if path == "/api/titles":          # create a movie/show entry
                 body = self.read_body_json()
                 if body.get("tmdb_id"):
