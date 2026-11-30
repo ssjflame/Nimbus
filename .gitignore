@@ -1,0 +1,22 @@
+# personal data & secrets — never commit
+server/data/
+server/config.json
+config.json
+*.env
+.env*
+# media library contents
+server/library/movies/*
+server/library/shows/*
+!server/library/movies/.keep
+!server/library/shows/.keep
+# build output
+app/Nimbus.xcodeproj/
+app/build/
+app/Nimbus.app/
+*.xcuserstate
+xcuserdata/
+DerivedData/
+__pycache__/
+*.pyc
+*.log
+.DS_Store

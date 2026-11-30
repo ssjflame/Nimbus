@@ -1,0 +1,300 @@
+# Nimbus server API notes (server.py, APP_VERSION 10)
+
+All additions are backwards compatible: existing URLs and shapes are unchanged, only fields were added.
+
+## GET /api/status
+`{"online": bool, "tmdb": bool, "ffmpeg": bool, "fanart": bool, "version": 10}` (`fanart`: a fanart.tv key is saved)
+- `online` comes from a background monitor (2 s TCP probe of the TMDB host, every 60 s; every 15 s while offline). It never blocks a request.
+- A TMDB request that fails marks the server offline at once; the monitor flips it back when TMDB answers.
+- `version` lets the front end detect an old server.py (old servers have no /api/status → JSON 404 or HTML).
+- Testing: `NIMBUS_OFFLINE=1` (always offline) or `NIMBUS_OFFLINE_FLAG=/path/file` (offline while that file exists; picked up at the next probe).
+
+## Offline behaviour
+- Every `/api/catalog/*` returns immediately: `{"offline": true, "error": "offline", "rows": [], "results": [], "ids": [], "art": {}}`.
+- `/api/subs/search` → `{"error": "You're offline", "offline": true, "results": []}`.
+- Library, streaming, thumbnails, editor and folders are unaffected.
+
+## Image kinds (everywhere art is returned)
+Every image comes with a kind: `"clean"` = no words in the picture (lay a logo or drawn title over it), `"text"` = the title/words are baked in (draw nothing over it).
+TMDB `backdrop` = clean, `backdropText` = text, fanart `thumb` = text, `poster` = text (English) or clean (no-language).
+Library-only kinds: `"frame"` = a frame grabbed from the video (`/api/thumb...`, no title in it), `"unknown"` = an image file in the title's folder.
+
+## Recommended card + hero picture (`card fields`)
+Added to library titles, `/api/art` entries, catalog details AND every catalogue list item (rows, row paging / View more, filter, franchise, search):
+```
+"cardImage": url|null,       // card size (TMDB w780; fanart thumbs as-is)
+"cardImageHd": url|null,     // hover card / 2x screens (TMDB w1280)
+"cardImageKind": "text"|"clean"|"frame"|"unknown"|null,
+"cardLogo": url|null,        // draw this logo over cardImage (only when cardImageKind is clean / frame / unknown)
+"cardNeedsTitle": bool,      // true ONLY when neither the picture nor a logo shows the title -> draw the white text title
+"heroImage": url|null, "heroImageHd": url|null (TMDB "original" size), "heroKind": "clean"|"text"|"frame"|"unknown"|null,
+"heroLogo": url|null         // logoHd > logo (local logo first for library titles); null when heroKind is "text"
+```
+Card order: fanart `thumb` > TMDB **key art** (a backdrop tagged with a language = title designed into the image; English first, then any other language returned; >=1280 px wide first, then vote_average, then vote_count) > clean backdrop + logo > clean backdrop without a logo (`cardNeedsTitle: true`) > local art (folder backdrop / video frame / first episode thumb). Key art / thumbs are kind "text": `cardLogo` is null, draw nothing over them.
+
+**Lists (cache only):** list items carry `artCached` (false = not looked up yet; the card fields are then absent/null) plus `cardImage`/`cardImageHd`/`cardImageKind`/`cardLogo`/`cardNeedsTitle`, `backdropClean` and `logo` when cached. Uncached titles are fetched in the background (6 at a time, ~10/s, skipped offline / no key). rows / row / filter / search responses carry `artPending` (titles still queued) - re-request (or call `/api/art?ids=` for the visible cards, which fetches immediately) while it's > 0. `art` entries are disk-cached 14 days; the new key-art choice applies to cached titles immediately (it's computed from the cached TMDB image list).
+Hero: best clean backdrop ranked for the big banner: 16:9 first, then not dark (brightness < 0.12 ranked last, < 0.2 next-to-last), then ≥1280 px, then votes.
+
+## Brightness ranking
+TMDB has no brightness data, so the server measures the w300 version of the top 4 clean stills (PIL if installed, else ffmpeg scaled to 8×8 grey) and caches the average in `data/lum.json` (0..1, `-1` = undecodable). Unknown brightness never demotes an image.
+- Cards (`backdrop`) also push near-black stills (< 0.12) down.
+- `/api/art` and library: measured in the background (3 at a time); the first answer for a new title may still carry a dark still - the next call (or next `/api/library`) has the corrected pick.
+- `/api/catalog/details`: measured inline, at most 1.5 s, first time only.
+- Neither PIL nor ffmpeg: plain shape/vote ranking.
+
+## GET /api/art?ids=movie:123,show:456,tv:789,lib:<title id>[&lib=<title id>...]
+- Up to 40 ids. `lib:<library title id>` resolves the library title to its tmdbId (copies/merged ids work too). Library ids can contain commas, so prefer `&lib=<id>` (URL-encoded, repeatable); the answer key is always `"lib:<id>"`.
+- Entry shape:
+```
+{"logo", "backdrop", "backdropText", "poster",                       // url|null
+ "backdropKind": "clean"|null, "backdropTextKind": "text"|null, "posterKind": "clean"|"text"|null,
+ "heroImage", "heroImageHd", "heroKind", "backdrops": [up to 5 clean w1280 urls, hero order],
+ "thumb", "logoHd", "thumbKind": "text"|null,                          // only when fanart.tv is on
+ ...card fields (above)}
+```
+  `lib:` entries also carry `tmdbId` (null for titles without one: they still get card fields from local art). Unknown `lib:` id → `{"error": "not found"}`.
+- `logo`: best English title logo (PNG/SVG preferred, then votes), w500. Untagged logos are used if there's no English one; other languages are not used.
+- `backdrop`: card still - text-free only, true 16:9 first (letterboxed/very wide and 4:3 last), not near-black, ≥1280 px wide first, then votes. w1280.
+- `poster`: best English poster (else no-language, else any), w500.
+- `thumb` (fanart.tv): best English or no-language landscape thumb with the title baked in, most likes first. `logoHd` (fanart.tv): HD clear logo. `backdropText`: best English backdrop with the title baked in, w1280.
+- Disk cache 14 days. Uncached ids are fetched 6 at a time; after ~6 s the response returns whatever is ready (missing ids are absent — ask again). Offline / no key: cached art only, instantly.
+- `/api/catalog/art` is the same thing under its older name (wrapped as `{"art": {...}}`), and works offline from the cache.
+
+## Age ratings + hover meta (UK-style badges)
+The existing `rating` field stays the TMDB vote average (a number, used for scores) so nothing breaks; the certificate is the new **`ageRating`** field.
+```
+"ageRating": {"cert": "U"|"PG"|"12A"|"12"|"15"|"18", "system": "GB", "source": "GB"|"IE"|"NL"|"DE"|...|"US"|"library", "original": "16"} | null
+"descriptors": ["Violence", "Language"],     // may be []
+"runtime": 118                               // films, minutes (when known)
+"seasonsCount": 3, "episodesCount": 24       // shows (TMDB totals)
+"hd": true                                   // catalogue: always true; library: >=720p per ffprobe, false if smaller, null = not probed yet
+```
+- `cert` is always a UK band - never a raw US/EU label. Order: GB certificate (release_dates for films, content_ratings for TV) → Europe (IE, NL, DE, FR, ES, IT, SE, DK, NO, FI, AT, CH, BE, PT, PL, ...) → US only as a last resort → any other country.
+  - Ages map to the nearest UK band: 0-4/AL/T/Btl/A → U, 5-9 → PG, 10-14 → 12 (12A for films), 15-16 → 15, 17+ → 18. IE: G→U, 15A/16→15.
+  - US films: G→U, PG→PG, PG-13→12A, R→15, NC-17→18. US TV: TV-Y/TV-G→U, TV-Y7/TV-PG→PG, TV-14→12, TV-MA→18.
+  - GB 12A on a show becomes 12. `null` = no usable rating anywhere (hide the badge).
+- `descriptors`: GB, then Europe, then US (whichever has some first; `descriptorsSource` on details says which).
+- `source: "library"`: a library title whose TMDB data has no rating, falling back to its own `maturity` (info.json).
+- **Where:** every catalog item (rows, row paging, filter, search, recommendations), `/api/catalog/details`, `/api/art` entries, `/api/library` titles.
+- **Lists:** the fields come from the cache only. An item with no `ageRating` key at all (not even null) hasn't been looked up yet. The server fetches those in the background (one small TMDB call per title, cached 14 days, the results in `data/meta.json`, 6 at a time, ~16/s, skipped offline; library titles first). Responses to rows / row / filter / search / library carry `ratingPending` (titles still queued). For the cards on screen, call:
+
+## GET /api/ratings?ids=movie:1,tv:2,show:3
+Up to 60 ids → `{"movie:1": {"ageRating", "descriptors", "runtime"?, "seasonsCount"?, "episodesCount"?}, ...}`. Cached ids come back instantly; uncached ones are fetched 6 at a time for up to 4 s, and any still missing are absent (ask again). Offline: cached only.
+
+## Library extras
+Shows also carry `localSeasonsCount` / `localEpisodesCount` (what's in the folder); `seasonsCount` / `episodesCount` are TMDB's totals when known, else the local counts. Films: `runtime` from info.json, else TMDB. `hd` probes local (non-remote) files in the background, 2 at a time; Google Drive / remote files are only known once played.
+
+## GET /api/catalog/details?type=movie|show&id=<tmdb id>
+Added fields:
+- `trailers`: up to 6 YouTube keys, best first: type Trailer > Teaser > Clip > Featurette > other, official first, then English > original language/untagged > any. If the title has none in en/original it asks TMDB for any language; shows with none fall back to the latest season's videos, then season 1. Try the next key if YouTube refuses to embed one (errors 101/150).
+- `trailer`: `trailers[0]` or `null`.
+- `logo`, `art` (= an /api/art entry), plus `backdropClean` / `backdropCleanLarge` when a text-free backdrop exists.
+- Card fields (above): `heroImage`, `heroImageHd`, `heroKind`, `heroLogo`, `cardImage`, `cardImageKind`, `cardLogo`, `cardNeedsTitle`, and `backdrops` (up to 5 clean w1280 urls, best hero first).
+- `ageRating`, `descriptors` (+ `descriptorsSource`), `hd: true`, shows: `seasonsCount`, `episodesCount` - see "Age ratings" above. `maturity` stays the raw regional certification string as before.
+- `moods`: up to 3 Netflix-style words, e.g. `["Dark", "Suspenseful", "Exciting"]`: TMDB tone keywords first ("dark", "suspenseful", "whimsical"...), then filled from genres (Horror → Scary, Thriller → Suspenseful, Comedy → Witty, Drama → Emotional...).
+- `keywords`: up to 6 raw TMDB keyword names.
+- `originalLanguage`: name ("English", "Japanese"), `spokenLanguages`: `["English", ...]`.
+- Works offline from the cache (a title never opened before → `{"error": "offline", "offline": true}` instantly).
+
+## GET /api/library
+- `artPending`: number of library titles whose TMDB art is being fetched in the background right now (0 = done). After a scan, titles with a `tmdbId` and no cached art are fetched 6 at a time (~10/s), skipped offline or without a TMDB key; a failed title is retried after 10 min. If `artPending > 0`, re-fetch /api/library (or call /api/art with `lib:` ids) a few seconds later.
+- Every title gets the card fields (above) and `artCached: bool`. Titles with cached TMDB art also get:
+  `tmdbLogo`, `art` (an /api/art entry), `backdropClean`, `backdropKind`, `backdropText`, `backdropTextKind`, `backdrops`, `tmdbPoster`,
+  `logo` / `poster` when the title has none of its own, and `thumb`, `thumbKind`, `logoHd` when fanart.tv is on.
+- Titles without a tmdbId: card fields from local art only (`cardImageKind` "frame" or "unknown", `cardNeedsTitle: true` unless the folder has a logo).
+
+## Catalog row items (rows, row, filter, search, recommendations)
+Each item gains `backdropClean` (text-free 16:9 still) when its art is already cached; otherwise `backdrop` stays TMDB's default backdrop - call /api/art for the visible ids and they'll carry it next time.
+
+## Released vs upcoming (every catalogue item)
+- Every item (rows, row paging, filter, franchise, search, details, recommendations) has `releaseDate` ("YYYY-MM-DD" or null)
+  and `released` (bool). Films use the UK release (earliest GB type 2-6 release_date, cached in data/meta.json as
+  `releaseGB` once the title's meta has been fetched), else TMDB's primary release_date; TV uses first_air_date.
+  No date = `released: false`.
+- ALL rows except Coming Soon contain released titles only (discover queries also send `primary_release_date.lte` /
+  `first_air_date.lte` = today so pages stay full). Top 10 rows = trending/week filtered to released, first 10
+  (`top10-tv` is now titled "Top 10 TV Shows This Week"). Hero candidates come from the first row, so they're released.
+- Search returns everything but each item carries `released` so the UI can label upcoming titles.
+- **Coming Soon** row: key `upcoming`, row object has `"comingSoon": true`; items are all `released: false`, soonest first.
+  Sources: /movie/upcoming (region GB) + /discover/movie (future UK release) + /discover/tv (future first_air_date).
+  Home: mixed films+shows (about 10th row); Movies: films only (6th row); TV Shows: shows only (5th row).
+  New & Popular picks it up from the home rows (title matches /coming/). View more: `/api/catalog/row?key=upcoming&page=N`
+  (40 per page, also `comingSoon: true`).
+
+## Row line-up & de-duplication (catalog_rows / page_keys)
+- "Trending" rows are gone (they just repeated Top 10). Next to the Top 10s there's now **New on Nimbus**: released in the
+  last ~60 days (UK release for films), most popular first, films and shows interleaved.
+- **A title appears in at most one row per page.** Top 10 rows claim their titles first, then rows in page order; a row that
+  drops below 10 items gets TMDB page 2/3 to top up; a non-Top-10 row still under 6 items is dropped.
+- Row keys (all work with `/api/catalog/row?key=…&page=N` for View more):
+  - Home: `top10-movie`, `top10-tv`, `new-all`, then films/TV alternating: `now-playing`, `popular-tv`, `popular-movie`,
+    `top-tv`, `top-movie`, `anime`, `upcoming` (Coming Soon), `korean-tv`, `feelgood-films`, `british-crime`, `hidden-gems`,
+    `genre-tv-80`, `genre-tv-35`, `genre-movie-28/35/878/53`.
+  - Movies: `top10-movie`, `new-movie`, `now-playing`, `popular-movie`, `top-movie`, `upcoming`, `award-films`,
+    `hidden-gems`, `feelgood-films`, `short-films`, `anime-movie`, `genre-movie-<id>` x10.
+  - TV Shows: `top10-tv`, `new-tv`, `popular-tv`, `top-tv`, `upcoming`, `korean-tv`, `british-crime`, `anime`,
+    `genre-tv-<id>` x6.
+- Themed rows: Hidden Gems (vote ≥7.3, 300–2000 votes), Award-Winning Films (vote ≥7.8, ≥2000 votes), Feel-Good Films
+  (comedy|family, no horror/thriller/crime, vote ≥6.8), Korean TV Dramas, British Crime TV, Films Under 90 Minutes.
+- `data/run.json` = `{pid, port, version, started}` while a server runs (removed on exit) — used by nimbus.sh.
+
+## Starting when Nimbus is already running (server.py main)
+- Before binding, the server asks `http://127.0.0.1:PORT/api/status`. If a Nimbus with the same/newer `version` answers,
+  it registers `NIMBUS_DRIVE_PATH` (if set) with it via `POST /api/folders {"action":"drive","path":...}`, opens the
+  browser and exits with code **10**. An older version → friendly message, exit **11**. Port busy with something else →
+  tries 8081-8090 and prints the URL; none free → exit **12**. No traceback in any case.
+- `POST /api/folders {"action":"drive","path":"<dir>"}` (host only) adds/updates the "Google Drive" library folder.
+- mount-drive.sh / drive.command / drive-host.command / host.command / start.command understand these codes: Drive is
+  only unmounted when that window mounted it and no other Nimbus is using it; host.command keeps Funnel up for an
+  already-running Nimbus until its window is closed.
+
+## fanart.tv keys: GET / POST /api/fanart/config  (POST host only)
+fanart.tv has two key kinds: a **project API key** (sent as `api_key`, required for every request) and a **personal API key** (sent as `client_key`, optional; shows images approved after ~48 h instead of 7 days). fanart.tv refuses `client_key` on its own, so a personal key only works next to a project key. New sign-ups at https://fanart.tv/get-an-api-key/ usually get a personal key.
+- `GET` → `{"fanart": bool, "apiKey": bool, "clientKey": bool}` (which keys are saved; never the keys).
+- `POST {"apiKey": "...", "clientKey": "..."}` (old `{"key"}` = apiKey). A field left out keeps the saved value; `""` clears it; both empty = fanart.tv off → `{"ok": true, "fanart": false, "test": {"result": "removed"}}`.
+  Each key is tested with one request (`/v3/movies/603`). If a key pasted in one box only works in the other role it is moved (`test.swapped: true`). Only working keys are saved.
+- Success: `{"ok": true, "fanart": true, "needsProjectKey": false, "test": {"apiKey": "ok"|"invalid"|null, "clientKey": "ok"|"invalid"|null, "swapped": bool, "result": "ok", "worked": ["project", "personal"]}, "warning"?}`
+  (`warning`: project key fine but the personal key was refused and not saved).
+- Personal key without a working project key: `{"error": "That looks like a personal key - fanart.tv also needs a project API key alongside it.", "needsProjectKey": true, "projectKeyUrl": "https://fanart.tv/get-an-api-key/", "test": {...}, "fanart": bool}` → show "you also need a project key — request one at fanart.tv/get-an-api-key".
+- Key refused as a project key (and no personal key given): `{"error": "...", "maybePersonal": true, "needsProjectKey": false, "projectKeyUrl": ..., "test": {"apiKey": "invalid", ...}}` - it's either mistyped or a personal key in the wrong box.
+- Network problems: `{"error": "Couldn't reach fanart.tv..." | "fanart.tv answered with an error...", "test": {...}}` (test values `"unreachable"` / `"error:<code>"`); nothing saved.
+- Stored as `fanart_api_key` / `fanart_client_key` in config.json. `/api/status` `fanart` is true when either is saved.
+
+fanart.tv details: v3 API `https://webservice.fanart.tv/v3/movies/{tmdb id}` and `/v3/tv/{tvdb id}` (TVDB id from TMDB `/tv/{id}/external_ids`, cached 30 days), keys sent as `?api_key=<project>&client_key=<personal>`. 404 = no art (cached as empty). Responses cached 14 days in data/fanart_cache; 4 s timeout; skipped while offline; errors/429s aren't cached (retried next time). Bare file names in `url` (seen in some late-2025 responses) are expanded to `https://assets.fanart.tv/fanart/<name>`. Env `FANART_BASE` overrides the base URL (mock). Titles whose art isn't cached yet: call /api/art for them.
+
+## POST /api/reveal  (host only)
+Body `{"path": "<library video or folder id>"}` (`id` / `videoPath` also accepted; `/~show/` prefixes are stripped).
+Must be inside a library root (main or extra). macOS: file → `open -R` (selects it in Finder), folder → `open`. Windows: explorer, Linux: xdg-open.
+→ `{"ok": true, "path": "..."}` or `{"error": "..."}`. Remote/funnel visitors get an error.
+
+## GET /api/browse?path=
+Never fails: always returns `shortcuts` (Home, Desktop, Movies, Downloads, Documents, "Drives" = /Volumes, each mounted volume, Google Drive if configured).
+Shape: `{"path", "parent", "shortcuts", "crumbs", "dirs": [{"name","path","dirs","videos","locked","denied","hint"?}], "videos", "error", "denied", "hint", "more"}`
+- `denied: true` + `hint`: macOS privacy blocked the folder (hint says how to grant Full Disk Access / Files and Folders).
+- `more`: listing was capped at 300 folders.
+
+## Unknown /api/* paths
+Return JSON `404 {"error": "Unknown endpoint - restart Nimbus after updating server.py"}` instead of index.html, so the UI can show a real message.
+
+## Episode editor (unchanged URLs, verified)
+- `POST /api/episodes {id, rename, episodes: [{videoPath, season, episode, title, description, hidden}], skipIntro}`
+- `POST /api/episodes/tmdb {id}`
+- `POST /api/upload?role=epthumb&id=&video=&name=` (raw body)
+Work in the main library and in extra folders with renaming on (files moved to `Season N/SxxEyy - Title.ext`) or off (only info.json overrides; files untouched).
+
+## Mock TMDB (../mock/mock.py)
+- `/movie|tv/{id}/images`: id%5==0 no logo, id%7==0 Japanese logo only, id%11==0 only text backdrops; logos are transparent PNGs (`l0..l5.png`), text backdrops `t0..t5.jpg` (generated with PIL on start).
+- `/movie|tv/{id}/videos` by id%6: 0 none, 1 teasers only, 2 featurette/clip/Japanese trailer, 3 Vimeo only, else clip + official/unofficial trailers.
+- `/tv/{id}/season/{n}/videos`: shows with id%6==0 have a trailer on seasons ≥ 2.
+- fanart.tv: `FANART_BASE=http://127.0.0.1:9999/fanart/v3`. Key containing "bad" → 401; id%4==0 → 404; id%3==0 → only a German thumb (so no thumb); otherwise English thumbs (one as a bare file name) + an HD logo. `/3/tv/{id}/external_ids` gives tvdb_id = 70000+id (null when id%9==0).
+- Images also include a letterboxed (2.4:1) and a 4:3 clean backdrop with higher votes than the 16:9 one, to exercise the ranking; posters have an en and a no-language one.
+- Offline: `GET /__offline/on` / `/__offline/off` (or env `MOCK_OFFLINE=1`) makes the mock drop every TMDB request.
+- `MOCK_PORT` env changes the port (default 9999).
+- Brightness: ids with id%3==1 get a near-black 16:9 still (`bd*.jpg`, highest votes) and a light one (`bl*.jpg`, low votes) on top of the usual set; the hero/card pick should skip the dark one once measured.
+- Ratings by id%5: 0 GB 12A / GB TV 12; 1 US PG-13 (+descriptors) / TV-14; 2 DE 16 + US R (DE wins) / FR 10; 3 none; 4 GB 15 + US R descriptors / TV-MA. Shows have number_of_seasons 3, number_of_episodes 24.
+- `/movie|tv/{id}/keywords` (and `keywords` in append_to_response): tone/plot keywords, none when id%4==0. Details carry US release descriptors (odd ids: "Fantasy Violence", "Frightening Images"), original/spoken language.
+- fanart.tv keys: `api_key` required; keys containing "personal" are refused as `api_key` but accepted as `client_key`; `client_key` alone (no api_key) → 401; a client_key containing "bad" (or not containing "personal") → 401.
+
+## Subtitles: matching + auto-sync (subsync.py)
+
+Timing model everywhere: `video_time = scale * subtitle_time + offset`.
+
+- **offset** stays where it always was: `data/sub_offsets.json` (`{sub path: seconds}`), shown as `offset` on every
+  subtitle entry, and applied by the player (`shiftCues`). The manual Timing control keeps working on top of it.
+- **scale** (frame-rate fix, e.g. 25/23.976) is new: `data/sub_scales.json` (`{sub path: factor}`). It is applied
+  **server-side** when the subtitle is served (`/subs/...` and `/api/subtrack`), so the front end does nothing with it
+  except reload the track when the `url` changes. Subtitle entries now carry `scale` (1.0 normally) and the `url`
+  gets `?s=<scale>` (embedded: `&s=`) when a scale is set, so a changed scale is a new URL (no stale cache).
+- External subtitle entries also carry `sync`: the last auto-sync status for that file (or null).
+- Deleting a subtitle clears its offset, scale and sync status.
+
+### POST /api/subs/autosync  (anyone, like /api/subs/offset)
+Body: `{"id": <episode id = its videoPath | movie title id | videoPath>, "track"?: <sub path: external rel path or "embedded/<video>#<i>">}`.
+No `track` → the first downloaded (external) subtitle of that video.
+Runs synchronously (≈1–3 s locally; Drive files decode only the first 12 min + last 4 min) and returns
+`{"ok": true, "offset": s, "scale": f, "confidence": 0..1, "method": "audio"|"fps"|"none", "applied": bool,
+  "measured": {"offset", "scale"}, "track": <sub path>, "subtitles": [...fresh list for that video...], "seconds": n}`.
+Applied (saved) when confidence ≥ 0.15; otherwise `method: "none"`, offset 0, scale 1 and nothing changes
+(`measured` still shows what it found). `method` is `"fps"` when a frame-rate factor was needed.
+Results are cached per video version + subtitle text (`data/subsync_cache.json`), so pressing it again is instant.
+
+### GET /api/subs/syncstatus?path=<sub path>
+`{"state": "idle"|"running"|"done"|"error", "offset", "scale", "confidence"?, "method"?, "error"?, "path"}` —
+poll after a download to see when the background sync finished (then reload the track: its `url` may have changed).
+
+### Background auto-sync
+After every subtitle download that is **not** an OpenSubtitles moviehash match, the server auto-syncs in the background
+and applies the result only if confidence ≥ 0.5. `/api/subs/download` accepts `"hashMatch": true` (pass the search
+result's `hashMatch`) to skip it.
+
+### Matching changes
+- OpenSubtitles results for a different season/episode (via `feature_details`) are dropped; SubDL results with a
+  different season are dropped too (episode was already checked).
+- Auto-download tries up to 4 candidates and rejects ones whose last line runs > 90 s past the video's end or stops
+  before 60 % of it (different cut / wrong episode), then auto-syncs the one it keeps.
+
+## Skip intro / next episode markers (intros.py)
+### GET /api/markers?id=<video id>   (same id as /api/play `v`, e.g. `shows/X/Season 1/X - S01E03.mkv`, `@gdrive/...`)
+```json
+{"intro": {"start": 30.12, "end": 55.25} | null, "recap": {"start","end"} | null, "credits": {"start": 205.1} | null,
+ "source": "manual"|"chapters"|"fingerprint"|"heuristic"|"none", "sources": {"intro": "...", "credits": "..."}, "pending": false}
+```
+- `source` = best source used (manual > chapters > fingerprint > heuristic); `sources` says per marker.
+- `pending: true` = still being worked out in the background → poll again in ~5–10 s (the first call starts the job).
+  Starting playback (`/api/play`) also starts it for that episode's season.
+- Order: host corrections → container chapters (Intro/Opening/OP, Recap/Previously, Credits/Ending/ED/Outro) →
+  audio fingerprints shared by episodes of the same season (intro 15–150 s near the start, credits = shared audio near the end)
+  → credits heuristic (last black keyframe 15–240 s before the end, else runtime − 45 s). Films: no intro unless chapters
+  name one; credits via chapters / black frames / ~6% of the runtime (min 150 s, max 10 min) before the end.
+- Recap only comes from chapters.
+- Drive/remote folders: only the played episode and its neighbours are fingerprinted, windows 5 min (start) / 4 min (end);
+  local: whole season, 10 min / 6 min. One job at a time, ffmpeg runs under `nice`. Cached in `data/markers/` per file version.
+- Unknown / outside-library id → 404 `{"error"}`.
+### POST /api/markers  (host only, 403 for visitors)
+Body `{"id", "intro": {"start","end"} | null, "credits": {"start"} | null}` (either key optional) or `{"id","reset":true}`.
+Saved as `source: "manual"` (wins over everything). Returns the merged markers + `ok: true`. Bad times → 400.
+
+## People: GET /api/catalog/person?id=<tmdb person id>
+```json
+{"id": 34518, "name": "Trey Parker", "photo": url|null, "photoHd": url|null, "knownFor": "Acting"|"Directing"|...,
+ "birthday": "1969-10-19"|null, "deathday": null, "placeOfBirth": "...", "age": 57|null, "bio": "...", "alsoKnownAs": [],
+ "links": {"imdb": url, "tmdb": url, "instagram"?, "twitter"?, "wikidata"?},
+ "credits": [ <catalog item> + {"role": "Stan Marsh / Writer", "roles": [...], "department": "Acting", "departments": [...],
+              "inLibrary": bool, "libraryId"?: "<library title id>", "popularity", "voteCount", "episodeCount"} ],
+ "knownForCredits": [ up to 8 of the above, released + with art, ranked by votes × popularity ],
+ "artPending": n}
+```
+- Catalogue item = same shape as rows (`id` tmdb:movie:N / tmdb:show:N, `type`, `title`, `year`, `poster`, `backdrop`,
+  `cardImage`, `cardImageKind`, `cardLogo`, `cardNeedsTitle`, `rating`, `ageRating`, `released`, `releaseDate`...).
+  Credits with no artwork at all still appear (`poster`/`backdrop`/`cardImage` null) → show a placeholder.
+- Cast + crew credits are merged per title (roles joined). One-off "Self/Host" TV appearances (≤ 2 episodes) are dropped.
+- `credits` sorted newest first (unreleased first). Card art missing from the cache is warmed → refetch while artPending > 0.
+- No photo → `photo: null` (draw the "?" placeholder). Unknown id → `{"error": "We couldn't find that person"}`.
+- Offline: served from cache, else `{"offline": true, "error": "offline"}`.
+### Person ids in /api/catalog/details  (changed shape!)
+- `cast`: `[{"id", "name", "character", "photo"|null}]` (up to 15) — was a list of strings. `castNames`: the old strings.
+- `directors`: `[{"id", "name", "job": "Director"|"Creator", "photo"}]` (films: directors, shows: creators) — `directorNames`: strings.
+- `creators`: shows' creators (same shape), `crew`: creators + Director/Writer/Screenplay/Novel/Producer/Composer/DoP
+  `[{"id","name","job","department","photo"}]` (up to 24).
+- Library titles' own `cast` (info.json) is unchanged: still strings.
+
+## GET /api/mediainfo?id=<video id>[&caps=<same JSON as /api/play>]
+ffprobe (headers only, so fine on Drive), cached per file version in `data/mediainfo/`. Without `caps` the playback
+verdict assumes Safari on a Mac.
+```json
+{"size": bytes, "duration": s, "container": "Matroska / WebM", "bitrate": bps, "remote": bool,
+ "video": {"codec": "hevc", "profile": "Main 10", "width", "height", "label": "4K"|"1080p"|"720p"|"480p"|"SD", "fps",
+           "bitDepth": 10, "bitrate": bps|null, "hdr": "HDR10"|"HDR10+"|"Dolby Vision (profile 8.1)"|"HLG"|null,
+           "colorPrimaries": "bt2020", "colorTransfer": "smpte2084"},
+ "audio": [{"index", "codec": "truehd"|"eac3"|"ac3"|"aac"|"dts"|..., "profile", "label": "Dolby TrueHD 7.1 + Atmos",
+            "channels", "layout": "7.1", "atmos": bool, "language", "title", "default", "bitrate": bps|null,
+            "estBytes": bytes|null, "estimated": bool}],
+ "subtitles": [{"index", "codec", "language", "title", "forced", "default", "text"}],
+ "estVideoBytes": bytes|null,
+ "playback": {"video": "direct"|"remux"|"transcode", "audio": "direct"|"transcode", "note": "human sentence"}}
+```
+- Per-stream sizes: MKV statistics tags (NUMBER_OF_BYTES / BPS), else stream bit_rate × duration, else a typical bitrate
+  for the codec (`estimated: true`); video = file size − audio (when the video has no figure of its own).
+- Labels by width (3840×1600 scope = "4K"). Atmos from the codec profile (TrueHD/E-AC-3 JOC) or an "Atmos" track title.
+- HDR: Dolby Vision from the DOVI configuration record, HDR10+ from the first frame's SMPTE 2094-40 side data,
+  HDR10 = smpte2084 transfer, HLG = arib-std-b67.
