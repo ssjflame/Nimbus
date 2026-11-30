@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             EscapeGuard.install()
             AppModel.shared.start()
+            Updater.shared.checkOnLaunch()
         }
 
         // No windows left → hide from the Dock and keep running in the menu bar.
