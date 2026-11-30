@@ -409,3 +409,78 @@ app can hand the file straight to mpv (instant seeks, no HTTP). Visitors never s
   start. Transcodes keep ffmpeg's accurate seek (measured faster end-to-end than `-noaccurate_seek`, even for 4K).
 - Google Drive mount (nimbus.sh / mount-drive.sh): `--vfs-cache-mode full`, read chunks 32M→2G, read-ahead 2G,
   buffer 256M, cache 100 GB (`drive_cache_gb` in config.json or `NIMBUS_CACHE_GB`), kept 14 days, dir cache 1000h, poll 1m.
+
+## Shrinking files: encode queue (encode.py) — all endpoints HOST ONLY (403 for visitors)
+
+Re-encodes library files to save space (slow, best-quality x265 + smaller audio), one job at a time, in resumable
+chunks, then verifies and swaps the original out (local → macOS Trash; Google Drive → Drive's trash). Video ids are the
+same ids as `/api/play?v=` (library rel path, e.g. `movies/Street Fighter (2026)/Street Fighter.mkv` or `@gdrive/...`).
+
+**Settings object** (used by estimate + queue; any missing key takes the preset's / default value):
+```
+{ "video": "keep" | "4k" | "1080p" | "720p",        // keep = stream copy (Dolby Vision kept), others = x265 10-bit, preset slow
+  "hdr":   "keep" | "sdr",                          // keep = HDR10 metadata carried over; sdr = tone-map to SDR (needs zscale)
+  "audio": "keep" | "opus71" | "eac351" | "aac20",  // Transparent 7.1 Opus ~768k | Streaming 5.1 E-AC-3 640k | Stereo AAC 256k
+  "audioTracks": "primary" | "all",                 // which source audio tracks to keep/convert (default "primary" + commentary dropped? no: primary only)
+  "keepOriginalAudio": false,                       // also keep the untouched original primary track
+  "subs": "all" | "none" }                          // subtitles are always stream-copied (text + PGS)
+```
+**Presets** (`preset` key instead of / merged with `settings`): `fine` (video keep, audio opus71), `mid` (1080p, opus71),
+`archive` (720p, eac351). `loved` = do nothing (rejected by queue). `custom` = settings as given.
+
+### GET /api/encode/caps
+`{available, reason?, ffmpeg, x265:{ok,version}, opus, eac3, aac, vmaf, zscale, tonemap, taskpolicy, rclone,
+  workDir, freeBytes, cores:{total,perf,eff}, defaultMode:"background", presets:[{key,name,desc,settings}],
+  videoOptions:[{key,label}], audioOptions:[{key,label,kbps}]}`
+
+### POST /api/encode/estimate  `{id, preset?, settings?}`
+Starts (or returns the cached) sample estimate: 4 short samples spread through the file are encoded at full speed and
+compared with the original. Asynchronous — returns at once:
+`{key, status:"running"|"done"|"error", progress:0-100, error?, result?}` → poll `GET /api/encode/estimate?key=<key>`
+(same shape) every ~1–2 s. `result`:
+```
+{ id, file, size, newSize, saving, savingPct, duration,
+  videoBytes, audioBytes, otherBytes,                       // estimated new stream sizes
+  timeByMode: {background, balanced, full},                 // seconds for the whole file (encode + verify; upload not included)
+  uploadSeconds: number|null,                               // rough, Drive files only
+  fps: {full}, quality: number|null,                        // VMAF mean of the samples (null when libvmaf missing / video keep)
+  qualityLabel: "Visually identical"|"Excellent"|"Very good"|"Good"|null,
+  notes: [ "Dolby Atmos height layer will be dropped (7.1 bed kept)", "Dolby Vision → HDR10", ... ],
+  freeDiskNeeded, freeDiskAvailable, enoughDisk: bool,
+  source: {videoLabel, hdr, audioLabel, sizeLabel}, target: {videoLabel, hdr, audioLabel},
+  settings, preset, sampled: 4, estimatedAt }
+```
+Results are cached per (file version, settings); `cached: true` when reused.
+
+### POST /api/encode/queue  `{id | ids:[...], preset?, settings?, mode?}` → `{ok, jobs:[job...]}`
+Adds jobs to the end of the queue (unlimited). `mode` sets the global speed mode if given. Duplicate (same file already
+queued/running) → that job is returned unchanged.
+
+### GET /api/encode/queue → `{mode, paused, running: job|null, jobs:[job...queued/running/paused in order], history:[last 50 finished]}`
+Job:
+```
+{ id, video, title, file, preset, settings, state, reason?, error?,
+  // state: queued | running | paused | verifying | uploading | replacing | done | failed | cancelled
+  progress: 0-100, phase: "video"|"audio"|"mux"|"verify"|"upload"|"replace",
+  chunk: {done, total}, fps, eta (seconds, null if unknown), mode,
+  sizes: {original, estimated, final|null}, saved|null,
+  addedAt, startedAt|null, finishedAt|null, newVideo|null }   // newVideo = id of the replacement file once done
+```
+`reason` is set for paused jobs (e.g. "Paused", "Drive disconnected — retrying in 2 min", "Not enough free disk").
+
+### POST /api/encode/control `{action, jobId?, to?, mode?}`
+- `pause` / `resume` (jobId) — a paused running job stops after killing ffmpeg; finished chunks are kept.
+- `pauseAll` / `resumeAll` — global pause (queue stays, nothing starts).
+- `cancel` (jobId) — stops it and deletes its work files; the original is never touched.
+- `remove` (jobId) — remove a finished/failed/cancelled job from history.
+- `move` (jobId, to: new index in the waiting list, 0 = next).
+- `mode` (mode: `background` | `balanced` | `full`) — applies immediately to the running ffmpeg (renice/taskpolicy)
+  and to every following chunk. Default `background` (efficiency cores, lowest priority).
+Returns the same shape as `GET /api/encode/queue`.
+
+### GET /api/encode/log?job=<id> → text/plain job log
+
+Safety: work happens in `<data>/encode/work/<job>/` on this Mac; each finished chunk is renamed into place and recorded in
+`<data>/encode/queue.json`, so a crash/quit/restart resumes from the last finished chunk. The original is only moved to
+the Trash after the new file passed verification (duration ±0.5 s, same stream counts, decodes cleanly at start and end).
+Watch progress, artwork choice and manual markers move to the new file's id.
