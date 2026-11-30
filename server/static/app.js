@@ -1190,12 +1190,16 @@ function isUnreleased(t) {
 }
 function comingLabel(t) {
   const d = releaseDateOf(t);
-  if (!d) return "Coming Soon";
+  if (!d) return "Coming soon";
   const dt = new Date(d + "T12:00:00");
-  if (isNaN(dt)) return "Coming Soon";
+  if (isNaN(dt)) return "Coming soon";
   const days = (dt - Date.now()) / 86400000;
   const opts = days > 300 ? { month: "short", year: "numeric" } : { day: "numeric", month: "short" };
   return "Coming " + dt.toLocaleDateString("en-GB", opts);
+}
+function comingFullLabel(t) {   // details window: "Coming 12 Dec 2026"
+  const d = releaseDateOf(t), dt = d ? new Date(d + "T12:00:00") : null;
+  return dt && !isNaN(dt) ? "Coming " + dt.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "Coming soon";
 }
 const BELL = () => window.NimbusIcons?.icon ? window.NimbusIcons.icon("bell") :
   '<svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/></svg>';
@@ -1216,7 +1220,8 @@ function cardEl(t, opts = {}) {
   const el = h(`<div class="card nf${t.available ? "" : " unavailable"}" tabindex="0" style="--h:${hue(t.title || "x")}" aria-label="${esc(t.title)}"></div>`);
   el.innerHTML = `<div class="card-media"></div><div class="card-shade"></div><div class="ct"><span class="ct-text">${esc(t.title)}</span></div>`
     + (opts.top10 ? (window.NimbusIcons?.top10 ? window.NimbusIcons.top10() : `<span class="badge-top10" title="#${opts.rank} in ${esc(opts.rankOf || "Top 10")}"><b>TOP</b><b>10</b></span>`) : "")
-    + (opts.runtime && lengthLabel(t) && lengthLabel(t) !== "Series" ? `<span class="card-rt">${esc(lengthLabel(t))}</span>` : "")
+    + (isUnreleased(t) ? `<span class="card-coming" title="Not released yet"><i></i>${esc(comingLabel(t))}</span>`
+      : opts.runtime && lengthLabel(t) && lengthLabel(t) !== "Series" ? `<span class="card-rt">${esc(lengthLabel(t))}</span>` : "")
     + (opts.label ? `<span class="card-ep">${esc(opts.label)}</span>` : opts.progress ? "" : isUnreleased(t) ? "" : cardBadge(t));
   if (opts.progress) { el.classList.add("has-progress"); el.insertAdjacentHTML("beforeend", `<div class="progress"><i style="width:${Math.max(3, opts.progress * 100)}%"></i></div>`); }
   paintArt(t, { host: el, media: el.querySelector(".card-media"), title: el.querySelector(".ct"), card: true, lazy: true });
@@ -1767,7 +1772,9 @@ function infiniteGrid(body, { url, grid, seen = new Set(), keep = () => true, on
 async function filteredGrid(body, f, { kind = null, source = "all" } = {}) {
   const g = h(`<div class="grid"></div>`), seen = new Set();
   body.append(g);
-  const empty = h(`<div class="empty-filter"><p>Nothing matches those filters.</p><button class="pill-btn" data-clear>Clear filters</button></div>`);
+  const filmsOnly = kind === "movie" || f.type === "movie";
+  const onlySeriesStatus = (f.status || []).length > 0 && (f.status || []).every((s) => s === "ongoing" || s === "ended");
+  const empty = h(`<div class="empty-filter"><p>${filmsOnly && onlySeriesStatus ? `No films match — ${(f.status || []).includes("ongoing") ? "“Ongoing”" : "“Ended”"} applies to series.` : "Nothing matches those filters."}</p><button class="pill-btn" data-clear>Clear filters</button></div>`);
   empty.querySelector("[data-clear]").onclick = () => body.closest(".rows")?.querySelector('.filter-bar [data-a="clear"]')?.click();
   const base = source === "list" ? myListTitles() : source === "library" ? AVAIL() : LIB.filter((t) => t.available || f.avail === "not");
   let local = sortLocal(base.filter((t) => matchLocal(t, f, kind)), f.sort);
@@ -2558,7 +2565,8 @@ function renderModalBody(t, d) {
   const hasSubs = t.type === "show" ? t.episodes?.some((e) => e.subs?.length) : t.subs?.length;
   const len = lengthLabel(x);
   const line1 = [x.year ? `<span>${esc(x.year)}</span>` : "", len && len !== "Series" ? `<span>${esc(len)}</span>` : "",
-    HD_BADGE(x), hasSubs ? SUB_ICON : "", !t.available ? `<span class="md-na">Not in your library</span>` : ""].join("");
+    HD_BADGE(x), hasSubs ? SUB_ICON : "",
+    isUnreleased(x) ? `<span class="md-coming"><i></i>${esc(comingFullLabel(x))}</span>` : !t.available ? `<span class="md-na">Not in your library</span>` : ""].join("");
   const desc = (x.descriptors || []).length ? x.descriptors.map((s) => s.toLowerCase()).join(", ") : (x.genres || []).slice(0, 3).map((s) => s.toLowerCase()).join(", ");
   const moods = (x.moods || []).length ? x.moods : [];
   const ppl = peopleOf(t, d, x);
