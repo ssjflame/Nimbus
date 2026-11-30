@@ -38,6 +38,8 @@ struct PlayRequest {
     let backdrop: URL?
     /// The web player's subtitle style (`STATE.prefs.subStyle`), nil if the user never customised it.
     let subStyle: [String: Any]?
+    /// Audio-language preferences from the page (lang.js): languages to try, show key, subtitle pairing.
+    var audioPrefs: AudioPrefs
 
     init?(message m: [String: Any], baseURL: URL) {
         func url(_ any: Any?) -> URL? {
@@ -95,5 +97,6 @@ struct PlayRequest {
         self.type = (m["type"] as? String) ?? (items.count > 1 ? "show" : "movie")
         self.backdrop = url(m["backdrop"])
         self.subStyle = m["subStyle"] as? [String: Any]
+        self.audioPrefs = AudioPrefs(m["audioPrefs"] as? [String: Any])
     }
 }

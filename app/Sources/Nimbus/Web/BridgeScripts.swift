@@ -31,6 +31,15 @@ enum BridgeScripts {
           } catch (e) { console.warn("[Nimbus app] progress", e); }
         };
       }
+      if (typeof N.onAudioChosen !== "function") {
+        N.onAudioChosen = function (c) {
+          try {
+            if (!c || !c.lang || !window.NimbusLang) return;
+            var t = (typeof LIB !== "undefined" && LIB || []).find(function (x) { return x.id === c.titleId; });
+            if (t) window.NimbusLang.rememberShow(t, c.lang);
+          } catch (e) { console.warn("[Nimbus app] audio choice", e); }
+        };
+      }
       if (typeof N.onClosed !== "function") {
         N.onClosed = function () {
           try {
@@ -107,7 +116,8 @@ enum BridgeScripts {
         if (from != null) start = +from || 0;
         else if (typeof getProg === "function") { var pr = getProg(path); if (pr && pr.d && pr.t / pr.d < 0.95) start = pr.t; }
         return { action: "play", v: 1, titleId: t.id, title: t.title || "", type: t.type, start: start, current: current, items: items,
-                 backdrop: abs(t.backdrop || null), logo: abs(t.logo || null), subStyle: subStyleNow() };
+                 backdrop: abs(t.backdrop || null), logo: abs(t.logo || null), subStyle: subStyleNow(),
+                 audioPrefs: (window.NimbusLang && window.NimbusLang.bridgePrefs(t)) || null };
       }
       var orig = window.openPlayer;
       if (typeof orig !== "function") return;

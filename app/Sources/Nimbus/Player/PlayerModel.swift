@@ -10,6 +10,9 @@ struct MediaTrack: Identifiable, Hashable {
     let selected: Bool
     var codec: String = ""
     var title: String? = nil
+    var lang: String? = nil
+    var forced: Bool = false
+    var isCommentary: Bool { (title ?? "").lowercased().contains("commentary") }
 }
 
 struct Markers: Equatable {
@@ -84,7 +87,13 @@ final class PlayerModel: ObservableObject {
     init(request: PlayRequest, bridge: WebBridge?) {
         self.request = request
         self.bridge = bridge
+        self.audioPrefs = request.audioPrefs
     }
+
+    /// Language preferences for this show (updated when you pick a track, so the next episodes follow it).
+    private var audioPrefs: AudioPrefs
+    /// The automatic language pick runs once per episode/film, as soon as its track list is known.
+    private var languageAppliedFor: String?
 
     // MARK: setup
 
@@ -119,6 +128,7 @@ final class PlayerModel: ObservableObject {
         creditsDismissed = false
         countdownTimer?.invalidate()
         audioTracks = []
+        languageAppliedFor = nil
         tracksLoaded = false
         subtitleTracks = []
         mediaInfoAudio = [:]
@@ -255,7 +265,60 @@ final class PlayerModel: ObservableObject {
 
     func toggleMute() { mpv?.set("mute", flag: !muted); poke() }
 
-    func selectAudio(_ id: Int) { mpv?.selectTrack("aid", id: id) }
+    /// Picking a track by hand: switch (non-blocking), remember the language for the rest of this show (here and
+    /// in the page's profile prefs), and pair subtitles with it.
+    func selectAudio(_ id: Int) {
+        mpv?.selectTrack("aid", id: id)
+        guard let track = audioTracks.first(where: { $0.id == id }) else { return }
+        let lang = LangCode.norm(track.lang ?? "")
+        guard !lang.isEmpty else { return }
+        audioPrefs.langs.removeAll { $0 == lang }
+        audioPrefs.langs.insert(lang, at: 0)
+        bridge?.sendAudioChoice(showKey: audioPrefs.showKey, titleId: request.titleId, lang: lang)
+        pairSubtitles(withAudio: lang, userSwitched: true)
+    }
+
+    /// Automatic pick for a newly loaded file: your preferred language if the file has it (keeps every track
+    /// available in the menu), then subtitles in your language if the audio isn't.
+    private func applyLanguagePrefs() {
+        guard languageAppliedFor != item.id, !audioTracks.isEmpty else { return }
+        languageAppliedFor = item.id
+        let current = audioTracks.first(where: \.selected)
+        var chosen = current
+        if let best = LangCode.pickAudio(audioTracks, langs: audioPrefs.langs), best.id != current?.id {
+            mpv?.selectTrack("aid", id: best.id)
+            chosen = best
+        }
+        let lang = LangCode.norm(chosen?.lang ?? "")
+        let itemId = item.id
+        // after addExternalSubtitles' own pick (600 ms) so this one wins
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard let self, self.item.id == itemId, !lang.isEmpty else { return }
+            self.pairSubtitles(withAudio: lang, userSwitched: false)
+        }
+    }
+
+    /// Foreign-language audio → full subtitles in your language; audio in your language → forced subtitles only
+    /// (signs/foreign bits), and only switch off subtitles you didn't ask for.
+    private func pairSubtitles(withAudio lang: String, userSwitched: Bool) {
+        guard audioPrefs.autoSubs else { return }
+        let mine = subtitleTracks.filter { LangCode.norm($0.lang ?? "") == audioPrefs.subLang || $0.detail.lowercased().hasPrefix(audioPrefs.subLang.prefix(2)) }
+        let selected = subtitleTracks.first(where: \.selected)
+        if lang != audioPrefs.subLang {
+            if let s = selected, !s.forced, !userSwitched { return }       // you already have subtitles on
+            if let full = mine.first(where: { !$0.forced && !$0.isCommentary }), full.id != selected?.id {
+                selectSubtitle(full.id, remember: false)
+            }
+        } else {
+            if let forced = mine.first(where: \.forced) {
+                if forced.id != selected?.id, selected == nil || userSwitched { selectSubtitle(forced.id, remember: false) }
+            } else if userSwitched, let s = selected, mine.contains(where: { $0.id == s.id }),
+                      !UserDefaults.standard.bool(forKey: "subtitlesOn") {
+                selectSubtitle(nil, remember: false)
+            }
+        }
+    }
 
     /// Switching subtitles — checklist (verify by hand on a Mac):
     ///  1. MKV with 2+ embedded text tracks: pick each in turn while playing → video keeps playing, no freeze.
@@ -264,10 +327,10 @@ final class PlayerModel: ObservableObject {
     ///  4. "Off" → no subtitles, menu shows Off selected; S key toggles on/off.
     ///  5. Open the menu before the file has loaded → "Loading…" row, then tracks appear without reopening.
     /// Everything here is asynchronous: the main thread never waits on mpv while it refresh-seeks the stream.
-    func selectSubtitle(_ id: Int?) {
+    func selectSubtitle(_ id: Int?, remember: Bool = true) {
         guard let id else {
             mpv?.selectTrack("sid", id: nil)
-            UserDefaults.standard.set(false, forKey: "subtitlesOn")
+            if remember { UserDefaults.standard.set(false, forKey: "subtitlesOn") }
             return
         }
         let track = subtitleTracks.first(where: { $0.id == id })
@@ -275,7 +338,7 @@ final class PlayerModel: ObservableObject {
             mpv?.setAsync("sub-ass-override", SubtitlePlacement.assOverride(mode: subtitleMode, codec: track.codec, title: track.title))
         }
         mpv?.selectTrack("sid", id: id)
-        UserDefaults.standard.set(true, forKey: "subtitlesOn")
+        if remember { UserDefaults.standard.set(true, forKey: "subtitlesOn") }
         // External Nimbus subtitles keep the timing offset you set in the web player; built-in tracks start at 0.
         let off = track.flatMap { externalSubOffsets[$0.label] } ?? 0
         mpv?.set("sub-delay", double: off)
@@ -626,15 +689,22 @@ final class PlayerModel: ObservableObject {
             case "audio":
                 let ch = Int(t["demux-channel-count"] ?? "") ?? 0
                 let ff = Int(t["ff-index"] ?? "")
-                let label = ff.flatMap { mediaInfoAudio[$0] } ?? Self.audioLabel(codec: codec, channels: ch, title: title)
-                let detail = [Self.languageName(lang), title].compactMap { $0 }.filter { !$0.isEmpty && $0 != label }.joined(separator: " · ")
-                audio.append(MediaTrack(id: id, kind: type, label: label, detail: detail, selected: selected, codec: codec, title: title))
+                let format = ff.flatMap { mediaInfoAudio[$0] } ?? Self.audioLabel(codec: codec, channels: ch, title: title)
+                // "Japanese · Dolby TrueHD 7.1"; the track title (e.g. "Commentary", "Dub") goes underneath
+                let label = [Self.languageName(lang), format].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                let isComm = (title ?? "").lowercased().contains("commentary")
+                let detail = [isComm ? "Commentary" : nil, title.flatMap { isComm || format.contains($0) ? nil : $0 }]
+                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                audio.append(MediaTrack(id: id, kind: type, label: label, detail: detail, selected: selected, codec: codec,
+                                        title: title, lang: lang))
             case "sub":
                 let external = t["external"] == "yes"
                 let label = title ?? Self.languageName(lang) ?? "Subtitles"
                 let detail = [lang, Self.subtitleCodecName(codec), external ? "Nimbus" : "built-in"]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-                subs.append(MediaTrack(id: id, kind: type, label: label, detail: detail, selected: selected, codec: codec, title: title))
+                let forced = t["forced"] == "yes" || (title ?? "").lowercased().contains("forced")
+                subs.append(MediaTrack(id: id, kind: type, label: label, detail: detail, selected: selected, codec: codec,
+                                       title: title, lang: lang, forced: forced))
             default:
                 break
             }
@@ -642,6 +712,7 @@ final class PlayerModel: ObservableObject {
         if audio != audioTracks { audioTracks = audio }
         if subs != subtitleTracks { subtitleTracks = subs }
         tracksLoaded = true
+        applyLanguagePrefs()
         // mpv may pick a track by itself (slang=en): give it the right styling override too.
         let selectedSub = subs.first(where: \.selected)
         if selectedSub?.id != lastStyledSubId, let t = selectedSub {
