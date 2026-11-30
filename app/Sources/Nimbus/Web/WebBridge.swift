@@ -64,6 +64,13 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         evaluate("window.NimbusApp && (window.NimbusApp.nativePlayer = \(model.nativePlayer ? "true" : "false"), window.NimbusApp.spatialAudio = \(model.spatialAudio ? "true" : "false"));")
     }
 
+    /// Route every open Nimbus page to a hash route, e.g. "#/encoding".
+    static func navigate(hash: String) {
+        all = all.filter { $0.bridge != nil }
+        let target = BridgeScripts.jsJSON(["hash": hash])
+        all.forEach { $0.bridge?.evaluate("(function(t){ if (location.hash !== t.hash) location.hash = t.hash; })(\(target));") }
+    }
+
     static func broadcastSettings() {
         all = all.filter { $0.bridge != nil }
         all.forEach { $0.bridge?.pushSettings() }

@@ -41,6 +41,17 @@ enum HTTP {
         }
     }
 
+    /// GET returning any JSON value (object or array); nil on any error or non-200.
+    static func getJSONAny(_ url: URL) async -> Any? {
+        do {
+            let (data, response) = try await session.data(from: url)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            return try? JSONSerialization.jsonObject(with: data)
+        } catch {
+            return nil
+        }
+    }
+
     static func postJSON(_ url: URL, body: [String: Any]) async -> [String: Any]? {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"

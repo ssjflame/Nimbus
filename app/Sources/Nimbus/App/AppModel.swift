@@ -37,8 +37,6 @@ final class AppModel: ObservableObject {
     @Published var player: PlayerModel?
     /// Whether the main window is in macOS full screen.
     @Published var isFullScreen = false
-    /// Placeholder for the encoding queue (comes later).
-    @Published var encodeJobs: [String] = []
 
     /// Set by the main window so the menu bar / Dock can reopen it.
     var openMainWindowAction: (() -> Void)?
@@ -94,6 +92,7 @@ final class AppModel: ObservableObject {
         guard !started else { return }
         started = true
         startFromPreferredSource()
+        EncodeMonitor.shared.start()
         healthTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.server?.healthCheck() }
         }
@@ -204,6 +203,7 @@ final class AppModel: ObservableObject {
 
     /// Stops what we started (server, Drive) — then quits.
     func shutdown(completion: @escaping () -> Void) {
+        EncodeMonitor.shared.stop()
         PlayerWindowManager.shared.closeAll()
         healthTimer?.invalidate()
         let drive = self.drive
@@ -230,6 +230,13 @@ final class AppModel: ObservableObject {
             window.makeKeyAndOrderFront(nil)
         }
         NSApp.activate()
+    }
+
+    /// Bring the main window forward on the web UI's Encoding page.
+    func openEncodingPage() {
+        showMainWindow()
+        // The window (and its web view) may be recreated by showMainWindow — give it a moment.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { WebBridge.navigate(hash: "#/encoding") }
     }
 
     func openLog() {
