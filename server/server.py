@@ -977,7 +977,11 @@ def scan_library():
         with scan_cache_scope():
             val = _scan_library()
         _main_scan.update(at=time.time(), val=val)
-        return copy.deepcopy(val)
+    try:
+        schedule_marker_precompute(val["titles"])
+    except Exception:
+        pass
+    return copy.deepcopy(val)
 
 
 def _scan_library():
@@ -6038,7 +6042,7 @@ _markers = {"det": None, "lock": threading.Lock()}
 def marker_detector():
     if _markers["det"] is None:
         import intros
-        _markers["det"] = intros.Detector(DATA, FFMPEG, FFPROBE)
+        _markers["det"] = intros.Detector(DATA, FFMPEG, FFPROBE, busy=lambda: any(pr.poll() is None for pr in list(_streams.values())))
     return _markers["det"]
 
 
@@ -6101,6 +6105,7 @@ def get_markers(vid, kick=True):
     if (res is None or stale) and kick and FFMPEG:
         _kick_markers(vid, is_ep, peers)
     out["pending"] = det.is_pending(vid) and (res is None or stale)
+    out["queuePosition"] = det.queue_position(vid) if out["pending"] else None
     man = manual_markers().get(vid)
     if man:
         srcs = dict(out.get("sources") or {})
@@ -6120,6 +6125,16 @@ def _kick_markers(vid, is_ep, peers):
         if not is_ep or not peers:
             det.enqueue("file:" + vid, [_marker_job_entry(vid)], is_ep and bool(peers), front=True)
             return
+        ids = [e["videoPath"] for e in peers]
+        i = ids.index(vid) if vid in ids else 0
+        if not remote and len(ids) > 3:
+            # urgent mini-job: this episode + the next two (+ the previous one so a season finale still has a partner)
+            # -> the markers for what's on screen and what plays next arrive within seconds, the rest of the season
+            # follows in the bigger job below (fingerprints are cached per file, so nothing is decoded twice)
+            pick = ids[i:i + 3] if len(ids[i:i + 3]) >= 2 else ids[max(0, i - 1): i + 2]
+            if i > 0 and len(pick) < 3:
+                pick = [ids[i - 1]] + pick
+            det.enqueue("urgent:" + "|".join(pick), [_marker_job_entry(x) for x in pick], True, front=True)
         if remote:
             # Drive & co: only this episode and its neighbours (each fingerprint reads a few minutes of the file)
             ids = [e["videoPath"] for e in peers]
@@ -6129,11 +6144,86 @@ def _kick_markers(vid, is_ep, peers):
                 pick = ids[:2]
             entries = [_marker_job_entry(x) for x in pick]
         else:
-            entries = [_marker_job_entry(e["videoPath"]) for e in peers][:40]
+            order = ids[i:] + ids[:i]            # upcoming episodes first
+            entries = [_marker_job_entry(x) for x in order][:40]
         key = "season:" + "|".join(sorted(e["id"] for e in entries))
         det.enqueue(key, entries, True, front=True)
     except Exception:
         pass
+
+
+# ---- background precompute: markers ready before you press play
+_mprecomp = {"sig": None, "at": 0.0, "lock": threading.Lock()}
+
+
+def schedule_marker_precompute(titles=None, force=False):
+    """Queue every local season whose episodes have no markers yet (low priority, pauses while streaming).
+    Called after library scans (at most every 10 min unless the library changed) and on demand."""
+    if not FFMPEG:
+        return
+    with _mprecomp["lock"]:
+        if titles is None:
+            titles = scan_library()["titles"]
+        sig = hashlib.sha1("|".join(sorted(e.get("videoPath", "") for t in titles if t.get("type") == "show"
+                                           for e in (t.get("episodes") or []))).encode()).hexdigest()
+        if not force and sig == _mprecomp["sig"] and time.time() - _mprecomp["at"] < 600:
+            return
+        _mprecomp.update(sig=sig, at=time.time())
+
+    def work():
+        try:
+            det = marker_detector()
+            for t in titles:
+                if t.get("type") != "show":
+                    continue
+                seasons = {}
+                for e in t.get("episodes") or []:
+                    vp = e.get("videoPath") or ""
+                    if not vp or _is_remote_file(vp):
+                        continue   # Drive & co: only when opened / played (each fingerprint reads minutes of the file)
+                    seasons.setdefault((e.get("season"), vp.split("/", 1)[0] if vp.startswith("@") else ""), []).append(vp)
+                for (_sn, _root), vids in seasons.items():
+                    if len(vids) < 2:
+                        continue
+                    missing = []
+                    for vp in vids:
+                        try:
+                            if det.cached(lib_path(vp)) is None:
+                                missing.append(vp)
+                        except Exception:
+                            continue
+                    if not missing:
+                        continue
+                    entries = [_marker_job_entry(vp) for vp in vids][:40]
+                    det.enqueue("season:" + "|".join(sorted(e["id"] for e in entries)), entries, True, background=True)
+        except Exception:
+            pass
+    threading.Thread(target=work, daemon=True, name="marker-precompute").start()
+
+
+def prefetch_title_markers(title_id, season=None):
+    """The details window opened on a show: get its season(s) ready (Drive seasons too, windowed reads)."""
+    for t in scan_library()["titles"]:
+        ids = [t["id"]] + list(t.get("copies") or []) + list(t.get("merged") or [])
+        if title_id not in ids or t.get("type") != "show":
+            continue
+        eps = [e for e in t.get("episodes") or [] if season in (None, "", e.get("season")) or str(e.get("season")) == str(season)]
+        by = {}
+        for e in eps:
+            by.setdefault(e.get("season"), []).append(e)
+        for sn in sorted(by, key=lambda x: (x is None, x)):
+            first = by[sn][0]["videoPath"]
+            try:
+                is_ep, peers = _season_peers(first)
+                if is_ep and len(peers) >= 2:
+                    _kick_markers(first, True, peers)
+            except Exception:
+                continue
+            if season in (None, ""):
+                break   # without a season: only the first season urgently; the rest via background precompute
+        schedule_marker_precompute(force=True)
+        return {"ok": True}
+    return {"ok": False, "error": "Unknown show"}
 
 
 def prefetch_markers(vid):
@@ -6590,6 +6680,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json(get_markers(qs_get(url, "id")))
                 except ValueError as e:
                     return self.send_error_json(404, str(e))
+            if path == "/api/markers/status":
+                st = marker_detector().status() if FFMPEG else {"queue": 0, "running": False, "paused": False}
+                return self.send_json(dict(st, ffmpeg=bool(FFMPEG)))
+            if path == "/api/markers/prefetch":   # the details window opened a show: ?title=<id>[&season=N]
+                return self.send_json(prefetch_title_markers(qs_get(url, "title"), qs_get(url, "season")))
             if path == "/api/subs/syncstatus":
                 qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
                 sp = qs.get("path", "")

@@ -203,6 +203,30 @@ def black_segments(ffmpeg, path, start, dur, timeout=300):
     return out
 
 
+def silence_segments(ffmpeg, path, start, dur, timeout=300):
+    """[(silence_start, silence_end)] in absolute seconds (audio only, cheap)."""
+    args = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "info"]
+    if start > 0:
+        args += ["-ss", "%.3f" % start]
+    args += ["-t", "%.3f" % dur, "-i", str(path), "-vn", "-sn", "-dn",
+             "-af", "aresample=8000,silencedetect=n=-45dB:d=0.6", "-f", "null", "-"]
+    try:
+        r = subprocess.run(_cmd(args), capture_output=True, text=True, timeout=timeout)
+    except Exception:
+        return []
+    out, cur = [], None
+    for line in (r.stderr or "").splitlines():
+        m = re.search(r"silence_start:\s*(-?[\d.]+)", line)
+        if m:
+            cur = float(m.group(1)) + start
+            continue
+        m = re.search(r"silence_end:\s*([\d.]+)", line)
+        if m and cur is not None:
+            out.append((cur, float(m.group(1)) + start))
+            cur = None
+    return out
+
+
 def credits_heuristic(ffmpeg, path, duration, is_episode, remote=False):
     if not duration or duration < 120:
         return None, "none"
@@ -214,8 +238,16 @@ def credits_heuristic(ffmpeg, path, duration, is_episode, remote=False):
         if good:
             pick = max(good) if is_episode else min(good)
             return {"start": round(pick, 2)}, "heuristic"
+    if ffmpeg and not remote:
+        # no black frame: the credits music usually starts after a pause in the dialogue
+        sil = silence_segments(ffmpeg, path, max(0.0, duration - win), win)
+        lo, hi = (15.0, 240.0) if is_episode else (60.0, 600.0)
+        good = [e for s, e in sil if lo <= duration - e <= hi and e - s >= 0.6]
+        if good:
+            pick = max(good) if is_episode else min(good)
+            return {"start": round(pick, 2)}, "heuristic"
     if is_episode:
-        return {"start": round(max(duration * 0.8, duration - 45.0), 2)}, "heuristic"
+        return {"start": round(max(duration * 0.8, duration - 60.0), 2)}, "heuristic"
     return {"start": round(duration - min(600.0, max(150.0, duration * 0.06)), 2)}, "heuristic"
 
 
@@ -223,15 +255,19 @@ def credits_heuristic(ffmpeg, path, duration, is_episode, remote=False):
 class Detector:
     """One background worker; jobs are whole seasons (or one film). Results cached on disk per file version."""
 
-    def __init__(self, data_dir, ffmpeg, ffprobe):
+    def __init__(self, data_dir, ffmpeg, ffprobe, busy=None):
         self.dir = os.path.join(str(data_dir), "markers")
         self.fpdir = os.path.join(self.dir, "fp")
         self.ffmpeg, self.ffprobe = ffmpeg, ffprobe
+        self.busy = busy or (lambda: False)   # True while the server is remuxing/transcoding a stream
         self.lock = threading.Lock()
-        self.queue = []          # list of job dicts
+        self.queue = []          # list of job dicts (front = urgent)
         self.queued = set()      # job keys
         self.running = None      # key of the job being worked on
+        self.running_job = None
         self.pending_files = set()
+        self.done_jobs = 0
+        self.paused = False
         self._mem = {}
         self._thread = None
 
@@ -297,14 +333,23 @@ class Detector:
             return dict(m, source="chapters", sources={k: "chapters" for k in ("intro", "recap", "credits") if m[k]})
         return None
 
-    def enqueue(self, key, episodes, is_episode, front=False):
-        """episodes: [{"id", "path", "duration", "remote"}] - the season (or a single film)."""
+    def enqueue(self, key, episodes, is_episode, front=False, background=False):
+        """episodes: [{"id", "path", "duration", "remote"}] - the season (or a single film), in the order to work on.
+        front: jump the queue (the season being watched). background: precompute - waits while a stream is busy."""
         with self.lock:
             for e in episodes:
                 self.pending_files.add(e["id"])
-            if key in self.queued or key == self.running:
+            if key == self.running:
                 return
-            job = {"key": key, "episodes": episodes, "episode": is_episode}
+            if key in self.queued:
+                if front:   # already waiting at the back: move it to the front
+                    for i, j in enumerate(self.queue):
+                        if j["key"] == key:
+                            j["background"] = False
+                            self.queue.insert(0, self.queue.pop(i))
+                            break
+                return
+            job = {"key": key, "episodes": episodes, "episode": is_episode, "background": background and not front}
             self.queued.add(key)
             self.queue.insert(0, job) if front else self.queue.append(job)
             if not (self._thread and self._thread.is_alive()):
@@ -313,6 +358,38 @@ class Detector:
 
     def is_pending(self, vid):
         return vid in self.pending_files
+
+    def queue_position(self, vid):
+        """0 = being worked on now, 1.. = jobs ahead + 1, None = not queued."""
+        with self.lock:
+            if self.running_job and any(e["id"] == vid for e in self.running_job["episodes"]):
+                return 0
+            for i, j in enumerate(self.queue):
+                if any(e["id"] == vid for e in j["episodes"]):
+                    return i + 1
+        return None
+
+    def status(self):
+        with self.lock:
+            cur = self.running_job
+            return {"queue": len(self.queue), "running": bool(cur), "paused": self.paused, "done": self.done_jobs,
+                    "current": {"key": cur["key"][:120], "episodes": len(cur["episodes"]),
+                                "background": bool(cur.get("background"))} if cur else None,
+                    "pendingFiles": len(self.pending_files)}
+
+    def _wait_if_busy(self, job):
+        """Background precompute never competes with a stream that's being remuxed/transcoded."""
+        if not job.get("background"):
+            return
+        while self.busy():
+            with self.lock:
+                self.paused = True
+                urgent = self.queue and not self.queue[0].get("background")
+            if urgent:
+                break
+            time.sleep(2.0)
+        with self.lock:
+            self.paused = False
 
     def _run(self):
         while True:
@@ -323,14 +400,19 @@ class Detector:
                 job = self.queue.pop(0)
                 self.queued.discard(job["key"])
                 self.running = job["key"]
+                self.running_job = job
             try:
                 self.process(job)
             except Exception:
                 pass
             finally:
                 with self.lock:
+                    self.running_job = None
+                    self.done_jobs += 1
+                    still = {e["id"] for j in self.queue for e in j["episodes"]}
                     for e in job["episodes"]:
-                        self.pending_files.discard(e["id"])
+                        if e["id"] not in still:
+                            self.pending_files.discard(e["id"])
 
     def process(self, job):
         eps = job["episodes"]
@@ -343,6 +425,7 @@ class Detector:
         for e in eps:
             if not self.ffmpeg or not e.get("duration"):
                 continue
+            self._wait_if_busy(job)
             remote = e.get("remote")
             sw = min(START_WIN_REMOTE if remote else START_WIN, e["duration"] * 0.45)
             ew = min(END_WIN_REMOTE if remote else END_WIN, e["duration"] * 0.35)
@@ -370,11 +453,37 @@ class Detector:
                 if m:
                     cand_credits[a].append(ea["start"] + m[0] / FPS)
                     cand_credits[b].append(eb["start"] + m[2] / FPS)
+        intros_found = {i: _consensus_interval(cand_intro.get(i, [])) for i in ids}
+        # Second chance for episodes where no pair matched (cold open longer than the window partner, quieter mix,
+        # a remastered intro...): look for any found intro's audio inside this episode with looser thresholds.
+        refs = [(i, iv) for i, iv in intros_found.items() if iv]
+        for i in ids:
+            if intros_found.get(i) or not refs:
+                continue
+            sa = prints[i][0]
+            for j, iv in sorted(refs, key=lambda r: abs(ids.index(r[0]) - ids.index(i)))[:6]:
+                sb = prints[j][0]
+                b0 = int(round((iv["start"] - sb["start"]) * FPS))
+                b1 = int(round((iv["end"] - sb["start"]) * FPS))
+                seg = sb["hashes"][max(0, b0):max(0, b1)]
+                if len(seg) < 8 * FPS:
+                    continue
+                m = longest_common(sa["hashes"], seg, max(8 * FPS, len(seg) * 0.45), INTRO_MAX * FPS, max_ham=4, max_gap=10)
+                if m:
+                    # extend to the reference intro's full length from the matched point
+                    a_start = sa["start"] + (m[0] - m[2]) / FPS
+                    ln = iv["end"] - iv["start"]
+                    if a_start >= -1:
+                        intros_found[i] = {"start": round(max(0.0, a_start), 2), "end": round(max(0.0, a_start) + ln, 2),
+                                           "verified": "neighbour"}
+                        break
         for e in eps:
             res = self.cached(e["path"]) or {}
             if res.get("source") == "chapters":
                 continue
-            intro = _consensus_interval(cand_intro.get(e["id"], []))
+            intro = intros_found.get(e["id"])
+            if intro and intro.get("verified"):
+                intro = {"start": intro["start"], "end": intro["end"]}
             cstart = _consensus_point(cand_credits.get(e["id"], []))
             sources = {}
             credits = None
