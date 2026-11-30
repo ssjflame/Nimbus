@@ -80,6 +80,11 @@ jobs:
               f.write("## Build errors\n\n" + ("\n".join("- " + o.split("::", 2)[-1] for o in out) or "none") + "\n")
           PY
 
+      - name: Ad-hoc sign (Apple Silicon needs a signature to launch)
+        run: |
+          codesign --force --deep --sign - build/Build/Products/Release/Nimbus.app
+          codesign --verify --deep --strict --verbose=2 build/Build/Products/Release/Nimbus.app
+
       - name: Zip app
         run: |
           cd build/Build/Products/Release
