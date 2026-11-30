@@ -70,14 +70,19 @@ struct SubtitleStyle {
 
     /// mpv properties for this style. Sizes are in mpv's "scaled pixels" (relative to a 720-line window), so they
     /// grow and shrink with the window like Netflix's.
+    ///
+    /// Placement is NOT done here and never with `sub-pos` (see `SubtitlePlacement`): `sub-pos` stays at 100 and the
+    /// distance from the bottom of the picture is `sub-margin-y`, recomputed whenever the window, video or control
+    /// bar changes. `sub-ass-override` is chosen per track by `SubtitlePlacement.assOverride`.
     func mpvProperties(mode: SubtitleMode) -> [(String, String)] {
         var p: [(String, String)] = [
             ("sub-scale-by-window", "yes"),
-            ("sub-use-margins", "yes"),          // may use black bars of letterboxed films, never reserved space
-            ("sub-ass-override", mode == .nimbus ? "force" : "scale"),
+            ("sub-use-margins", "no"),           // lay subtitles out in the VIDEO rect, never in letterbox bars
             ("sub-ass-force-margins", "no"),
+            ("sub-pos", "100"),
             ("sub-align-y", "bottom"),
-            ("sub-margin-y", "34"),              // ≈ 5% of the height from the bottom edge, like Netflix
+            ("sub-ass-override", mode == .nimbus ? "force" : "scale"),   // refined per track once it's known
+            ("sub-margin-y", String(SubtitlePlacement.defaultMarginUnits)),
             ("sub-font", fontName),
             ("sub-font-size", String(format: "%.1f", 44 * size / 100)),
             ("sub-bold", bold ? "yes" : "no"),
@@ -105,5 +110,68 @@ struct SubtitleStyle {
                   ("sub-shadow-offset", "0")]
         }
         return p
+    }
+}
+
+/// Pure maths for where subtitles sit — no mpv, no AppKit, so it can be checked by hand (or with `swift` on Linux).
+///
+/// mpv units: `sub-margin-y` is in "scaled pixels": with `sub-scale-by-window=yes` one unit = window height / 720.
+/// (That is why the old code went wrong: it moved subtitles with `sub-pos`, a percentage of the whole window, by
+/// 100 − raise − (control bar / window height × 100) — on top of a fixed 34-unit margin and with `sub-use-margins=yes`,
+/// so a "raise" saved by the web player (a percentage meant for its own overlay) plus the control-bar shift stacked
+/// up and pushed dialogue to ~65–80 % of the height.)
+///
+/// Worked example — MacBook Pro window 1512 × 945 pt (Retina 2×, but everything here is in points), 1920 × 1080 film:
+///   video aspect 16:9 → video height = 1512 / 1.7778 = 850.5 pt, letterbox bars 47.25 pt top and bottom.
+///   pt per unit = 945 / 720 = 1.3125.
+///   base: 6.5 % of the video height = 55.3 pt above the picture's bottom edge → 55.3 / 1.3125 = 42 units.
+///     → bottom of the text at 945 − 47.25 − 55.3 = 842 pt from the top = 89 % of the window / 93.5 % of the picture.
+///   controls showing (bar 100 pt tall from the window bottom): it overlaps the picture by 100 − 47.25 = 52.75 pt
+///     → +40 units → total 82 units = 108 pt above the picture's bottom = text bottom at 84 % of the window.
+///   With a 16:10 film filling the window there are no bars: base = 0.065 × 945 = 61 pt = 47 units; controls +76 units.
+enum SubtitlePlacement {
+    /// Netflix-ish: bottom of the dialogue ≈ 6.5 % of the picture height above the bottom of the picture.
+    static let baseFraction = 0.065
+    /// Fallback before the window/video size is known (≈ 6.5 % of a 720-line canvas).
+    static let defaultMarginUnits = 47
+    /// Height of the player's bottom control bar (scrubber + buttons + padding), in points.
+    static let controlBarPoints = 100.0
+
+    /// Height of the visible picture and of the letterbox bar under it, in points.
+    static func videoRect(windowWidth w: Double, windowHeight h: Double, videoAspect: Double?) -> (height: Double, bottomBar: Double) {
+        guard w > 0, h > 0 else { return (h, 0) }
+        guard let a = videoAspect, a > 0.1 else { return (h, 0) }
+        if w / h > a { return (h, 0) }            // pillarboxed (bars left/right) or exact fit
+        let vh = w / a
+        return (vh, max(0, (h - vh) / 2))
+    }
+
+    /// `sub-margin-y` in mpv scaled units.
+    /// - raisePercent: the web player's "Position" slider. Only small nudges (≤ 5 % of the picture) are honoured —
+    ///   bigger values were made for the browser overlay and put dialogue mid-screen in the native player.
+    static func marginY(windowWidth w: Double, windowHeight h: Double, videoAspect: Double?,
+                        controlsVisible: Bool, controlBar: Double = controlBarPoints, raisePercent: Double = 0) -> Int {
+        guard w > 0, h > 0 else { return defaultMarginUnits }
+        let unit = h / 720                                   // points per scaled unit
+        let video = videoRect(windowWidth: w, windowHeight: h, videoAspect: videoAspect)
+        var points = baseFraction * video.height
+        points += min(max(raisePercent, 0), 5) / 100 * video.height
+        if controlsVisible { points += max(0, controlBar - video.bottomBar) }
+        let units = points / unit
+        return Int(min(max(units, 10), 0.35 * 720).rounded())
+    }
+
+    /// How mpv treats styling inside a subtitle track.
+    /// - Nimbus style: plain text tracks (SRT/WebVTT/mov_text) and ASS tracks that look like plain dialogue get
+    ///   `force` (our font/colour/margin win); ASS tracks that look typeset (signs/songs/karaoke) keep `scale`.
+    /// - Original: always `scale` (track's own look, positions scaled to the window).
+    static func assOverride(mode: SubtitleMode, codec: String, title: String?) -> String {
+        guard mode == .nimbus else { return "scale" }
+        let c = codec.lowercased()
+        let isASS = c == "ass" || c == "ssa"
+        if !isASS { return "force" }
+        let t = (title ?? "").lowercased()
+        let typeset = ["sign", "song", "karaoke", "typeset", "styled", "full", "fansub"].contains { t.contains($0) }
+        return typeset ? "scale" : "force"
     }
 }

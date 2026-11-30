@@ -74,6 +74,10 @@ final class PlayerWindowManager: NSObject {
     /// Returns nil when the key was used by the player.
     private func handleKey(_ event: NSEvent) -> NSEvent? {
         guard let model = self.model, let window = model.window, event.window === window else { return event }
+        let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if mods == [.command, .option], event.charactersIgnoringModifiers?.lowercased() == "d" || event.keyCode == 2 {
+            model.toggleDebugHUD(); return nil                  // ⌥⌘D: subtitle debug HUD
+        }
         if event.modifierFlags.intersection([.command, .control, .option]).isEmpty == false { return event }
         model.poke()
         switch event.keyCode {
