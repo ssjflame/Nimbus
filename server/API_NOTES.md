@@ -421,8 +421,12 @@ same ids as `/api/play?v=` (library rel path, e.g. `movies/Street Fighter (2026)
 { "video": "keep" | "4k" | "1080p" | "720p",        // keep = stream copy (Dolby Vision kept), others = x265 10-bit, preset slow
   "hdr":   "keep" | "sdr",                          // keep = HDR10 metadata carried over; sdr = tone-map to SDR (needs zscale)
   "audio": "keep" | "opus71" | "eac351" | "aac20",  // Transparent 7.1 Opus ~768k | Streaming 5.1 E-AC-3 640k | Stereo AAC 256k
-  "audioTracks": "primary" | "all",                 // which source audio tracks to keep/convert (default "primary" + commentary dropped? no: primary only)
-  "keepOriginalAudio": false,                       // also keep the untouched original primary track
+  "audioTracks": "all" | "primary" | [{"index": 0, "action": "keep"|"convert"|"drop"}, ...],
+        // DEFAULT "all": every audio track (all languages, e.g. anime JP + EN dub, plus commentary) is kept and
+        // converted with `audio`; order, language tags, titles and default/forced/commentary flags are preserved.
+        // A list = per-track choice by source audio index (0-based, as /api/mediainfo audio[].index); tracks not
+        // listed get the default action; "keep" = untouched copy. At least one track must stay.
+  "keepOriginalAudio": false,                       // also keep the untouched original of the primary track
   "subs": "all" | "none" }                          // subtitles are always stream-copied (text + PGS)
 ```
 **Presets** (`preset` key instead of / merged with `settings`): `fine` (video keep, audio opus71), `mid` (1080p, opus71),
@@ -445,7 +449,8 @@ compared with the original. Asynchronous — returns at once:
   uploadSeconds: number|null,                               // rough, Drive files only
   fps: {full}, quality: number|null,                        // VMAF mean of the samples (null when libvmaf missing / video keep)
   qualityLabel: "Visually identical"|"Excellent"|"Very good"|"Good"|null,
-  notes: [ "Dolby Atmos height layer will be dropped (7.1 bed kept)", "Dolby Vision → HDR10", ... ],
+  notes: [ "Dolby Atmos height layer will be dropped (the full 7.1 bed is kept)", "Dolby Vision → HDR10",
+           "All 2 audio languages are kept (eng, jpn)", "1 audio track will be removed", ... ],   // audioBytes counts every kept track
   freeDiskNeeded, freeDiskAvailable, enoughDisk: bool,
   source: {videoLabel, hdr, audioLabel, sizeLabel}, target: {videoLabel, hdr, audioLabel},
   settings, preset, sampled: 4, estimatedAt }
