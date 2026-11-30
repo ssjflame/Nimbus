@@ -6065,6 +6065,58 @@ def set_markers(body):
     return dict(get_markers(vid, kick=False), ok=True)
 
 # ---------------------------------------------------------------- HTTP
+# ---------------------------------------------------------------- backups (export / import your stuff)
+import backup as nimbus_backup
+
+
+def _reset_state_caches():
+    """After an import, drop everything held in memory so the restored files are read fresh."""
+    with _ac["lock"]:
+        _ac["d"] = None
+    try:
+        with _meta["lock"]:
+            _meta["map"] = None
+    except Exception:
+        pass
+    invalidate_roots()
+    invalidate_scan()
+
+
+def backup_export(include_keys):
+    return nimbus_backup.make_backup(DATA, CONFIG_FILE, include_keys=include_keys, app_version=APP_VERSION)
+
+
+def backup_import(blob):
+    with STATE_LOCK:
+        res = nimbus_backup.restore_backup(DATA, CONFIG_FILE, blob, app_version=APP_VERSION)
+    _reset_state_caches()
+    return res
+
+
+def _multipart_file(body, content_type):
+    """First uploaded file in a multipart/form-data body (stdlib only - cgi is gone in newer Pythons)."""
+    m = re.search(r'boundary="?([^";]+)"?', content_type or "")
+    if not m:
+        raise ValueError("Bad upload")
+    sep = b"--" + m.group(1).encode("latin-1")
+    for part in body.split(sep):
+        head, _, data = part.partition(b"\r\n\r\n")
+        if b"filename=" in head:
+            return data[:-2] if data.endswith(b"\r\n") else data
+    raise ValueError("No file in that upload")
+
+
+def start_backup_scheduler():
+    def loop():
+        while True:
+            try:
+                nimbus_backup.maybe_auto_backup(DATA, CONFIG_FILE, app_version=APP_VERSION)
+            except Exception:
+                pass
+            time.sleep(6 * 3600)
+    threading.Thread(target=loop, daemon=True, name="nimbus-backups").start()
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = BRAND.title() + "/1.0"
     protocol_version = "HTTP/1.1"
@@ -6250,6 +6302,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             if path == "/api/fanart/config":
                 return self.send_json(fanart_status())
+            if path == "/api/backup":   # download a backup zip (host only; keys only when asked)
+                if not self.can_manage():
+                    return self.send_error_json(403, "Only the host can export a backup")
+                blob = backup_export(qs_get(url, "keys") in ("1", "true", "yes"))
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", 'attachment; filename="%s"' % nimbus_backup.backup_filename())
+                self.send_header("Content-Length", str(len(blob)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(blob)
+                return
+            if path == "/api/backups":   # the automatic / safety backups kept on this computer
+                if not self.can_manage():
+                    return self.send_error_json(403, "Only the host can see backups")
+                return self.send_json({"dir": str(nimbus_backup.backups_dir(DATA)), "backups": nimbus_backup.list_backups(DATA)})
             if path == "/api/status":
                 return self.send_json({"online": net_online(), "tmdb": bool(clean_key(load_config().get("tmdb_api_key", ""))),
                                        "ffmpeg": bool(FFMPEG), "fanart": fanart_on(), "version": APP_VERSION,
@@ -6480,6 +6549,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         try:
             n = int(self.headers.get("Content-Length") or 0)
+            if path == "/api/backup/import":   # restore a backup zip (raw zip body or a multipart upload)
+                if not self.can_manage():
+                    return self.send_error_json(403, "Only the host can import a backup")
+                if n <= 0 or n > nimbus_backup.MAX_ZIP:
+                    self.rfile.read(min(max(n, 0), 1024 * 1024))
+                    return self.send_error_json(400, "That backup is empty or too big")
+                body = self.rfile.read(n)
+                ctype = self.headers.get("Content-Type", "")
+                if ctype.startswith("multipart/form-data"):
+                    body = _multipart_file(body, ctype)
+                try:
+                    return self.send_json(backup_import(body))
+                except nimbus_backup.BackupError as e:
+                    return self.send_error_json(400, str(e))
             if path == "/api/art/pin":   # host picks the picture a title's cards use
                 if not self.can_manage():
                     return self.send_error_json(403, "Only the host can change artwork")
@@ -6822,6 +6905,7 @@ def bind_or_hand_off(host):
 
 def main():
     start_net_monitor()
+    start_backup_scheduler()
     detect_encoders()
     MOVIES.mkdir(parents=True, exist_ok=True)
     SHOWS.mkdir(parents=True, exist_ok=True)
