@@ -190,12 +190,23 @@ private struct BottomArea: View {
                     .buttonStyle(IconButtonStyle()).help("Next episode")
                 }
 
-                Button { model.cycleViewMode() } label: {
-                    Image(systemName: model.viewMode == .fit ? "rectangle.arrowtriangle.2.outward" : "rectangle.arrowtriangle.2.inward")
+                Menu {
+                    ForEach(model.availableViewModes, id: \.self) { mode in
+                        Button { model.applyViewMode(mode, announce: true) } label: {
+                            if mode == model.viewMode { Label(mode.label, systemImage: "checkmark") } else { Text(mode.label) }
+                        }
+                    }
+                } label: {
+                    Image(systemName: model.viewMode == .fit || model.viewMode == .original
+                          ? "rectangle.arrowtriangle.2.outward" : "rectangle.arrowtriangle.2.inward")
                         .font(.system(size: 21))
+                } primaryAction: {
+                    model.cycleViewMode()
                 }
-                .buttonStyle(IconButtonStyle())
-                .help("Picture: \(model.viewMode.label) — Fit / Zoom / Fill (Z)")
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Picture: \(model.viewMode.label) — click to cycle (Z), hold for options")
 
                 Button { model.showTrackMenu.toggle() } label: {
                     Image(systemName: "captions.bubble").font(.system(size: 22))
