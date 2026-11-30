@@ -44,6 +44,12 @@ for a in "$@"; do
   esac
 done
 
+# where server.py keeps its data/settings (NIMBUS_DATA_DIR / NIMBUS_CONFIG; default: next to this script)
+DATA_DIR="${NIMBUS_DATA_DIR:-$HERE/data}"
+if [ -n "${NIMBUS_CONFIG:-}" ]; then CONFIG="$NIMBUS_CONFIG"
+elif [ -n "${NIMBUS_DATA_DIR:-}" ]; then CONFIG="$NIMBUS_DATA_DIR/config.json"
+else CONFIG="$HERE/config.json"; fi
+
 say()  { echo "  $*"; }
 ok()   { echo "  ✓ $*"; }
 miss() { echo "  – $*"; }
@@ -54,7 +60,7 @@ find_ts() {
   [ -z "$TS" ] && [ -x "/Applications/Tailscale.app/Contents/MacOS/Tailscale" ] && TS="/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 }
 run_port() {   # port of the Nimbus started from this folder (data/run.json), else $PORT
-  python3 - "$HERE/data/run.json" "$PORT" <<'PY' 2>/dev/null || echo "$PORT"
+  python3 - "$DATA_DIR/run.json" "$PORT" <<'PY' 2>/dev/null || echo "$PORT"
 import json, sys
 try:
     print(json.load(open(sys.argv[1])).get("port") or sys.argv[2])
@@ -94,7 +100,7 @@ have_python || { echo ""; say "Python 3 isn't installed. Run:  xcode-select --in
 # ---- nimbus stop
 if [ "$STOP" = 1 ]; then
   P="$(run_port)"
-  PID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("pid",""))' "$HERE/data/run.json" 2>/dev/null)"
+  PID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("pid",""))' "$DATA_DIR/run.json" 2>/dev/null)"
   if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then kill "$PID" && ok "Stopped Nimbus."; else miss "Nimbus wasn't running from this folder."; fi
   find_ts
   if [ -n "$TS" ] && "$TS" funnel status 2>/dev/null | grep -q "https://"; then
@@ -116,7 +122,7 @@ if [ "$HAVE_RCLONE" = 1 ]; then ok "rclone"; else miss "rclone not found — Goo
 find_ts
 if [ -n "$TS" ]; then ok "Tailscale"; else miss "Tailscale not found — 'nimbus --host' needs it (tailscale.com/download/mac)"; fi
 # config.json "auto_host": true = always put Nimbus online
-if [ "$HOST" = 0 ] && python3 -c 'import json,sys; sys.exit(0 if json.load(open("config.json")).get("auto_host") else 1)' 2>/dev/null; then HOST=1; fi
+if [ "$HOST" = 0 ] && python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("auto_host") else 1)' "$CONFIG" 2>/dev/null; then HOST=1; fi
 echo ""
 
 # ---- Google Drive
@@ -169,7 +175,7 @@ UP=""
 for _ in $(seq 1 60); do
   if ! kill -0 "$SPID" 2>/dev/null; then break; fi
   # data/run.json is written by *our* server once it's listening (a Nimbus already running from this folder has its own pid)
-  RP="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("%s %s" % (d.get("pid",""), d.get("port","")))' "$HERE/data/run.json" 2>/dev/null)"
+  RP="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("%s %s" % (d.get("pid",""), d.get("port","")))' "$DATA_DIR/run.json" 2>/dev/null)"
   if [ "${RP%% *}" = "$SPID" ] && nimbus_up "${RP##* }"; then UP="${RP##* }"; break; fi
   sleep 0.25
 done
