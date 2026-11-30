@@ -2222,7 +2222,7 @@ function renderBrowse(app, kind) {
       body.append(tmdbFooter());
     });
   };
-  if (!hero) rows.append(h(`<h1 class="page-title">${kind === "show" ? "TV Shows" : kind === "movie" ? "Movies" : "Home"}</h1>`));
+  if (!hero) rows.append(h(`<h1 class="page-title">${kind === "show" ? "Shows" : kind === "movie" ? "Movies" : "Home"}</h1>`));
   rows.append(filterBar(page, { avail: true, type: !kind }, fill), body);
   fill();
 }

@@ -1976,19 +1976,19 @@ def row_registry():
         "trending-movie": ("Trending Films", "/trending/movie/week", {}, "movie", False),
         "trending-tv": ("Trending TV", "/trending/tv/week", {}, "tv", False),
         "top10-movie": ("Top 10 Films This Week", "/trending/movie/week", {}, "movie", True),
-        "top10-tv": ("Top 10 TV Shows This Week", "/trending/tv/week", {}, "tv", True),
+        "top10-tv": ("Top 10 Shows This Week", "/trending/tv/week", {}, "tv", True),
         "now-playing": ("New in Cinemas", "/movie/now_playing", r, "movie", False),
         "popular-movie": ("Popular Films", "/movie/popular", r, "movie", False),
         "top-movie": ("Critically Acclaimed Films", "/movie/top_rated", r, "movie", False),
         "upcoming": ("Coming Soon", "/movie/upcoming", r, None, False),   # special: see coming_soon()
         "popular-tv": ("Popular on TV", "/tv/popular", {}, "tv", False),
-        "top-tv": ("Binge-worthy TV", "/tv/top_rated", {}, "tv", False),
+        "top-tv": ("Binge-worthy Shows", "/tv/top_rated", {}, "tv", False),
         "anime": ("Anime", "/discover/tv", {"with_genres": 16, "with_original_language": "ja", "sort_by": "popularity.desc"}, "tv", False),
         "anime-movie": ("Anime Films", "/discover/movie", {"with_genres": 16, "with_original_language": "ja", "sort_by": "popularity.desc", "vote_count.gte": 50}, "movie", False),
         # "New on Nimbus": recent releases (last ~60 days) by popularity - replaces "Trending", which just repeated Top 10
         "new-all": ("New on Nimbus", "", {}, None, False),     # special: see new_releases()
         "new-movie": ("New Films", "", {}, "movie", False),
-        "new-tv": ("New TV", "", {}, "tv", False),
+        "new-tv": ("New Shows", "", {}, "tv", False),
         # a few themed rows so pages feel less samey
         "hidden-gems": ("Hidden Gems", "/discover/movie", {"sort_by": "vote_average.desc", "vote_average.gte": 7.3,
                         "vote_count.gte": 300, "vote_count.lte": 2000, "without_genres": "99,10770"}, "movie", False),
