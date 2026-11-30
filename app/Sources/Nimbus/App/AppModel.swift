@@ -22,6 +22,17 @@ final class AppModel: ObservableObject {
     @Published var connectDrive: Bool = UserDefaults.standard.object(forKey: "connectDrive") as? Bool ?? true {
         didSet { UserDefaults.standard.set(connectDrive, forKey: "connectDrive") }
     }
+    /// Developer option: run server.py from an external Nimbus folder (its own data/ + config.json) instead of
+    /// the copy bundled inside Nimbus.app with data in ~/Library/Application Support/Nimbus.
+    @Published var useExternalFolder: Bool = UserDefaults.standard.bool(forKey: "useExternalFolder") {
+        didSet {
+            guard oldValue != useExternalFolder else { return }
+            UserDefaults.standard.set(useExternalFolder, forKey: "useExternalFolder")
+            switchSource()
+        }
+    }
+    /// True while running the server bundled inside the app (the normal, update-friendly setup).
+    @Published private(set) var usingBundledServer = false
     /// The native player currently shown over the web UI (nil = browsing).
     @Published var player: PlayerModel?
     /// Whether the main window is in macOS full screen.
@@ -57,33 +68,99 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: where things live
+
+    /// The server copied into Nimbus.app/Contents/Resources/server at build time.
+    static var bundledServer: URL? {
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("server", isDirectory: true),
+              FileManager.default.fileExists(atPath: url.appendingPathComponent("server.py").path) else { return nil }
+        return url
+    }
+
+    /// ~/Library/Application Support/Nimbus — profiles, progress, keys, caches. Updates never touch it.
+    static let dataDirectory: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        return base.appendingPathComponent("Nimbus", isDirectory: true)
+    }()
+
+    static var configFile: URL { dataDirectory.appendingPathComponent("config.json") }
+
     // MARK: lifecycle
 
     func start() {
         guard !started else { return }
         started = true
-        if let saved = NimbusFolder.saved ?? NimbusFolder.autodetect() {
+        startFromPreferredSource()
+        healthTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.server?.healthCheck() }
+        }
+    }
+
+    private func startFromPreferredSource() {
+        if !useExternalFolder, let bundled = Self.bundledServer {
+            useBundledServer(bundled)
+        } else if let saved = NimbusFolder.saved ?? NimbusFolder.autodetect() {
             useFolder(saved)
         } else if let chosen = NimbusFolder.choose() {
             useFolder(chosen)
         } else {
             serverState = .failed("Choose your Nimbus folder (the one with server.py) to get started.")
         }
-        healthTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.server?.healthCheck() }
+    }
+
+    /// Stop whatever is running and start again from the bundled server / external folder setting.
+    private func switchSource() {
+        guard started else { return }
+        if let server {
+            serverState = .starting
+            server.stop { [weak self] in self?.startFromPreferredSource() }
+        } else {
+            startFromPreferredSource()
         }
     }
 
+    /// Developer option: point the app at an external Nimbus folder.
     func chooseFolder() {
         guard let url = NimbusFolder.choose() else { return }
-        server?.stop { [weak self] in self?.useFolder(url) }
-        if server == nil { useFolder(url) }
+        NimbusFolder.saved = url
+        if useExternalFolder {
+            if let server { server.stop { [weak self] in self?.useFolder(url) } } else { useFolder(url) }
+        } else {
+            useExternalFolder = true          // didSet restarts from the folder we just saved
+        }
+    }
+
+    /// Normal setup: the server inside the app, data in Application Support. The first time, the server copies
+    /// profiles/progress/keys over from the old Nimbus folder (NIMBUS_MIGRATE_FROM) — it never deletes them there.
+    private func useBundledServer(_ serverDir: URL) {
+        let dataDir = Self.dataDirectory
+        try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        var env = [
+            "NIMBUS_DATA_DIR": dataDir.path,
+            "NIMBUS_CONFIG": Self.configFile.path,
+            "PYTHONDONTWRITEBYTECODE": "1",          // never write __pycache__ inside the signed app bundle
+        ]
+        let fm = FileManager.default
+        let fresh = !fm.fileExists(atPath: Self.configFile.path)
+            && !fm.fileExists(atPath: dataDir.appendingPathComponent("profiles.json").path)
+        if fresh, let legacy = NimbusFolder.saved ?? NimbusFolder.autodetect(), legacy.standardizedFileURL != serverDir.standardizedFileURL {
+            env["NIMBUS_MIGRATE_FROM"] = legacy.path
+            UserDefaults.standard.set(legacy.path, forKey: "migratedFromFolder")
+        }
+        usingBundledServer = true
+        folder = dataDir
+        startServer(ServerController(folder: serverDir, dataDir: dataDir, extraEnvironment: env))
     }
 
     private func useFolder(_ url: URL) {
         NimbusFolder.saved = url
+        usingBundledServer = false
         folder = url
-        let controller = ServerController(folder: url)
+        startServer(ServerController(folder: url))
+    }
+
+    private func startServer(_ controller: ServerController) {
         controller.onStateChange = { [weak self] state in
             guard let self else { return }
             self.serverState = state
@@ -162,7 +239,12 @@ final class AppModel: ObservableObject {
     }
 
     func revealFolder() {
-        if let folder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+        guard let folder else { return }
+        if usingBundledServer {
+            NSWorkspace.shared.open(folder)                       // open the data folder itself
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([folder])
+        }
     }
 
     private func applyLaunchAtLogin() {

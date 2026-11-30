@@ -14,7 +14,12 @@ final class ServerController: @unchecked Sendable {
     /// Called on the main thread whenever the state changes.
     var onStateChange: ((State) -> Void)?
 
+    /// Folder containing server.py (the copy bundled inside Nimbus.app, or an external Nimbus folder).
     let folder: URL
+    /// Where profiles, progress, keys and caches live. nil = the old layout (folder/data + folder/config.json).
+    let dataDir: URL?
+    /// Extra environment for server.py (NIMBUS_DATA_DIR, NIMBUS_CONFIG, NIMBUS_MIGRATE_FROM…).
+    let extraEnvironment: [String: String]
     var driveLibraryPath: String?                // passed as NIMBUS_DRIVE_PATH so Drive shows up as a library folder
 
     private let queue = DispatchQueue(label: "nimbus.server", qos: .userInitiated)
@@ -30,8 +35,15 @@ final class ServerController: @unchecked Sendable {
         return dir.appendingPathComponent("server.log")
     }()
 
-    init(folder: URL) {
+    init(folder: URL, dataDir: URL? = nil, extraEnvironment: [String: String] = [:]) {
         self.folder = folder
+        self.dataDir = dataDir
+        self.extraEnvironment = extraEnvironment
+    }
+
+    /// data/run.json — the server writes the port it picked there.
+    var runFile: URL {
+        (dataDir ?? folder.appendingPathComponent("data")).appendingPathComponent("run.json")
     }
 
     // MARK: public
@@ -82,7 +94,7 @@ final class ServerController: @unchecked Sendable {
         if let p = process, p.isRunning { return }
         set(.starting)
 
-        if let port = Self.findRunningNimbus(folder: folder) {
+        if let port = Self.findRunningNimbus(runFile: runFile) {
             log("Using the Nimbus that's already running on port \(port).")
             set(.running(port: port, owned: false))
             return
@@ -102,6 +114,8 @@ final class ServerController: @unchecked Sendable {
         p.currentDirectoryURL = folder
         var env = Shell.environment
         if let drive = driveLibraryPath { env["NIMBUS_DRIVE_PATH"] = drive }
+        for (k, v) in extraEnvironment { env[k] = v }
+        if let dataDir { try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true) }
         p.environment = env
         p.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
@@ -130,7 +144,7 @@ final class ServerController: @unchecked Sendable {
         let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
             guard p.isRunning else { return }                 // exit is handled by handleExit
-            let port = Self.runFilePort(folder: folder) ?? 8080
+            let port = Self.runFilePort(runFile) ?? 8080
             if Self.isNimbus(port: port) {
                 set(.running(port: port, owned: true))
                 return
@@ -148,7 +162,7 @@ final class ServerController: @unchecked Sendable {
         guard wantRunning else { set(.idle); return }
         switch code {
         case 10:   // handed off: another Nimbus already runs on that port
-            if let port = Self.findRunningNimbus(folder: folder) {
+            if let port = Self.findRunningNimbus(runFile: runFile) {
                 set(.running(port: port, owned: false))
             } else {
                 retryLater()
@@ -188,8 +202,7 @@ final class ServerController: @unchecked Sendable {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    static func runFilePort(folder: URL) -> Int? {
-        let url = folder.appendingPathComponent("data/run.json")
+    static func runFilePort(_ url: URL) -> Int? {
         guard let data = try? Data(contentsOf: url),
               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         return (obj["port"] as? NSNumber)?.intValue
@@ -201,8 +214,8 @@ final class ServerController: @unchecked Sendable {
         return obj["version"] != nil && obj["ffmpeg"] != nil
     }
 
-    static func findRunningNimbus(folder: URL) -> Int? {
-        if let port = runFilePort(folder: folder), isNimbus(port: port) { return port }
+    static func findRunningNimbus(runFile: URL) -> Int? {
+        if let port = runFilePort(runFile), isNimbus(port: port) { return port }
         for port in 8080...8090 where isNimbus(port: port) { return port }
         return nil
     }
