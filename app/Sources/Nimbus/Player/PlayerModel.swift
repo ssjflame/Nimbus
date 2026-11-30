@@ -221,7 +221,7 @@ final class PlayerModel: ObservableObject {
         case "video-params/primaries":
             updateHDRLabel()
             refreshVideoAspect()
-            applyViewMode(Self.savedViewMode(for: request.titleId), announce: false)
+            applyViewMode(Self.savedViewMode(for: request.titleId), announce: false, remember: false)
             detectEncodedBars()
         default:
             break
@@ -412,7 +412,7 @@ final class PlayerModel: ObservableObject {
             guard let self else { return }
             var a = Double(v["video-params/aspect"] ?? "")
             if a == nil, let w = Double(v["dwidth"] ?? ""), let h = Double(v["dheight"] ?? ""), h > 0 { a = w / h }
-            if let a, a > 0.1, a != self.videoAspect, self.encodedCrop == nil {
+            if let a, a > 0.1, a != self.videoAspect, self.encodedCrop == nil || self.viewMode == .original {
                 self.videoAspect = a
                 self.updateSubtitlePosition()
             }
@@ -810,14 +810,29 @@ final class PlayerModel: ObservableObject {
     // MARK: picture size (Fit / Zoom / Fill) and burned-in black bars
 
     /// Z key / button: Fit → Zoom → Fill → Fit, remembered per title.
-    func cycleViewMode() { applyViewMode(viewMode.next, announce: true); poke() }
+    func cycleViewMode() { applyViewMode(viewMode.next(hasAutoCrop: encodedCrop != nil), announce: true); poke() }
 
-    func applyViewMode(_ mode: ViewMode, announce: Bool) {
+    /// The view-mode menu lists these (Original framing only when bars were detected).
+    var availableViewModes: [ViewMode] { encodedCrop != nil ? ViewMode.allCases : [.fit, .zoom, .fill] }
+
+    func applyViewMode(_ mode: ViewMode, announce: Bool, remember: Bool = true) {
         viewMode = mode
         mpv?.set("panscan", double: mode.panscan)
-        Self.saveViewMode(mode, for: request.titleId)
+        if remember { Self.saveViewMode(mode, for: request.titleId) }
+        applyCrop()
         if announce { showOSD(mode.announcement) }
         updateSubtitlePosition()
+    }
+
+    /// Display-only crop of burned-in bars (mpv video-crop) — off in "Original framing".
+    private func applyCrop() {
+        if let crop = encodedCrop, viewMode != .original {
+            mpv?.set("video-crop", crop.mpvValue)
+            videoAspect = Double(crop.w) / Double(max(crop.h, 1))
+        } else {
+            mpv?.set("video-crop", "")
+            if encodedCrop != nil { videoAspect = nil; refreshVideoAspect() }
+        }
     }
 
     func showOSD(_ text: String) {
@@ -858,9 +873,9 @@ final class PlayerModel: ObservableObject {
                 let crop = await BarDetector.cachedOrDetect(path: file.path, width: w, height: h, duration: dur)
                 guard let self, self.item.id == itemId, let crop else { return }
                 self.encodedCrop = crop
-                self.mpv?.set("video-crop", crop.mpvValue)
-                self.videoAspect = Double(crop.w) / Double(max(crop.h, 1))
+                self.applyCrop()
                 self.updateSubtitlePosition()
+                if self.viewMode != .original { self.showOSD("Black bars hidden — Z to change") }
             }
         }
     }

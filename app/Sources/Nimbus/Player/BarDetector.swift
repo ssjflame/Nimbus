@@ -3,16 +3,34 @@ import Foundation
 /// Picture-size modes for letterboxed films.
 enum ViewMode: String, CaseIterable {
     case fit, zoom, fill
+    /// Exactly as encoded, burned-in black bars included (turns the automatic bar crop off).
+    case original
 
-    var next: ViewMode { self == .fit ? .zoom : self == .zoom ? .fill : .fit }
+    /// Z key order. "Original framing" is only offered when black bars were found and hidden.
+    func next(hasAutoCrop: Bool) -> ViewMode {
+        switch self {
+        case .fit: return .zoom
+        case .zoom: return .fill
+        case .fill: return hasAutoCrop ? .original : .fit
+        case .original: return .fit
+        }
+    }
     /// mpv `panscan`: 0 = whole picture, 1 = crop to fill the window, in between = partial.
-    var panscan: Double { self == .fit ? 0 : self == .zoom ? 0.5 : 1 }
-    var label: String { self == .fit ? "Fit" : self == .zoom ? "Zoom" : "Fill" }
+    var panscan: Double { self == .zoom ? 0.5 : self == .fill ? 1 : 0 }
+    var label: String {
+        switch self {
+        case .fit: return "Fit"
+        case .zoom: return "Zoom"
+        case .fill: return "Fill"
+        case .original: return "Original framing (with bars)"
+        }
+    }
     var announcement: String {
         switch self {
         case .fit: return "Fit — whole picture"
         case .zoom: return "Zoom — edges slightly cropped"
         case .fill: return "Fill — edges cropped"
+        case .original: return "Original framing — black bars shown"
         }
     }
 
@@ -32,7 +50,7 @@ enum BarDetector {
         var mpvValue: String { "\(w)x\(h)+\(x)+\(y)" }
     }
 
-    private static let cacheKey = "encodedCrops"     // path|size → "WxH+X+Y" or "none"
+    private static let cacheKey = "encodedCrops2"    // path|size → "WxH+X+Y" or "none"
 
     static func ffmpegPath() -> String? {
         ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"]
@@ -54,12 +72,14 @@ enum BarDetector {
         return crop
     }
 
-    /// Samples 5 points (10–90 % through). A crop is only returned when ≥ 3 usable samples agree within 8 px with
-    /// the LARGEST detected picture (so a dark scene can't over-crop, and one full-height IMAX scene cancels it),
-    /// and it removes at least 6 % of the height or width.
+    /// Display-only: nothing is ever written to the file. Samples 16 points across the WHOLE film (4 %–96 %).
+    /// A crop is only returned when the bars are the same everywhere: every usable sample (≥ 12, near-black
+    /// frames ignored) agrees within 8 px, none is full-frame (IMAX-expanded or deliberately letterboxed scenes
+    /// cancel it), and it removes at least 6 % of the height or width.
     static func detect(ffmpeg: String, path: String, width: Int, height: Int, duration: Double) -> Crop? {
         var samples: [Crop] = []
-        for f in [0.1, 0.3, 0.5, 0.7, 0.9] {
+        for i in 0..<16 {
+            let f = 0.04 + Double(i) * (0.92 / 15)
             if let c = sample(ffmpeg: ffmpeg, path: path, at: duration * f), c.w > width / 3, c.h > height / 3 {
                 samples.append(c)
             }
@@ -68,13 +88,13 @@ enum BarDetector {
     }
 
     /// Pure decision step (unit-testable).
-    /// Example: 1920×1080 file, samples 1920×800 ×4 and 1920×796 → crop 1920×800+0+140.
-    /// Example: one sample 1920×1080 (IMAX scene) → nil.
+    /// Example: 1920×1080 file, 14 samples 1920×800 and 2 × 1920×796 → crop 1920×800+0+140.
+    /// Example: one sample 1920×1080 (IMAX scene) → nil.  One sample 1920×1040 (different bars) → nil.
     static func decide(_ samples: [Crop], width: Int, height: Int) -> Crop? {
-        guard samples.count >= 3, let largest = samples.max(by: { $0.w * $0.h < $1.w * $1.h }) else { return nil }
+        guard samples.count >= 12, let largest = samples.max(by: { $0.w * $0.h < $1.w * $1.h }) else { return nil }
         if largest.h >= height - 8 && largest.w >= width - 8 { return nil }          // full frame somewhere
         let agreeing = samples.filter { abs($0.w - largest.w) <= 8 && abs($0.h - largest.h) <= 8 }
-        guard agreeing.count >= 3 else { return nil }
+        guard agreeing.count == samples.count else { return nil }                    // bars must never change
         let removedH = Double(height - largest.h) / Double(height)
         let removedW = Double(width - largest.w) / Double(width)
         guard removedH >= 0.06 || removedW >= 0.06 else { return nil }
