@@ -6404,6 +6404,63 @@ def start_backup_scheduler():
     threading.Thread(target=loop, daemon=True, name="nimbus-backups").start()
 
 
+# ---------------------------------------------------------------- shrinking files (encode.py)
+import encode as nimbus_encode
+
+
+def _encode_title_of(vid):
+    try:
+        for t in (scan_library() or {}).get("titles", []):
+            if t.get("videoPath") == vid:
+                return t.get("title") or ""
+            for e in t.get("episodes") or []:
+                if e.get("videoPath") == vid:
+                    return "%s · S%02dE%02d" % (t.get("title") or "", int(e.get("season") or 0), int(e.get("episode") or 0))
+    except Exception:
+        pass
+    return Path(str(vid)).stem
+
+
+def remap_video_id(old, new):
+    """A file was replaced by a re-encoded one with a different name: move watch progress + manual markers."""
+    if not old or not new or old == new:
+        return
+    with STATE_LOCK:
+        for f in (STATE_DIR.glob("p*.json") if STATE_DIR.exists() else []):
+            st = read_json(f) or {}
+            prog = st.get("progress") or {}
+            if old in prog:
+                prog[new] = prog.pop(old)
+                st["progress"] = prog
+                write_json(f, st)
+    try:
+        allm = read_json(MARKERS_MANUAL) if MARKERS_MANUAL.exists() else {}
+        if isinstance(allm, dict) and old in allm:
+            allm[new] = allm.pop(old)
+            write_json(MARKERS_MANUAL, allm)
+    except Exception:
+        pass
+
+
+def _encode_is_remote(f):
+    """Is this real file path on a remote (Google Drive) library folder? (path-based; see _is_remote_file(vid) below)"""
+    try:
+        fs = str(Path(f).resolve())
+        return any(r.get("remote") and fs.startswith(str(Path(r["path"]).resolve())) for r in roots()) or "NimbusDrive" in fs
+    except Exception:
+        return False
+
+
+def start_encoder():
+    try:
+        nimbus_encode.init({"data_dir": DATA, "ffmpeg": FFMPEG, "ffprobe": FFPROBE, "lib_path": lib_path,
+                            "inside_lib": inside_lib, "rel": rel, "media_info": lambda v: media_info(v),
+                            "is_remote": _encode_is_remote, "title_of": _encode_title_of, "remap": remap_video_id,
+                            "invalidate": invalidate_scan, "load_config": load_config})
+    except Exception as e:
+        print("  Encoder queue unavailable:", e)
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = BRAND.title() + "/1.0"
     protocol_version = "HTTP/1.1"
@@ -6635,6 +6692,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if self.command != "HEAD":
                     self.wfile.write(blob)
                 return
+            if path.startswith("/api/encode/"):   # shrink-files queue (host only)
+                if not self.can_manage():
+                    return self.send_error_json(403, "Only the host can manage encoding")
+                if path == "/api/encode/caps":
+                    return self.send_json(nimbus_encode.caps())
+                if path == "/api/encode/queue":
+                    return self.send_json(nimbus_encode.queue_state())
+                if path == "/api/encode/estimate":
+                    return self.send_json(nimbus_encode.get_estimate(qs_get(url, "key")))
+                if path == "/api/encode/log":
+                    data = nimbus_encode.job_log(qs_get(url, "job")).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    if self.command != "HEAD":
+                        self.wfile.write(data)
+                    return
+                return self.send_error_json(404, "Unknown encode endpoint")
             if path == "/api/backups":   # the automatic / safety backups kept on this computer
                 if not self.can_manage():
                     return self.send_error_json(403, "Only the host can see backups")
@@ -6893,6 +6969,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json(backup_import(body))
                 except nimbus_backup.BackupError as e:
                     return self.send_error_json(400, str(e))
+            if path.startswith("/api/encode/"):   # shrink-files queue (host only)
+                if not self.can_manage():
+                    if n > 0:
+                        self.rfile.read(min(n, 1024 * 1024))
+                    return self.send_error_json(403, "Only the host can manage encoding")
+                body = self.read_body_json()
+                if path == "/api/encode/estimate":
+                    return self.send_json(nimbus_encode.start_estimate(body.get("id"), body.get("preset"), body.get("settings")))
+                if path == "/api/encode/queue":
+                    ids = body.get("ids") or ([body.get("id")] if body.get("id") else [])
+                    if not ids:
+                        return self.send_error_json(400, "Nothing to add")
+                    return self.send_json({"ok": True, "jobs": nimbus_encode.add_jobs(ids, body.get("preset"), body.get("settings"),
+                                                                                 body.get("mode"))})
+                if path == "/api/encode/control":
+                    return self.send_json(nimbus_encode.control(body.get("action"), body.get("jobId"), body.get("to"), body.get("mode")))
+                return self.send_error_json(404, "Unknown encode endpoint")
             if path == "/api/art/pin":   # host picks the picture a title's cards use
                 if not self.can_manage():
                     return self.send_error_json(403, "Only the host can change artwork")
@@ -7228,6 +7321,7 @@ def main():
     start_net_monitor()
     start_backup_scheduler()
     detect_encoders()
+    start_encoder()
     MOVIES.mkdir(parents=True, exist_ok=True)
     SHOWS.mkdir(parents=True, exist_ok=True)
     host = "0.0.0.0" if "--lan" in sys.argv else "127.0.0.1"
