@@ -496,3 +496,21 @@ ones that are released, have at least one trailer key (`trailers`) and a hero st
 `heroLogo`). Normal catalogue item shape plus those fields. Cached in memory 30 min per page; a cold build returns
 what finished within ~4 s and keeps warming the rest. The front end picks ~72% from this pool and ~28% from the
 user's own library (titles with art), skipping the profile's last 10 heroes; one choice per page per page load.
+## Named lists (per profile)
+
+`/api/state?p=<pid>` now also returns `lists`: `[{id, title, subtitle, showOnHome, order, items:[{key, added}]}]`.
+The first list is always the default **My List** (`id: "mylist"`); the old `mylist` array stays in sync with it
+(both ways: a PATCH of `mylist` from an older client rewrites that list's items, keeping `added` times).
+Keys are the same title ids the front end already stores (`movie:123`, `tv:456`, library ids).
+
+- `GET /api/lists?p=<pid>` → `{lists}`
+- `POST /api/lists?p=<pid>` with JSON `{action, ...}` → `{ok, lists, mylist, created?}`; errors are 400 `{error}`.
+  - `create {title, subtitle?, showOnHome? (default true), key?}` → `created: <id>` (max 50 lists)
+  - `rename|update {id, title?, subtitle?, showOnHome?}`
+  - `delete {id}` (My List can't be deleted)
+  - `reorderLists {ids:[...]}` (My List always stays first)
+  - `add {id | ids:[...], key}` (added to the front) / `remove {id | ids:[...], key}`
+  - `move {id, key, to}` (0-based index in that list)
+  - `set {key, ids:[...]}` — exactly these lists contain the title (the "+" popover)
+- Same rules as My List: anyone using a profile (visitors included) can manage that profile's lists.
+- Backups include lists automatically (they live in the per-profile state file).
