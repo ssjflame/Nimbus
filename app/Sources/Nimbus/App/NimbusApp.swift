@@ -29,7 +29,7 @@ struct NimbusMacApp: App {
             MenuBarView()
                 .environmentObject(model)
         } label: {
-            Image("MenuBarIcon")
+            MenuBarLabel()
         }
         .menuBarExtraStyle(.menu)
     }
