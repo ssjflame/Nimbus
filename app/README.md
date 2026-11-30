@@ -78,6 +78,13 @@ Nimbus needs to live somewhere it can replace itself — your Applications folde
 
 Versions are plain `vMAJOR.MINOR.PATCH`; untagged CI builds report `0.1.0`, so any release counts as newer.
 
+## Smooth 4K playback and seeking
+
+- **Files on this Mac are opened directly.** When the video is in a library folder on this Mac (or on the Google Drive mount), the player reads the file itself instead of streaming it back through the Nimbus server — seeking in a 15 GB 4K film is much quicker. Files Nimbus can't reach as a path still stream over HTTP. Press ⌥⌘D while playing to see which (`source: localFile / driveFile / http`).
+- **Big cache:** up to ~1.5 GB ahead and 500 MB behind the playhead in memory, so skipping back is instant. Dragging the seek bar jumps to keyframes as you drag and lands exactly where you let go.
+- **Google Drive (when the app mounts it):** rclone reads ahead 2 GB, grows its download chunks up to 2 GB, and keeps watched parts in an on-disk cache in `~/.cache/nimbus-rclone` for two weeks, **capped at 100 GB of disk** (change with `defaults write io.github.ssjflame.nimbus driveCacheMaxGB 50`, then restart). Trade-off: a bigger cache = more disk used, but seeking back into anything recently watched comes from disk instead of the internet. If you mounted Drive yourself before opening the app, your own rclone flags are used instead.
+- Seeking *forward* into a part of a Drive file that isn't downloaded yet still has to fetch it from Google — that's limited by your internet speed (and anything else using it, like torrents or uploads).
+
 ## About the sound (honest version)
 
 - **TrueHD / DTS-HD MA are decoded bit-for-bit** (lossless) to 7.1 PCM. Nothing is converted to AAC like in a browser.

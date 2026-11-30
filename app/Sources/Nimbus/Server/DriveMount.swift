@@ -44,11 +44,16 @@ final class DriveMount: @unchecked Sendable {
         try? fm.createDirectory(at: cache, withIntermediateDirectories: true)
 
         if !isMounted() {
+            // Streaming-friendly VFS settings for big 4K files: start with small chunks (fast first frame), grow
+            // them up to 2G for sequential reading, read 2G ahead into the on-disk cache, and keep what was
+            // watched for two weeks so re-watching / seeking back is served from disk. The disk cache is capped
+            // (default 100 GB, `defaults write <bundle id> driveCacheMaxGB 50` to change).
+            let maxGB = max(10, UserDefaults.standard.integer(forKey: "driveCacheMaxGB").nonZero ?? 100)
             let args = [
                 "mount", "\(remote):", mountPoint.path,
-                "--vfs-cache-mode", "full", "--vfs-cache-max-size", "60G", "--vfs-cache-max-age", "336h",
-                "--vfs-read-chunk-size", "32M", "--vfs-read-chunk-size-limit", "1G", "--vfs-read-ahead", "256M",
-                "--buffer-size", "64M", "--dir-cache-time", "1000h", "--poll-interval", "30s", "--attr-timeout", "30s",
+                "--vfs-cache-mode", "full", "--vfs-cache-max-size", "\(maxGB)G", "--vfs-cache-max-age", "336h",
+                "--vfs-read-chunk-size", "32M", "--vfs-read-chunk-size-limit", "2G", "--vfs-read-ahead", "2G",
+                "--buffer-size", "256M", "--dir-cache-time", "1000h", "--poll-interval", "1m", "--attr-timeout", "30s",
                 "--cache-dir", cache.path, "--volname", "Google Drive", "--allow-non-empty", "--daemon",
             ]
             let r = Shell.run(rclone, args, timeout: 40)
@@ -74,4 +79,8 @@ final class DriveMount: @unchecked Sendable {
         }
         mountedByUs = false
     }
+}
+
+private extension Int {
+    var nonZero: Int? { self == 0 ? nil : self }
 }
