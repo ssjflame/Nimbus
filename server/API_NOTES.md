@@ -340,3 +340,43 @@ Response: `{ok, restored, profiles, skipped:[…], includedKeys, safetyBackup, c
 
 ### `GET /api/backups` (host only)
 `{dir, backups:[{name, size, at}]}` – automatic weekly backups (`auto-*.zip`, last 3 kept, checked every 6 h) and `pre-import-*.zip` safety copies, newest first.
+
+## Filters (filters.py) — `/api/catalog/filter`, `/api/genres`, `/api/library/filter`
+
+`GET /api/genres` → `{genres: [...unified names], subgenres: [{key, name, ids}], certs: ["U","PG","12","15","18"],
+runtime: {movie: [{key,name}], tv: [{key,name}]}, decades: ["1950s",...], languages: [{code,name}], countries: [{code,name}], scores: [6,7,8]}`.
+Sub-genre keyword `ids` are resolved at runtime via TMDB `/search/keyword` (exact name) and cached 30 days; offline
+they may be `[]`.
+
+`GET /api/catalog/filter` — existing params (`type=all|movie|show`, `genres`, `exclude` (unified names, comma),
+`sort=popular|rated|new|az`, `page`, `franchise`) plus, all optional and combinable:
+
+| param | example | meaning |
+|---|---|---|
+| `sub` | `psychological-thriller,heist` | include sub-genres (key or display name). One = its keyword ids OR-ed; several = AND across sub-genres (first id of each, TMDB can't group OR inside AND) |
+| `subExclude` | `zombie,slasher` | exclude every keyword id of those sub-genres (`without_keywords`) |
+| `cert` | `12,15` | UK age ratings U, PG, 12 (incl. 12A), 15, 18 (incl. R18). Films: TMDB discover `certification_country=GB` (films with no GB certificate are left out by TMDB). Shows: TMDB can't discover by certificate, so the page is filtered on the normalised `ageRating`; shows whose rating isn't cached yet are left out and counted in `certPending` (fetched in the background — ask again) |
+| `from`, `to` | `2001`, `2005` | release year range (inclusive). `to` is capped at today (released only) |
+| `decade` | `1990s` or `1980s,1990s` | decade(s) → year span; combined with from/to = intersection |
+| `runtime` | `lt90`, `90-120`, `120-150`, `gt150` (films); `lt30`, `30-60`, `gt60` (TV episode length) | comma = union. If only film buckets are given, shows are skipped (and vice versa) |
+| `lang` | `ja,ko` | original language (ISO 639-1, OR) |
+| `country` | `GB,US` | origin country (ISO 3166-1, OR) |
+| `score` | `7` | minimum TMDB vote average; adds a vote-count floor (films 200, TV 100) |
+
+Response: `{results, page, total_pages, ratingPending, artPending}` + `certPending` when `cert` is set.
+Genre `Anime` pins the language to `ja`: with `lang` not containing `ja` nothing matches. Franchise collections
+(film series not found via discover) honour years, language and score only.
+
+`GET /api/library/filter` — same params (no `sort`/`page`/`franchise`) → `{ids: [library title ids], pending: n}`.
+Genres/years use local fields; cert/runtime use the cached meta; sub-genres, language, country and score use cached
+TMDB details (fetched in parallel when online). Titles whose data isn't known yet are left out and counted in `pending`.
+Works offline from the cache.
+
+## Stable tag line — `tags` / `tagsPending`
+
+Every catalogue list item, library title, `/api/ratings` entry and `/api/catalog/details` carries either
+`tags: ["Dark","Intense","Emotional"]` (≤3 words: TMDB tone keywords first, filled from genres — the same words as
+details `moods`) or `tagsPending: true` (not known yet; it's being fetched in the background with the rating —
+show a placeholder, don't show genres and swap). List and details tags come from one function (`title_tags`) and
+are stored in `data/meta.json`, so they never differ. Library titles without a TMDB id get genre-based tags
+immediately (they can never change).

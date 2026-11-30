@@ -46,6 +46,9 @@ import webbrowser
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # sibling modules (filters.py) when run from elsewhere
+import filters  # noqa: E402
+
 BRAND = "Nimbus"  # <- rename the site here (and BRAND at the top of static/app.js)
 APP_VERSION = 10  # bump with static/app.js APP_VERSION so the page can spot an outdated server
 ROOT = Path(__file__).resolve().parent
@@ -1507,8 +1510,15 @@ def norm(item, kind=None):
         "catalog": True, "available": False, "hd": True,
         **dict(zip(("releaseDate", "released"), release_info(item, kind))),
         **_card_from_cache(kind, item["id"]),
-        **meta_fields(kind, item["id"]),
+        **_with_tags_flag(meta_fields(kind, item["id"])),
     }
+
+
+def _with_tags_flag(f):
+    """tagsPending: the final tag line isn't known yet (show a placeholder, never genres-then-moods)."""
+    if "tags" not in f:
+        f = dict(f, tagsPending=True)
+    return f
 
 
 def _art_cache_only(k, tid):
@@ -1552,7 +1562,7 @@ def norm_list(results, kind=None, limit=20, released=True):
             seen.add(n["id"])
             out.append(n)
     out = out[:limit]
-    warm_meta([(x["type"], x["tmdbId"]) for x in out if "ageRating" not in x])   # ratings for the next request
+    warm_meta([(x["type"], x["tmdbId"]) for x in out if "tags" not in x])   # ratings + tags for the next request
     warm_art([(x["type"], x["tmdbId"]) for x in out if x.get("artCached") is False])  # card art for the next request
     return out
 
@@ -1695,6 +1705,8 @@ def age_rating_of(d, is_show):
 
 def meta_from_details(d, is_show):
     m = {"ageRating": age_rating_of(d, is_show), "t": int(time.time())}
+    if isinstance(d.get("keywords"), dict):   # hover-card tags: same words the details window shows (see title_tags)
+        m["moods"] = title_tags(d)
     by = _ratings_by_country(d, is_show)
     for c in ["GB"] + EU_ORDER + ["US"] + sorted(by):          # descriptors: GB, then Europe, then US
         if c and by.get(c, ("", []))[1]:
@@ -1793,6 +1805,12 @@ def meta_cached(kind, tid):
     return m if m and not net_online() else None     # offline: stale is fine
 
 
+def meta_complete(kind, tid):
+    """Cached AND carries the hover-card tags (entries from older versions have no moods: refetch those)."""
+    m = meta_cached(kind, tid)
+    return bool(m) and m.get("moods") is not None
+
+
 def meta_fields(kind, tid):
     """Public hover-card fields from the cache only: ageRating, descriptors, runtime | seasonsCount + episodesCount.
     Missing entirely (no ageRating key) when not cached yet."""
@@ -1800,6 +1818,8 @@ def meta_fields(kind, tid):
     if not m:
         return {}
     out = {"ageRating": m.get("ageRating"), "descriptors": m.get("descriptors") or []}
+    if m.get("moods") is not None:
+        out["tags"] = m["moods"]
     for f in ("runtime", "seasonsCount", "episodesCount"):
         if m.get(f) is not None:
             out[f] = m[f]
@@ -1809,7 +1829,7 @@ def meta_fields(kind, tid):
 def fetch_meta(kind, tid):
     is_show = kind in ("tv", "show")
     k = "tv" if is_show else "movie"
-    d = tmdb_cached(f"/{k}/{int(tid)}", {"append_to_response": "content_ratings" if is_show else "release_dates"}, ttl=14 * 86400)
+    d = tmdb_cached(f"/{k}/{int(tid)}", {"append_to_response": "content_ratings,keywords" if is_show else "release_dates,keywords"}, ttl=14 * 86400)
     m = meta_from_details(d, is_show)
     meta_store(k, tid, m)
     return m
@@ -1833,7 +1853,7 @@ def warm_meta(keys, front=False):
                 key = _mkey(kind, tid)
             except (TypeError, ValueError):
                 continue
-            if key in _mwarm["queued"] or now - _mwarm["tried"].get(key, 0) < 600 or meta_cached(kind, tid):
+            if key in _mwarm["queued"] or now - _mwarm["tried"].get(key, 0) < 600 or meta_complete(kind, tid):
                 continue
             _mwarm["queued"].add(key)
             if front:
@@ -2215,6 +2235,15 @@ def moods_for(keywords, genres):
     return list(dict.fromkeys(out))[:3]
 
 
+def title_tags(d, kw=None):
+    """THE hover-card / details tag line (<=3 words): TMDB tone keywords, filled from genres. One function so list
+    items (meta cache) and the details window always agree."""
+    if kw is None:
+        lst = (d.get("keywords") or {}).get("keywords") or (d.get("keywords") or {}).get("results") or []
+        kw = [x["name"] for x in lst if isinstance(x, dict) and x.get("name")]
+    return moods_for(kw, [g.get("name") for g in d.get("genres", []) if g.get("name")])
+
+
 def catalog_details(kind, tid):
     is_show = kind == "show"
     k = "tv" if is_show else "movie"
@@ -2284,14 +2313,16 @@ def catalog_details(kind, tid):
                 backdrops=entry["backdrops"], cardImage=cf["cardImage"], cardImageHd=cf["cardImageHd"], cardImageKind=cf["cardImageKind"],
                 cardLogo=cf["cardLogo"], cardNeedsTitle=cf["cardNeedsTitle"], cardTier=cf["cardTier"], cardPinned=cf["cardPinned"])
     m = meta_from_details(d, is_show)
+    kw = keywords_of(d, k, tid)
+    m["moods"] = title_tags(d, kw)       # identical to what list items / hover cards get from the meta cache
     meta_store(k, tid, m)
     base["ageRating"], base["descriptors"], base["descriptorsSource"] = m["ageRating"], m["descriptors"], m["descriptorsSource"]
     base["hd"] = True
     if is_show:
         base["seasonsCount"], base["episodesCount"] = m.get("seasonsCount"), m.get("episodesCount")
-    kw = keywords_of(d, k, tid)
     base["keywords"] = kw[:6]
-    base["moods"] = moods_for(kw, base.get("genres") or [g.get("name") for g in d.get("genres", [])])
+    base["moods"] = m["moods"]
+    base["tags"] = m["moods"]
     base["originalLanguage"] = LANG_NAMES.get(d.get("original_language") or "", d.get("original_language") or "")
     base["spokenLanguages"] = [x.get("english_name") or x.get("name") for x in d.get("spoken_languages", []) if x.get("english_name") or x.get("name")]
     base["recommendations"] = norm_list((d.get("recommendations") or {}).get("results"), k, 12)
@@ -2953,6 +2984,11 @@ def library_meta(t):
         out["ageRating"] = {"cert": c, "system": "GB", "source": "library", "original": t["maturity"]} if c else out.get("ageRating")
     out.setdefault("ageRating", None)
     out.setdefault("descriptors", [])
+    if "tags" not in out:
+        if t.get("tmdbId"):
+            out["tagsPending"] = True        # warmed in the background with the rest of the meta
+        else:                                # not linked to TMDB: genres are all we'll ever have, so no flicker
+            out["tags"] = moods_for([], t.get("genres") or [])
     if is_show:
         eps = t.get("episodes") or []
         if eps:   # what's actually in the folder
@@ -3451,14 +3487,30 @@ def collection_parts(fr, include, exclude, sort):
     return out
 
 
-def catalog_filter(kind, include, exclude, sort, page, franchise=""):
-    """Films and/or shows matching ALL included genres, NONE of the excluded ones, optionally one franchise."""
+def subgenre_options():
+    """Sub-genres for the filter UI; keyword ids resolved (and cached 30 days) when online, else whatever is known."""
+    fetch = _kw_fetch if (net_online() and clean_key(load_config().get("tmdb_api_key", ""))) else None
+    try:
+        return filters.subgenre_list(fetch)
+    except Exception:
+        return filters.subgenre_list(None)
+
+
+def _kw_fetch(path, params):
+    return tmdb_cached(path, params, ttl=30 * 86400)
+
+
+def catalog_filter(kind, include, exclude, sort, page, franchise="", extra=None):
+    """Films and/or shows matching ALL included genres, NONE of the excluded ones, optionally one franchise, plus the
+    filters.py extras (sub-genres, UK age rating, years, runtime, language/country, min score). Released titles only."""
+    f = extra or filters.parse_extra({})
     kinds = ["movie", "tv"] if kind == "all" else ["tv" if kind == "show" else "movie"]
     include = [g for g in (include or []) if g in UNIFIED_GENRES]
     exclude = [g for g in (exclude or []) if g in UNIFIED_GENRES and g not in include]
     page = max(1, min(int(page or 1), 500))
     fr = resolve_franchise(franchise) if franchise else None
     genre_map()
+    today = today_str()
     jobs = []
     for k in kinds:
         inc, lang = genre_ids_for(include, k)
@@ -3466,23 +3518,40 @@ def catalog_filter(kind, include, exclude, sort, page, franchise=""):
             continue
         if fr and not (fr["companies"] or fr["keywords"]):
             continue  # collection-only franchise: handled below (films)
-        params = {"page": page, "include_adult": "false", **sort_params(sort, k),
-                  ("primary_release_date.lte" if k == "movie" else "first_air_date.lte"): today_str()}
-        if inc:
-            params["with_genres"] = ",".join(map(str, inc))
+        sub_p, sub_genres, impossible = filters.subgenre_params(f["subgenres"], f["subExclude"], k, _kw_fetch)
+        if impossible:
+            continue
+        rng = filters.runtime_range(f["runtime"], k)
+        if f["runtime"] and rng is None:
+            continue  # only buckets for the other kind were picked (film lengths -> no shows)
+        langs = f["langs"]
+        if lang:      # the Anime genre pins the language: keep it only if the language filter allows it
+            if langs and lang not in langs:
+                continue
+            langs = [lang]
+        params = {"page": page, "include_adult": "false", **sort_params(sort, k)}
+        params = filters.merge_params(params, filters.year_params(f["yearFrom"], f["yearTo"], k, today))
+        ids = list(inc) + [g for g in sub_genres if g not in inc]
+        if ids:
+            params["with_genres"] = ",".join(map(str, ids))
         exc = exclude_ids_for(exclude, k)
         if exc:
             params["without_genres"] = ",".join(map(str, exc))
-        if lang:
-            params["with_original_language"] = lang
-        if "Anime" in exclude and k in ("movie", "tv"):
+        params.update(filters.lang_params(langs, f["countries"]))
+        if "Anime" in exclude and k in ("movie", "tv") and "with_original_language" not in params:
             params.setdefault("without_original_language", "ja")
+        params = filters.merge_params(params, filters.runtime_params(rng))
+        params = filters.merge_params(params, filters.score_params(f["score"], k))
+        if k == "movie":
+            params.update(filters.cert_discover_params(f["certs"]))
+        params.update(sub_p)
         if fr:
             params.pop("vote_count.gte", None)
             if fr["companies"]:
                 params["with_companies"] = "|".join(map(str, fr["companies"]))
             if fr["keywords"]:
-                params["with_keywords"] = "|".join(map(str, fr["keywords"]))
+                kws = "|".join(map(str, fr["keywords"]))
+                params["with_keywords"] = kws + ("," + params["with_keywords"] if params.get("with_keywords") else "")
         jobs.append((k, params))
 
     def run(job):
@@ -3495,7 +3564,7 @@ def catalog_filter(kind, include, exclude, sort, page, franchise=""):
     lists = [r[0] for r in res]
     total = max([r[1] for r in res] or [0])
     if fr and fr["collections"] and "movie" in kinds:
-        parts = collection_parts(fr, include, exclude, sort)
+        parts = [p_ for p_ in collection_parts(fr, include, exclude, sort) if _part_ok(p_, f, today)]
         per = 20
         chunk = norm_list(parts[(page - 1) * per: page * per], "movie", per)
         total = max(total, (len(parts) + per - 1) // per)
@@ -3507,11 +3576,127 @@ def catalog_filter(kind, include, exclude, sort, page, franchise=""):
             if i < len(lst):
                 mixed.append(lst[i])
     seen, out = set(), []
+    cert_pending = 0
     for x in mixed:
-        if x["id"] not in seen:
-            seen.add(x["id"])
-            out.append(x)
-    return {"results": out, "page": page, "total_pages": total}
+        if x["id"] in seen:
+            continue
+        seen.add(x["id"])
+        if f["certs"] and (x["type"] == "show" or (fr and fr["collections"])):
+            ok = filters.cert_matches(x.get("ageRating"), f["certs"])   # TV can't be discovered by certificate
+            if ok is None:
+                cert_pending += 1
+                continue
+            if not ok:
+                continue
+        out.append(x)
+    resp = {"results": out, "page": page, "total_pages": total}
+    if f["certs"]:
+        resp["certPending"] = cert_pending   # shows whose rating isn't cached yet (being fetched): ask again later
+    return resp
+
+
+def _part_ok(p_, f, today):
+    """Collection parts (franchise films) don't go through /discover: apply what their fields allow."""
+    date = (p_.get("release_date") or "")[:10]
+    y = int(date[:4]) if date[:4].isdigit() else None
+    if f["yearFrom"] is not None and (y is None or y < f["yearFrom"]):
+        return False
+    if f["yearTo"] is not None and (y is None or y > f["yearTo"]):
+        return False
+    if f["langs"] and p_.get("original_language") not in f["langs"]:
+        return False
+    if f["score"] and (p_.get("vote_average") or 0) < f["score"]:
+        return False
+    return True
+
+
+def library_filter(qs):
+    """Library titles matching the same filters as /api/catalog/filter -> {"ids": [...], "pending": n}.
+    Uses local fields first, then cached TMDB details (fetched in parallel when online). Titles whose data isn't
+    known yet are left out and counted in pending."""
+    split = lambda v: [g for g in str(qs.get(v, "") or "").split(",") if g]
+    include = [g for g in split("genres") if g in UNIFIED_GENRES]
+    exclude = [g for g in split("exclude") if g in UNIFIED_GENRES and g not in include]
+    kind = qs.get("type", "all")
+    f = filters.parse_extra(qs)
+    gm = genre_map()
+    titles = [t for t in scan_library().get("titles", [])
+              if kind == "all" or (kind == "show") == (t.get("type") == "show")]
+    need_tmdb = bool(f["subgenres"] or f["subExclude"] or f["langs"] or f["countries"] or f["score"])
+    details = {}
+    if need_tmdb:
+        def det(t):
+            k = "tv" if t["type"] == "show" else "movie"
+            try:
+                return t["id"], tmdb_cached(f"/{k}/{int(t['tmdbId'])}", {"append_to_response": "keywords"}, ttl=7 * 86400)
+            except Exception:
+                return t["id"], None
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+            details = dict(ex.map(det, [t for t in titles if t.get("tmdbId")]))
+    sub_ids = {key: set(filters.resolve_subgenre(key, _kw_fetch)) for key in f["subgenres"] + f["subExclude"]} if need_tmdb else {}
+    out, pending = [], 0
+    for t in titles:
+        k = "movie" if t["type"] == "movie" else "tv"
+        names = set(t.get("genres") or [])
+        ok = True
+        for g in include:
+            want = {gm.get(i) for i in UNIFIED_GENRES[g].get(k, [])} - {None}
+            if not (names & want) and g not in names:
+                ok = False
+        for g in exclude:
+            if names & ({gm.get(i) for i in UNIFIED_GENRES[g].get(k, [])} - {None}):
+                ok = False
+        y = t.get("year")
+        if f["yearFrom"] is not None and (not y or y < f["yearFrom"]):
+            ok = False
+        if f["yearTo"] is not None and (not y or y > f["yearTo"]):
+            ok = False
+        if not ok:
+            continue
+        unknown = False
+        meta = library_meta(t) if (f["certs"] or f["runtime"]) else {}
+        if f["certs"]:
+            m_ = filters.cert_matches(meta.get("ageRating"), f["certs"])
+            unknown, ok = unknown or m_ is None, ok and m_ is not False
+        if f["runtime"]:
+            rng = filters.runtime_range(f["runtime"], k)
+            if rng is None:
+                ok = False
+            else:
+                mins = meta.get("runtime") if k == "movie" else None
+                d = details.get(t["id"]) if k == "tv" else None
+                if k == "tv":
+                    mins = (d or {}).get("episode_run_time", [None])[0] if d else None
+                m_ = filters.runtime_matches(mins, rng)
+                unknown, ok = unknown or m_ is None, ok and m_ is not False
+        if need_tmdb:
+            d = details.get(t["id"])
+            if not d:
+                unknown = True
+            else:
+                if f["langs"] and d.get("original_language") not in f["langs"]:
+                    ok = False
+                if f["countries"]:
+                    oc = set(d.get("origin_country") or []) | {c.get("iso_3166_1") for c in d.get("production_countries", [])}
+                    if not oc & set(f["countries"]):
+                        ok = False
+                if f["score"] and (d.get("vote_average") or 0) < f["score"]:
+                    ok = False
+                kwl = (d.get("keywords") or {})
+                kws = {x.get("id") for x in kwl.get("keywords", []) + kwl.get("results", [])}
+                for key in f["subgenres"]:
+                    if sub_ids.get(key) and not kws & sub_ids[key]:
+                        ok = False
+                for key in f["subExclude"]:
+                    if kws & sub_ids.get(key, set()):
+                        ok = False
+        if not ok:
+            continue
+        if unknown:
+            pending += 1
+            continue
+        out.append(t["id"])
+    return {"ids": out, "pending": pending}
 
 
 def franchise_match(key, ids):
@@ -6371,7 +6556,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     except Exception as e:
                         print(f"  ! art for {t.get('id')}: {e}")
                 lib["artPending"] = warm_library_art(lib.get("titles", []))   # fetches missing art in the background
-                warm_meta([(t["type"], t["tmdbId"]) for t in lib.get("titles", []) if t.get("tmdbId") and not meta_cached(t["type"], t["tmdbId"])],
+                warm_meta([(t["type"], t["tmdbId"]) for t in lib.get("titles", []) if t.get("tmdbId") and not meta_complete(t["type"], t["tmdbId"])],
                           front=True)   # library titles jump the queue
                 lib["ratingPending"] = meta_pending()
                 lib["canManage"] = self.can_manage()
@@ -6399,7 +6584,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 except ValueError as e:
                     return self.send_json({"error": str(e), "results": []})
             if path == "/api/genres":
-                return self.send_json({"genres": list(UNIFIED_GENRES)})
+                return self.send_json({"genres": list(UNIFIED_GENRES), "subgenres": subgenre_options(), **filters.options()})
+            if path == "/api/library/filter":
+                return self.send_json(library_filter({k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}))
             if path == "/api/franchises/search":
                 return self.send_json(franchise_search(qs_get(url, "q")))
             if path == "/api/franchises":
@@ -6423,7 +6610,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if what == "filter":
                         split = lambda v: [g for g in qs.get(v, "").split(",") if g]
                         res_ = catalog_filter(qs.get("type", "all"), split("genres"), split("exclude"),
-                                              qs.get("sort", "popular"), qs.get("page", 1), qs.get("franchise", ""))
+                                              qs.get("sort", "popular"), qs.get("page", 1), qs.get("franchise", ""),
+                                              filters.parse_extra(qs))
                         if isinstance(res_, dict):
                             res_ = dict(res_, ratingPending=meta_pending(), artPending=art_pending())
                         return self.send_json(res_)
