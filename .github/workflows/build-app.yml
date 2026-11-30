@@ -43,6 +43,39 @@ jobs:
             build 2>&1 | tee build.log | grep -E 'error:|warning: .*Nimbus|BUILD (SUCCEEDED|FAILED)' || true
           grep -q 'BUILD SUCCEEDED' build.log
 
+      - name: Report build errors as annotations
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os, re
+          log = open("build.log", errors="replace").read().splitlines() if os.path.exists("build.log") else []
+          seen, out = set(), []
+          ws = os.environ.get("GITHUB_WORKSPACE", "")
+          for i, line in enumerate(log):
+              if not re.search(r"(error:|ld: |Undefined symbols|xcodebuild: error|fatal error|Could not resolve package|failed to resolve)", line):
+                  continue
+              m = re.match(r"^(/[^:]+):(\d+):(?:(\d+):)?\s*(?:fatal )?error:\s*(.*)$", line)
+              if m:
+                  path = m.group(1)
+                  if ws and path.startswith(ws + "/"):
+                      path = path[len(ws) + 1:]
+                  key = (path, m.group(2), m.group(4))
+                  if key in seen: continue
+                  seen.add(key)
+                  out.append(f"::error file={path},line={m.group(2)}::{m.group(4)[:900]}")
+              else:
+                  ctx = " | ".join(l.strip() for l in log[i:i+4])[:900]
+                  if ctx in seen: continue
+                  seen.add(ctx)
+                  out.append(f"::error::{ctx}")
+              if len(out) >= 50: break
+          if not log:
+              out.append("::error::build.log missing (xcodegen or earlier step failed)")
+          for o in out: print(o)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("## Build errors\n\n" + ("\n".join("- " + o.split("::", 2)[-1] for o in out) or "none") + "\n")
+          PY
+
       - name: Zip app
         run: |
           cd build/Build/Products/Release
