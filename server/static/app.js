@@ -883,7 +883,30 @@ function revealBtn(path, { label = "Show in Finder", cls = "link-btn" } = {}) {
 const titleRevealPath = (t) => (!t || !t.available ? "" : titleRel(t));
 
 /* ---------------------------------------------------------------- hover preview card */
-const PV = { el: null, timer: null, hideTimer: null, card: null, vidTimer: null, pre: null, scrollUntil: 0, lastX: -1, lastY: -1 };
+const PV = { el: null, timer: null, hideTimer: null, card: null, vidTimer: null, pre: null, scrollUntil: 0, lastX: -1, lastY: -1,
+  clearTimer: null, peTimer: null, swipeTrack: null, swipeAt: 0 };
+/* Sideways swipes that start over the hover card belong to the row underneath it.
+   WebKit detail (why this is more than "forward the event"): a trackpad gesture is *latched* to the node it
+   started on — every following event of that gesture, including the inertial "momentum" tail, is dispatched to
+   that same node even after it moves or hides. If the card's DOM is emptied (old hidePreview(true)), the latched
+   node is detached and the rest of the swipe is silently lost — the row "doesn't scroll". So:
+     • hiding never detaches the card's nodes mid-gesture (the content is cleared ~450 ms later instead),
+     • the hidden card keeps forwarding sideways events to the row it came from while a gesture is live
+       (events < 150 ms apart), and
+     • the card gets pointer-events:none at once so *new* gestures land on the row itself. */
+const SWIPE_GAP = 150;
+function swipeForward(e) {
+  const tr = PV.swipeTrack;
+  if (!tr?._wheel || !tr.isConnected) return false;
+  const now = performance.now();
+  const live = now - PV.swipeAt < SWIPE_GAP;
+  const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY) || (e.shiftKey && e.deltaY);
+  // momentum tails can end with tiny, noisy deltas: once a sideways gesture is live keep it sideways
+  if (!sideways && !(live && Math.abs(e.deltaX) >= Math.abs(e.deltaY))) return false;
+  PV.swipeAt = now;
+  tr._wheel(e);
+  return true;
+}
 /* Scrolling never gets "stuck" on a hover card: any vertical scroll closes the open card instantly and new cards
    only open once the mouse itself moves again (like Netflix). The card never swallows wheel events. */
 (() => {
@@ -926,6 +949,7 @@ function showPreview(cardEl, t, opts = {}) {
   t = resolve(t);
   const pv = (PV.el = $("#preview"));
   hidePreview(true);
+  clearTimeout(PV.clearTimer); clearTimeout(PV.peTimer); pv.style.pointerEvents = "";
   PV.card = cardEl;
   const r = cardEl.getBoundingClientRect();
   const pad = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--pad")) || Math.max(14, innerWidth * 0.033);
@@ -936,6 +960,16 @@ function showPreview(cardEl, t, opts = {}) {
   else if (r.right > innerWidth - pad - r.width * 0.5) { left = Math.min(innerWidth - 8 - w, r.right - w); origin = "100%"; }
   const res = resumeInfo(t);
   const liked = likes()[t.id];
+  // Meta + tags are painted ONCE with their final values (no "genres, then moods a second later" swap):
+  // final now if the server already sent stable tags / the details are cached / there's nothing more to fetch,
+  // otherwise a quiet shimmer placeholder until the details arrive (or a short timeout).
+  const dKey = t.tmdbId ? `${t.type === "show" ? "show" : "movie"}:${t.tmdbId}` : "";
+  const dNow = dKey ? (DETAILS_READY.get(dKey) || DETAILS_READY.get(`tv:${t.tmdbId}`)) : null;
+  const willFetch = !!(ONLINE && t.tmdbId && !dNow);
+  const merged = (d) => d ? { ...d, ...Object.fromEntries(Object.entries(t).filter(([, v]) => v != null && v !== "" && !(Array.isArray(v) && !v.length))) } : t;
+  const stableTags = (x, d) => Array.isArray(x.tags) && x.tags.length && !x.tagsPending ? x.tags.slice(0, 3).map(esc).join(`<i class="sep">•</i>`) : null;
+  const tagsNow = stableTags(t) || (dNow ? (stableTags(dNow) || tagLine(merged(dNow), dNow)) : (willFetch ? null : tagLine(t, null)));
+  const metaNow = dNow || !willFetch || ("ageRating" in t && lengthLabel(t)) ? hoverMeta(merged(dNow)) : null;
   pv.innerHTML = `
     <div class="pv-media">
       <video playsinline></video>
@@ -953,9 +987,9 @@ function showPreview(cardEl, t, opts = {}) {
         <button class="round-btn" data-a="more" title="More info">${I.down}</button>
       </div>
       ${res && res.pct > 0 ? `<div class="pv-progress"><div class="bar"><i style="width:${res.pct * 100}%"></i></div><span>${res.ep ? `S${res.ep.season}:E${res.ep.episode} · ` : ""}${fmtLeft(res.d - res.t)}</span></div>` : ""}
-      <div class="pv-meta">${hoverMeta(t)}</div>
+      <div class="pv-meta${metaNow == null ? " pending" : ""}">${metaNow == null ? `<i class="pv-sk" style="width:58%"></i>` : metaNow}</div>
       ${opts.rank ? `<div class="pv-rank"><span class="badge-top10 sm"><b>TOP</b><b>10</b></span>#${opts.rank} in ${esc(opts.rankOf || "Top 10")}</div>` : ""}
-      <div class="pv-tags">${tagLine(t, null)}</div>
+      <div class="pv-tags${tagsNow == null ? " pending" : ""}">${tagsNow == null ? `<i class="pv-sk" style="width:72%"></i>` : tagsNow}</div>
     </div>`;
   Object.assign(pv.style, { left: left + scrollX + "px", width: w + "px", top: "0px" });
   const hgt = pv.offsetHeight || w * 9 / 16 + 140;
@@ -968,25 +1002,27 @@ function showPreview(cardEl, t, opts = {}) {
   requestAnimationFrame(() => pv.classList.add("show"));
   SFX.tick();
   paintArt(t, { host: pv.querySelector(".pv-media"), media: pv.querySelector(".pv-media"), title: pv.querySelector(".pv-logo"), card: true });
+  // fill whatever is still pending exactly once
+  const fill = (x, d) => {
+    if (PV.card !== cardEl) return;
+    const meta = pv.querySelector(".pv-meta.pending"), tags = pv.querySelector(".pv-tags.pending");
+    if (meta) { meta.innerHTML = hoverMeta(x); meta.classList.remove("pending"); meta.classList.add("pv-in"); }
+    if (tags) { tags.innerHTML = stableTags(x) || tagLine(x, d); tags.classList.remove("pending"); tags.classList.add("pv-in"); }
+  };
   if (t.tmdbId && !("ageRating" in t) && ONLINE) fetch(`/api/ratings?ids=${t.type === "show" ? "show" : "movie"}:${t.tmdbId}`).then((r) => r.json()).then((j) => {
     const v = j && (j[`${t.type === "show" ? "show" : "movie"}:${t.tmdbId}`] || j[`tv:${t.tmdbId}`]);
-    if (!v) return;
-    Object.assign(t, v);
-    const meta = pv.querySelector(".pv-meta");
-    if (meta && PV.card === cardEl) meta.innerHTML = hoverMeta(t);
+    if (v) Object.assign(t, v);   // merged into the one-time fill below; never repaints an already-final line
   }).catch(() => {});
-  // fill in rating / runtime / seasons / moods once the details arrive (catalogue titles)
-  if (ONLINE && t.tmdbId) catalogDetails(t.type, t.tmdbId).then((d) => {
-    if (!d || PV.card !== cardEl || !pv.classList.contains("show") && PV.card !== cardEl) return;
-    const x = { ...d, ...Object.fromEntries(Object.entries(t).filter(([, v]) => v != null && v !== "" && !(Array.isArray(v) && !v.length))) };
-    const meta = pv.querySelector(".pv-meta"), tags = pv.querySelector(".pv-tags");
-    if (meta) meta.innerHTML = hoverMeta(x);
-    if (tags) tags.innerHTML = tagLine(x, d);
-  });
+  if (willFetch) {
+    const giveUp = setTimeout(() => fill(t, null), 2500);   // offline / slow: settle on what we know, once
+    catalogDetails(t.type, t.tmdbId).then((d) => { clearTimeout(giveUp); fill(merged(d), d); });
+  }
   pv.onmouseleave = (e) => { if (e.relatedTarget === PV.card || PV.card?.contains(e.relatedTarget)) return; hidePreview(); };
   pv.onmouseenter = () => clearTimeout(PV.hideTimer);
   const rowTrack = cardEl.closest(".track");
-  pv.onwheel = (e) => { if (rowTrack?._wheel) rowTrack._wheel(e); };
+  PV.swipeTrack = rowTrack;
+  // stays attached after the card hides (see swipeForward): momentum events latched to the card's nodes still arrive here
+  pv.onwheel = (e) => { if (PV.swipeTrack === rowTrack) swipeForward(e); };
   pv.onpointerdown = (e) => { if (rowTrack?._grab && !e.target.closest("button")) rowTrack._grab(e); };
   pv.onpointermove = (e) => { if (rowTrack?._dragMove) rowTrack._dragMove(e); };
   pv.onpointerup = pv.onpointercancel = (e) => { if (rowTrack?._dragEnd) rowTrack._dragEnd(e); };
@@ -1024,8 +1060,17 @@ function hidePreview(instant) {
   if (!pv) return;
   killVideo(pv.querySelector("video"));
   killTrailers(pv);
+  const wasShown = pv.classList.contains("show");
   pv.classList.remove("show");
-  if (instant) pv.innerHTML = "";
+  if (instant && wasShown) {
+    // gone at once, but keep the nodes attached for a moment so a latched trackpad gesture isn't lost (WebKit)
+    pv.style.pointerEvents = "none";
+    clearTimeout(PV.peTimer); PV.peTimer = setTimeout(() => { pv.style.pointerEvents = ""; }, 400);
+    clearTimeout(PV.clearTimer);
+    PV.clearTimer = setTimeout(() => { if (!pv.classList.contains("show")) pv.innerHTML = ""; }, 450);
+  } else if (instant && !pv.classList.contains("show")) {
+    clearTimeout(PV.clearTimer); PV.clearTimer = setTimeout(() => { if (!pv.classList.contains("show")) pv.innerHTML = ""; }, 450);
+  }
   PV.card = null;
 }
 function metaHTML(t, full) {
@@ -1225,6 +1270,7 @@ function refreshListRow() {
 }
 /* ---------------------------------------------------------------- catalog (TMDB) */
 const DETAILS = new Map();
+const DETAILS_READY = new Map();   // type:id → resolved details (sync lookup, e.g. the hover card's first paint)
 async function catalogDetails(type, tid) {
   const k = `${type}:${tid}`;
   if (DETAILS.has(k)) return DETAILS.get(k);
@@ -1233,6 +1279,7 @@ async function catalogDetails(type, tid) {
     if (d.offline || d.error === "offline") { setOnline(false); DETAILS.delete(k); return null; }
     if (d.error) { if (d.error === "no_key") NO_KEY = true; DETAILS.delete(k); return null; }
     CAT.set(d.id, d);
+    DETAILS_READY.set(k, d);
     return d;
   }).catch(() => { DETAILS.delete(k); return null; });
   DETAILS.set(k, pr);
