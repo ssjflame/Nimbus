@@ -44,6 +44,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task { @MainActor in
+            let encode = EncodeMonitor.shared
+            if encode.isEncoding {
+                // Quitting stops the server; the encoder picks up from its last finished chunk next launch.
+                let alert = NSAlert()
+                alert.messageText = "Quit while encoding?"
+                alert.informativeText = "Encoding will pause and resume next time you open Nimbus."
+                alert.addButton(withTitle: "Quit")
+                alert.addButton(withTitle: "Keep Encoding")
+                NSApp.activate()
+                if alert.runModal() != .alertFirstButtonReturn {
+                    NSApp.reply(toApplicationShouldTerminate: false)
+                    return
+                }
+                await encode.pauseForQuit()
+            }
             AppModel.shared.shutdown { NSApp.reply(toApplicationShouldTerminate: true) }
         }
         return .terminateLater
