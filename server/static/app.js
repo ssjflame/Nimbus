@@ -2738,13 +2738,22 @@ async function startPlayback(v, path, src, start, opts = {}) {
   if (P.video !== v) return;
   if (plan && plan.mode === "stream" && plan.vcopy && MSClass && !MSClass.isTypeSupported(plan.mime)) plan = await fetchPlan(path, { ...opts, vt: true });
   if (P.video !== v) return;
+  if (plan && !opts.keepTracks && opts.audio == null && window.NimbusLang) {   // preferred audio language (lang.js)
+    const best = NimbusLang.pick(plan.audio, NimbusLang.wanted(P.t), (a) => a.index);
+    if (best != null && best !== plan.audioIdx) {
+      const p2 = await fetchPlan(path, { ...opts, audio: best, vt: opts.vt || (plan.vcopy && plan.mode === "stream" && MSClass && !MSClass.isTypeSupported(plan.mime)) });
+      if (P.video !== v) return;
+      if (p2) plan = p2;
+    }
+  }
   P.plan = plan;
   if (!opts.keepTracks) {
     (plan?.embeddedSubs || []).forEach((sb) => addTrack(sb, false));
     applySubPref();
+    pairSubsWithAudio();
   }
   if (!plan || plan.mode === "direct") {
-    v.addEventListener("loadedmetadata", () => { if (start > 0) v.currentTime = start; applySubPref(); }, { once: true });
+    v.addEventListener("loadedmetadata", () => { if (start > 0) v.currentTime = start; applySubPref(); if (!opts.keepTracks) pairSubsWithAudio(); }, { once: true });
     v.src = src;
     v.play().catch(() => el.classList.add("paused"));
     return;
@@ -2755,6 +2764,7 @@ async function startPlayback(v, path, src, start, opts = {}) {
     await P.mse.open(start);
     if (P.video !== v) return;
     applySubPref();
+    if (!opts.keepTracks) pairSubsWithAudio();
     v.play().catch(() => el.classList.add("paused"));
   } catch (e) { if (P.video === v) showPlayError(e && e.message === "stream failed" ? "stream" : plan.ffmpeg ? "mse" : null); }
 }
@@ -2880,7 +2890,9 @@ async function switchAudio(i) {
   const a = plan.audio.find((x) => x.index === i); if (!a) return;
   STATE.prefs = { ...(STATE.prefs || {}), audioLang: a.lang };
   queueState({ prefs: { audioLang: a.lang } });
+  window.NimbusLang?.rememberShow(P.t, a.lang);   // series memory: the next episodes of this show use it too
   plan.audioIdx = i;
+  pairSubsWithAudio(true);
   if (P.mse) { await P.mse.setAudio(i, a.codec); return; }
   // direct-play file: switch to the streamed version with the chosen track
   const t = v.currentTime, wasPaused = v.paused;
@@ -2984,7 +2996,7 @@ function openMenu(kind) {
         return del ? `<div class="pl-subrow">${btn}<button class="pl-bin" data-del="${i}" title="Delete this subtitle file" aria-label="Delete subtitle">${BIN}</button></div>` : btn;
       }).join("")
       + `<div class="pl-sep"></div>`
-      + ((P.plan?.audio?.length || 0) > 1 ? `<button class="pl-find" data-audio>🔊 Audio <span class="pl-dim">${esc(P.plan.audio.find((a) => a.index === P.plan.audioIdx)?.label || "")}</span></button>` : "")
+      + ((P.plan?.audio?.length || 0) > 1 ? `<button class="pl-find" data-audio>🔊 Audio <span class="pl-dim">${esc(audioLabel(P.plan.audio.find((a) => a.index === P.plan.audioIdx)))}</span></button>` : "")
       + (SUBS.track && SUBS.el?.dataset.path && SYNCING.has(SUBS.el.dataset.path) ? `<button class="pl-find" disabled><span class="pl-spin"></span> Syncing to the audio…</button>`
         : SUBS.track && AUTOSYNC_OK && SUBS.el?.dataset.path ? `<button class="pl-find" data-autosync-go>✨ Auto-sync to audio</button>` : "")
       + (SUBS.track ? `<button class="pl-find" data-timing>⏱ Timing <span class="pl-dim">${fmtOff(SUBS.offset)}</span></button>` : "")
@@ -3019,6 +3031,7 @@ function openMenu(kind) {
       const i = +b.dataset.s;
       setSubTrack(i < 0 ? null : tracks[i]);
       store.set("subLabel", i < 0 ? null : tracks[i].label);
+      store.set("subOffByUser", i < 0);   // a deliberate "Off" — don't auto-enable subtitles for foreign audio
       closeMenu();
     };
   } else if (kind === "speed") {
@@ -3146,14 +3159,33 @@ function audioPanel(menu) {
   menu.className = "pl-menu open finder";
   const cur = P.plan.audioIdx;
   menu.innerHTML = `<h4 class="pl-find-head"><button class="pl-back-btn" data-back>‹</button> Audio</h4>`
-    + P.plan.audio.map((a) => `<button class="${a.index === cur ? "on" : ""}" data-ai="${a.index}">${esc(a.label)}</button>`).join("");
+    + P.plan.audio.map((a) => `<button class="${a.index === cur ? "on" : ""}" data-ai="${a.index}">${esc(audioLabel(a))}</button>`).join("");
   menu.onclick = (e) => {
     e.stopPropagation();
     if (e.target.closest("[data-back]")) { menu.className = "pl-menu"; return openMenu("subs"); }
     const b = e.target.closest("[data-ai]"); if (!b) return;
     closeMenu();
-    if (+b.dataset.ai !== cur) { switchAudio(+b.dataset.ai); toast(`Audio: ${P.plan.audio.find((a) => a.index === +b.dataset.ai).label}`); }
+    if (+b.dataset.ai !== cur) { switchAudio(+b.dataset.ai); toast(`Audio: ${audioLabel(P.plan.audio.find((a) => a.index === +b.dataset.ai))}`); }
   };
+}
+const audioLabel = (a) => (!a ? "" : window.NimbusLang ? NimbusLang.trackLabel(a) : a.label || "");
+/** Foreign-language audio → turn on full subtitles in your language; audio in your language → forced subs only (lang.js prefs). */
+function pairSubsWithAudio(userSwitched) {
+  const L = window.NimbusLang, v = P.video, plan = P.plan;
+  if (!L || !v || !plan || !(plan.audio || []).length) return;
+  const pr = L.prefs(); if (!pr.autoSubs) return;
+  const a = plan.audio.find((x) => x.index === plan.audioIdx); const al = L.norm(a && a.lang);
+  if (!al) return;
+  const tracks = [...v.textTracks], mine = (t) => L.norm(t.language) === pr.subLang, forced = (t) => /forced/i.test(t.label || "");
+  if (al !== pr.subLang) {
+    if (SUBS.track && !forced(SUBS.track) && !userSwitched) return;   // you already have subtitles on
+    if (!userSwitched && store.get("subOffByUser", false)) return;      // you switched subtitles off yourself
+    const tr = tracks.find((t) => mine(t) && !forced(t));
+    if (tr) setSubTrack(tr);
+  } else if (!SUBS.track || (userSwitched && SUBS.track && mine(SUBS.track) && !forced(SUBS.track) && !store.get("subLabel", null))) {
+    const tr = tracks.find((t) => mine(t) && forced(t));
+    if (tr) setSubTrack(tr); else if (userSwitched && SUBS.track && !store.get("subLabel", null)) setSubTrack(null);
+  }
 }
 function subsTimingPanel(menu) {
   menu.className = "pl-menu open finder timing";
@@ -4112,6 +4144,7 @@ function renderManage(app, tab) {
   const body = page.querySelector(".tab-body");
   ({ movie: manageMovie, show: manageShow, library: manageLibrary, settings: manageSettings }[tab] || manageMovie)(body);
   if (tab === "settings") window.NimbusFilters?.mountData(body);   // Settings → Data (filters.js)
+  if (tab === "settings") window.NimbusLang?.mountPlayback(body);   // Settings → Playback · audio language (lang.js)
 }
 
 function manageMovie(body) {
