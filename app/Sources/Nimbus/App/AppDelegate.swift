@@ -1,0 +1,47 @@
+import AppKit
+import Carbon
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Launched by "Open at Login"? Then start quietly in the menu bar.
+        if let event = NSAppleEventManager.shared().currentAppleEvent,
+           event.eventID == AEEventID(kAEOpenApplication),
+           event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem) {
+            Task { @MainActor in AppModel.shared.launchedHidden = true }
+        }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        Task { @MainActor in AppModel.shared.start() }
+
+        // No windows left → hide from the Dock and keep running in the menu bar.
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
+            let closing = note.object as? NSWindow
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                let visible = NSApp.windows.contains { w in
+                    w !== closing && w.isVisible && w.styleMask.contains(.titled)
+                }
+                if !visible { NSApp.setActivationPolicy(.accessory) }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { note in
+            guard let w = note.object as? NSWindow, w.styleMask.contains(.titled) else { return }
+            if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { Task { @MainActor in AppModel.shared.showMainWindow() } }
+        return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Task { @MainActor in
+            AppModel.shared.shutdown { NSApp.reply(toApplicationShouldTerminate: true) }
+        }
+        return .terminateLater
+    }
+}

@@ -1,0 +1,113 @@
+import Foundation
+
+/// JavaScript injected into the Nimbus page. See BRIDGE.md for the full contract.
+enum BridgeScripts {
+    /// Runs before the page's own scripts: tells Nimbus it's inside the Mac app.
+    static func documentStart(nativePlayer: Bool, spatialAudio: Bool, version: String) -> String {
+        """
+        window.NimbusApp = Object.assign(window.NimbusApp || {}, {
+          native: true, platform: "macos", version: \(jsString(version)),
+          nativePlayer: \(nativePlayer ? "true" : "false"), spatialAudio: \(spatialAudio ? "true" : "false"),
+          canPlay: ["truehd", "dts", "dts-hd", "eac3", "ac3", "flac", "mkv", "hevc", "av1", "vp9", "hdr10", "dolby-vision"]
+        });
+        document.documentElement.classList.add("in-mac-app");
+        """
+    }
+
+    /// Runs after app.js: routes "play" to the native player unless the page handles the bridge itself
+    /// (it can set `window.NimbusNative.handlesBridge = true` once it adopts BRIDGE.md directly).
+    static let shim = #"""
+    (function () {
+      if (window.__nimbusNativeShim) return;
+      window.__nimbusNativeShim = true;
+      var N = window.NimbusNative = window.NimbusNative || {};
+      function post(m) { try { window.webkit.messageHandlers.nimbus.postMessage(m); return true; } catch (e) { return false; } }
+      N.post = post;
+      if (typeof N.onProgress !== "function") {
+        N.onProgress = function (p) {
+          try {
+            if (p && p.path && p.duration > 0 && typeof setProg === "function") setProg(p.path, p.position, p.duration, p.titleId);
+            if (p && (p.event === "closed" || p.event === "ended" || p.event === "pause") && typeof flushState === "function") flushState(true);
+          } catch (e) { console.warn("[Nimbus app] progress", e); }
+        };
+      }
+      if (typeof N.onClosed !== "function") {
+        N.onClosed = function () {
+          try {
+            if (typeof overlayPauseHero === "function") overlayPauseHero(false);
+            if (location.hash.indexOf("#/watch") === 0) history.back();
+            else if (typeof route === "function") route(true);
+          } catch (e) {}
+        };
+      }
+      function enabled() { return !!(window.NimbusApp && window.NimbusApp.nativePlayer) && !N.handlesBridge; }
+      function abs(u) { if (!u) return null; try { return new URL(u, location.href).href; } catch (e) { return u; } }
+      function mediaUrl(path) { return location.origin + "/media/" + path.split("/").map(encodeURIComponent).join("/"); }
+      function subs(x) {
+        return ((x && x.subtitles) || []).map(function (s) {
+          return { url: abs(s.url), label: s.label || s.lang || "Subtitles", lang: s.lang || "", offset: +s.offset || 0, path: s.path || "" };
+        });
+      }
+      function item(t, e) {
+        var path = e ? e.videoPath : t.videoPath;
+        if (!path) return null;
+        var raw = e ? e.video : t.video;
+        return {
+          id: path, path: path,
+          url: raw && raw.indexOf("/media/") === 0 ? abs(raw) : mediaUrl(path),
+          title: t.title || "",
+          subtitle: e ? ("S" + e.season + ":E" + e.episode + (e.title ? " “" + e.title + "”" : "")) : (t.year ? String(t.year) : ""),
+          season: e ? e.season : null, episode: e ? e.episode : null, episodeTitle: e ? (e.title || null) : null,
+          thumb: e && e.thumb ? abs(e.thumb) : null,
+          subtitles: subs(e || t)
+        };
+      }
+      function build(t, ep, from) {
+        var items = [], current = 0;
+        if (t.type === "show") {
+          var eps = (t.episodes || []).filter(function (e) { return e && e.videoPath; });
+          eps.forEach(function (e, i) { var it = item(t, e); if (it) { if (ep && e.videoPath === ep.videoPath) current = items.length; items.push(it); } });
+        } else {
+          var it = item(t, null); if (it) items.push(it);
+        }
+        if (!items.length) return null;
+        var path = items[current].path, start = 0;
+        if (from != null) start = +from || 0;
+        else if (typeof getProg === "function") { var pr = getProg(path); if (pr && pr.d && pr.t / pr.d < 0.95) start = pr.t; }
+        return { action: "play", v: 1, titleId: t.id, title: t.title || "", type: t.type, start: start, current: current, items: items,
+                 backdrop: abs(t.backdrop || null), logo: abs(t.logo || null) };
+      }
+      var orig = window.openPlayer;
+      if (typeof orig !== "function") return;
+      window.openPlayer = function (t, ep, from) {
+        try {
+          if (enabled() && t && t.available) {
+            var req = build(t, ep, from);
+            if (req && post(req)) {
+              try { if (typeof hidePreview === "function") hidePreview(true); } catch (e) {}
+              try { if (typeof stopPreviews === "function") stopPreviews(); } catch (e) {}
+              try { if (typeof closeModal === "function") closeModal(true); } catch (e) {}
+              try { if (typeof overlayPauseHero === "function") overlayPauseHero(true); } catch (e) {}
+              try { if (typeof bumpPlays === "function") bumpPlays(t.id); } catch (e) {}
+              return;
+            }
+          }
+        } catch (e) { console.warn("[Nimbus app] native player unavailable — using the web player", e); }
+        return orig.apply(this, arguments);
+      };
+    })();
+    """#
+
+    static func jsString(_ s: String) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: [s]),
+              let json = String(data: data, encoding: .utf8) else { return "\"\"" }
+        return String(json.dropFirst().dropLast())   // ["…"] → "…"
+    }
+
+    static func jsJSON(_ obj: Any) -> String {
+        guard JSONSerialization.isValidJSONObject(obj),
+              let data = try? JSONSerialization.data(withJSONObject: obj),
+              let json = String(data: data, encoding: .utf8) else { return "null" }
+        return json
+    }
+}

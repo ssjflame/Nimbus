@@ -1,0 +1,120 @@
+import SwiftUI
+import AppKit
+
+struct MainWindowView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TitleBarStrip()
+                .frame(height: 28)
+            ZStack {
+                Theme.background
+                content
+            }
+        }
+        .background(Theme.background)
+        .ignoresSafeArea()
+        .preferredColorScheme(.dark)
+        .onAppear {
+            model.openMainWindowAction = { openWindow(id: "main") }
+            if model.launchedHidden {
+                model.launchedHidden = false
+                dismissWindow(id: "main")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.serverState {
+        case .running(let port, _):
+            if let url = URL(string: "http://127.0.0.1:\(port)/") {
+                NimbusWebView(url: url).id(port)
+            }
+        case .failed(let message):
+            StatusPanel(title: "Nimbus couldn't start", message: message, spinning: false) {
+                HStack(spacing: 12) {
+                    Button("Try Again") { model.restartServer() }
+                        .buttonStyle(NimbusButtonStyle(primary: true))
+                    Button("Choose Nimbus Folder…") { model.chooseFolder() }
+                        .buttonStyle(NimbusButtonStyle(primary: false))
+                    Button("Show Log") { model.openLog() }
+                        .buttonStyle(NimbusButtonStyle(primary: false))
+                }
+            }
+        case .starting, .idle:
+            StatusPanel(title: "Starting Nimbus…", message: model.driveStatus, spinning: true) { EmptyView() }
+        }
+    }
+}
+
+private struct StatusPanel<Actions: View>: View {
+    let title: String
+    let message: String
+    let spinning: Bool
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 96, height: 96)
+                .shadow(color: Theme.accent.opacity(0.25), radius: 24)
+            Text(title)
+                .font(.system(size: 24, weight: .bold))
+                .foregroundStyle(Theme.text)
+            Text(message)
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.muted)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 520)
+            if spinning {
+                ProgressView().controlSize(.small).tint(Theme.accent)
+            }
+            actions()
+        }
+        .padding(40)
+    }
+}
+
+/// White "Play"-style pill / grey translucent pill, like the Nimbus web buttons.
+struct NimbusButtonStyle: ButtonStyle {
+    let primary: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 14, weight: .semibold))
+            .padding(.horizontal, 18)
+            .padding(.vertical, 9)
+            .foregroundStyle(primary ? Color.black : Color.white)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(primary ? Color.white.opacity(configuration.isPressed ? 0.75 : 1) : Color.white.opacity(configuration.isPressed ? 0.3 : 0.2))
+            )
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// The 28-pt strip under the traffic lights: drag to move the window, double-click to zoom.
+struct TitleBarStrip: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { DragView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    final class DragView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+        override func draw(_ dirtyRect: NSRect) {
+            Theme.nsBackground.setFill()
+            dirtyRect.fill()
+        }
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 {
+                window?.performZoom(nil)
+            } else {
+                window?.performDrag(with: event)
+            }
+        }
+    }
+}
