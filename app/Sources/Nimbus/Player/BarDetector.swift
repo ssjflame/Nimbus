@@ -25,6 +25,15 @@ enum ViewMode: String, CaseIterable {
         case .original: return "Original framing (with bars)"
         }
     }
+    /// Second line in the Picture tab.
+    var detail: String {
+        switch self {
+        case .fit: return "Whole picture, black bars where the shape differs"
+        case .zoom: return "Halfway — a little of the edges cropped"
+        case .fill: return "Fills the screen — edges cropped"
+        case .original: return "Exactly as encoded, burned-in bars shown"
+        }
+    }
     var announcement: String {
         switch self {
         case .fit: return "Fit — whole picture"

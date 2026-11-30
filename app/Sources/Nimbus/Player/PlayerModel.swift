@@ -53,6 +53,13 @@ final class PlayerModel: ObservableObject {
     /// Menu order: your preferred / original audio languages first, then the rest A–Z.
     var audioGroups: TrackGroups { TrackOrdering.audio(audioTracks, preferred: audioPrefs.langs) }
 
+    /// Accent for checkmarks/selection in the player menus: the Nimbus theme colour if the page sent one.
+    var accent: Color {
+        if let hex = request.themeAccentHex?.trimmingCharacters(in: CharacterSet(charactersIn: "# ")),
+           hex.count == 6, let v = UInt32(hex, radix: 16) { return Color(hex: v) }
+        return Theme.accent
+    }
+
     // picture
     @Published var viewMode: ViewMode = .fit
     @Published var osdText: String?

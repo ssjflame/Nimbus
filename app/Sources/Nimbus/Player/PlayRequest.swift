@@ -40,6 +40,8 @@ struct PlayRequest {
     let subStyle: [String: Any]?
     /// Audio-language preferences from the page (lang.js): languages to try, show key, subtitle pairing.
     var audioPrefs: AudioPrefs
+    /// Nimbus theme accent from the page ("#5ab8ff"), if the page sends one; nil = default cloud blue.
+    let themeAccentHex: String?
 
     init?(message m: [String: Any], baseURL: URL) {
         func url(_ any: Any?) -> URL? {
@@ -98,5 +100,6 @@ struct PlayRequest {
         self.backdrop = url(m["backdrop"])
         self.subStyle = m["subStyle"] as? [String: Any]
         self.audioPrefs = AudioPrefs(m["audioPrefs"] as? [String: Any])
+        self.themeAccentHex = (m["themeAccent"] as? String) ?? ((m["theme"] as? [String: Any])?["accent"] as? String)
     }
 }
