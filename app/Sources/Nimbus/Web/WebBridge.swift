@@ -57,6 +57,12 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         evaluate("window.NimbusNative && window.NimbusNative.onProgress && window.NimbusNative.onProgress(\(BridgeScripts.jsJSON(payload)));")
     }
 
+    /// You picked an audio language in the native player: the page remembers it for that show (profile prefs).
+    func sendAudioChoice(showKey: String, titleId: String, lang: String) {
+        let payload: [String: Any] = ["showKey": showKey, "titleId": titleId, "lang": lang]
+        evaluate("window.NimbusNative && window.NimbusNative.onAudioChosen && window.NimbusNative.onAudioChosen(\(BridgeScripts.jsJSON(payload)));")
+    }
+
     func sendClosed(titleId: String, lastItem: PlayItem?) {
         let payload: [String: Any] = ["titleId": titleId, "path": lastItem?.path ?? ""]
         evaluate("window.NimbusNative && window.NimbusNative.onClosed && window.NimbusNative.onClosed(\(BridgeScripts.jsJSON(payload)));")

@@ -194,11 +194,11 @@ final class MPVController: @unchecked Sendable {
 
     /// One snapshot of the track list, read on mpv's own serial queue (so it can't race `shutdown`'s
     /// terminate/destroy and never blocks the main thread). Each entry has string values for: type, id, title,
-    /// lang, codec, selected, external, ff-index, demux-channel-count.
+    /// lang, codec, selected, external, ff-index, demux-channel-count, forced.
     func readTracks(_ completion: @escaping ([[String: String]]) -> Void) {
         queue.async { [weak self] in
             guard let self, self.isAlive else { return }
-            let keys = ["type", "id", "title", "lang", "codec", "selected", "external", "ff-index", "demux-channel-count"]
+            let keys = ["type", "id", "title", "lang", "codec", "selected", "external", "ff-index", "demux-channel-count", "forced"]
             let count = Int(self.getString("track-list/count") ?? "0") ?? 0
             var out: [[String: String]] = []
             for i in 0..<min(count, 256) {
