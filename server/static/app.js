@@ -4811,26 +4811,68 @@ function renderTidyPreview(panel, items, body) {
     } catch (err) { toast(err.message); btn.disabled = false; updateN(); }
   });
 }
+/* Review popup: files that are clearly the same thing (all episodes of one show in one folder, the parts of one
+   film) are ONE question. Confirming files the whole group; the server remembers the choice and files any other
+   waiting or future files with that name without asking again. */
+const rvBase = (p) => String(p || "").split("/").pop();
+function reviewGroupKey(it) {
+  if (it.group) return it.group;
+  const p = it.parsed || {};
+  const n = String(p.title || p.hint || rvBase(it.video)).toLowerCase().replace(/&/g, "and").replace(/[’'`]/g, "").replace(/[^a-z0-9]+/g, " ").replace(/\b(the|a|an)\b/g, " ").trim().replace(/\s+/g, " ");
+  const dir = it.video.split("/").slice(0, -1).join("/");
+  return p.kind === "episode" ? `show|${n}|${it.video.startsWith("@") ? it.video.split("/")[0] : ""}` : `movie|${n}|${p.year || ""}|${dir}`;
+}
+function groupReview(items) {
+  const map = new Map();
+  for (const it of items) {
+    const k = reviewGroupKey(it);
+    if (!map.has(k)) map.set(k, { key: k, items: [] });
+    map.get(k).items.push(it);
+  }
+  return [...map.values()].map((g) => {
+    g.items.sort((x, y) => ((x.parsed?.season || 0) - (y.parsed?.season || 0)) || ((x.parsed?.episode || 0) - (y.parsed?.episode || 0)) || x.video.localeCompare(y.video));
+    const lead = g.items.find((x) => x.candidates?.length) || g.items[0];
+    return { ...g, parsed: lead.parsed, candidates: lead.candidates || [], episodes: lead.parsed?.kind === "episode" };
+  });
+}
+function reviewToast(msg, onUndo) {
+  $("#rvToast")?.remove();
+  const el = h(`<div id="rvToast" class="rv-toast" role="status"><span>${esc(msg)}</span>${onUndo ? `<button data-undo>Undo</button>` : ""}</div>`);
+  document.body.append(el);
+  requestAnimationFrame(() => el.classList.add("show"));
+  const bye = () => { el.classList.remove("show"); setTimeout(() => el.remove(), 300); };
+  const t = setTimeout(bye, 7000);
+  el.querySelector("[data-undo]")?.addEventListener("click", async () => { clearTimeout(t); bye(); await onUndo(); });
+}
 async function openReview(items) {
   if (!items) { try { items = (await (await fetch("/api/tidy/status")).json()).review; } catch { items = []; } }
   $("#reviewWrap")?.remove();
   $("#reviewNudge")?.remove();
   if (!items.length) return toast("Nothing needs checking ✓");
-  const total = items.length;
-  let idx = 0, filed = 0, changed = false;
+  let groups = groupReview(items);
+  let idx = 0, filed = 0, left = 0, changed = false;
   const wrap = h(`<div id="reviewWrap" class="review-wrap"><div class="review">
     <button class="md-close" data-x aria-label="Close">${I.x}</button>
     <div class="rv-stage"></div></div></div>`);
   const stage = wrap.querySelector(".rv-stage");
-  const describe = (p) => !p ? "" : p.kind === "episode"
-    ? `Looks like episode ${p.season}×${String(p.episode).padStart(2, "0")} of “${p.title || "?"}”`
-    : `Looks like the film “${p.title || "?"}”${p.year ? ` (${p.year})` : ""}`;
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const describe = (g) => {
+    const p = g.parsed, n = g.items.length;
+    if (!p) return "";
+    if (g.episodes) return n > 1 ? `${plural(n, "episode")} that look like “${p.title || p.hint || "?"}”` : `Looks like episode ${p.season}×${String(p.episode).padStart(2, "0")} of “${p.title || "?"}”`;
+    return `${n > 1 ? `${n} files of ` : "Looks like "}the film “${p.title || "?"}”${p.year ? ` (${p.year})` : ""}`;
+  };
   const posterHTML = (c) => `<button class="rv-card" data-id="${c.tmdb_id}" data-kind="${c.kind}" data-title="${esc(c.title)}">
       <div class="rv-art">${c.poster ? `<img src="${esc(c.poster)}" alt="" loading="lazy">` : `<span>${esc((c.title || "?")[0])}</span>`}<i class="rv-tick">${I.check}</i></div>
       <b>${esc(c.title)}</b>
       <span class="rv-meta">${c.year || "—"} <i class="rv-chip">${c.kind === "show" ? "Series" : "Film"}</i>${c.score ? `<em>${Math.round(c.score * 100)}%</em>` : ""}</span>
     </button>`;
-  const dots = () => total > 1 ? `<div class="rv-dots">${items.map((_, i) => `<i class="${i === idx ? "on" : i < idx ? "done" : ""}"></i>`).join("")}</div>` : "";
+  const dots = () => {
+    const total = groups.length;
+    if (total < 2) return "";
+    if (total > 30) return `<div class="rv-bar"><i style="width:${Math.round((idx / total) * 100)}%"></i></div>`;
+    return `<div class="rv-dots">${groups.map((_, i) => `<i class="${i === idx ? "on" : i < idx ? "done" : ""}"></i>`).join("")}</div>`;
+  };
   const close = async () => {
     wrap.classList.remove("show"); setTimeout(() => wrap.remove(), 320);
     if (!$("#modalWrap").classList.contains("open") && !$("#player").classList.contains("open")) overlayPauseHero(false);
@@ -4840,37 +4882,54 @@ async function openReview(items) {
     stage.innerHTML = `<div class="rv-finish">
       <div class="rv-cloud">☁️</div>
       <h2>All sorted ✨</h2>
-      <p>${filed ? `${filed} title${filed === 1 ? "" : "s"} tidied and filed.` : "Nothing was changed."}${total - filed ? ` ${total - filed} left as ${total - filed === 1 ? "it was" : "they were"}.` : ""}</p>
+      <p>${filed ? `${plural(filed, "file")} tidied and filed.` : "Nothing was changed."}${left ? ` ${left} left as ${left === 1 ? "it was" : "they were"}.` : ""}</p>
       <button class="btn btn-white" data-done>Done</button></div>`;
     stage.querySelector("[data-done]").onclick = close;
   };
+  // the server just filed other waiting files of the same show/film: drop them from the questions still to come
+  const dropFiled = (videos) => {
+    const gone = new Set(videos);
+    groups = groups.map((g, i) => i <= idx ? g : { ...g, items: g.items.filter((x) => !gone.has(x.video)) }).filter((g, i) => i <= idx || g.items.length);
+  };
   const show = (dir = 1) => {
-    if (idx >= total) return finish();
-    const it = items[idx];
+    if (idx >= groups.length) return finish();
+    const g = groups[idx], n = g.items.length, many = n > 1;
+    const name = g.parsed?.title || g.parsed?.hint || "";
+    const files = g.items.slice(0, 3).map((x) => `<span title="${esc(x.video)}">${esc(x.name || rvBase(x.video))}</span>`).join("");
     stage.innerHTML = `<div class="rv-step ${dir < 0 ? "back" : ""}">
-      <div class="rv-top">${dots()}<span class="rv-of">${idx + 1} of ${total}</span></div>
-      <h2>Which one is this?</h2>
-      <p class="rv-file" title="${esc(it.video)}">${esc(it.name || it.video.split("/").pop())}</p>
-      ${it.candidates?.length ? `<p class="rv-hint">${esc(describe(it.parsed))}</p>` : ""}
-      <div class="rv-row">${it.candidates?.length ? it.candidates.slice(0, 6).map(posterHTML).join("") : `<p class="rv-none">${esc(BRAND)} couldn't find a match${it.parsed?.title ? ` for “${esc(it.parsed.title)}”` : ""}. Try searching below.</p>`}</div>
-      <button class="rv-more" data-more>Not here? Search for it</button>
+      <div class="rv-top">${dots()}<span class="rv-of">${idx + 1} of ${groups.length}</span></div>
+      ${many ? `<p class="rv-group">${esc(name || "These files")} · ${plural(n, g.episodes ? "episode" : "file")}</p>` : ""}
+      <h2>${many ? (g.episodes ? "Which show is this?" : "Which film is this?") : "Which one is this?"}</h2>
+      <p class="rv-file rv-files">${files}${n > 3 ? `<em>and ${n - 3} more</em>` : ""}</p>
+      ${g.candidates?.length ? `<p class="rv-hint">${esc(describe(g))}</p>` : ""}
+      <div class="rv-row">${g.candidates?.length ? g.candidates.slice(0, 6).map(posterHTML).join("") : `<p class="rv-none">${esc(BRAND)} couldn't find a match${name ? ` for “${esc(name)}”` : ""}. Try searching below.</p>`}</div>
+      <button class="rv-more" data-more>${many && g.episodes ? "Pick a different show" : "Not here? Search for it"}</button>
       <div class="rv-search" hidden>
         <div class="rv-pill"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
-          <input placeholder="Search by title (add a year to narrow it)" value="${esc(it.parsed?.title || "")}"></div>
-        <div class="seg rv-kind"><button data-k="movie" class="${it.parsed?.kind !== "episode" ? "on" : ""}">Films</button><button data-k="show" class="${it.parsed?.kind === "episode" ? "on" : ""}">Series</button></div>
+          <input placeholder="Search by title (add a year to narrow it)" value="${esc(name)}"></div>
+        <div class="seg rv-kind"><button data-k="movie" class="${!g.episodes ? "on" : ""}">Films</button><button data-k="show" class="${g.episodes ? "on" : ""}">Series</button></div>
       </div>
       <div class="rv-foot">
         <button class="rv-quiet" data-back ${idx ? "" : "disabled"}>${I.left} Back</button>
         <span style="flex:1"></span>
-        <button class="rv-quiet" data-keep title="Leave the file and its name as they are">Keep as is</button>
-        <button class="rv-quiet" data-skip title="Decide later">Skip</button>
+        <button class="rv-quiet" data-keep title="Leave ${many ? "these files and their names" : "the file and its name"} as they are">Keep as is</button>
+        <button class="rv-quiet" data-skip title="Decide later">${many ? "Skip all" : "Skip"}</button>
+        <button class="btn btn-white rv-use" data-use disabled>${many ? `Use this for all ${n}` : "Use this"}</button>
       </div></div>`;
     const step = stage.querySelector(".rv-step");
     const row = step.querySelector(".rv-row");
+    const useBtn = step.querySelector("[data-use]");
+    const select = (card) => {
+      row.querySelectorAll(".rv-card.sel").forEach((c) => c.classList.remove("sel"));
+      if (card) card.classList.add("sel");
+      useBtn.disabled = !card;
+    };
+    const first = row.querySelector(".rv-card");
+    if (first && (g.candidates[0]?.score || 0) >= 0.6) select(first);
     const search = async () => {
       const q = step.querySelector(".rv-pill input").value.trim(); if (!q) return;
       const kind = step.querySelector(".rv-kind .on")?.dataset.k || "movie";
-      row.innerHTML = `<div class="rv-none"><span class="dot-spin"></span> Searching…</div>`;
+      row.innerHTML = `<div class="rv-none"><span class="dot-spin"></span> Searching…</div>`; select(null);
       let j = {}; try { j = await (await fetch(`/api/tidy/search?q=${encodeURIComponent(q)}&kind=${kind}`)).json(); } catch {}
       row.innerHTML = j.results?.length ? j.results.map(posterHTML).join("") : `<p class="rv-none">Nothing found for “${esc(q)}”.</p>`;
     };
@@ -4883,25 +4942,39 @@ async function openReview(items) {
     step.querySelectorAll(".rv-kind button").forEach((b) => (b.onclick = () => {
       step.querySelectorAll(".rv-kind button").forEach((x) => x.classList.toggle("on", x === b)); search();
     }));
-    step.onclick = async (e) => {
-      const card = e.target.closest(".rv-card"), keep = e.target.closest("[data-keep]");
-      if (e.target.closest("[data-skip]")) { idx++; return show(1); }
-      if (e.target.closest("[data-back]")) { if (idx) { idx--; show(-1); } return; }
-      if (!card && !keep) return;
+    const apply = async (card, keep) => {
       if (step.classList.contains("busy")) return;
       step.classList.add("busy");
       if (card) card.classList.add("picked");
       try {
-        const r = await api("/api/tidy/apply", { items: [keep ? { video: it.video, action: "keep" }
-          : { video: it.video, tmdb_id: +card.dataset.id, kind: card.dataset.kind, title: card.dataset.title, parsed: it.parsed ? { ...it.parsed } : null }] });
-        const res = r.results[0];
-        if (!res.ok) throw new Error(res.error || "Couldn't apply that");
+        const payload = g.items.map((it) => keep ? { video: it.video, action: "keep" }
+          : { video: it.video, tmdb_id: +card.dataset.id, kind: card.dataset.kind, title: card.dataset.title, parsed: it.parsed ? { ...it.parsed } : null });
+        const r = await api("/api/tidy/apply", { items: payload });
+        const ok = (r.results || []).filter((x) => x.ok).length;
+        if (!ok) throw new Error((r.results || []).find((x) => !x.ok)?.error || "Couldn't apply that");
         changed = true;
-        if (!keep) filed++;
+        if (keep) left += ok; else filed += ok;
+        if (r.auto?.count) {
+          filed += r.auto.count;
+          dropFiled(r.auto.videos || []);
+          const what = r.auto.titles?.length === 1 ? ` of ${r.auto.titles[0]}` : "";
+          reviewToast(`Matched ${r.auto.count} more ${r.auto.count === 1 ? "file" : g.episodes ? "episodes" : "files"}${what}`, async () => {
+            try { await api("/api/tidy/undo", {}); toast("Undone"); changed = true; } catch (err) { toast(err.message); }
+          });
+        }
         await sleep(card ? 650 : 150);   // let the tick land before moving on
         idx++; show(1);
       } catch (err) { step.classList.remove("busy"); card?.classList.remove("picked"); toast(err.message); }
     };
+    step.onclick = (e) => {
+      const card = e.target.closest(".rv-card");
+      if (e.target.closest("[data-skip]")) { left += n; idx++; return show(1); }
+      if (e.target.closest("[data-back]")) { if (idx) { idx--; show(-1); } return; }
+      if (e.target.closest("[data-keep]")) return apply(null, true);
+      if (e.target.closest("[data-use]")) { const c = row.querySelector(".rv-card.sel"); if (c) apply(c, false); return; }
+      if (card) { if (!many && card.classList.contains("sel")) return apply(card, false); select(card); }
+    };
+    step.ondblclick = (e) => { const card = e.target.closest(".rv-card"); if (card) apply(card, false); };
   };
   wrap.querySelector("[data-x]").onclick = close;
   wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });

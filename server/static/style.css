@@ -2414,3 +2414,20 @@ button, .btn, .round-btn, a.btn, [role="button"] { cursor: pointer; -webkit-tap-
 /* ---- watched marks (Continue Watching rules) */
 .md-watched.on { background: rgba(255,255,255,.14); border-color: #fff; }
 .episode .progress.done i { background: rgba(255,255,255,.55); }
+
+/* review popup: one question per show/film group */
+.rv-group { margin: 0 0 6px; font-size: 13px; font-weight: 800; letter-spacing: .02em; color: var(--accent, #8fb8ff); }
+.rv-files { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.rv-files span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-files em { font-style: normal; color: #7d879a; }
+.rv-card.sel .rv-art { box-shadow: 0 0 0 3px #161a21, 0 0 0 6px #fff, 0 16px 30px rgba(0,0,0,.5); }
+.rv-use { margin-left: 6px; padding: 9px 18px; font-size: 14px; }
+.rv-use:disabled { opacity: .35; cursor: default; }
+.rv-bar { flex: 1; height: 4px; border-radius: 4px; background: rgba(255,255,255,.1); overflow: hidden; margin-right: 12px; }
+.rv-bar i { display: block; height: 100%; background: #fff; border-radius: 4px; transition: width .3s; }
+.rv-toast { position: fixed; left: 50%; bottom: 34px; transform: translate(-50%, 14px); opacity: 0; z-index: 10050; display: flex; align-items: center; gap: 14px;
+  padding: 11px 12px 11px 18px; border-radius: 999px; background: rgba(28,32,40,.96); color: #fff; font-weight: 700; font-size: 14px;
+  box-shadow: 0 12px 34px rgba(0,0,0,.5); transition: opacity .25s, transform .25s; }
+.rv-toast.show { opacity: 1; transform: translate(-50%, 0); }
+.rv-toast button { padding: 6px 14px; border-radius: 999px; background: rgba(255,255,255,.12); color: #fff; font-weight: 800; }
+.rv-toast button:hover { background: rgba(255,255,255,.22); }
