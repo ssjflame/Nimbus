@@ -5,19 +5,39 @@ Runs on your computer with Python only (no installs, no accounts).
 ## What's new in v0.1.0
 
 - **Native Mac app** (`app/`): plays originals directly (MKV, HEVC, HDR, lossless TrueHD/DTS 7.1), menu-bar icon,
-  one-click updates, your data kept in `~/Library/Application Support/Nimbus` so updates never touch it.
-- **Skip Intro / Skip Recap / Next Episode**: detected per season in the background (chapters → audio fingerprints →
+  one-click updates; your data lives in `~/Library/Application Support/Nimbus` (moved there automatically) so updates
+  never touch your keys, profiles or progress. Esc never leaves full screen (⌃Esc does); the Mac stays awake while a
+  video plays (not for trailers).
+- **Player panel**: one tidy *Audio · Subtitles · Picture* panel — English first, other languages folded away, proper
+  names ("Spanish (Latin America)"), Netflix-style subtitle placement, Nimbus/Original subtitle style, timing nudges.
+  *Picture*: Fit / Zoom / Fill and display-only removal of black bars baked into the whole film (always revertible).
+- **Audio languages**: anime starts in Japanese automatically, choices remembered per show, English subtitles turn on
+  for foreign audio; Settings → Playback for your language order.
+- **Compression (Shrink)**: per title or season — presets (Fine / Mid / Archive / Tidy tracks only / Custom), exact
+  size/time/quality estimates before anything runs, unlimited queue on the *Encoding* page and in the menu bar,
+  Background mode by default, chunked so nothing is lost if the Mac or Drive drops out, originals only binned after the
+  new file is verified. Keeps English + the original language and English subtitles by default (Advanced to choose).
+- **Lists**: as many named lists as you like (title + subtitle), "+" adds to any list, drag to reorder; a list only
+  shows on Home if you turn on *Show on Home*.
+- **Continue Watching**: stopping in the credits counts as watched; next episode takes its place; remove from the row
+  or mark watched/unwatched.
+- **Themes**: Profile menu → Appearance — 16 presets or any colour re-themes the whole app; Advanced for accent,
+  background, panels, text and the Home glow. Rounded corners everywhere; a bigger, Netflix-style details window.
+- **Skip Intro / Skip Recap / Next Episode**: worked out per season in the background (chapters → audio fingerprints →
   fallbacks), ready before you press play; the host can correct markers from the player.
+- **Browsing**: Shows / Movies tabs, one combined genre list (incl. Psychological Thriller, Heist, Time Travel…), age
+  rating, year/decade, length, language/country, score and status (Released / Coming soon / Ongoing / Ended) filters;
+  "Coming 12 Dec" badges on unreleased titles; Coming Soon row; Top 10 + "New on Nimbus"; banner trailers mostly from
+  what's popular with some of your own titles.
 - **People pages**, real file-quality badges (4K, HDR10, Dolby Vision, Atmos, 7.1) and a Technical details panel.
-- **Filters**: age rating (U/PG/12/15/18), 30 extra genres (Psychological Thriller, Heist, Time Travel…), year/decade,
-  length, language/country and minimum score — all combinable, for the catalogue and your own titles.
-- **Artwork**: one stable picture per title (never downgrades), host-only *Change artwork* picker, key art and
-  fanart.tv thumbs, local picture cache for instant reloads, sharp hero with a multi-colour ambient glow.
+- **Adding files**: the review popup asks once per show ("Sherlock · 26 episodes"), remembers your answers and skips
+  obvious matches.
+- **Artwork**: one stable picture per title (never downgrades), *Change artwork* picker, key art and fanart.tv thumbs,
+  local picture cache, sharp hero with a multi-colour ambient glow.
 - **Subtitles**: stricter matching and *Auto-sync to audio* (offset + frame-rate drift).
 - **Backups**: Settings → Data → Export / Import (API keys optional), plus weekly automatic backups.
 - Faster loading (keep-alive TMDB, stale-while-revalidate cache, gzip, lazy images), smoother 4K seeking and
-  streaming-friendly Google Drive settings, Coming Soon row and released-only rows, "New on Nimbus".
-- Removed: browser-friendly copies (originals always play).
+  streaming-friendly Google Drive settings. Removed: browser-friendly copies (originals always play).
 
 ## Start it — one command
 - **Mac:** double-click **`Nimbus.command`** (first time: right-click → Open). That's everything: it checks what's
