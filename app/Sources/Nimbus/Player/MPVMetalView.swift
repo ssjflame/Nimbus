@@ -15,6 +15,9 @@ final class MPVMetalLayer: CAMetalLayer {
 /// NSView backed by the Metal layer mpv draws into.
 final class MPVMetalView: NSView {
     let metalLayer = MPVMetalLayer()
+    /// Called (debounced) after the drawable size settles, e.g. at the end of a live resize or a full-screen switch.
+    var onSizeSettled: (() -> Void)?
+    private var settleWork: DispatchWorkItem?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -62,8 +65,22 @@ final class MPVMetalView: NSView {
         CATransaction.setDisableActions(true)
         if metalLayer.contentsScale != scale { metalLayer.contentsScale = scale }
         if metalLayer.frame != bounds { metalLayer.frame = bounds }
-        if metalLayer.drawableSize != pixels { metalLayer.drawableSize = pixels }
+        let changed = metalLayer.drawableSize != pixels
+        if changed { metalLayer.drawableSize = pixels }
         CATransaction.commit()
+        if changed { scheduleSettled() }
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        scheduleSettled()
+    }
+
+    private func scheduleSettled() {
+        settleWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.onSizeSettled?() }
+        settleWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
     }
 }
 
@@ -73,6 +90,8 @@ struct MPVVideoView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> MPVMetalView {
         let view = MPVMetalView(frame: NSRect(x: 0, y: 0, width: 1280, height: 720))
+        view.autoresizingMask = [.width, .height]
+        view.onSizeSettled = { [weak model] in model?.videoResized() }
         model.attach(layer: view.metalLayer)
         return view
     }
