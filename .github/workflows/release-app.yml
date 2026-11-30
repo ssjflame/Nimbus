@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to (re)build, e.g. v0.2.0'
+        description: 'Version to release, e.g. v0.2.0 (the tag is created if it does not exist)'
         required: true
 
 permissions:
@@ -25,9 +25,10 @@ jobs:
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
+      # Manual runs build the branch you pick in "Run workflow" (usually main); the release step
+      # creates the tag on that commit if it doesn't exist yet. Tag pushes build the tag itself.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
           fetch-depth: 0
 
       - name: Work out the version
@@ -97,7 +98,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" Nimbus.app.zip --clobber
           else
-            gh release create "$TAG" Nimbus.app.zip --title "Nimbus $TAG" --generate-notes
+            gh release create "$TAG" Nimbus.app.zip --title "Nimbus $TAG" --generate-notes --target "$GITHUB_SHA"
           fi
 
       - uses: actions/upload-artifact@v4
