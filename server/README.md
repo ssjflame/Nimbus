@@ -142,8 +142,11 @@ library folder called **Google Drive**, right next to your local films.
 Drive at `~/NimbusDrive`, adds `~/NimbusDrive/Nimbus` as the "Google Drive" library folder, and unmounts when you close it.
 Started without it, Nimbus still works - the Google Drive folder just shows as Not connected.
 
-**Tuning:** cache size defaults to 60 GB (`NIMBUS_CACHE_GB=100 nimbus`). Different remote/folder names:
-`NIMBUS_REMOTE=mydrive NIMBUS_DRIVE_FOLDER=Films nimbus`.
+**Tuning & disk use:** rclone keeps what you watch in a local cache (`~/.cache/nimbus-rclone`) so seeking around a
+film you've started doesn't download it again, and it reads up to 2 GB ahead while you watch. The cache may grow to
+**100 GB** by default and keeps files for 2 weeks (oldest dropped first when it's full). Change it with
+`"drive_cache_gb": 50` in `config.json` or `NIMBUS_CACHE_GB=50 nimbus`; make sure your Mac has that much free space.
+Different remote/folder names: `NIMBUS_REMOTE=mydrive NIMBUS_DRIVE_FOLDER=Films nimbus`.
 
 **Your own client ID (needed - rclone's shared one is being retired):** Google Cloud Console → new project → enable the
 Google Drive API → Google Auth Platform: app name, support email, Audience *External*, add yourself as a test user, add the
