@@ -80,6 +80,18 @@ jobs:
               f.write("## Build errors\n\n" + ("\n".join("- " + o.split("::", 2)[-1] for o in out) or "none") + "\n")
           PY
 
+      - name: Smoke-test the bundled server
+        working-directory: app
+        run: |
+          SRV=build/Build/Products/Release/Nimbus.app/Contents/Resources/server
+          for f in ../server/*.py; do test -f "$SRV/$(basename "$f")" || { echo "::error::$(basename "$f") wasn't bundled"; exit 1; }; done
+          test -f "$SRV/static/index.html" || { echo "::error::static/ wasn't bundled"; exit 1; }
+          TMP=$(mktemp -d)
+          (cd "$SRV" && NIMBUS_DATA_DIR="$TMP/data" NIMBUS_CONFIG="$TMP/config.json" PORT=8765 python3 server.py --no-browser > "$TMP/log.txt" 2>&1 &)
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8765/api/status > "$TMP/status.json" && break; sleep 1; done
+          cat "$TMP/status.json" || { echo "::error::bundled server didn't start"; cat "$TMP/log.txt"; exit 1; }
+          pkill -f "python3 server.py --no-browser" || true
+
       - name: Ad-hoc sign (Apple Silicon needs a signature to launch)
         run: |
           codesign --force --deep --sign - build/Build/Products/Release/Nimbus.app
