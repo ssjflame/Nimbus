@@ -1,0 +1,94 @@
+/* Nimbus icons — Netflix-style buttons, badges, tabs. Pair with icons.js */
+.ni { display: block; flex: none; }
+.ni-rating { display: inline-block; vertical-align: middle; flex: none; }
+
+/* Round icon buttons (hover card / modal action row) */
+.ni-btn {
+  --ni-size: 42px;
+  width: var(--ni-size); height: var(--ni-size);
+  border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 0; margin: 0; cursor: pointer;
+  color: #fff; background: rgba(42, 42, 42, .6);
+  border: 2px solid rgba(255, 255, 255, .5);
+  transition: border-color .15s ease, background-color .15s ease, transform .15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.ni-btn .ni { width: 55%; height: 55%; }
+.ni-btn:hover { border-color: #fff; background: rgba(255, 255, 255, .1); }
+.ni-btn:active { transform: scale(.94); }
+.ni-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.ni-btn-sm { --ni-size: 32px; }
+.ni-btn-md { --ni-size: 38px; }
+.ni-btn-lg { --ni-size: 46px; }
+.ni-btn-white { background: #fff; border-color: #fff; color: #000; }
+.ni-btn-white .ni-play { transform: translateX(6%); }
+.ni-btn-white:hover { background: rgba(255, 255, 255, .78); border-color: transparent; }
+.ni-btn-ghost { background: transparent; border-color: rgba(255, 255, 255, .5); }
+.ni-btn-ghost:hover { background: rgba(255, 255, 255, .1); }
+.ni-btn.is-on { border-color: #fff; }
+
+/* Big pill buttons (hero / modal): white Play, grey More Info */
+.ni-pill {
+  display: inline-flex; align-items: center; gap: .55em;
+  height: 2.6em; padding: 0 1.55em 0 1.25em;
+  border: 0; border-radius: 6px; cursor: pointer;
+  font: 600 clamp(15px, 1.25vw, 19px)/1 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  transition: background-color .15s ease, transform .15s ease;
+}
+.ni-pill .ni { width: 1.45em; height: 1.45em; }
+.ni-pill-white { background: #fff; color: #000; }
+.ni-pill-white:hover { background: rgba(255, 255, 255, .75); }
+.ni-pill-grey { background: rgba(109, 109, 110, .7); color: #fff; }
+.ni-pill-grey:hover { background: rgba(109, 109, 110, .4); }
+.ni-pill:active { transform: scale(.97); }
+.ni-pill:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.ni-pill[disabled] { opacity: .55; cursor: default; }
+
+/* HD / 4K / AD / CC badges */
+.ni-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 1.25em; padding: 0 .38em;
+  border: 1px solid rgba(255, 255, 255, .55); border-radius: 3px;
+  font: 600 .72em/1 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: .04em; color: rgba(255, 255, 255, .9);
+  vertical-align: middle; white-space: nowrap;
+}
+.ni-badge-cc { border: 0; padding: 0; height: auto; color: rgba(255, 255, 255, .85); }
+.ni-badge-cc .ni { width: 1.4em; height: 1.4em; }
+
+/* Meta line helper: "Series  (15)  3 Seasons  HD" */
+.ni-meta { display: flex; align-items: center; flex-wrap: wrap; gap: .5em .6em; color: #bcbcbc; }
+.ni-meta .ni-dot::before { content: "•"; color: #646464; }
+.ni-genres { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .55em; color: #fff; }
+.ni-genres > span + span::before { content: "•"; color: #646464; margin-right: .55em; }
+
+/* TOP 10 corner badge (top-left of card) */
+.ni-top10 {
+  position: absolute; top: 0; left: 0; z-index: 2;
+  width: 1.75em; height: 2.15em; font-size: 14px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: #e50914; color: #fff; border-bottom-left-radius: 0; border-top-left-radius: 4px;
+  font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  line-height: .95; pointer-events: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .35);
+}
+.ni-top10 span { font-size: .46em; font-weight: 700; letter-spacing: .02em; }
+.ni-top10 b { font-size: .92em; font-weight: 900; letter-spacing: -.04em; }
+
+/* Card tabs (bottom-centre of card) */
+.ni-tab-recent, .ni-tab-split {
+  position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); z-index: 2;
+  white-space: nowrap; pointer-events: none;
+  font: 700 12px/1 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+}
+.ni-tab-recent { background: #e50914; color: #fff; padding: 5px 9px 4px; border-radius: 3px 3px 0 0; }
+.ni-tab-split { display: flex; border-radius: 3px 3px 0 0; overflow: hidden; }
+.ni-tab-split > span { padding: 5px 9px 4px; }
+.ni-tab-split > span:first-child { background: #e50914; color: #fff; }
+.ni-tab-split > span:last-child { background: #fff; color: #000; }
+/* Use inline (non-absolute) variants in lists/tests */
+.ni-inline { position: static !important; transform: none !important; display: inline-flex; }
+/* vector HD/4K/AD badges: wrapper has no border, the SVG draws it */
+.ni-badge-v { border: 0; padding: 0; height: auto; }
+.ni-vbadge { display: block; }
