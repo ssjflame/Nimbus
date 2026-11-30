@@ -50,6 +50,113 @@ BRAND = "Nimbus"  # <- rename the site here (and BRAND at the top of static/app.
 APP_VERSION = 10  # bump with static/app.js APP_VERSION so the page can spot an outdated server
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
+
+
+def _in_mac_app():
+    """True when this server runs from inside a macOS .app bundle (Nimbus.app/Contents/Resources/server)."""
+    return sys.platform == "darwin" and ".app/Contents/" in str(ROOT)
+
+
+def _data_paths():
+    """Where Nimbus keeps its data and settings.
+    NIMBUS_DATA_DIR / NIMBUS_CONFIG win; inside Nimbus.app the default is ~/Library/Application Support/Nimbus;
+    otherwise (plain folder install) it stays ./data and ./config.json next to this file, as before."""
+    env_data = os.environ.get("NIMBUS_DATA_DIR", "").strip()
+    env_cfg = os.environ.get("NIMBUS_CONFIG", "").strip()
+    if env_data:
+        data = Path(env_data).expanduser()
+        cfg = data / "config.json"
+    elif _in_mac_app():
+        data = Path.home() / "Library" / "Application Support" / "Nimbus"
+        cfg = data / "config.json"
+    else:
+        data = ROOT / "data"
+        cfg = ROOT / "config.json"
+    if env_cfg:
+        cfg = Path(env_cfg).expanduser()
+    return data, cfg
+
+
+DATA, CONFIG_FILE = _data_paths()
+MIGRATE_MARKER = DATA / ".migrated.json"
+# small state worth copying first when moving an old install to a new data folder (caches come after, in the background)
+_STATE_NAMES = ("profiles.json", "state", "artchoice.json", "sub_offsets.json", "sub_scales.json", "markers",
+                "rename_log.json", "review.json", "tidy_seen.json", "tidy_kept.json", "meta.json", "overlay",
+                "backups", "folders.json")
+_MIGRATE_SKIP = ("run.json",)
+_MIGRATE_LOG = []
+
+
+def _copy_missing(src, dst, log):
+    """Copy src (file or folder) to dst without ever overwriting something newer that's already there."""
+    try:
+        if src.is_dir():
+            for f in src.rglob("*"):
+                if f.is_file() and f.name not in _MIGRATE_SKIP:
+                    t = dst / f.relative_to(src)
+                    if t.exists() and t.stat().st_mtime >= f.stat().st_mtime:
+                        continue
+                    t.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(f, t)
+            log.append("copied " + src.name + "/")
+        elif src.is_file():
+            if dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime:
+                log.append("kept newer " + dst.name)
+                return
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            log.append("copied " + src.name)
+    except Exception as e:   # a half-copied cache is fine; state is copied first
+        log.append("failed " + src.name + ": " + str(e))
+
+
+def _migrate_data():
+    """One-time copy of an older install's data/ + config.json into the new data folder.
+    Triggered by NIMBUS_MIGRATE_FROM=<old Nimbus folder>, or automatically when the new data folder is empty
+    and an old ./data sits next to this file. Copies (never moves); never overwrites newer data."""
+    src_root = os.environ.get("NIMBUS_MIGRATE_FROM", "").strip()
+    old = Path(src_root).expanduser() if src_root else ROOT
+    old_data, old_cfg = old / "data", old / "config.json"
+    if os.path.abspath(str(old_data)) == os.path.abspath(str(DATA)):
+        return   # plain folder install: nothing to move
+    if MIGRATE_MARKER.exists():
+        return
+    if not (old_data.is_dir() or old_cfg.is_file()):
+        return
+    if not src_root:   # automatic only into an empty new folder
+        if DATA.exists() and any(p.name != ".DS_Store" for p in DATA.iterdir()):
+            return
+    DATA.mkdir(parents=True, exist_ok=True)
+    log = _MIGRATE_LOG
+    if old_cfg.is_file() and old_cfg.resolve() != CONFIG_FILE.resolve():
+        _copy_missing(old_cfg, CONFIG_FILE, log)
+    names = [n for n in _STATE_NAMES if (old_data / n).exists()]
+    for n in names:
+        _copy_missing(old_data / n, DATA / n, log)
+    try:
+        MIGRATE_MARKER.write_text(json.dumps({"from": str(old), "at": time.time(), "log": log}, indent=1), "utf-8")
+    except Exception:
+        pass
+    print("  Moved your Nimbus data to " + str(DATA) + " (copied from " + str(old) + ")")
+    rest = [p for p in old_data.iterdir() if p.is_dir() or p.is_file()] if old_data.is_dir() else []
+    rest = [p for p in rest if p.name not in _STATE_NAMES and p.name not in _MIGRATE_SKIP]
+    if rest:   # caches (artwork, TMDB, probes…) follow in the background so startup stays fast
+        def bg():
+            for p in rest:
+                _copy_missing(p, DATA / p.name, log)
+            try:
+                MIGRATE_MARKER.write_text(json.dumps({"from": str(old), "at": time.time(), "log": log, "caches": True}, indent=1), "utf-8")
+            except Exception:
+                pass
+        threading.Thread(target=bg, daemon=True).start()
+
+
+try:
+    _migrate_data()
+except Exception as _e:   # never block startup over a migration problem
+    print("  Couldn't copy old Nimbus data: " + str(_e))
+
+
 def _library_path():
     """Where the films live: --library PATH, the NIMBUS_LIBRARY env var, "library_path" in config.json,
     or the library folder next to this file. Point it at a Google Drive / rclone / NAS folder if you like."""
@@ -60,7 +167,7 @@ def _library_path():
     if os.environ.get("NIMBUS_LIBRARY"):
         return Path(os.environ["NIMBUS_LIBRARY"]).expanduser()
     try:
-        cfg = json.loads((ROOT / "config.json").read_text("utf-8"))
+        cfg = json.loads(CONFIG_FILE.read_text("utf-8"))
         if cfg.get("library_path"):
             return Path(cfg["library_path"]).expanduser()
     except Exception:
@@ -71,8 +178,6 @@ def _library_path():
 LIB = _library_path()
 MOVIES = LIB / "movies"
 SHOWS = LIB / "shows"
-CONFIG_FILE = ROOT / "config.json"
-DATA = ROOT / "data"
 PROFILES_FILE = DATA / "profiles.json"
 STATE_DIR = DATA / "state"
 STATE_LOCK = threading.Lock()
@@ -357,15 +462,15 @@ LANG_NAMES = {"en": "English", "eng": "English", "es": "Spanish", "spa": "Spanis
               "pt-br": "Portuguese (BR)", "zh-cn": "Chinese (Simplified)", "zh-tw": "Chinese (Traditional)"}
 
 
-SUB_OFFSETS_FILE = ROOT / "data" / "sub_offsets.json"
+SUB_OFFSETS_FILE = DATA / "sub_offsets.json"
 
 
 def sub_offsets():
     return read_json(SUB_OFFSETS_FILE) if SUB_OFFSETS_FILE.exists() else {}
 
 
-SUB_SCALES_FILE = ROOT / "data" / "sub_scales.json"   # frame-rate fixes from auto-sync: {sub path: scale}
-SUBSYNC_CACHE = ROOT / "data" / "subsync_cache.json"
+SUB_SCALES_FILE = DATA / "sub_scales.json"   # frame-rate fixes from auto-sync: {sub path: scale}
+SUBSYNC_CACHE = DATA / "subsync_cache.json"
 SUBSYNC_STATUS = {}                                   # sub path -> {"state": "running"|"done"|"error", ...}
 
 
@@ -6150,7 +6255,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                        "ffmpeg": bool(FFMPEG), "fanart": fanart_on(), "version": APP_VERSION,
                                        # pictures through the local cache: on for this computer / LAN / your own tailnet,
                                        # off for public Funnel visitors (TMDB's CDN is faster for them than your upload)
-                                       "imgProxy": img_cache_enabled() and not self.headers.get("Tailscale-Funnel-Request")})
+                                       "imgProxy": img_cache_enabled() and not self.headers.get("Tailscale-Funnel-Request"),
+                                       **({"dataDir": str(DATA), "configPath": str(CONFIG_FILE)} if self.can_manage() else {})})
             if path == "/img":
                 src = qs_get(url, "u")
                 if not src or not img_host_allowed(src):
