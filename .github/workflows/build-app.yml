@@ -3,7 +3,7 @@ name: Build Nimbus.app
 on:
   push:
     branches: [main]
-    paths: ['app/**', '.github/workflows/build-app.yml']
+    paths: ['app/**', 'server/**', '.github/workflows/build-app.yml']
   pull_request:
   workflow_dispatch:
 
