@@ -2450,6 +2450,7 @@ function renderEpisodes(t, season) {
   const box = $("#mdEpisodes");
   const eps = t.episodes.filter((e) => e.season === season);
   const cur = resumeInfo(t)?.ep;
+  prefetchMarkers(t, season);
   box.innerHTML = `<div class="md-section-head"><h3>Episodes</h3></div>
     <div class="md-season-line"><b>Season ${season}:</b>${ratingBadge(certOf(t), "sm")}<span class="md-season-src">${srcChip(t, "sm")}</span></div><div class="ep-list"></div>`;
   box.querySelector(".md-section-head").append(seasonPicker(t.seasons.map((s) => ({ season: s, name: "Season " + s, count: t.episodes.filter((e) => e.season === s).length })), season, (s) => renderEpisodes(t, s)));
@@ -2595,7 +2596,7 @@ function openPlayer(t, ep, from) {
   };
   el.querySelector(".pl-vol input").oninput = (e) => { v.volume = +e.target.value; v.muted = v.volume === 0; store.set("volume", v.volume); };
   el.querySelector(".pl-skip").onclick = (e) => { e.stopPropagation(); doSkip(); };
-  P.markers = null; P.creditsState = null; P.creditsDismissed = false; P.skipTo = null; P.skipShownAt = 0;
+  P.markers = null; P.markRefetched = false; P.creditsState = null; P.creditsDismissed = false; P.skipTo = null; P.skipShownAt = 0;
   loadMarkers(path);
   el.onmousemove = wake;
   el.ontouchstart = wake;
@@ -3363,23 +3364,36 @@ function teardownPlayer() {
    Markers come from the server (/api/markers: detected per episode, or set by the host). A title's own
    skipIntro (set in the editor) is the fallback.                                                         */
 let MARKERS_OK = null;   // null = unknown, false = this server has no /api/markers
+const markersPrefetched = new Set();
+/* Host only, fire-and-forget: ask the server to work out Skip Intro / credits for a season as soon as it's
+   opened in the details window, so markers are ready before the first episode starts. */
+function prefetchMarkers(t, season) {
+  if (!CAN_MANAGE || MARKERS_OK === false || !t || !t.id || !t.episodes?.length) return;
+  const key = t.id + "|" + season;
+  if (markersPrefetched.has(key)) return;
+  markersPrefetched.add(key);
+  fetch(`/api/markers/prefetch?title=${encodeURIComponent(t.id)}&season=${encodeURIComponent(season)}`, { cache: "no-store" }).catch(() => {});
+}
 const FLAG_ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg>';
-async function loadMarkers(path) {
+async function loadMarkers(path, tries = 0) {
   clearTimeout(P.markPoll);
   if (MARKERS_OK === false || !path) return;
-  let j = null;
+  let j = null, failed = false;
   try {
     const r = await fetch(`/api/markers?id=${encodeURIComponent(path)}`, { cache: "no-store" });
     if (r.status === 404 || (r.headers.get("content-type") || "").includes("text/html")) { MARKERS_OK = false; $("#player .pl-marks-btn")?.remove(); return; }
     j = await r.json();
     MARKERS_OK = true;
-  } catch { j = null; }
+  } catch { j = null; failed = true; }
   if (P.path !== path) return;
   if (j && !j.error) P.markers = j;
-  if (j?.pending) P.markPoll = setTimeout(function poll() {
+  // keep asking while the server is still detecting (every 5 s), and retry a few network hiccups —
+  // a single failed request used to mean no Skip Intro for the whole episode
+  const again = j?.pending || (failed && tries < 6);
+  if (again) P.markPoll = setTimeout(function poll() {
     if (P.path !== path) return;
-    if (P.video && !P.video.paused) loadMarkers(path); else P.markPoll = setTimeout(poll, 10000);
-  }, 10000);
+    if (P.video && !P.video.paused) loadMarkers(path, failed ? tries + 1 : 0); else P.markPoll = setTimeout(poll, 5000);
+  }, 5000);
 }
 function curMarks() {
   const m = P.markers || {};
@@ -3391,6 +3405,7 @@ function curMarks() {
 }
 function updateSkip(v, el) {
   const mk = curMarks(), ct = v.currentTime, btn = el.querySelector(".pl-skip");
+  if (!mk.credits && !P.markRefetched && v.duration > 0 && ct / v.duration > 0.8 && P.path) { P.markRefetched = true; loadMarkers(P.path); }
   if (!btn) return;
   let skip = null;
   if (mk.recap && ct >= (+mk.recap.start || 0) && ct < +mk.recap.end - 0.8) skip = { label: "Skip Recap", to: +mk.recap.end };
