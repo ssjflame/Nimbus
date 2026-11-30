@@ -8,6 +8,8 @@ struct MediaTrack: Identifiable, Hashable {
     let label: String
     let detail: String
     let selected: Bool
+    var codec: String = ""
+    var title: String? = nil
 }
 
 struct Markers: Equatable {
@@ -41,6 +43,8 @@ final class PlayerModel: ObservableObject {
     // UI
     @Published var controlsVisible = true { didSet { if controlsVisible != oldValue { updateSubtitlePosition() } } }
     @Published var subtitleMode: SubtitleMode = .current
+    @Published var showDebugHUD = false
+    @Published var debugLines: [String] = []
     @Published var showTrackMenu = false
     @Published var isFullScreen = false
     @Published var markers = Markers()
@@ -82,8 +86,8 @@ final class PlayerModel: ObservableObject {
             player.onEvent = { [weak self] event in self?.handle(event) }
             mpv = player
             player.set("volume", double: volume)
-            subPos = targetSubPos()
-            player.set("sub-pos", double: subPos)
+            subMargin = targetSubMargin()
+            player.set("sub-margin-y", String(subMargin))
             loadCurrent(start: request.start)
             progressTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.reportProgress("tick") }
@@ -104,6 +108,7 @@ final class PlayerModel: ObservableObject {
         creditsDismissed = false
         countdownTimer?.invalidate()
         audioTracks = []
+        tracksLoaded = false
         subtitleTracks = []
         mediaInfoAudio = [:]
         hdrLabel = nil
@@ -142,6 +147,7 @@ final class PlayerModel: ObservableObject {
             if let v = value as? Double { subDelay = v }
         case "video-params/primaries":
             updateHDRLabel()
+            refreshVideoAspect()
         default:
             break
         }
@@ -155,6 +161,7 @@ final class PlayerModel: ObservableObject {
             addExternalSubtitles()
             refreshTracks()
             updateHDRLabel()
+            refreshVideoAspect()
         case .tracksChanged:
             refreshTracks()
         case .endFile(let eof, let error):
@@ -194,20 +201,30 @@ final class PlayerModel: ObservableObject {
 
     func toggleMute() { mpv?.set("mute", flag: !muted); poke() }
 
-    func selectAudio(_ id: Int) { mpv?.set("aid", String(id)) }
+    func selectAudio(_ id: Int) { mpv?.selectTrack("aid", id: id) }
 
+    /// Switching subtitles — checklist (verify by hand on a Mac):
+    ///  1. MKV with 2+ embedded text tracks: pick each in turn while playing → video keeps playing, no freeze.
+    ///  2. Same while paused → picture stays, subtitle appears/changes after the next frame.
+    ///  3. Nimbus (external) subtitle with a web-player offset → offset applied; switching back to built-in → 0.
+    ///  4. "Off" → no subtitles, menu shows Off selected; S key toggles on/off.
+    ///  5. Open the menu before the file has loaded → "Loading…" row, then tracks appear without reopening.
+    /// Everything here is asynchronous: the main thread never waits on mpv while it refresh-seeks the stream.
     func selectSubtitle(_ id: Int?) {
         guard let id else {
-            mpv?.set("sid", "no")
+            mpv?.selectTrack("sid", id: nil)
             UserDefaults.standard.set(false, forKey: "subtitlesOn")
             return
         }
-        mpv?.set("sid", String(id))
-        UserDefaults.standard.set(true, forKey: "subtitlesOn")
-        // External Nimbus subtitles keep the timing offset you set in the web player.
-        if let t = subtitleTracks.first(where: { $0.id == id }), let off = externalSubOffsets[t.label] {
-            mpv?.set("sub-delay", double: off)
+        let track = subtitleTracks.first(where: { $0.id == id })
+        if let track {
+            mpv?.setAsync("sub-ass-override", SubtitlePlacement.assOverride(mode: subtitleMode, codec: track.codec, title: track.title))
         }
+        mpv?.selectTrack("sid", id: id)
+        UserDefaults.standard.set(true, forKey: "subtitlesOn")
+        // External Nimbus subtitles keep the timing offset you set in the web player; built-in tracks start at 0.
+        let off = track.flatMap { externalSubOffsets[$0.label] } ?? 0
+        mpv?.set("sub-delay", double: off)
     }
 
     func nudgeSubtitles(_ delta: Double) {
@@ -227,52 +244,101 @@ final class PlayerModel: ObservableObject {
     // MARK: subtitle look & placement
 
     private var subtitleStyle: SubtitleStyle { SubtitleStyle(prefs: request.subStyle) }
-    private var subPos: Double = 100
-    private var subPosTimer: Timer?
+    private var subMargin: Int = SubtitlePlacement.defaultMarginUnits
+    private var subMarginTimer: Timer?
+    private var videoAspect: Double?
 
     func setSubtitleMode(_ mode: SubtitleMode) {
         guard mode != subtitleMode else { return }
         subtitleMode = mode
         SubtitleMode.current = mode
-        for (k, v) in subtitleStyle.mpvProperties(mode: mode) { mpv?.set(k, v) }
-    }
-
-    /// Where subtitles sit (mpv's sub-pos, 100 = bottom). Near the bottom like Netflix; while the control bar is
-    /// showing they move up just enough to clear it, then glide back down when it hides.
-    private func targetSubPos() -> Double {
-        var pos = 100 - subtitleStyle.raise
-        if controlsVisible {
-            let height = window?.contentLayoutRect.height ?? 800
-            let controlBar: Double = 120                         // scrubber + buttons, in points
-            pos -= min(28, controlBar / max(Double(height), 300) * 100)
+        for (k, v) in subtitleStyle.mpvProperties(mode: mode) where k != "sub-margin-y" { mpv?.set(k, v) }
+        if let t = subtitleTracks.first(where: \.selected) {
+            mpv?.setAsync("sub-ass-override", SubtitlePlacement.assOverride(mode: mode, codec: t.codec, title: t.title))
         }
-        return min(100, max(50, pos))
+        mpv?.set("sub-margin-y", String(subMargin))
     }
 
-    private var subPosFrom: Double = 100
-    private var subPosTo: Double = 100
-    private var subPosStep = 0
-    private static let subPosSteps = 8
+    /// Distance of the dialogue from the bottom of the picture (mpv `sub-margin-y`). `sub-pos` stays at 100.
+    private func targetSubMargin() -> Int {
+        let size = window?.contentLayoutRect.size ?? CGSize(width: 1280, height: 800)
+        return SubtitlePlacement.marginY(windowWidth: Double(size.width), windowHeight: Double(size.height),
+                                         videoAspect: videoAspect, controlsVisible: controlsVisible,
+                                         raisePercent: subtitleStyle.raise)
+    }
 
+    private func refreshVideoAspect() {
+        mpv?.readStrings(["video-params/aspect", "dwidth", "dheight"]) { [weak self] v in
+            guard let self else { return }
+            var a = Double(v["video-params/aspect"] ?? "")
+            if a == nil, let w = Double(v["dwidth"] ?? ""), let h = Double(v["dheight"] ?? ""), h > 0 { a = w / h }
+            if let a, a > 0.1, a != self.videoAspect {
+                self.videoAspect = a
+                self.updateSubtitlePosition()
+            }
+        }
+    }
+
+    private var marginFrom = 0
+    private var marginTo = 0
+    private var marginStep = 0
+    private static let marginSteps = 8
+
+    /// Glides the subtitles up when the control bar appears and back down when it hides (~0.2 s).
     private func updateSubtitlePosition() {
-        let target = targetSubPos()
-        guard abs(target - subPos) > 0.1 else { return }
-        subPosTimer?.invalidate()
-        subPosFrom = subPos
-        subPosTo = target
-        subPosStep = 0
-        subPosTimer = Timer.scheduledTimer(withTimeInterval: 0.025, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.subPosTick() }
+        let target = targetSubMargin()
+        guard target != subMargin else { return }
+        subMarginTimer?.invalidate()
+        marginFrom = subMargin
+        marginTo = target
+        marginStep = 0
+        subMarginTimer = Timer.scheduledTimer(withTimeInterval: 0.025, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.marginTick() }
         }
     }
 
-    private func subPosTick() {
-        subPosStep += 1
-        let t = min(1, Double(subPosStep) / Double(Self.subPosSteps))
+    private func marginTick() {
+        marginStep += 1
+        let t = min(1, Double(marginStep) / Double(Self.marginSteps))
         let eased = 1 - pow(1 - t, 3)
-        subPos = subPosFrom + (subPosTo - subPosFrom) * eased
-        mpv?.set("sub-pos", double: (subPos * 10).rounded() / 10)
-        if t >= 1 { subPosTimer?.invalidate(); subPosTimer = nil }
+        let value = Int((Double(marginFrom) + Double(marginTo - marginFrom) * eased).rounded())
+        if value != subMargin {
+            subMargin = value
+            mpv?.set("sub-margin-y", String(value))
+        }
+        if t >= 1 { subMarginTimer?.invalidate(); subMarginTimer = nil }
+    }
+
+    // MARK: debug HUD (⌥⌘D)
+
+    private var debugTimer: Timer?
+
+    func toggleDebugHUD() {
+        showDebugHUD.toggle()
+        debugTimer?.invalidate()
+        debugTimer = nil
+        guard showDebugHUD else { return }
+        refreshDebug()
+        debugTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshDebug() }
+        }
+    }
+
+    private func refreshDebug() {
+        let names = ["sub-pos", "sub-margin-y", "sub-ass-override", "sub-scale", "sub-scale-by-window", "sub-use-margins",
+                     "sub-font-size", "osd-dimensions/w", "osd-dimensions/h", "osd-dimensions/mt", "osd-dimensions/mb",
+                     "video-params/w", "video-params/h", "video-params/aspect", "current-tracks/sub/codec",
+                     "current-tracks/sub/title", "current-tracks/sub/lang", "sid", "sub-delay", "mpv-version"]
+        mpv?.readStrings(names) { [weak self] v in
+            guard let self else { return }
+            let win = self.window?.contentLayoutRect.size ?? .zero
+            var lines = names.map { "\($0): \(v[$0] ?? "–")" }
+            lines.append(String(format: "window: %.0f × %.0f pt, controls: %@, mode: %@, target margin: %d",
+                                win.width, win.height, self.controlsVisible ? "shown" : "hidden",
+                                self.subtitleMode.label, self.targetSubMargin()))
+            lines.append("aspect used: \(self.videoAspect.map { String(format: "%.4f", $0) } ?? "unknown")")
+            self.debugLines = lines
+        }
     }
 
     /// The video area changed size. While playing, mpv/libplacebo rebuild the swapchain on the next frame; while
@@ -441,36 +507,73 @@ final class PlayerModel: ObservableObject {
         }
     }
 
+    private var tracksRefreshPending = false
+
+    /// Coalesces bursts of track-list/aid/sid change events and reads the list off the main thread.
     private func refreshTracks() {
-        guard let mpv else { return }
-        let count = Int(mpv.getString("track-list/count") ?? "0") ?? 0
+        guard let mpv, !tracksRefreshPending else { return }
+        tracksRefreshPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self else { return }
+            mpv.readTracks { [weak self] list in
+                guard let self else { return }
+                self.tracksRefreshPending = false
+                self.applyTracks(list)
+            }
+        }
+    }
+
+    private func applyTracks(_ list: [[String: String]]) {
         var audio: [MediaTrack] = []
         var subs: [MediaTrack] = []
-        for i in 0..<count {
-            let p = "track-list/\(i)/"
-            guard let type = mpv.getString(p + "type"), let id = Int(mpv.getString(p + "id") ?? "") else { continue }
-            let title = mpv.getString(p + "title")
-            let lang = mpv.getString(p + "lang")
-            let codec = mpv.getString(p + "codec") ?? ""
-            let selected = mpv.getString(p + "selected") == "yes"
+        for t in list {
+            guard let type = t["type"], let id = Int(t["id"] ?? "") else { continue }
+            let title = t["title"].flatMap { $0.isEmpty ? nil : $0 }
+            let lang = t["lang"].flatMap { $0.isEmpty ? nil : $0 }
+            let codec = t["codec"] ?? ""
+            let selected = t["selected"] == "yes"
             switch type {
             case "audio":
-                let ch = Int(mpv.getString(p + "demux-channel-count") ?? "") ?? 0
-                let ff = Int(mpv.getString(p + "ff-index") ?? "")
+                let ch = Int(t["demux-channel-count"] ?? "") ?? 0
+                let ff = Int(t["ff-index"] ?? "")
                 let label = ff.flatMap { mediaInfoAudio[$0] } ?? Self.audioLabel(codec: codec, channels: ch, title: title)
                 let detail = [Self.languageName(lang), title].compactMap { $0 }.filter { !$0.isEmpty && $0 != label }.joined(separator: " · ")
-                audio.append(MediaTrack(id: id, kind: type, label: label, detail: detail, selected: selected))
+                audio.append(MediaTrack(id: id, kind: type, label: label, detail: detail, selected: selected, codec: codec, title: title))
             case "sub":
-                let external = mpv.getString(p + "external") == "yes"
+                let external = t["external"] == "yes"
                 let label = title ?? Self.languageName(lang) ?? "Subtitles"
-                let detail = [lang, external ? "Nimbus" : "built-in"].compactMap { $0 }.joined(separator: " · ")
-                subs.append(MediaTrack(id: id, kind: type, label: label, detail: detail, selected: selected))
+                let detail = [lang, Self.subtitleCodecName(codec), external ? "Nimbus" : "built-in"]
+                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                subs.append(MediaTrack(id: id, kind: type, label: label, detail: detail, selected: selected, codec: codec, title: title))
             default:
                 break
             }
         }
-        audioTracks = audio
-        subtitleTracks = subs
+        if audio != audioTracks { audioTracks = audio }
+        if subs != subtitleTracks { subtitleTracks = subs }
+        tracksLoaded = true
+        // mpv may pick a track by itself (slang=en): give it the right styling override too.
+        let selectedSub = subs.first(where: \.selected)
+        if selectedSub?.id != lastStyledSubId, let t = selectedSub {
+            mpv?.setAsync("sub-ass-override", SubtitlePlacement.assOverride(mode: subtitleMode, codec: t.codec, title: t.title))
+        }
+        lastStyledSubId = selectedSub?.id
+    }
+
+    @Published var tracksLoaded = false
+    private var lastStyledSubId: Int?
+
+    static func subtitleCodecName(_ codec: String) -> String? {
+        switch codec.lowercased() {
+        case "subrip", "srt": return "SRT"
+        case "ass", "ssa": return "ASS"
+        case "webvtt": return "WebVTT"
+        case "mov_text": return "Text"
+        case "hdmv_pgs_subtitle", "pgssub": return "PGS"
+        case "dvd_subtitle", "dvdsub": return "VobSub"
+        case "": return nil
+        default: return codec.uppercased()
+        }
     }
 
     private func updateHDRLabel() {
@@ -533,7 +636,7 @@ final class PlayerModel: ObservableObject {
         reportProgress("closed")
         progressTimer?.invalidate()
         hideTimer?.invalidate()
-        subPosTimer?.invalidate()
+        subMarginTimer?.invalidate(); debugTimer?.invalidate()
         countdownTimer?.invalidate()
         markerTask?.cancel()
         mpv?.shutdown()
