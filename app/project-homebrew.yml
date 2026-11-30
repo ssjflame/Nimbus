@@ -61,8 +61,9 @@ targets:
           fi
           rm -rf "$DST"
           mkdir -p "$DST"
-          for f in server.py subsync.py intros.py; do
-            if [ -f "$SRC/$f" ]; then cp "$SRC/$f" "$DST/"; fi
+          # every top-level Python module (server.py imports filters, backup, intros, subsync…)
+          for f in "$SRC"/*.py; do
+            cp "$f" "$DST/"
           done
           cp -R "$SRC/static" "$DST/static"
           find "$DST" \( -name "__pycache__" -o -name ".DS_Store" \) -prune -exec rm -rf {} +
