@@ -4355,9 +4355,10 @@ def _video_duration(video):
         return 0.0
 
 
-def _is_remote_file(f):
+def _is_remote_path(f):
+    """Path-based: is this real file on a remote (Google Drive) library folder?"""
     try:
-        fs = str(f.resolve())
+        fs = str(Path(f).resolve())
         return any(r.get("remote") and fs.startswith(str(Path(r["path"]).resolve())) for r in roots()) or "NimbusDrive" in fs
     except Exception:
         return False
@@ -4438,7 +4439,7 @@ def run_autosync(video, sp, apply=True, min_conf=0.0):
     try:
         text = _sub_text(video, sp)
         res = subsync.sync(FFMPEG, video, text, duration=_video_duration(video), cache_file=SUBSYNC_CACHE,
-                           file_key=_file_key(video, "subsync2"), remote=_is_remote_file(video))
+                           file_key=_file_key(video, "subsync2"), remote=_is_remote_path(video))
         applied = bool(apply and res["method"] != "none" and res["confidence"] >= min_conf)
         if applied:
             _apply_sync(sp, res["offset"], res["scale"])
