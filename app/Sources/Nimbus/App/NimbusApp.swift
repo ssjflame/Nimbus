@@ -18,6 +18,8 @@ struct NimbusMacApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { Updater.shared.checkNow() }
+                Divider()
                 Button("Restart Server") { model.restartServer() }
                 Button("Show Server Log") { model.openLog() }
             }

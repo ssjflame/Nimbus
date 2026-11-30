@@ -13,7 +13,7 @@ struct MenuBarView: View {
         Text(model.statusLine)
         Text(model.driveStatus)
         if let folder = model.folder {
-            Text("Folder: \(folder.path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"))")
+            Text("\(model.usingBundledServer ? "Data" : "Folder"): \(folder.path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"))")
         }
         Divider()
 
@@ -34,9 +34,15 @@ struct MenuBarView: View {
         Button("Restart Server") { model.restartServer() }
         Button("Open in Browser") { model.openInBrowser() }
             .disabled(model.port == nil)
-        Button("Show Nimbus Folder") { model.revealFolder() }
-        Button("Choose Nimbus Folder…") { model.chooseFolder() }
+        Button(model.usingBundledServer ? "Show Data Folder" : "Show Nimbus Folder") { model.revealFolder() }
         Button("Show Server Log") { model.openLog() }
+        Button("Check for Updates…") { Updater.shared.checkNow() }
+        Divider()
+
+        Menu("Developer") {
+            Toggle("Use External Nimbus Folder", isOn: $model.useExternalFolder)
+            Button("Choose Nimbus Folder…") { model.chooseFolder() }
+        }
         Divider()
 
         Button("Quit Nimbus") { NSApp.terminate(nil) }
