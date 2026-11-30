@@ -40,7 +40,9 @@ enum LangCode {
 
     /// "ja" / "JPN" / "jpn" → "jpn"; "und"/empty → "".
     static func norm(_ code: String) -> String {
-        let k = code.trimmingCharacters(in: .whitespaces).lowercased()
+        var k = code.trimmingCharacters(in: .whitespaces).lowercased()
+        // "es-419" / "pt_BR" / "zh-Hans" → base language only
+        if let base = k.split(whereSeparator: { $0 == "-" || $0 == "_" }).first, base.count < k.count { k = String(base) }
         if k.isEmpty || ["und", "unk", "mul", "zxx"].contains(k) { return "" }
         if k.count == 2 { return twoToThree[k] ?? k }
         if let t = bibliographic[k] { return t }

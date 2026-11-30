@@ -12,6 +12,8 @@ struct MediaTrack: Identifiable, Hashable {
     var title: String? = nil
     var lang: String? = nil
     var forced: Bool = false
+    var external: Bool = false
+    var sdh: Bool = false
     var isCommentary: Bool { (title ?? "").lowercased().contains("commentary") }
 }
 
@@ -45,6 +47,19 @@ final class PlayerModel: ObservableObject {
     // tracks
     @Published var audioTracks: [MediaTrack] = []
     @Published var subtitleTracks: [MediaTrack] = []
+
+    /// Menu order: your subtitle language first (full → SDH → forced), Nimbus downloads, then the rest A–Z.
+    var subtitleGroups: TrackGroups { TrackOrdering.subtitles(subtitleTracks, preferred: [audioPrefs.subLang]) }
+    /// Menu order: your preferred / original audio languages first, then the rest A–Z.
+    var audioGroups: TrackGroups { TrackOrdering.audio(audioTracks, preferred: audioPrefs.langs) }
+
+    // picture
+    @Published var viewMode: ViewMode = .fit
+    @Published var osdText: String?
+    private var osdTimer: Timer?
+    /// Black bars burned into the image (e.g. a 2.39:1 film in a 16:9 file), detected once per file.
+    private var encodedCrop: BarDetector.Crop?
+    private var currentFile: URL?
 
     // UI
     @Published var controlsVisible = true { didSet { if controlsVisible != oldValue { updateSubtitlePosition() } } }
@@ -134,6 +149,9 @@ final class PlayerModel: ObservableObject {
         mediaInfoAudio = [:]
         hdrLabel = nil
         externalSubOffsets = [:]
+        encodedCrop = nil
+        currentFile = nil
+        mpv?.set("video-crop", "")
         pausedForCache = false
         atEnd = false
         updateSleepGuard()
@@ -148,6 +166,7 @@ final class PlayerModel: ObservableObject {
             let src = await LocalMedia.shared.resolve(current, baseURL: self?.baseURL)
             guard let self, !Task.isCancelled, self.item.id == current.id, !self.closed else { return }
             self.sourceKind = src.kind
+            self.currentFile = src.url
             self.mpv?.load(src.url, start: start, source: src.kind)
         }
         fetchMarkers()
@@ -202,6 +221,8 @@ final class PlayerModel: ObservableObject {
         case "video-params/primaries":
             updateHDRLabel()
             refreshVideoAspect()
+            applyViewMode(Self.savedViewMode(for: request.titleId), announce: false)
+            detectEncodedBars()
         default:
             break
         }
@@ -303,7 +324,7 @@ final class PlayerModel: ObservableObject {
     /// (signs/foreign bits), and only switch off subtitles you didn't ask for.
     private func pairSubtitles(withAudio lang: String, userSwitched: Bool) {
         guard audioPrefs.autoSubs else { return }
-        let mine = subtitleTracks.filter { LangCode.norm($0.lang ?? "") == audioPrefs.subLang || $0.detail.lowercased().hasPrefix(audioPrefs.subLang.prefix(2)) }
+        let mine = subtitleTracks.filter { TrackNaming.baseCode($0.lang) == audioPrefs.subLang }
         let selected = subtitleTracks.first(where: \.selected)
         if lang != audioPrefs.subLang {
             if let s = selected, !s.forced, !userSwitched { return }       // you already have subtitles on
@@ -340,7 +361,7 @@ final class PlayerModel: ObservableObject {
         mpv?.selectTrack("sid", id: id)
         if remember { UserDefaults.standard.set(true, forKey: "subtitlesOn") }
         // External Nimbus subtitles keep the timing offset you set in the web player; built-in tracks start at 0.
-        let off = track.flatMap { externalSubOffsets[$0.label] } ?? 0
+        let off = track.flatMap { externalSubOffsets[$0.title ?? $0.label] } ?? 0
         mpv?.set("sub-delay", double: off)
     }
 
@@ -380,7 +401,9 @@ final class PlayerModel: ObservableObject {
     private func targetSubMargin() -> Int {
         let size = window?.contentLayoutRect.size ?? CGSize(width: 1280, height: 800)
         return SubtitlePlacement.marginY(windowWidth: Double(size.width), windowHeight: Double(size.height),
-                                         videoAspect: videoAspect, controlsVisible: controlsVisible,
+                                         videoAspect: ViewMode.effectiveAspect(videoAspect, mode: viewMode,
+                                                                               windowAspect: Double(size.width / max(size.height, 1))),
+                                         controlsVisible: controlsVisible,
                                          raisePercent: subtitleStyle.raise)
     }
 
@@ -389,7 +412,7 @@ final class PlayerModel: ObservableObject {
             guard let self else { return }
             var a = Double(v["video-params/aspect"] ?? "")
             if a == nil, let w = Double(v["dwidth"] ?? ""), let h = Double(v["dheight"] ?? ""), h > 0 { a = w / h }
-            if let a, a > 0.1, a != self.videoAspect {
+            if let a, a > 0.1, a != self.videoAspect, self.encodedCrop == nil {
                 self.videoAspect = a
                 self.updateSubtitlePosition()
             }
@@ -653,7 +676,7 @@ final class PlayerModel: ObservableObject {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 600_000_000)
                 guard let self else { return }
-                if let english = self.subtitleTracks.first(where: { $0.detail.lowercased().contains("en") }) ?? self.subtitleTracks.first {
+                if let english = TrackOrdering.subtitles(self.subtitleTracks, preferred: [self.audioPrefs.subLang]).top.first ?? self.subtitleTracks.first {
                     self.selectSubtitle(english.id)
                 }
             }
@@ -691,7 +714,8 @@ final class PlayerModel: ObservableObject {
                 let ff = Int(t["ff-index"] ?? "")
                 let format = ff.flatMap { mediaInfoAudio[$0] } ?? Self.audioLabel(codec: codec, channels: ch, title: title)
                 // "Japanese · Dolby TrueHD 7.1"; the track title (e.g. "Commentary", "Dub") goes underneath
-                let label = [Self.languageName(lang), format].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                let langName = TrackNaming.displayName(lang: lang, title: nil)
+                let label = [langName, format].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                 let isComm = (title ?? "").lowercased().contains("commentary")
                 let detail = [isComm ? "Commentary" : nil, title.flatMap { isComm || format.contains($0) ? nil : $0 }]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
@@ -699,12 +723,15 @@ final class PlayerModel: ObservableObject {
                                         title: title, lang: lang))
             case "sub":
                 let external = t["external"] == "yes"
-                let label = title ?? Self.languageName(lang) ?? "Subtitles"
-                let detail = [lang, Self.subtitleCodecName(codec), external ? "Nimbus" : "built-in"]
-                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                 let forced = t["forced"] == "yes" || (title ?? "").lowercased().contains("forced")
+                let sdh = TrackNaming.isSDH(title: title, flag: t["hearing-impaired"])
+                // "Spanish (Latin America)", "English (Forced)"; format · source underneath
+                let label = TrackNaming.displayName(lang: lang, title: title, forced: forced, sdh: sdh) ?? "Subtitles"
+                let extra = external ? nil : TrackNaming.leftoverTitle(title, displayName: label)
+                let detail = [extra, Self.subtitleCodecName(codec), external ? "Nimbus" : "built-in"]
+                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                 subs.append(MediaTrack(id: id, kind: type, label: label, detail: detail, selected: selected, codec: codec,
-                                       title: title, lang: lang, forced: forced))
+                                       title: title, lang: lang, forced: forced, external: external, sdh: sdh))
             default:
                 break
             }
@@ -778,6 +805,64 @@ final class PlayerModel: ObservableObject {
     static func languageName(_ code: String?) -> String? {
         guard let code, !code.isEmpty, code != "und" else { return nil }
         return Locale(identifier: "en").localizedString(forLanguageCode: code) ?? code
+    }
+
+    // MARK: picture size (Fit / Zoom / Fill) and burned-in black bars
+
+    /// Z key / button: Fit → Zoom → Fill → Fit, remembered per title.
+    func cycleViewMode() { applyViewMode(viewMode.next, announce: true); poke() }
+
+    func applyViewMode(_ mode: ViewMode, announce: Bool) {
+        viewMode = mode
+        mpv?.set("panscan", double: mode.panscan)
+        Self.saveViewMode(mode, for: request.titleId)
+        if announce { showOSD(mode.announcement) }
+        updateSubtitlePosition()
+    }
+
+    func showOSD(_ text: String) {
+        osdText = text
+        osdTimer?.invalidate()
+        osdTimer = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.osdText = nil }
+        }
+    }
+
+    private static let viewModesKey = "playerViewModes"
+
+    static func savedViewMode(for titleId: String) -> ViewMode {
+        let all = UserDefaults.standard.dictionary(forKey: viewModesKey) as? [String: String] ?? [:]
+        return all[titleId].flatMap(ViewMode.init(rawValue:)) ?? .fit
+    }
+
+    static func saveViewMode(_ mode: ViewMode, for titleId: String) {
+        guard !titleId.isEmpty else { return }
+        var all = UserDefaults.standard.dictionary(forKey: viewModesKey) as? [String: String] ?? [:]
+        if mode == .fit { all.removeValue(forKey: titleId) } else { all[titleId] = mode.rawValue }
+        UserDefaults.standard.set(all, forKey: viewModesKey)
+    }
+
+    /// Files on this Mac (or the Drive mount) are sampled once with ffmpeg's cropdetect; if every sample agrees on
+    /// black bars burned into the picture, mpv crops them (`video-crop`) so Fit uses the whole screen width and the
+    /// subtitles sit in the bars area. Films with changing aspect (IMAX scenes) never get cropped.
+    private func detectEncodedBars() {
+        guard let file = currentFile, file.isFileURL else { return }
+        let itemId = item.id
+        mpv?.readStrings(["video-params/w", "video-params/h", "duration"]) { [weak self] v in
+            guard let self, self.item.id == itemId else { return }
+            let w = Int(v["video-params/w"] ?? "") ?? 0
+            let h = Int(v["video-params/h"] ?? "") ?? 0
+            let dur = Double(v["duration"] ?? "") ?? self.duration
+            guard w > 0, h > 0, dur > 120 else { return }
+            Task { [weak self] in
+                let crop = await BarDetector.cachedOrDetect(path: file.path, width: w, height: h, duration: dur)
+                guard let self, self.item.id == itemId, let crop else { return }
+                self.encodedCrop = crop
+                self.mpv?.set("video-crop", crop.mpvValue)
+                self.videoAspect = Double(crop.w) / Double(max(crop.h, 1))
+                self.updateSubtitlePosition()
+            }
+        }
     }
 
     // MARK: progress (→ Nimbus web page → server, exactly like the web player)

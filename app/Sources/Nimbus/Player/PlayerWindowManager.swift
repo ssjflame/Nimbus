@@ -80,6 +80,10 @@ final class PlayerWindowManager: NSObject {
         }
         if event.modifierFlags.intersection([.command, .control, .option]).isEmpty == false { return event }
         model.poke()
+        if model.showTrackMenu {                                 // the audio/subtitle menu is open
+            if event.keyCode == 53 { model.showTrackMenu = false; return nil }   // Esc closes the menu, not the player
+            if [123, 124, 125, 126, 36, 76].contains(event.keyCode) { return event }
+        }
         switch event.keyCode {
         case 49: model.togglePause(); return nil                 // space
         case 123: model.seek(by: -10); return nil               // ←
@@ -98,6 +102,7 @@ final class PlayerWindowManager: NSObject {
         case "j": model.seek(by: -10); return nil
         case "l": model.seek(by: 10); return nil
         case "n": if model.hasNext { model.playNext() }; return nil
+        case "z": model.cycleViewMode(); return nil              // Fit → Zoom → Fill
         case "s":
             if model.skipLabel != nil {
                 model.skip()
