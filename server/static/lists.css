@@ -1,0 +1,65 @@
+/* Nimbus — named lists: "+" picker, list rows, drag-to-reorder, edit dialog */
+.ls-pop { position: fixed; z-index: 400; width: 280px; max-height: min(420px, 70vh); display: flex; flex-direction: column;
+  background: #1f1f1f; border: 1px solid rgba(255,255,255,.12); border-radius: 12px; box-shadow: 0 18px 50px rgba(0,0,0,.6);
+  padding: 10px 0 8px; opacity: 0; transform: translateY(-4px) scale(.98); transition: opacity .15s, transform .15s; }
+.ls-pop.in { opacity: 1; transform: none; }
+.ls-pop-h { font-size: 13px; color: #a3a3a3; padding: 0 16px 8px; font-weight: 600; letter-spacing: .02em; }
+.ls-pop-list { overflow: auto; }
+.ls-pop-item { display: flex; align-items: center; gap: 12px; padding: 9px 16px; cursor: pointer; color: #e5e5e5; font-size: 14px; }
+.ls-pop-item:hover { background: rgba(255,255,255,.07); }
+.ls-pop-item input { position: absolute; opacity: 0; pointer-events: none; }
+.ls-check { flex: 0 0 20px; width: 20px; height: 20px; border-radius: 5px; border: 2px solid rgba(255,255,255,.45); display: grid; place-items: center; }
+.ls-check svg { width: 13px; height: 13px; opacity: 0; }
+.ls-pop-item input:checked + .ls-check { background: #fff; border-color: #fff; color: #141414; }
+.ls-pop-item input:checked + .ls-check svg { opacity: 1; }
+.ls-pop-item input:focus-visible + .ls-check { outline: 2px solid #fff; outline-offset: 2px; }
+.ls-pop-name { display: flex; flex-direction: column; min-width: 0; }
+.ls-pop-name small { color: #8c8c8c; font-size: 12px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ls-pop-new { display: flex; align-items: center; gap: 10px; margin: 6px 8px 0; padding: 9px 8px; border-radius: 8px; background: none; border: 0;
+  color: #e5e5e5; font: inherit; font-size: 14px; cursor: pointer; border-top: 1px solid rgba(255,255,255,.08); }
+.ls-pop-new:hover { background: rgba(255,255,255,.07); }
+.ls-pop-new svg { width: 18px; height: 18px; }
+.ls-pop-form { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px 4px; border-top: 1px solid rgba(255,255,255,.08); margin-top: 6px; }
+.ls-pop-form input, .ls-dialog input[type=text], .ls-dialog input:not([type]) {
+  background: #2a2a2a; border: 1px solid rgba(255,255,255,.14); border-radius: 8px; color: #fff; font: inherit; font-size: 14px; padding: 9px 11px; outline: none; }
+.ls-pop-form input:focus, .ls-dialog input:focus { border-color: rgba(255,255,255,.55); }
+.ls-pop-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.ls-btn { display: inline-flex; align-items: center; gap: 8px; background: #fff; color: #141414; border: 0; border-radius: 8px;
+  padding: 8px 16px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; transition: background .15s; }
+.ls-btn:hover { background: rgba(255,255,255,.78); }
+.ls-btn:active { transform: scale(.96); }
+.ls-btn.ghost { background: rgba(255,255,255,.1); color: #fff; }
+.ls-btn.ghost:hover { background: rgba(255,255,255,.18); }
+.ls-btn svg { width: 18px; height: 18px; }
+
+/* list rows */
+.row-title .ls-sub { font-size: 13px; font-weight: 500; color: #8c8c8c; margin-left: 2px; }
+.row-title .ls-count { font-size: 12px; font-weight: 600; color: #a3a3a3; background: rgba(255,255,255,.08); border-radius: 999px; padding: 1px 8px; }
+.ls-page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding-right: var(--pad, 4%); }
+.ls-page .row-head { display: flex; align-items: center; gap: 10px; }
+.ls-menu-btn { margin-left: auto; background: none; border: 1px solid transparent; color: #bdbdbd; font-size: 20px; line-height: 1;
+  width: 34px; height: 30px; border-radius: 8px; cursor: pointer; transition: background .15s, color .15s; }
+.ls-menu-btn:hover { background: rgba(255,255,255,.08); color: #fff; }
+.ls-empty-row .ls-empty { margin: 6px var(--pad, 4%) 0; padding: 22px; border: 1px dashed rgba(255,255,255,.16); border-radius: 10px; color: #8c8c8c; font-size: 14px; }
+.ls-menu { position: fixed; z-index: 400; min-width: 210px; background: #1f1f1f; border: 1px solid rgba(255,255,255,.12); border-radius: 10px;
+  box-shadow: 0 14px 40px rgba(0,0,0,.6); padding: 6px; display: flex; flex-direction: column; }
+.ls-menu button { background: none; border: 0; color: #e5e5e5; text-align: left; font: inherit; font-size: 14px; padding: 9px 12px; border-radius: 6px; cursor: pointer; }
+.ls-menu button:hover { background: rgba(255,255,255,.08); }
+.ls-menu button.danger { color: #ff8a8a; }
+
+/* drag to reorder */
+.ls-reorder .tile { transition: transform .2s cubic-bezier(.2,.8,.2,1); }
+.ls-reorder .track { touch-action: pan-y; }
+.ls-dragging .tile .card { cursor: grabbing; }
+.ls-reorder .tile.ls-lifted { position: relative; z-index: 5; }
+.ls-dragging .tile.ls-lifted { transition: none; }
+.tile.ls-lifted .card { box-shadow: 0 16px 36px rgba(0,0,0,.65); border-radius: inherit; }
+.ls-dragging { user-select: none; -webkit-user-select: none; }
+
+/* edit dialog */
+.ls-dialog-wrap { position: fixed; inset: 0; z-index: 450; background: rgba(0,0,0,.6); display: grid; place-items: center; }
+.ls-dialog { width: min(420px, 92vw); background: #1f1f1f; border: 1px solid rgba(255,255,255,.12); border-radius: 14px; padding: 22px;
+  display: flex; flex-direction: column; gap: 14px; box-shadow: 0 24px 70px rgba(0,0,0,.7); }
+.ls-dialog h3 { margin: 0; font-size: 20px; }
+.ls-dialog label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #bdbdbd; }
+.ls-dialog label span { color: #7a7a7a; }
