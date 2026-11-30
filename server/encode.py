@@ -46,10 +46,21 @@ VIDEO = {
     "1080p": "1080p · HEVC 10-bit (x265 slow)",
     "720p": "720p · HEVC 10-bit (x265 slow)",
 }
-DEFAULT_SETTINGS = {"video": "keep", "hdr": "keep", "audio": "keep", "audioTracks": "all",
-                    "keepOriginalAudio": False, "subs": "all"}
+DEFAULT_SETTINGS = {"video": "keep", "hdr": "keep", "audio": "keep", "audioTracks": None,
+                    "keepOriginalAudio": False, "subs": None,
+                    # which tracks stay (see select_tracks): rules, or explicit languages (season-wide), or per-track lists
+                    "audioRule": None, "audioLangs": None, "subRule": None, "subLangs": None, "subTracks": None,
+                    "keepCommentary": None, "keepForced": None}
+# Host-wide defaults for the track rules (config "encode_defaults"); "smart" audio = English + the title's original
+# language, "english" subs = English (full, SDH, forced) only.
+TRACK_DEFAULTS = {"audioRule": "smart", "subRule": "english", "keepCommentary": False, "keepForced": True,
+                  "extraAudioLangs": [], "extraSubLangs": []}
+AUDIO_RULES = ("smart", "all", "primary")
+SUB_RULES = ("english", "smart", "all", "none")
 PRESETS = [
     {"key": "loved", "name": "Loved", "desc": "Keep everything exactly as it is", "settings": None},
+    {"key": "tidy", "name": "Tidy tracks only", "desc": "Remove extra languages & subtitles — no re-encode, lossless",
+     "settings": {"video": "keep", "audio": "keep"}},
     {"key": "fine", "name": "Fine", "desc": "Picture untouched, audio to transparent 7.1",
      "settings": {"video": "keep", "audio": "opus71"}},
     {"key": "mid", "name": "Mid", "desc": "1080p best quality, transparent 7.1",
@@ -206,7 +217,8 @@ def caps(force=False):
          "opus": has("libopus"), "eac3": has("eac3"), "aac": has("aac"), "vmaf": hasf("libvmaf"),
          "zscale": hasf("zscale"), "tonemap": hasf("tonemap"), "taskpolicy": _have_bin("taskpolicy"),
          "rclone": _have_bin("rclone"), "workDir": str(work_root()), "freeBytes": free_bytes(), "cores": _cores(),
-         "defaultMode": "background", "presets": PRESETS,
+         "defaultMode": "background", "presets": PRESETS, "trackDefaults": track_defaults(),
+         "audioRules": list(AUDIO_RULES), "subRules": list(SUB_RULES),
          "videoOptions": [{"key": k, "label": l} for k, l in VIDEO.items()],
          "audioOptions": [{"key": k, "label": a["label"], "kbps": a["kbps"]} for k, a in AUDIO.items()]}
     if not ff:
@@ -218,6 +230,82 @@ def caps(force=False):
 
 
 # ---------------------------------------------------------------- settings
+def track_defaults():
+    d = dict(TRACK_DEFAULTS)
+    cfg = _cfg().get("encode_defaults") or {}
+    if isinstance(cfg, dict):
+        if cfg.get("audioRule") in AUDIO_RULES:
+            d["audioRule"] = cfg["audioRule"]
+        if cfg.get("subRule") in SUB_RULES:
+            d["subRule"] = cfg["subRule"]
+        for k in ("keepCommentary", "keepForced"):
+            if isinstance(cfg.get(k), bool):
+                d[k] = cfg[k]
+        for k in ("extraAudioLangs", "extraSubLangs"):
+            if isinstance(cfg.get(k), list):
+                d[k] = sorted({norm_lang(x) for x in cfg[k] if norm_lang(x) != "und"})
+    return d
+
+
+def set_track_defaults(new):
+    """Save host-wide track defaults (validated) into config.json; returns the effective defaults."""
+    if not isinstance(new, dict):
+        raise ValueError("Bad defaults")
+    cur = track_defaults()
+    if "audioRule" in new:
+        if new["audioRule"] not in AUDIO_RULES:
+            raise ValueError("Unknown audio rule")
+        cur["audioRule"] = new["audioRule"]
+    if "subRule" in new:
+        if new["subRule"] not in SUB_RULES:
+            raise ValueError("Unknown subtitle rule")
+        cur["subRule"] = new["subRule"]
+    for k in ("keepCommentary", "keepForced"):
+        if k in new:
+            cur[k] = bool(new[k])
+    for k in ("extraAudioLangs", "extraSubLangs"):
+        if k in new:
+            if not isinstance(new[k], list):
+                raise ValueError("%s must be a list of language codes" % k)
+            cur[k] = sorted({norm_lang(x) for x in new[k] if norm_lang(x) != "und"})[:20]
+    save = _ctx.get("save_config")
+    if not save:
+        raise ValueError("Saving settings isn't available")
+    cfg = dict(_cfg())
+    cfg["encode_defaults"] = cur
+    save(cfg)
+    _caps_cache["at"] = 0
+    return track_defaults()
+
+
+def _lang_list(v, what):
+    if v is None:
+        return None
+    if not isinstance(v, list):
+        raise ValueError("%s must be a list of language codes" % what)
+    out = []
+    for x in v:
+        c = norm_lang(x)
+        if c not in out:
+            out.append(c)
+    return out
+
+
+def _index_actions(v, allowed, what):
+    if not isinstance(v, list):
+        return None
+    clean = []
+    for t in v:
+        try:
+            idx, act = int(t.get("index")), str(t.get("action") or "")
+        except Exception:
+            raise ValueError("Bad %s list" % what)
+        if act not in allowed or idx < 0:
+            raise ValueError("Bad %s action" % what)
+        clean.append({"index": idx, "action": act})
+    return clean
+
+
 def resolve_settings(preset=None, settings=None):
     preset = (preset or "custom").lower()
     if preset == "loved":
@@ -227,7 +315,8 @@ def resolve_settings(preset=None, settings=None):
     if p is None:
         raise ValueError("Unknown preset")
     base.update(p["settings"] or {})
-    for k, v in (settings or {}).items():
+    settings = settings or {}
+    for k, v in settings.items():
         if k in DEFAULT_SETTINGS:
             base[k] = v
     if base["video"] not in VIDEO:
@@ -235,34 +324,97 @@ def resolve_settings(preset=None, settings=None):
     if base["audio"] not in AUDIO:
         raise ValueError("Unknown audio option")
     base["hdr"] = "sdr" if base.get("hdr") == "sdr" else "keep"
+    td = track_defaults()
+    # --- audio: per-track list (one file) > language list (season-wide) > rule
     at = base.get("audioTracks")
     if isinstance(at, list):
-        clean = []
-        for t in at:
-            try:
-                idx, act = int(t.get("index")), str(t.get("action") or "convert")
-            except Exception:
-                raise ValueError("Bad audio track list")
-            if act not in ("keep", "convert", "drop") or idx < 0:
-                raise ValueError("Bad audio track action")
-            clean.append({"index": idx, "action": act})
+        clean = _index_actions(at, ("keep", "convert", "drop"), "audio track")
         if clean and all(t["action"] == "drop" for t in clean):
             raise ValueError("At least one audio track has to stay")
         base["audioTracks"] = clean
     else:
-        base["audioTracks"] = "primary" if at == "primary" else "all"
+        base["audioTracks"] = None
+        if at in ("all", "primary") and not settings.get("audioRule"):
+            base["audioRule"] = at                      # older clients: audioTracks "all" / "primary"
+    base["audioLangs"] = _lang_list(base.get("audioLangs"), "audioLangs")
+    if base["audioLangs"] is not None and not base["audioLangs"]:
+        raise ValueError("At least one audio language has to stay")
+    if base.get("audioRule") not in AUDIO_RULES:
+        base["audioRule"] = td["audioRule"]
+    # --- subtitles
+    base["subTracks"] = _index_actions(base.get("subTracks"), ("keep", "drop"), "subtitle track")
+    base["subLangs"] = _lang_list(base.get("subLangs"), "subLangs")
+    sr = base.get("subRule")
+    if sr not in SUB_RULES:
+        legacy = base.get("subs")
+        sr = "none" if legacy == "none" else ("all" if legacy == "all" and "subs" in settings else td["subRule"])
+    base["subRule"] = sr
+    base.pop("subs", None)
+    base["subs"] = "none" if sr == "none" else "rule"
+    base["keepCommentary"] = bool(td["keepCommentary"] if base.get("keepCommentary") is None else base["keepCommentary"])
+    base["keepForced"] = bool(td["keepForced"] if base.get("keepForced") is None else base["keepForced"])
+    base["extraAudioLangs"] = td["extraAudioLangs"]
+    base["extraSubLangs"] = td["extraSubLangs"]
     base["keepOriginalAudio"] = bool(base.get("keepOriginalAudio")) and base["audio"] != "keep"
-    base["subs"] = "none" if base.get("subs") == "none" else "all"
-    if base["video"] == "keep" and base["audio"] == "keep" and not (
-            isinstance(base["audioTracks"], list) and any(t["action"] == "drop" for t in base["audioTracks"])):
-        raise ValueError("Those settings wouldn't change anything")
     if base["video"] == "keep":
         base["hdr"] = "keep"
     return preset, base
 
 
 def _settings_key(s):
-    return json.dumps({k: s[k] for k in sorted(DEFAULT_SETTINGS)}, sort_keys=True)
+    keys = sorted(set(DEFAULT_SETTINGS) | {"extraAudioLangs", "extraSubLangs"})
+    return json.dumps({k: s.get(k) for k in keys}, sort_keys=True)
+
+
+# ---------------------------------------------------------------- languages
+_B2T = {"fre": "fra", "ger": "deu", "chi": "zho", "dut": "nld", "cze": "ces", "gre": "ell", "per": "fas", "rum": "ron",
+        "slo": "slk", "alb": "sqi", "arm": "hye", "baq": "eus", "bur": "mya", "geo": "kat", "ice": "isl", "mac": "mkd",
+        "mao": "mri", "may": "msa", "tib": "bod", "wel": "cym", "scc": "srp", "scr": "hrv"}
+_2TO3 = {"en": "eng", "ja": "jpn", "ko": "kor", "fr": "fra", "de": "deu", "es": "spa", "it": "ita", "pt": "por",
+         "zh": "zho", "cn": "zho", "ru": "rus", "hi": "hin", "ar": "ara", "nl": "nld", "sv": "swe", "da": "dan",
+         "no": "nor", "nb": "nob", "nn": "nno", "fi": "fin", "pl": "pol", "tr": "tur", "th": "tha", "id": "ind",
+         "ms": "msa", "vi": "vie", "he": "heb", "iw": "heb", "el": "ell", "cs": "ces", "hu": "hun", "ro": "ron",
+         "uk": "ukr", "ta": "tam", "te": "tel", "tl": "tgl", "fil": "tgl", "bn": "ben", "fa": "fas", "ur": "urd",
+         "sk": "slk", "sl": "slv", "hr": "hrv", "sr": "srp", "bg": "bul", "ca": "cat", "eu": "eus", "gl": "glg",
+         "is": "isl", "lt": "lit", "lv": "lav", "et": "est", "ml": "mal", "kn": "kan", "mr": "mar", "pa": "pan",
+         "gu": "guj", "cy": "cym", "ga": "gle", "af": "afr", "sw": "swa", "zu": "zul"}
+_LANG_NAME = {"eng": "English", "jpn": "Japanese", "kor": "Korean", "fra": "French", "deu": "German", "spa": "Spanish",
+              "ita": "Italian", "por": "Portuguese", "zho": "Chinese", "rus": "Russian", "hin": "Hindi", "ara": "Arabic",
+              "nld": "Dutch", "swe": "Swedish", "dan": "Danish", "nor": "Norwegian", "nob": "Norwegian Bokmål",
+              "fin": "Finnish", "pol": "Polish", "tur": "Turkish", "tha": "Thai", "ind": "Indonesian", "msa": "Malay",
+              "vie": "Vietnamese", "heb": "Hebrew", "ell": "Greek", "ces": "Czech", "hun": "Hungarian", "ron": "Romanian",
+              "ukr": "Ukrainian", "tam": "Tamil", "tel": "Telugu", "tgl": "Filipino", "ben": "Bengali", "fas": "Persian",
+              "slk": "Slovak", "slv": "Slovenian", "hrv": "Croatian", "srp": "Serbian", "bul": "Bulgarian",
+              "cat": "Catalan", "isl": "Icelandic", "und": "Unknown language"}
+_COUNTRY_LANG = {"JP": "jpn", "KR": "kor", "CN": "zho", "TW": "zho", "HK": "zho", "FR": "fra", "DE": "deu",
+                 "ES": "spa", "IT": "ita", "BR": "por", "PT": "por", "RU": "rus", "IN": "hin", "TH": "tha",
+                 "SE": "swe", "DK": "dan", "NO": "nor", "FI": "fin", "PL": "pol", "TR": "tur", "MX": "spa",
+                 "NL": "nld", "BE": "nld", "ID": "ind", "PH": "tgl", "VN": "vie", "IL": "heb", "GR": "ell"}
+
+
+def norm_lang(code):
+    """Any language tag (eng / en / fre / fra / pt-BR / 'English') -> ISO 639-2/T three-letter code, or 'und'."""
+    c = str(code or "").strip().lower().replace("_", "-")
+    if not c:
+        return "und"
+    c = c.split("-")[0]
+    if len(c) == 2 or c == "fil":
+        return _2TO3.get(c, "und")
+    if len(c) == 3:
+        return _B2T.get(c, c) if c not in ("mis", "mul", "zxx") else "und"
+    for k, v in _LANG_NAME.items():
+        if v.lower() == c:
+            return k
+    return "und"
+
+
+def lang_name(code):
+    c = norm_lang(code)
+    return _LANG_NAME.get(c, c.upper() if c != "und" else "Unknown language")
+
+
+def country_lang(cc):
+    return _COUNTRY_LANG.get(str(cc or "").upper())
 
 
 # ---------------------------------------------------------------- source analysis
@@ -322,6 +474,7 @@ def analyse(f):
         raise ValueError("No video stream in that file")
     audio = [s for s in streams if s.get("codec_type") == "audio"]
     subs = [s for s in streams if s.get("codec_type") == "subtitle"]
+    atts = [s for s in streams if s.get("codec_type") == "attachment"]
     fmt = raw.get("format", {})
     dur = float(fmt.get("duration") or 0) or float(v.get("duration") or 0)
     fps = _frac(v.get("avg_frame_rate")) or _frac(v.get("r_frame_rate")) or 24.0
@@ -343,11 +496,33 @@ def analyse(f):
             "audio": [{"codec": a.get("codec_name"), "channels": int(a.get("channels") or 2),
                        "layout": a.get("channel_layout") or "", "lang": ((a.get("tags") or {}).get("language") or "und"),
                        "title": (a.get("tags") or {}).get("title") or "", "profile": a.get("profile") or "",
-                       "bitrate": int(a.get("bit_rate") or 0) or _tag_bps(a), "disp": a.get("disposition") or {}}
+                       "bitrate": int(a.get("bit_rate") or 0) or _tag_bps(a), "disp": a.get("disposition") or {},
+                       "abs": int(a.get("index", 0)), "bytes": _stream_bytes(a, dur)}
                       for a in audio],
+            "subList": [{"abs": int(x.get("index", 0)), "codec": x.get("codec_name") or "",
+                         "lang": ((x.get("tags") or {}).get("language") or "und"),
+                         "title": (x.get("tags") or {}).get("title") or "", "disp": x.get("disposition") or {},
+                         "bytes": _stream_bytes(x, dur), "bytesEstimated": _stream_bytes(x, dur, exact=True) is None}
+                        for x in subs],
+            "attachments": [{"abs": int(x.get("index", 0)), "codec": x.get("codec_name") or "",
+                             "filename": (x.get("tags") or {}).get("filename") or "",
+                             "mimetype": (x.get("tags") or {}).get("mimetype") or "",
+                             "bytes": int(x.get("extradata_size") or 0)} for x in atts],
             "primary": prim, "atmos": atmos, "subs": len(subs),
             "size": int(fmt.get("size") or 0) or (f.stat().st_size if f.exists() else 0),
             "chapters": len(raw.get("chapters") or [])}
+
+
+def source_info(vid, f):
+    """analyse() + HDR metadata + the title's original language (TMDB, via the server) for the track rules."""
+    src = analyse(f)
+    if src.get("hdr") in ("hdr10", "dv"):
+        src["hdrMeta"] = _hdr_meta(f)
+    try:
+        src["origLang"] = norm_lang((_ctx.get("orig_lang") or (lambda v: None))(vid))
+    except Exception:
+        src["origLang"] = "und"
+    return src
 
 
 def _tag_bps(st):
@@ -358,6 +533,41 @@ def _tag_bps(st):
                 return int(v)
             except Exception:
                 pass
+    return 0
+
+
+def _tag_num(st, key):
+    for k, v in (st.get("tags") or {}).items():
+        if k.upper() == key or k.upper().startswith(key + "-"):
+            try:
+                return int(v)
+            except Exception:
+                pass
+    return None
+
+
+_BITMAP_SUBS = ("hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub")
+
+
+def _stream_bytes(st, dur, exact=False):
+    """Size of one stream: MKV statistics tags (NUMBER_OF_BYTES / BPS) or bit_rate x duration. With exact=False a
+    rough guess is returned when nothing is known (text subs ~3 KB/min, bitmap subs ~150 KB/min, audio by codec)."""
+    n = _tag_num(st, "NUMBER_OF_BYTES")
+    if n:
+        return n
+    bps = _tag_num(st, "BPS") or int(st.get("bit_rate") or 0)
+    if bps and dur:
+        return int(bps / 8.0 * dur)
+    if exact:
+        return None
+    mins = (dur or 0) / 60.0
+    t = st.get("codec_type")
+    if t == "subtitle":
+        return int(mins * (150e3 if st.get("codec_name") in _BITMAP_SUBS else 3e3))
+    if t == "audio":
+        kbps = {"truehd": 4000, "dts": 1500, "flac": 2000, "pcm_s24le": 4600, "ac3": 640, "eac3": 768,
+                "aac": 192, "opus": 256}.get(st.get("codec_name"), 640)
+        return int(kbps * 1000 / 8.0 * (dur or 0))
     return 0
 
 
@@ -381,23 +591,158 @@ def _video_label(w, h):
     return "%dp" % h
 
 
-def track_plan(src, s):
-    """[(source audio index, "convert"|"keep")] in source order. Default: every language track kept and converted
-    (anime JP + EN dubs etc.); "primary" keeps only the main one; a list gives keep/convert/drop per track."""
-    n = len(src["audio"])
-    if not n:
-        return []
+_SUB_FMT = {"subrip": "SRT", "srt": "SRT", "ass": "ASS", "ssa": "SSA", "hdmv_pgs_subtitle": "PGS", "dvd_subtitle": "VobSub",
+            "dvb_subtitle": "DVB", "mov_text": "Text", "webvtt": "WebVTT", "text": "Text"}
+
+
+def _is_commentary(a):
+    return bool((a.get("disp") or {}).get("comment")) or "commentary" in (a.get("title") or "").lower()
+
+
+def _is_forced(x):
+    return bool((x.get("disp") or {}).get("forced")) or "forced" in (x.get("title") or "").lower()
+
+
+def _is_sdh(x):
+    t = (x.get("title") or "").lower()
+    return bool((x.get("disp") or {}).get("hearing_impaired")) or "sdh" in t or "hearing" in t or "cc" == t.strip()
+
+
+def original_language(src):
+    """The title's original language (set from TMDB when the job/estimate is created), else the first audio track's."""
+    o = norm_lang(src.get("origLang"))
+    if o != "und":
+        return o
+    for a in src.get("audio") or []:
+        if norm_lang(a.get("lang")) != "und" and not _is_commentary(a):
+            return norm_lang(a.get("lang"))
+    return "und"
+
+
+def select_tracks(src, s):
+    """Which audio / subtitle / attachment streams survive, and why. Rules (defaults from config):
+    audio  smart  = English + the title's original language (+ extra languages), commentary dropped unless kept;
+                    nothing matching -> the default track.  all / primary as named.  audioLangs = explicit languages
+                    (season-wide, matched by language, not index).  audioTracks = per-track keep/convert/drop (one file).
+    subs   english = every English track (full, SDH, forced) [+ untagged ones when no track is tagged English];
+           smart = english + forced tracks in the kept audio languages; all; none; subLangs / subTracks like audio.
+    fonts  attachments kept only when an ASS/SSA track stays (they style it); cover images always kept."""
+    audio = src.get("audio") or []
+    subs = src.get("subList") or []
+    atts = src.get("attachments") or []
+    n = len(audio)
     default_act = "keep" if s["audio"] == "keep" else "convert"
-    at = s.get("audioTracks")
-    if isinstance(at, list):
-        acts = {t["index"]: t["action"] for t in at}
-        plan = [(i, acts.get(i, default_act)) for i in range(n)]
-        plan = [(i, "keep" if (a == "convert" and s["audio"] == "keep") else a) for i, a in plan if a != "drop"]
-    elif at == "primary":
-        plan = [(src["primary"], default_act)]
+    orig = original_language(src)
+    keep_a = [False] * n
+    why_a = [""] * n
+    acts = {}
+    if isinstance(s.get("audioTracks"), list):
+        acts = {t["index"]: t["action"] for t in s["audioTracks"]}
+        for i in range(n):
+            keep_a[i] = acts.get(i, default_act) != "drop"
+            why_a[i] = "chosen" if i in acts else "default"
     else:
-        plan = [(i, default_act) for i in range(n)]
-    return plan
+        rule = s.get("audioRule") or "smart"
+        if s.get("audioLangs") is not None:
+            want = set(s["audioLangs"])
+            for i, a in enumerate(audio):
+                keep_a[i] = norm_lang(a["lang"]) in want and (s["keepCommentary"] or not _is_commentary(a))
+                why_a[i] = "language chosen" if keep_a[i] else ("commentary" if _is_commentary(a) and norm_lang(a["lang"]) in want else "language not chosen")
+        elif rule == "all":
+            keep_a = [True] * n
+            why_a = ["keep all"] * n
+        elif rule == "primary":
+            if n:
+                keep_a[src["primary"]] = True
+                why_a[src["primary"]] = "main track"
+        else:
+            want = {"eng"} | ({orig} if orig != "und" else set()) | set(s.get("extraAudioLangs") or [])
+            for i, a in enumerate(audio):
+                lg = norm_lang(a["lang"])
+                if _is_commentary(a) and not s["keepCommentary"]:
+                    why_a[i] = "commentary"
+                    continue
+                if lg in want:
+                    keep_a[i] = True
+                    why_a[i] = "original language" if lg == orig and lg != "eng" else "English" if lg == "eng" else "extra language"
+            if orig not in ("und", "eng") and not any(keep_a[i] and norm_lang(audio[i]["lang"]) == orig for i in range(n)):
+                for i, a in enumerate(audio):      # untagged tracks are probably the original language
+                    if norm_lang(a["lang"]) == "und" and not _is_commentary(a):
+                        keep_a[i], why_a[i] = True, "untagged (probably original)"
+        if n and not any(keep_a):
+            keep_a[src["primary"]] = True
+            why_a[src["primary"]] = "main track (nothing else matched)"
+    plan = []
+    for i in range(n):
+        if keep_a[i]:
+            act = acts.get(i, default_act) if acts else default_act
+            if act == "convert" and s["audio"] == "keep":
+                act = "keep"
+            plan.append((i, "keep" if act == "drop" else act))
+    kept_langs = {norm_lang(audio[i]["lang"]) for i, _ in plan}
+    # --- subtitles
+    keep_s = [False] * len(subs)
+    why_s = [""] * len(subs)
+    sacts = {t["index"]: t["action"] for t in (s.get("subTracks") or [])}
+    rule = s.get("subRule") or "english"
+    any_eng = any(norm_lang(x["lang"]) == "eng" for x in subs)
+    for i, x in enumerate(subs):
+        lg = norm_lang(x["lang"])
+        if i in sacts:
+            keep_s[i], why_s[i] = sacts[i] == "keep", "chosen"
+            continue
+        if s.get("subLangs") is not None:
+            ok = lg in set(s["subLangs"])
+            why_s[i] = "language chosen" if ok else "language not chosen"
+        elif rule == "none":
+            ok, why_s[i] = False, "subtitles removed"
+        elif rule == "all":
+            ok, why_s[i] = True, "keep all"
+        else:
+            ok = lg == "eng" or lg in set(s.get("extraSubLangs") or []) or (lg == "und" and not any_eng)
+            why_s[i] = "English" if lg == "eng" else "extra language" if ok and lg != "und" else "untagged (no English track)" if ok else "other language"
+        if not ok and s["keepForced"] and _is_forced(x) and (lg in kept_langs or lg == "eng") and rule != "none":
+            ok, why_s[i] = True, "forced"
+        keep_s[i] = ok
+    kept_subs = [i for i in range(len(subs)) if keep_s[i]]
+    need_fonts = any((subs[i]["codec"] or "") in ("ass", "ssa") for i in kept_subs)
+    kept_att = []
+    why_t = []
+    for i, t in enumerate(atts):
+        img = (t.get("mimetype") or "").startswith("image/")
+        k = img or need_fonts
+        why_t.append("cover image" if img else "needed for styled subtitles" if need_fonts else "no styled subtitles left")
+        if k:
+            kept_att.append(i)
+    info = {
+        "originalLanguage": orig, "originalLanguageName": lang_name(orig),
+        "audio": [{"index": i, "lang": norm_lang(a["lang"]), "langName": lang_name(a["lang"]), "title": a["title"],
+                   "label": _alabel(a), "codec": a["codec"], "channels": a["channels"], "bytes": a.get("bytes") or 0,
+                   "commentary": _is_commentary(a), "default": bool((a.get("disp") or {}).get("default")),
+                   "keep": keep_a[i], "action": dict(plan).get(i) or "drop", "why": why_a[i]} for i, a in enumerate(audio)],
+        "subs": [{"index": i, "lang": norm_lang(x["lang"]), "langName": lang_name(x["lang"]), "title": x["title"],
+                  "format": _SUB_FMT.get(x["codec"], (x["codec"] or "").upper()), "codec": x["codec"],
+                  "forced": _is_forced(x), "sdh": _is_sdh(x), "bytes": x.get("bytes") or 0,
+                  "bytesEstimated": bool(x.get("bytesEstimated")), "keep": keep_s[i], "why": why_s[i]} for i, x in enumerate(subs)],
+        "attachments": [{"index": i, "filename": t.get("filename") or "", "mimetype": t.get("mimetype") or "",
+                         "bytes": t.get("bytes") or 0, "keep": i in kept_att, "why": why_t[i]} for i, t in enumerate(atts)],
+    }
+    return {"audio": plan, "subs": kept_subs, "attach": kept_att, "info": info}
+
+
+def has_changes(src, s, sel=None):
+    sel = sel or select_tracks(src, s)
+    if s["video"] != "keep" or s["keepOriginalAudio"]:
+        return True
+    if any(act == "convert" for _, act in sel["audio"]):
+        return True
+    return (len(sel["audio"]) < len(src.get("audio") or []) or len(sel["subs"]) < len(src.get("subList") or [])
+            or len(sel["attach"]) < len(src.get("attachments") or []))
+
+
+def track_plan(src, s):
+    """[(source audio index, "convert"|"keep")] in source order — see select_tracks."""
+    return select_tracks(src, s)["audio"]
 
 
 def _audio_tracks(src, s):
@@ -415,14 +760,24 @@ def notes_for(src, s, caps_=None):
         n.append("HDR will be converted to standard dynamic range")
     if s["audio"] in ("eac351", "aac20") and any(a["channels"] > AUDIO[s["audio"]]["channels"] for a in src["audio"]):
         n.append("Surround channels will be mixed down to %s" % ("5.1" if s["audio"] == "eac351" else "stereo"))
-    dropped = len(src["audio"]) - len(track_plan(src, s))
-    if dropped > 0:
-        n.append("%d audio track%s will be removed" % (dropped, "" if dropped == 1 else "s"))
-    langs = sorted({(src["audio"][i]["lang"] or "und") for i, _ in track_plan(src, s)} - {"und"})
-    if len(langs) > 1:
-        n.append("All %d audio languages are kept (%s)" % (len(langs), ", ".join(langs)))
-    if s["subs"] == "none" and src.get("subs"):
-        n.append("Built-in subtitles will be removed")
+    sel = select_tracks(src, s)
+    inf = sel["info"]
+    kept_a = [a for a in inf["audio"] if a["keep"]]
+    drop_a = [a for a in inf["audio"] if not a["keep"]]
+    if kept_a:
+        n.append("Audio kept: %s" % ", ".join(sorted({a["langName"] for a in kept_a})))
+    if drop_a:
+        n.append("%d audio track%s removed (%s)" % (len(drop_a), "" if len(drop_a) == 1 else "s",
+                                                   ", ".join("%s%s" % (a["langName"], " commentary" if a["commentary"] else "") for a in drop_a)))
+    ks = [x for x in inf["subs"] if x["keep"]]
+    ds = len(inf["subs"]) - len(ks)
+    if inf["subs"]:
+        n.append("Subtitles kept: %s" % (", ".join(sorted({x["langName"] + (" (forced)" if x["forced"] else "") for x in ks})) or "none"))
+    if ds:
+        n.append("%d subtitle track%s removed" % (ds, "" if ds == 1 else "s"))
+    dt = [t for t in inf["attachments"] if not t["keep"]]
+    if dt:
+        n.append("%d font attachment%s removed (no styled subtitles left)" % (len(dt), "" if len(dt) == 1 else "s"))
     if s["video"] in ("1080p", "720p") and src["width"] and src["width"] < TARGET_W[s["video"]] * 0.9 \
             and src["height"] < TARGET_H[s["video"]] * 0.9:
         n.append("The file is already %s or smaller — the picture is re-encoded at its own size" % _video_label(src["width"], src["height"]))
@@ -670,9 +1025,10 @@ def _estimate_worker(key, vid, f, preset, s):
     fake_job = {"id": "est" + key[:9], "_stop": None}
     tmp = work_root() / ("est-" + key)
     try:
-        src = analyse(f)
-        if src.get("hdr") in ("hdr10", "dv"):
-            src["hdrMeta"] = _hdr_meta(f)
+        src = source_info(vid, f)
+        sel = select_tracks(src, s)
+        if not has_changes(src, s, sel):
+            raise ValueError("Nothing to change — this file only has the tracks you're keeping")
         dur = src["duration"] or 1.0
         size = src["size"] or f.stat().st_size
         tmp.mkdir(parents=True, exist_ok=True)
@@ -684,9 +1040,15 @@ def _estimate_worker(key, vid, f, preset, s):
         except Exception:
             pass
         audio_src_bytes = sum(int(a.get("estBytes") or 0) for a in (mi.get("audio") or [])) or \
+            sum(int(a.get("bytes") or 0) for a in src["audio"]) or \
             sum(int(a.get("bitrate") or 0) for a in src["audio"]) / 8.0 * dur
-        video_src_bytes = int(mi.get("estVideoBytes") or 0) or max(size - audio_src_bytes, size * 0.6)
-        other_bytes = max(0, min(size - video_src_bytes - audio_src_bytes, size * 0.02))
+        subs_src_bytes = sum(int(x.get("bytes") or 0) for x in src.get("subList") or [])
+        att_src_bytes = sum(int(x.get("bytes") or 0) for x in src.get("attachments") or [])
+        video_src_bytes = int(mi.get("estVideoBytes") or 0) or max(size - audio_src_bytes - subs_src_bytes - att_src_bytes, size * 0.5)
+        other_bytes = max(0, size - video_src_bytes - audio_src_bytes - subs_src_bytes - att_src_bytes)   # container overhead etc.
+        other_bytes = min(other_bytes, size * 0.02)
+        subs_bytes = sum(int((src.get("subList") or [])[i].get("bytes") or 0) for i in sel["subs"])
+        att_bytes = sum(int((src.get("attachments") or [])[i].get("bytes") or 0) for i in sel["attach"])
         quality = None
         fps_full = None
         if s["video"] == "keep":
@@ -719,12 +1081,11 @@ def _estimate_worker(key, vid, f, preset, s):
             enc_seconds = (dur * src["fps"]) / max(fps_full, 0.01)
             quality = round(sum(vmafs) / len(vmafs), 1) if vmafs else None
         # --- audio
-        plan = track_plan(src, s)
-        tracks = [i for i, _ in plan]
+        plan = sel["audio"]
         mi_audio = mi.get("audio") or []
 
         def src_track_bytes(t):
-            b = (src["audio"][t]["bitrate"] or 0) / 8.0 * dur
+            b = float(src["audio"][t].get("bytes") or 0) or (src["audio"][t]["bitrate"] or 0) / 8.0 * dur
             if not b and t < len(mi_audio):
                 b = float(mi_audio[t].get("estBytes") or 0)
             return b or audio_src_bytes / max(1, len(src["audio"]))
@@ -739,9 +1100,23 @@ def _estimate_worker(key, vid, f, preset, s):
                 a_bytes += kb * 1000 / 8.0 * dur
         if s["keepOriginalAudio"] and dict(plan).get(src["primary"]) == "convert":
             a_bytes += src_track_bytes(src["primary"])
-        new_size = int(video_bytes + a_bytes + other_bytes)
+        new_size = int(video_bytes + a_bytes + subs_bytes + att_bytes + other_bytes)
+        a_src_total = sum(src_track_bytes(t) for t in range(len(src["audio"])))
+        dropped_audio = [{"label": "%s %s" % (lang_name(src["audio"][t]["lang"]), _alabel(src["audio"][t])),
+                          "lang": norm_lang(src["audio"][t]["lang"]), "bytes": int(src_track_bytes(t))}
+                         for t in range(len(src["audio"])) if t not in dict(plan)]
+        split = {
+            "video": {"before": int(video_src_bytes), "after": int(video_bytes), "saved": int(max(0, video_src_bytes - video_bytes))},
+            "audio": {"before": int(a_src_total), "after": int(a_bytes), "saved": int(max(0, a_src_total - a_bytes)),
+                      "dropped": dropped_audio},
+            "subs": {"before": int(subs_src_bytes), "after": int(subs_bytes), "saved": int(max(0, subs_src_bytes - subs_bytes)),
+                     "dropped": len(src.get("subList") or []) - len(sel["subs"]), "kept": len(sel["subs"])},
+            "fonts": {"before": int(att_src_bytes), "after": int(att_bytes), "saved": int(max(0, att_src_bytes - att_bytes)),
+                      "dropped": len(src.get("attachments") or []) - len(sel["attach"])},
+        }
         # audio pass ~ 40x realtime, mux ~ 300 MB/s, verify ~ 20 s
-        overhead = (dur / 40.0 if s["audio"] != "keep" else dur / 400.0) + new_size / 3e8 + 20
+        conv = any(a == "convert" for _, a in plan) or s["keepOriginalAudio"]
+        overhead = (dur / 40.0 if conv else 0) + max(size, new_size) / 3e8 + 20
         time_by_mode = {m: int(round(enc_seconds / MODE_FACTOR[m] + overhead)) for m in MODES}
         remote = bool(_ctx["is_remote"](f))
         up_mbps = float(_cfg().get("upload_mbps") or 40)
@@ -760,7 +1135,8 @@ def _estimate_worker(key, vid, f, preset, s):
                                          _video_label(*_target_dims(src, s["video"])) + " HEVC 10-bit"),
                           "hdr": (None if s["hdr"] == "sdr" else {"dv": "Dolby Vision" if s["video"] == "keep" else "HDR10",
                                                                   "hdr10": "HDR10", "hlg": "HLG"}.get(src.get("hdr"))),
-                          "audioLabel": AUDIO[s["audio"]]["label"]},
+                          "audioLabel": AUDIO[s["audio"]]["label"] if conv or s["audio"] != "keep" else "Original audio (kept tracks)"},
+               "split": split, "tracks": sel["info"], "lossless": s["video"] == "keep" and not conv,
                "settings": s, "preset": preset, "remote": remote,
                "sampled": SAMPLE_COUNT if s["video"] != "keep" else 0, "estimatedAt": int(time.time()), "cached": False}
         res["enoughDisk"] = res["freeDiskAvailable"] >= res["freeDiskNeeded"]
@@ -824,19 +1200,39 @@ def queue_state():
 
 
 def add_jobs(ids, preset=None, settings=None, mode=None):
+    return add_jobs_ex(ids, preset, settings, mode)["jobs"]
+
+
+def add_jobs_ex(ids, preset=None, settings=None, mode=None):
+    """Queue files. Files where the settings change nothing (e.g. "Tidy tracks only" on an episode that already has
+    just English + Japanese) are skipped and listed in "skipped"."""
     preset, s = resolve_settings(preset, settings)
     if not caps().get("available"):
         raise ValueError(caps().get("reason") or "Encoding isn't available")
+    srcs, skipped = {}, []
+    for vid in ids:
+        vid = str(vid or "")
+        f = _ctx["lib_path"](vid)
+        if not _ctx["inside_lib"](f) or not f.is_file():
+            raise ValueError("Unknown video: %s" % vid)
+        try:
+            src = source_info(vid, f)
+        except Exception as e:
+            raise ValueError("Couldn't read %s: %s" % (f.name, str(e)[:120]))
+        if not has_changes(src, s):
+            skipped.append({"video": vid, "file": f.name, "reason": "nothing to change"})
+            continue
+        srcs[vid] = src
+    if not srcs:
+        raise ValueError("Those settings wouldn't change anything" if len(ids) == 1 else
+                         "Those settings wouldn't change any of these files")
     out = []
     with _lock:
         _load()
         if mode in MODES:
             _q["mode"] = mode
-        for vid in ids:
-            vid = str(vid or "")
+        for vid in srcs:
             f = _ctx["lib_path"](vid)
-            if not _ctx["inside_lib"](f) or not f.is_file():
-                raise ValueError("Unknown video: %s" % vid)
             dup = next((j for j in _q["jobs"] if j["video"] == vid and j["state"] in STATES_ACTIVE), None)
             if dup:
                 out.append(_public(dup))
@@ -857,14 +1253,29 @@ def add_jobs(ids, preset=None, settings=None, mode=None):
                  "chunk": {"done": 0, "total": 0}, "fps": None, "eta": None, "mode": _q["mode"],
                  "sizes": {"original": f.stat().st_size, "estimated": est, "final": None}, "saved": None,
                  "addedAt": int(time.time()), "startedAt": None, "finishedAt": None, "newVideo": None,
-                 "remote": bool(_ctx["is_remote"](f)), "chunks": []}
+                 "remote": bool(_ctx["is_remote"](f)), "chunks": [], "src": srcs[vid]}
             _q["jobs"].append(j)
             _log(j, "queued %s preset=%s settings=%s" % (vid, preset, json.dumps(s)))
             out.append(_public(j))
         _save()
     _wake.set()
     _start_worker()
-    return out
+    return {"jobs": out, "skipped": skipped}
+
+
+def tracks_for(vid, preset=None, settings=None):
+    """Instant: every audio / subtitle / attachment track of one file with what the rules would keep, and sizes."""
+    preset, s = resolve_settings(preset, settings)
+    f = _ctx["lib_path"](vid)
+    if not _ctx["inside_lib"](f) or not f.is_file():
+        raise ValueError("Unknown video")
+    src = source_info(vid, f)
+    sel = select_tracks(src, s)
+    inf = dict(sel["info"])
+    inf.update(id=vid, file=f.name, size=src["size"], duration=src["duration"], changes=has_changes(src, s, sel),
+               defaults=track_defaults(), settings={k: s.get(k) for k in ("audioRule", "audioLangs", "subRule", "subLangs",
+                                                                          "keepCommentary", "keepForced")})
+    return inf
 
 
 def control(action, job_id=None, to=None, mode=None):
@@ -1013,9 +1424,7 @@ def _process(job):
     s = job["settings"]
     src = job.get("src")
     if not src:
-        src = analyse(f)
-        if src.get("hdr") in ("hdr10", "dv"):
-            src["hdrMeta"] = _hdr_meta(f)
+        src = source_info(job["video"], f)
         _set(job, src=src)
     wd = work_root() / job["id"]
     wd.mkdir(parents=True, exist_ok=True)
@@ -1071,8 +1480,10 @@ def _process(job):
             enc_frames += per
     # ---- 2) audio (one pass)
     audio_out = wd / "audio.mka"
-    if True:
-        if not audio_out.exists() and _audio_tracks(src, s):
+    sel = select_tracks(src, s)
+    needs_audio_pass = any(act == "convert" for _, act in sel["audio"]) or s["keepOriginalAudio"]
+    if needs_audio_pass:
+        if not audio_out.exists() and sel["audio"]:
             _set(job, phase="audio")
             part = wd / "audio.part.mka"
             _check_source(job, f)
@@ -1105,21 +1516,34 @@ def _process(job):
         cmd += ["-map", "0:v:0"]
         if has_audio:
             cmd += ["-map", "1:a"]
-        elif s["audio"] == "keep":
-            for t in _audio_tracks(src, s):
-                cmd += ["-map", "%d:a:%d" % (src_idx, t)]
-        if s["subs"] == "all":
-            cmd += ["-map", "%d:s?" % src_idx]
-        cmd += ["-map_chapters", str(src_idx), "-map_metadata", str(src_idx), "-c", "copy",
-                "-f", "matroska", str(final_tmp)]
+        else:
+            for t, _act in sel["audio"]:
+                cmd += ["-map", "%d:%d" % (src_idx, src["audio"][t]["abs"])]
+        subs = src.get("subList") or []
+        for o, i in enumerate(sel["subs"]):
+            cmd += ["-map", "%d:%d" % (src_idx, subs[i]["abs"])]
+        atts = src.get("attachments") or []
+        for i in sel["attach"]:
+            cmd += ["-map", "%d:%d" % (src_idx, atts[i]["abs"])]
+        cmd += ["-map_chapters", str(src_idx), "-map_metadata", str(src_idx), "-c", "copy"]
+        for o, i in enumerate(sel["subs"]):     # keep forced / default / SDH flags exactly as they were
+            d = subs[i].get("disp") or {}
+            flags = [k for k in ("default", "forced", "hearing_impaired", "comment") if d.get(k)]
+            if "forced" not in flags and _is_forced(subs[i]):
+                flags.append("forced")
+            cmd += ["-disposition:s:%d" % o, "+".join(flags) if flags else "0"]
+        if not has_audio:
+            for o, (t, _act) in enumerate(sel["audio"]):
+                cmd += _disposition_args(src, t, o)
+        cmd += ["-f", "matroska", str(final_tmp)]
         _check_source(job, f)
         _run(job, cmd)
         os.replace(final_tmp, final)
     # ---- 4) verify
     _set(job, state="verifying", phase="verify", progress=97)
-    plan = track_plan(src, s)
+    plan = sel["audio"]
     expect_audio = len(plan) + (1 if s["keepOriginalAudio"] and dict(plan).get(src["primary"]) == "convert" else 0)
-    verify(job, final, src, expect_audio, s)
+    verify(job, final, src, expect_audio, s, sel)
     # ---- 5) replace
     new_size = final.stat().st_size
     if new_size >= src["size"] and s["video"] != "keep":
@@ -1135,7 +1559,8 @@ def _process(job):
     _log(job, "done: %s -> %s (%s -> %s)" % (job["video"], new_vid, _gb(src["size"]), _gb(new_size)))
 
 
-def verify(job, out, src, expect_audio, s):
+def verify(job, out, src, expect_audio, s, sel=None):
+    sel = sel or select_tracks(src, s)
     d = _probe_raw(out)
     streams = d["streams"]
     nv = sum(1 for x in streams if x.get("codec_type") == "video" and not (x.get("disposition") or {}).get("attached_pic"))
@@ -1147,17 +1572,28 @@ def verify(job, out, src, expect_audio, s):
         problems.append("expected 1 video stream, found %d" % nv)
     if na != expect_audio:
         problems.append("expected %d audio tracks, found %d" % (expect_audio, na))
-    if s["subs"] == "all" and ns != src["subs"]:
-        problems.append("expected %d subtitle tracks, found %d" % (src["subs"], ns))
+    if ns != len(sel["subs"]):
+        problems.append("expected %d subtitle tracks, found %d" % (len(sel["subs"]), ns))
+    nt = sum(1 for x in streams if x.get("codec_type") == "attachment")
+    if nt != len(sel["attach"]):
+        problems.append("expected %d attachments, found %d" % (len(sel["attach"]), nt))
+    kept_forced = [i for i in sel["subs"] if _is_forced((src.get("subList") or [])[i])]
+    out_forced = sum(1 for x in streams if x.get("codec_type") == "subtitle" and (x.get("disposition") or {}).get("forced"))
+    if out_forced < len(kept_forced):
+        problems.append("forced subtitle flag lost")
     if src["duration"] and abs(dur - src["duration"]) > 0.5:
         problems.append("length differs: %.2fs vs %.2fs" % (dur, src["duration"]))
     for args in (["-t", "10"], ["-sseof", "-10"]):
         cmd = [_ff(), "-hide_banner", "-nostdin", "-v", "error"] + (args if args[0] == "-sseof" else []) + \
               ["-i", str(out)] + (args if args[0] == "-t" else []) + ["-map", "0:v:0", "-map", "0:a?", "-f", "null", "-"]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-        if r.returncode != 0 or r.stderr.strip():
+        # Timestamp warnings from the null muxer ("non monotonically increasing dts") aren't decode errors — MKV's 1 ms
+        # timestamps trigger them on perfectly good files (the source too), so they're ignored.
+        errs = [ln for ln in r.stderr.strip().splitlines()
+                if ln.strip() and not re.search(r"monoton|Non-monotonous DTS|changing to \d+\. This may result", ln)]
+        if r.returncode != 0 or errs:
             problems.append("decode errors near the %s: %s" % ("start" if args[0] == "-t" else "end",
-                                                               (r.stderr.strip().splitlines() or ["?"])[-1][:160]))
+                                                               ((errs or r.stderr.strip().splitlines() or ["?"])[-1])[:160]))
     if problems:
         _log(job, "verify failed: " + "; ".join(problems))
         raise ValueError("Check failed — the original was left untouched (" + "; ".join(problems) + ")")

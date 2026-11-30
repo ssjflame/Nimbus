@@ -6740,6 +6740,31 @@ def _encode_title_of(vid):
     return Path(str(vid)).stem
 
 
+def _encode_orig_lang(vid):
+    """Original language (ISO 639-1, e.g. 'ja') of the library title a video belongs to, from cached TMDB details —
+    the encoder keeps English + this language by default. Falls back to the origin country."""
+    try:
+        for t in (scan_library() or {}).get("titles", []):
+            hit = t.get("videoPath") == vid or any(e.get("videoPath") == vid for e in (t.get("episodes") or []))
+            if not hit:
+                continue
+            tid = t.get("tmdbId")
+            if not tid:
+                return None
+            d = tmdb_cached("/%s/%s" % ("tv" if t.get("type") == "show" else "movie", int(tid))) or {}
+            ol = d.get("original_language")
+            if ol and ol not in ("xx", "cn"):
+                return ol
+            if ol == "cn":
+                return "zh"
+            oc = (d.get("origin_country") or [None])[0] or ((d.get("production_countries") or [{}])[0] or {}).get("iso_3166_1")
+            lang = nimbus_encode.country_lang(oc)
+            return lang
+    except Exception:
+        pass
+    return None
+
+
 def remap_video_id(old, new):
     """A file was replaced by a re-encoded one with a different name: move watch progress + manual markers."""
     if not old or not new or old == new:
@@ -6775,7 +6800,8 @@ def start_encoder():
         nimbus_encode.init({"data_dir": DATA, "ffmpeg": FFMPEG, "ffprobe": FFPROBE, "lib_path": lib_path,
                             "inside_lib": inside_lib, "rel": rel, "media_info": lambda v: media_info(v),
                             "is_remote": _encode_is_remote, "title_of": _encode_title_of, "remap": remap_video_id,
-                            "invalidate": invalidate_scan, "load_config": load_config})
+                            "invalidate": invalidate_scan, "load_config": load_config, "save_config": save_config,
+                            "orig_lang": _encode_orig_lang})
     except Exception as e:
         print("  Encoder queue unavailable:", e)
 
@@ -7020,6 +7046,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json(nimbus_encode.queue_state())
                 if path == "/api/encode/estimate":
                     return self.send_json(nimbus_encode.get_estimate(qs_get(url, "key")))
+                if path == "/api/encode/defaults":
+                    return self.send_json(nimbus_encode.track_defaults())
+                if path == "/api/encode/tracks":
+                    try:
+                        return self.send_json(nimbus_encode.tracks_for(qs_get(url, "id"), qs_get(url, "preset") or "tidy"))
+                    except ValueError as e:
+                        return self.send_error_json(400, str(e))
                 if path == "/api/encode/log":
                     data = nimbus_encode.job_log(qs_get(url, "job")).encode("utf-8")
                     self.send_response(200)
@@ -7303,8 +7336,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     ids = body.get("ids") or ([body.get("id")] if body.get("id") else [])
                     if not ids:
                         return self.send_error_json(400, "Nothing to add")
-                    return self.send_json({"ok": True, "jobs": nimbus_encode.add_jobs(ids, body.get("preset"), body.get("settings"),
-                                                                                 body.get("mode"))})
+                    r = nimbus_encode.add_jobs_ex(ids, body.get("preset"), body.get("settings"), body.get("mode"))
+                    return self.send_json({"ok": True, "jobs": r["jobs"], "skipped": r["skipped"]})
+                if path == "/api/encode/tracks":
+                    return self.send_json(nimbus_encode.tracks_for(body.get("id"), body.get("preset"), body.get("settings")))
+                if path == "/api/encode/defaults":
+                    return self.send_json(nimbus_encode.set_track_defaults(body))
                 if path == "/api/encode/control":
                     return self.send_json(nimbus_encode.control(body.get("action"), body.get("jobId"), body.get("to"), body.get("mode")))
                 return self.send_error_json(404, "Unknown encode endpoint")
