@@ -104,7 +104,6 @@ final class PlayerModel: ObservableObject {
         mediaInfoAudio = [:]
         hdrLabel = nil
         externalSubOffsets = [:]
-        window?.title = item.subtitle.isEmpty ? item.title : "\(item.title) — \(item.subtitle)"
         mpv?.load(item.url, start: start)
         fetchMarkers()
         fetchMediaInfo()
