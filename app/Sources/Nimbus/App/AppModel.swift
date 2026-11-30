@@ -22,6 +22,10 @@ final class AppModel: ObservableObject {
     @Published var connectDrive: Bool = UserDefaults.standard.object(forKey: "connectDrive") as? Bool ?? true {
         didSet { UserDefaults.standard.set(connectDrive, forKey: "connectDrive") }
     }
+    /// The native player currently shown over the web UI (nil = browsing).
+    @Published var player: PlayerModel?
+    /// Whether the main window is in macOS full screen.
+    @Published var isFullScreen = false
     /// Placeholder for the encoding queue (comes later).
     @Published var encodeJobs: [String] = []
 
