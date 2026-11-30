@@ -1,4 +1,6 @@
 :root {
+  /* corner radius scale (Netflix-like softness) */
+  --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: 12px; --r-xl: 16px;
   --bg: #0f1218;
   --accent: #5ab8ff;
   --accent-2: #8f8cff;
@@ -2431,3 +2433,39 @@ button, .btn, .round-btn, a.btn, [role="button"] { cursor: pointer; -webkit-tap-
 .rv-toast.show { opacity: 1; transform: translate(-50%, 0); }
 .rv-toast button { padding: 6px 14px; border-radius: 999px; background: rgba(255,255,255,.12); color: #fff; font-weight: 800; }
 .rv-toast button:hover { background: rgba(255,255,255,.22); }
+
+
+/* ================================================================ v7 · rounded corners everywhere
+   One radius scale (--r-xs 4 · --r-sm 6 · --r-md 8 · --r-lg 12 · --r-xl 16) applied consistently. */
+:root { --card-r: var(--r-md); --hero-r: var(--r-xl); }
+.card, .card.nf, .card.sk, .sk-tile .card, .card.numbered .pic, .num-tile .card.numbered .pic { border-radius: var(--r-md); }
+.card.nf { overflow: hidden; }
+.preview { border-radius: var(--r-lg); overflow: hidden; }
+.preview .pv-media { border-radius: var(--r-lg) var(--r-lg) 0 0; }
+.modal { border-radius: var(--r-xl); }
+.md-hero { border-radius: var(--r-xl) var(--r-xl) 0 0; }
+.md-close { border-radius: 50%; }
+.md-actions .md-play, .na-pill { border-radius: var(--r-md); }
+.sd-btn { border-radius: var(--r-md); }
+.sd-pop { border-radius: var(--r-lg); overflow: hidden; }
+.episode { border-radius: 10px !important; }
+.episode .ep-thumb { border-radius: var(--r-sm); }
+.more-card { border-radius: var(--r-md); }
+.more-card .mc-img { border-radius: var(--r-md) var(--r-md) 0 0; overflow: hidden; }
+.field input, .field textarea, .field select, .ed-name, input[type=text], input[type=search], input[type=number], input[type=url], select { border-radius: 10px; }
+.toast, .rv-toast { border-radius: var(--r-lg); }
+.nav-nudge, .restart-banner { border-radius: var(--r-lg); }
+.td-play { border-radius: var(--r-md); }
+.ap-sheet { border-radius: var(--r-xl); }
+.ap-item, .ap-img { border-radius: var(--r-md); }
+.cr-card { border-radius: var(--r-lg); }
+.cr-thumb { border-radius: var(--r-sm); }
+.cr-credits, .cr-more, .cr-next, .pl-skip { border-radius: var(--r-md) !important; }
+.pl-timing .pl-autosync { border-radius: var(--r-md); }
+.pp-photo { border-radius: 14px; }
+.hero-chip { border-radius: var(--r-md); }
+.badge-top10.sm { border-radius: var(--r-xs); }
+.q-badge, .pv-meta .hd, .hd-ic { border-radius: var(--r-xs); }
+.card.nf.art-baked .card-ep, .card.nf.art-baked .card-rt { border-radius: var(--r-sm); }
+.avatar, .nav .avatar, .profile .av, .pf-av { border-radius: 10px; }
+.menu, .dropdown, .pop, .popover, .ctx-menu, .pl-menu, .av-menu, .fr-pop, .genre-pop, .filter-pop { border-radius: var(--r-lg); }
