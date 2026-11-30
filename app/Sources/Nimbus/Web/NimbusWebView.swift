@@ -34,6 +34,7 @@ struct NimbusWebView: NSViewRepresentable {
         webView.isInspectable = true                                  // Safari → Develop → Nimbus, for debugging
         webView.customUserAgent = nil
         context.coordinator.webView = webView
+        EscapeGuard.webView = webView
         webView.load(URLRequest(url: url))
         return webView
     }

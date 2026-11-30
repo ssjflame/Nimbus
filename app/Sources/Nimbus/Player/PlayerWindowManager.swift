@@ -86,8 +86,8 @@ final class PlayerWindowManager: NSObject {
         case 124: model.seek(by: 10); return nil                // →
         case 126: model.setVolume(model.volume + 5); return nil // ↑
         case 125: model.setVolume(model.volume - 5); return nil // ↓
-        case 53:                                                // esc: leave full screen first, then close
-            if window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) } else { model.close() }
+        case 53:                                                // esc closes the player — never leaves full screen
+            model.close()                                       // (⌃Esc / ⌃⌘F / F / green button do that)
             return nil
         default: break
         }

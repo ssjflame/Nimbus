@@ -13,7 +13,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        Task { @MainActor in AppModel.shared.start() }
+        Task { @MainActor in
+            EscapeGuard.install()
+            AppModel.shared.start()
+        }
 
         // No windows left → hide from the Dock and keep running in the menu bar.
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
