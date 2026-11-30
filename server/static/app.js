@@ -53,6 +53,7 @@ const I = {
   speed: '<svg viewBox="0 0 24 24"><path d="M4.5 18a9 9 0 1 1 15 0"/><path d="m12 13 4.5-5"/></svg>',
   upload: '<svg viewBox="0 0 24 24"><path d="M12 16V4M6.5 9.5 12 4l5.5 5.5M4 20h16"/></svg>',
   edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
+  artpick: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/><circle cx="15.5" cy="9.5" r="1.5"/></svg>',
   search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>',
 };
 
@@ -456,25 +457,41 @@ function normArt(a0) {
   return { logo: a0.logo || a0.logoHd || null, thumb: a0.thumb || null, poster: a0.poster || null, backdrop: small(bk) || null,
     backdropLarge: a0.backdropLarge || a0.cleanLarge || a0.backdropCleanLarge || bk || null, backdropText: a0.backdropText || null,
     // the server's own pick (API_NOTES "card fields"), when it sends one
-    cardImage: a0.cardImage, cardImageKind: a0.cardImageKind, cardLogo: a0.cardLogo, cardNeedsTitle: a0.cardNeedsTitle,
+    cardImage: a0.cardImage, cardImageHd: a0.cardImageHd, cardImageKind: a0.cardImageKind, cardLogo: a0.cardLogo, cardNeedsTitle: a0.cardNeedsTitle,
+    cardTier: a0.cardTier, cardPinned: a0.cardPinned,
     heroImage: a0.heroImage, heroImageHd: a0.heroImageHd, heroKind: a0.heroKind, heroLogo: a0.heroLogo };
 }
 const hasArt = (a) => a && (a.logo || a.logoHd || a.backdrop || a.backdropText || a.thumb || a.backdropClean || a.cardImage || a.heroImage);
+/* Card pictures never get downgraded: the server sends one persisted choice per title (cardTier, cardPinned).
+   When new art arrives for a title that already has a card picture, the card fields only change if the new tier is
+   at least as good (or the host pinned a picture), so library, catalogue, hover and modal all keep the same image. */
+const CARD_KEYS = ["cardImage", "cardImageHd", "cardImageKind", "cardLogo", "cardNeedsTitle", "cardTier", "cardPinned"];
+const cardRank = (a) => (a && a.cardImage ? (a.cardPinned ? 1000 : 0) + (+a.cardTier || 1) : 0);
+function artSet(k, next) {
+  const cur = ART.get(k);
+  if (cur && cur !== NO_ART && next && next !== NO_ART && cur.cardImage && !next.cardPinned && cardRank(cur) > cardRank(next)) {
+    for (const f of CARD_KEYS) next[f] = cur[f];
+  }
+  if (next === NO_ART && cur && cur !== NO_ART) return;   // a failed refresh never wipes art we already have
+  ART.set(k, next);
+}
 /** the art we already know for a title (cache, or what the library/catalogue item carries) */
 function artOf(t) {
   const k = artKey(t);
   if (!k) return null;
   const cur = ART.get(k);
-  if ((!cur || cur === NO_ART) && hasArt(t.art)) ART.set(k, normArt(t.art));
+  if ((!cur || cur === NO_ART) && hasArt(t.art)) ART.set(k, normArt({ ...t.art, ...pickCard(t) }));
+  else if (cur && cur !== NO_ART && t.cardImage && cardRank(t) > cardRank(cur)) Object.assign(cur, pickCard(t));
   const a = ART.get(k);
   return a && a !== NO_ART ? a : null;
 }
+function pickCard(t) { const o = {}; for (const f of CARD_KEYS) if (t[f] !== undefined) o[f] = t[f]; return o; }
 /** true while /api/art may still answer for this title (show a quiet placeholder instead of guessing) */
 const artPending = (t) => { const k = artKey(t); return !!k && ONLINE && !ART.has(k) && !hasArt(t.art) && t.artCached !== true; };
 function requestArt(t) {
   const k = artKey(t);
   if (!k || ART.has(k) || !ONLINE) return;
-  if (hasArt(t.art)) { ART.set(k, normArt(t.art)); return artNotify(k); }
+  if (hasArt(t.art)) { ART.set(k, normArt({ ...t.art, ...pickCard(t) })); return artNotify(k); }
   ART_Q.add(k);
   if (!artTimer) artTimer = setTimeout(flushArt, 40);
 }
@@ -498,12 +515,12 @@ async function flushArt() {
   }
   for (const k of keys) {
     const a0 = map && (map[k] || map[k.replace(/^show:/, "tv:")]);
-    if (a0) { ART.set(k, normArt(a0)); artNotify(k); continue; }
+    if (a0) { artSet(k, normArt(a0)); artNotify(k); continue; }
     // not ready yet (the server answers after ~6 s with whatever it has): ask again a few times, then give up
     const n = (ART_TRIES.get(k) || 0) + 1;
     ART_TRIES.set(k, n);
     if (!offline && map && n < 4) setTimeout(() => { if (!ART.has(k)) { ART_Q.add(k); if (!artTimer) artTimer = setTimeout(flushArt, 40); } }, [0, 1200, 3500, 8000][n]);
-    else { ART.set(k, NO_ART); artNotify(k); }
+    else { artSet(k, NO_ART); artNotify(k); }
   }
   if (ART_Q.size && !artTimer) artTimer = setTimeout(flushArt, 30);
 }
@@ -1997,6 +2014,7 @@ function openModal(t, keepScroll, scrollTo) {
           <button class="round-btn" data-a="list" title="${inList(t) ? "Remove from My List" : "Add to My List"}">${inList(t) ? I.check : I.plus}</button>
           <button class="round-btn" data-a="like" title="I like this">${likes()[t.id] ? I.thumbOn : I.thumb}</button>
           ${CAN_MANAGE ? `<button class="round-btn sm" data-a="edit" title="Edit details &amp; artwork">${I.edit}</button>` : ""}
+          ${CAN_MANAGE && t.tmdbId ? `<button class="round-btn sm" data-a="artpick" title="Change artwork">${I.artpick}</button>` : ""}
           ${revealBtn(titleRevealPath(t), { cls: "round-btn sm" })}
           <span class="md-media-btns"><button class="round-btn pp-toggle" title="Pause">${I.pause}</button>
           <button class="round-btn mute-toggle" title="Sound">${muted() ? I.mute : I.vol}</button></span>
@@ -2016,6 +2034,7 @@ function openModal(t, keepScroll, scrollTo) {
     if (a === "addfile") addFileFlow(t, btn);
     if (a === "remind") { const on = toggleList(t); btn.innerHTML = `${on ? I.check : BELL()}<span>${on ? "Reminder set" : "Remind me"}</span>`; refreshListRow(); }
     if (a === "edit") openEditor(t);
+    if (a === "artpick") openArtPicker(t);
     if (a === "list") { btn.innerHTML = toggleList(t) ? I.check : I.plus; refreshListRow(); }
     if (a === "like") btn.innerHTML = toggleLike(t.id) ? I.thumbOn : I.thumb;
     if (e.target.closest(".md-close")) closeModal();
@@ -2056,7 +2075,7 @@ function openModal(t, keepScroll, scrollTo) {
       renderModalBody(t, d);
       if (hasArt(d.art) || d.heroImage || d.cardImage) {   // details carry the art too: use it if /api/art hasn't answered yet
         const k = artKey(t);
-        if (!artOf(t)) { ART.set(k, normArt({ ...(d.art || {}), ...pick(d, ["cardImage", "cardImageKind", "cardLogo", "cardNeedsTitle", "heroImage", "heroImageHd", "heroKind", "heroLogo"]) })); artNotify(k); }
+        { const had = artOf(t); const nx = normArt({ ...(d.art || {}), ...pick(d, ["cardImage", "cardImageHd", "cardImageKind", "cardLogo", "cardNeedsTitle", "cardTier", "cardPinned", "heroImage", "heroImageHd", "heroKind", "heroLogo"]) }); if (!had) { ART.set(k, nx); artNotify(k); } else if (cardRank(nx) > cardRank(had)) { Object.assign(had, pickCard(nx)); artNotify(k); } }
       }
     }
     details = d;
@@ -5037,3 +5056,87 @@ addEventListener("popstate", () => PROFILE && route());
   if (p) { await selectProfile(p, true); }
   else showProfileGate();
 })();
+
+
+/* ---------------------------------------------------------------- artwork picker (host only)
+   GET /api/art/candidates?key=movie:603 -> every picture that could be the title's card; POST /api/art/pin pins one
+   (it then wins everywhere, survives refreshes) or {reset:true} goes back to automatic. */
+const apPx = (u) => (typeof px === "function" ? px(u) : u);
+async function openArtPicker(t) {
+  if (!CAN_MANAGE || !t.tmdbId) return;
+  const key = `${t.type === "show" ? "tv" : "movie"}:${t.tmdbId}`, ak = artKey(t);
+  document.querySelector(".ap-wrap")?.remove();
+  const w = document.createElement("div");
+  w.className = "ap-wrap";
+  w.innerHTML = `<div class="ap-sheet" role="dialog" aria-label="Change artwork">
+    <div class="ap-head"><div><h3>Change artwork</h3><p>${esc(t.title)} — pick the picture its cards use everywhere.</p></div>
+      <button class="round-btn sm ap-close" title="Close">${I.x}</button></div>
+    <div class="ap-tabs"></div><div class="ap-grid"><div class="ap-msg">Loading pictures…</div></div>
+    <div class="ap-foot"><span class="ap-status"></span><button class="small-btn ap-reset" hidden>Reset to automatic</button></div></div>`;
+  document.body.appendChild(w);
+  requestAnimationFrame(() => w.classList.add("open"));
+  const close = () => { w.classList.remove("open"); setTimeout(() => w.remove(), 220); removeEventListener("keydown", onKey, true); };
+  const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); close(); } };
+  addEventListener("keydown", onKey, true);
+  w.addEventListener("click", (e) => { if (e.target === w || e.target.closest(".ap-close")) close(); });
+  let data;
+  try {
+    const r = await fetch("/api/art/candidates?key=" + encodeURIComponent(key));
+    data = await r.json();
+    if (!r.ok || data.error) throw new Error(data.error || "failed");
+  } catch {
+    w.querySelector(".ap-grid").innerHTML = `<div class="ap-msg">Couldn't load pictures for this title${ONLINE ? "" : " — you're offline"}.</div>`;
+    return;
+  }
+  const cur = data.current?.cardImage || artOf(t)?.cardImage || "";
+  const groups = [["all", "All"], ["fanart", "fanart.tv"], ["tmdb-keyart", "Key art"], ["tmdb-backdrop", "Stills"]];
+  const have = new Set(data.candidates.map((c) => c.source));
+  let tab = "all";
+  const reset = w.querySelector(".ap-reset");
+  reset.hidden = !data.pinned;
+  w.querySelector(".ap-status").textContent = data.pinned ? "Using a picture you picked" : "Chosen automatically";
+  const tabs = w.querySelector(".ap-tabs");
+  tabs.innerHTML = groups.filter(([g]) => g === "all" || have.has(g)).map(([g, l]) => `<button class="pill-btn${g === tab ? " on" : ""}" data-g="${g}">${l}</button>`).join("");
+  const draw = () => {
+    const list = data.candidates.filter((c) => tab === "all" || c.source === tab);
+    const grid = w.querySelector(".ap-grid");
+    grid.innerHTML = list.length ? list.map((c, i) => `<button class="ap-item${small(c.url) === small(cur) || c.url === cur ? " current" : ""}" data-i="${data.candidates.indexOf(c)}" title="${esc(c.label)}">
+        <span class="ap-img"><img loading="lazy" decoding="async" alt="" src="${esc(apPx(c.url))}">${c.kind === "clean" && data.logo ? `<img class="ap-logo" alt="" src="${esc(apPx(data.logo))}">` : ""}</span>
+        <span class="ap-cap"><span>${esc(c.label)}</span>${c.width ? `<span class="ap-dim">${c.width}×${c.height}</span>` : ""}</span></button>`).join("")
+      : `<div class="ap-msg">No pictures here.</div>`;
+  };
+  draw();
+  tabs.onclick = (e) => { const b = e.target.closest("[data-g]"); if (!b) return; tab = b.dataset.g; tabs.querySelectorAll(".pill-btn").forEach((x) => x.classList.toggle("on", x === b)); draw(); };
+  const apply = (choice, pinned) => {
+    const a = artOf(t) || {};
+    Object.assign(a, choice, { cardTier: pinned ? 100 : a.cardTier, cardPinned: pinned });
+    if (!ART.get(ak) || ART.get(ak) === NO_ART) ART.set(ak, a);
+    CARD_KEYS.forEach((f) => { if (choice[f] !== undefined) t[f] = choice[f]; });
+    t.cardPinned = pinned;
+    artNotify(ak);
+  };
+  w.querySelector(".ap-grid").onclick = async (e) => {
+    const b = e.target.closest(".ap-item"); if (!b) return;
+    const c = data.candidates[+b.dataset.i];
+    try {
+      const r = await fetch("/api/art/pin", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, url: c.url, urlHd: c.urlHd, kind: c.kind, logo: c.kind === "clean" ? data.logo : null }) });
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j.error || "failed");
+      apply(j.choice, true);
+      toast("Artwork updated");
+      close();
+    } catch (err) { toast(String(err.message || "") === "failed" ? "Couldn't change the artwork" : String(err.message)); }
+  };
+  reset.onclick = async () => {
+    try {
+      const r = await fetch("/api/art/pin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, reset: true }) });
+      if (!r.ok) throw new Error();
+      ART.delete(ak); t.cardPinned = false; ART_TRIES.delete(ak);
+      CARD_KEYS.forEach((f) => { delete t[f]; });
+      requestArt({ ...t, art: null, artCached: false });
+      toast("Back to automatic artwork");
+      close();
+    } catch { toast("Couldn't reset the artwork"); }
+  };
+}
