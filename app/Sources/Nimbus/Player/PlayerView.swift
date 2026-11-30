@@ -31,6 +31,20 @@ struct PlayerView: View {
                 ErrorOverlay(message: error) { model.close() }
             }
 
+            if let osd = model.osdText {
+                VStack {
+                    Text(osd)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(Capsule().fill(Color.black.opacity(0.7)))
+                        .padding(.top, 96)
+                    Spacer()
+                }
+                .transition(.opacity)
+                .allowsHitTesting(false)
+            }
+
             VStack(spacing: 0) {
                 TopBar(model: model)
                 Spacer()
@@ -58,6 +72,7 @@ struct PlayerView: View {
                 .padding(.bottom, model.controlsVisible ? 130 : 48)
             }
             .animation(.easeOut(duration: 0.25), value: model.skipLabel)
+            .animation(.easeOut(duration: 0.2), value: model.osdText)
             .animation(.easeOut(duration: 0.25), value: model.nextCountdown == nil)
         }
         .overlay(alignment: .topLeading) {
@@ -175,6 +190,13 @@ private struct BottomArea: View {
                     .buttonStyle(IconButtonStyle()).help("Next episode")
                 }
 
+                Button { model.cycleViewMode() } label: {
+                    Image(systemName: model.viewMode == .fit ? "rectangle.arrowtriangle.2.outward" : "rectangle.arrowtriangle.2.inward")
+                        .font(.system(size: 21))
+                }
+                .buttonStyle(IconButtonStyle())
+                .help("Picture: \(model.viewMode.label) — Fit / Zoom / Fill (Z)")
+
                 Button { model.showTrackMenu.toggle() } label: {
                     Image(systemName: "captions.bubble").font(.system(size: 22))
                 }
@@ -290,84 +312,247 @@ private struct VolumeControl: View {
 
 // MARK: audio & subtitles menu
 
+/// Compact Netflix-style track menu: Audio and Subtitles side by side, each a short scrolling list with your
+/// languages first and the rest folded under "Other languages (N)". Keyboard: ↑/↓ move, ←/→ switch column,
+/// Return picks, Esc closes the menu (not the player).
 private struct TrackMenu: View {
     @ObservedObject var model: PlayerModel
+    @State private var showOtherSubs = false
+    @State private var showOtherAudio = false
+    @State private var query = ""
+    @State private var column = 1                 // 0 = audio, 1 = subtitles
+    @State private var cursor: Int?
+    @FocusState private var focused: Bool
+
+    static let rowHeight: CGFloat = 46
+    static let maxRows: CGFloat = 5.5
+    static let columnWidth: CGFloat = 290
 
     var body: some View {
-        HStack(alignment: .top, spacing: 36) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Audio").font(.system(size: 17, weight: .bold))
-                if model.audioTracks.isEmpty {
-                    Text("Loading…").foregroundStyle(Theme.muted)
-                }
-                ForEach(model.audioTracks) { t in
-                    TrackRow(title: t.label, detail: t.detail, selected: t.selected) { model.selectAudio(t.id) }
-                }
-                Divider().overlay(Color.white.opacity(0.15)).padding(.vertical, 4)
+        HStack(alignment: .top, spacing: 26) {
+            trackColumn(title: "Audio", index: 0, rows: audioRows) {
                 Toggle(isOn: Binding(get: { AppModel.shared.spatialAudio }, set: { AppModel.shared.spatialAudio = $0 })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Spatial Audio").font(.system(size: 13, weight: .semibold))
-                        Text("Virtual surround on MacBook speakers & AirPods").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Spatial Audio").font(.system(size: 12, weight: .semibold))
+                        Text("Virtual surround on MacBook speakers & AirPods").font(.system(size: 10.5)).foregroundStyle(Theme.muted)
                     }
                 }
-                .toggleStyle(.switch)
-                .tint(Theme.accent)
+                .toggleStyle(.switch).controlSize(.small).tint(Theme.accent)
             }
-            .frame(width: 270, alignment: .leading)
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Subtitles").font(.system(size: 17, weight: .bold))
-                // Always shown — Off plus every track, even before the file has finished loading.
-                TrackRow(title: "Off", detail: "", selected: !model.subtitleTracks.contains(where: \.selected)) {
-                    model.selectSubtitle(nil)
-                }
-                if !model.tracksLoaded {
-                    Text("Loading…").foregroundStyle(Theme.muted)
-                } else if model.subtitleTracks.isEmpty {
-                    Text("No subtitles in this file. Download some from the Nimbus player's subtitle menu.")
-                        .font(.system(size: 11)).foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                ForEach(model.subtitleTracks) { t in
-                    TrackRow(title: t.label, detail: t.detail, selected: t.selected) { model.selectSubtitle(t.id) }
-                }
-                Divider().overlay(Color.white.opacity(0.15)).padding(.vertical, 4)
-                Text("Style").font(.system(size: 13, weight: .semibold))
-                Picker("Style", selection: Binding(get: { model.subtitleMode }, set: { model.setSubtitleMode($0) })) {
-                    ForEach(SubtitleMode.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 200)
-                Text(model.subtitleMode == .nimbus
-                     ? "Your Nimbus subtitle style, also on built-in tracks"
-                     : "Built-in tracks keep their own look and placement")
-                    .font(.system(size: 11)).foregroundStyle(Theme.muted)
-                if model.subtitleTracks.contains(where: \.selected) {
-                    Text("Timing").font(.system(size: 13, weight: .semibold))
-                        .padding(.top, 4)
-                    HStack(spacing: 10) {
-                        Button("−0.5s") { model.nudgeSubtitles(-0.5) }
-                        Button("−0.1s") { model.nudgeSubtitles(-0.1) }
-                        Text(String(format: "%+.1fs", model.subDelay))
-                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                            .frame(minWidth: 52)
-                        Button("+0.1s") { model.nudgeSubtitles(0.1) }
-                        Button("+0.5s") { model.nudgeSubtitles(0.5) }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    Button("Reset timing") { model.resetSubtitleDelay() }
-                        .buttonStyle(.link)
-                        .font(.system(size: 12))
-                }
+            trackColumn(title: "Subtitles", index: 1, rows: subRows) {
+                SubtitleFooter(model: model)
             }
-            .frame(width: 270, alignment: .leading)
         }
-        .padding(24)
+        .padding(.horizontal, 22).padding(.vertical, 18)
         .foregroundStyle(.white)
         .background(Color(hex: 0x181818))
         .preferredColorScheme(.dark)
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onAppear {
+            focused = true
+            if model.subtitleGroups.other.contains(where: \.selected) { showOtherSubs = true }
+            if model.audioGroups.other.contains(where: \.selected) { showOtherAudio = true }
+        }
+        .onKeyPress(.upArrow) { move(-1); return .handled }
+        .onKeyPress(.downArrow) { move(1); return .handled }
+        .onKeyPress(.leftArrow) { switchColumn(0); return .handled }
+        .onKeyPress(.rightArrow) { switchColumn(1); return .handled }
+        .onKeyPress(.return) { activateCursor(); return .handled }
+        .onKeyPress(.escape) { model.showTrackMenu = false; return .handled }
+    }
+
+    // MARK: rows
+
+    enum Row: Hashable {
+        case off
+        case track(MediaTrack)
+        case fold(count: Int, open: Bool)
+        case loading(String)
+    }
+
+    private var subRows: [Row] {
+        if !model.tracksLoaded { return [.off, .loading("Loading…")] }
+        if model.subtitleTracks.isEmpty { return [.off, .loading("No subtitles in this file")] }
+        if !query.isEmpty { return [.off] + TrackOrdering.filter(model.subtitleTracks, query: query).map { .track($0) } }
+        let g = model.subtitleGroups
+        var rows: [Row] = [.off] + g.top.map { .track($0) }
+        if TrackOrdering.shouldFold(g) {
+            rows.append(.fold(count: g.other.count, open: showOtherSubs))
+            if showOtherSubs { rows += g.other.map { .track($0) } }
+        } else {
+            rows += g.other.map { .track($0) }
+        }
+        return rows
+    }
+
+    private var audioRows: [Row] {
+        if model.audioTracks.isEmpty { return [.loading("Loading…")] }
+        let g = model.audioGroups
+        var rows: [Row] = g.top.map { .track($0) }
+        if TrackOrdering.shouldFold(g) {
+            rows.append(.fold(count: g.other.count, open: showOtherAudio))
+            if showOtherAudio { rows += g.other.map { .track($0) } }
+        } else {
+            rows += g.other.map { .track($0) }
+        }
+        return rows
+    }
+
+    private func rows(for index: Int) -> [Row] { index == 0 ? audioRows : subRows }
+
+    private func isSelected(_ row: Row, column index: Int) -> Bool {
+        switch row {
+        case .off: return !model.subtitleTracks.contains(where: \.selected)
+        case .track(let t): return t.selected
+        default: return false
+        }
+    }
+
+    private func activate(_ row: Row, column index: Int) {
+        switch row {
+        case .off: model.selectSubtitle(nil)
+        case .track(let t): if index == 0 { model.selectAudio(t.id) } else { model.selectSubtitle(t.id) }
+        case .fold:
+            withAnimation(.easeOut(duration: 0.15)) {
+                if index == 0 { showOtherAudio.toggle() } else { showOtherSubs.toggle() }
+            }
+        case .loading: break
+        }
+    }
+
+    // MARK: keyboard
+
+    private func move(_ delta: Int) {
+        let list = rows(for: column)
+        guard !list.isEmpty else { return }
+        let start = cursor ?? list.firstIndex(where: { isSelected($0, column: column) }) ?? 0
+        cursor = min(max(start + (cursor == nil ? 0 : delta), 0), list.count - 1)
+    }
+
+    private func switchColumn(_ index: Int) {
+        guard index != column else { return }
+        column = index
+        cursor = nil
+        move(0)
+    }
+
+    private func activateCursor() {
+        let list = rows(for: column)
+        guard let c = cursor, list.indices.contains(c) else { return }
+        activate(list[c], column: column)
+    }
+
+    // MARK: layout
+
+    @ViewBuilder
+    private func trackColumn<Footer: View>(title: String, index: Int, rows: [Row],
+                                      @ViewBuilder footer: () -> Footer) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.system(size: 16, weight: .bold))
+            if index == 1 && model.subtitleTracks.count > 12 {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                    TextField("Search languages", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                }
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.08)))
+            }
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.element) { i, row in
+                            rowView(row, column: index, highlighted: column == index && cursor == i)
+                                .id(row)
+                        }
+                    }
+                }
+                .frame(width: Self.columnWidth, height: min(CGFloat(rows.count), Self.maxRows) * Self.rowHeight)
+                .onAppear {
+                    if let sel = rows.first(where: { isSelected($0, column: index) }) {
+                        proxy.scrollTo(sel, anchor: .center)
+                    }
+                }
+                .onChange(of: cursor) { _, c in
+                    guard column == index, let c, rows.indices.contains(c) else { return }
+                    withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(rows[c], anchor: .center) }
+                }
+            }
+            Divider().overlay(Color.white.opacity(0.12))
+            footer()
+        }
+        .frame(width: Self.columnWidth, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func rowView(_ row: Row, column index: Int, highlighted: Bool) -> some View {
+        switch row {
+        case .loading(let text):
+            Text(text).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                .frame(height: Self.rowHeight, alignment: .leading)
+                .padding(.leading, 34)
+        case .fold(let count, let open):
+            Button { activate(row, column: index) } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: open ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 11, weight: .bold)).frame(width: 16)
+                    Text("Other languages (\(count))").font(.system(size: 13, weight: .semibold))
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: Self.rowHeight)
+                .contentShape(Rectangle())
+                .foregroundStyle(.white.opacity(0.8))
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(highlighted ? 0.12 : 0)))
+            }
+            .buttonStyle(.plain)
+        case .off:
+            TrackRow(title: "Off", detail: "", selected: isSelected(row, column: index), highlighted: highlighted) {
+                activate(row, column: index)
+            }
+        case .track(let t):
+            TrackRow(title: t.label, detail: t.detail, selected: t.selected, highlighted: highlighted) {
+                activate(row, column: index)
+            }
+        }
+    }
+}
+
+/// Style (Nimbus / Original) and timing, compact, under the subtitle list.
+private struct SubtitleFooter: View {
+    @ObservedObject var model: PlayerModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Text("Style").font(.system(size: 12, weight: .semibold))
+                Picker("Style", selection: Binding(get: { model.subtitleMode }, set: { model.setSubtitleMode($0) })) {
+                    ForEach(SubtitleMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().controlSize(.small).frame(width: 150)
+            }
+            .help(model.subtitleMode == .nimbus ? "Your Nimbus subtitle style, also on built-in tracks"
+                                                 : "Built-in tracks keep their own look and placement")
+            if model.subtitleTracks.contains(where: \.selected) {
+                HStack(spacing: 6) {
+                    Text("Timing").font(.system(size: 12, weight: .semibold))
+                    Button("−0.5") { model.nudgeSubtitles(-0.5) }
+                    Button("−0.1") { model.nudgeSubtitles(-0.1) }
+                    Text(String(format: "%+.1fs", model.subDelay))
+                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        .frame(minWidth: 44)
+                    Button("+0.1") { model.nudgeSubtitles(0.1) }
+                    Button("+0.5") { model.nudgeSubtitles(0.5) }
+                    Button { model.resetSubtitleDelay() } label: { Image(systemName: "arrow.counterclockwise") }
+                        .help("Reset timing")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+        }
     }
 }
 
@@ -375,27 +560,35 @@ private struct TrackRow: View {
     let title: String
     let detail: String
     let selected: Bool
+    var highlighted: Bool = false
     let action: () -> Void
+    @State private var hover = false
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
                 Image(systemName: "checkmark")
                     .font(.system(size: 12, weight: .bold))
                     .opacity(selected ? 1 : 0)
-                    .frame(width: 14)
+                    .frame(width: 16)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 14, weight: selected ? .semibold : .regular))
+                    Text(title)
+                        .font(.system(size: 13.5, weight: selected ? .semibold : .regular))
+                        .lineLimit(1)
                     if !detail.isEmpty {
-                        Text(detail).font(.system(size: 11)).foregroundStyle(Theme.muted)
+                        Text(detail).font(.system(size: 10.5)).foregroundStyle(Theme.muted).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
             }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: TrackMenu.rowHeight, maxHeight: TrackMenu.rowHeight, alignment: .leading)
             .contentShape(Rectangle())
-            .foregroundStyle(selected ? Color.white : Color.white.opacity(0.7))
+            .foregroundStyle(selected ? Color.white : Color.white.opacity(0.72))
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(highlighted ? 0.12 : hover ? 0.07 : 0)))
         }
         .buttonStyle(.plain)
+        .onHover { hover = $0 }
     }
 }
 
