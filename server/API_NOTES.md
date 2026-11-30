@@ -387,6 +387,19 @@ Genres/years use local fields; cert/runtime use the cached meta; sub-genres, lan
 TMDB details (fetched in parallel when online). Titles whose data isn't known yet are left out and counted in `pending`.
 Works offline from the cache.
 
+### Status — `status=released,upcoming,ongoing,ended` (catalog + library filter)
+- Comma list, any combination. **Nothing selected = released only** (unchanged default).
+- Release side: `released` (default window, release date ≤ today) and/or `upcoming` (date ≥ tomorrow; items come back with
+  `released:false`). Both = no date cap.
+- Series side: `ongoing` (TMDB status Returning Series / Planned / In Production / Pilot) and `ended` (Ended / Canceled).
+  Catalogue: sent to `/discover/tv` as `with_status=0|1|2|5` / `3|4`. These only apply to shows: if only series
+  statuses are picked, films are left out entirely (so `type=movie&status=ongoing` returns no results — the UI shows
+  "No films match — “Ongoing” applies to series"). With a release status too, films follow the release status and
+  shows must match both.
+- Library: titles are files you have, so they count as released (`status=upcoming` → no library ids). Series statuses
+  use the show's cached TMDB `status`; shows without it are left out and counted in `pending`.
+- `GET /api/genres` lists them in `statuses: [{key, name}]`.
+
 ## Stable tag line — `tags` / `tagsPending`
 
 Every catalogue list item, library title, `/api/ratings` entry and `/api/catalog/details` carries either
