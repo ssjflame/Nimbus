@@ -161,6 +161,55 @@ final class MPVController: @unchecked Sendable {
         return mpv_get_property(handle, name, MPV_FORMAT_DOUBLE, &v) >= 0 ? v : nil
     }
 
+    /// Sets a property without blocking the caller. Switching an embedded subtitle/audio track makes mpv do a
+    /// "refresh seek" on the demuxer; for a file streamed over HTTP from the Nimbus server (or a Google Drive mount)
+    /// that can take seconds, and a synchronous set/get from the main thread froze the whole player meanwhile.
+    func setAsync(_ name: String, _ value: String) {
+        guard isAlive else { return }
+        var cValue: UnsafeMutablePointer<CChar>? = strdup(value)
+        defer { free(cValue) }
+        _ = mpv_set_property_async(handle, 0, name, MPV_FORMAT_STRING, &cValue)
+    }
+
+    /// Selects a track by its mpv id (`track-list/N/id`, never the array index or ff-index); nil = off.
+    func selectTrack(_ property: String, id: Int?) {
+        guard isAlive else { return }
+        if let id {
+            var v = Int64(id)
+            _ = mpv_set_property_async(handle, 0, property, MPV_FORMAT_INT64, &v)
+        } else {
+            setAsync(property, "no")
+        }
+    }
+
+    /// One snapshot of the track list, read on mpv's own serial queue (so it can't race `shutdown`'s
+    /// terminate/destroy and never blocks the main thread). Each entry has string values for: type, id, title,
+    /// lang, codec, selected, external, ff-index, demux-channel-count.
+    func readTracks(_ completion: @escaping ([[String: String]]) -> Void) {
+        queue.async { [weak self] in
+            guard let self, self.isAlive else { return }
+            let keys = ["type", "id", "title", "lang", "codec", "selected", "external", "ff-index", "demux-channel-count"]
+            let count = Int(self.getString("track-list/count") ?? "0") ?? 0
+            var out: [[String: String]] = []
+            for i in 0..<min(count, 256) {
+                var t: [String: String] = [:]
+                for k in keys { if let v = self.getString("track-list/\(i)/\(k)") { t[k] = v } }
+                out.append(t)
+            }
+            DispatchQueue.main.async { completion(out) }
+        }
+    }
+
+    /// Several properties at once for the debug HUD, read off the main thread.
+    func readStrings(_ names: [String], _ completion: @escaping ([String: String]) -> Void) {
+        queue.async { [weak self] in
+            guard let self, self.isAlive else { return }
+            var out: [String: String] = [:]
+            for n in names { out[n] = self.getString(n) ?? "–" }
+            DispatchQueue.main.async { completion(out) }
+        }
+    }
+
     /// Start position is set through the `start` option (works with every mpv version; the per-file
     /// options argument of `loadfile` moved in mpv 0.38).
     func load(_ url: URL, start: Double) {
