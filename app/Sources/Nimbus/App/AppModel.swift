@@ -70,10 +70,12 @@ final class AppModel: ObservableObject {
 
     // MARK: where things live
 
-    /// The server copied into Nimbus.app/Contents/Resources/server at build time.
+    /// The server copied into Nimbus.app/Contents/Resources/server at build time — only used when it understands
+    /// NIMBUS_DATA_DIR (otherwise it would write your data inside the app, where an update would wipe it).
     static var bundledServer: URL? {
-        guard let url = Bundle.main.resourceURL?.appendingPathComponent("server", isDirectory: true),
-              FileManager.default.fileExists(atPath: url.appendingPathComponent("server.py").path) else { return nil }
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("server", isDirectory: true) else { return nil }
+        let script = url.appendingPathComponent("server.py")
+        guard let source = try? String(contentsOf: script, encoding: .utf8), source.contains("NIMBUS_DATA_DIR") else { return nil }
         return url
     }
 
