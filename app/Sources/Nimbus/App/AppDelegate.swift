@@ -46,7 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             let encode = EncodeMonitor.shared
             if encode.isEncoding {
-                // Quitting stops the server; the encoder picks up from its last finished chunk next launch.
+                // Quitting stops the server (and ffmpeg). Finished chunks are on disk, so the job carries on from the
+                // last one automatically next launch — we deliberately don't "pause" it, which would keep it paused.
                 let alert = NSAlert()
                 alert.messageText = "Quit while encoding?"
                 alert.informativeText = "Encoding will pause and resume next time you open Nimbus."
@@ -57,7 +58,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     NSApp.reply(toApplicationShouldTerminate: false)
                     return
                 }
-                await encode.pauseForQuit()
             }
             AppModel.shared.shutdown { NSApp.reply(toApplicationShouldTerminate: true) }
         }

@@ -7,8 +7,12 @@ import UserNotifications
 struct EncodeJob: Identifiable, Equatable {
     var id: String
     var title: String
-    /// queued | running | paused | done | failed | cancelled (anything else is shown as-is)
+    /// queued | running | paused | verifying | uploading | replacing | done | failed | cancelled
     var state: String
+    /// Why a job is paused, e.g. "Drive disconnected — retrying in 2 min".
+    var reason: String?
+    /// video | audio | mux | verify | upload | replace
+    var phase: String?
     /// 0...1
     var progress: Double
     var etaSeconds: Double?
@@ -18,8 +22,9 @@ struct EncodeJob: Identifiable, Equatable {
     var outputBytes: Double?
     var error: String?
 
-    var isActive: Bool { state == "running" || state == "queued" || state == "paused" }
-    var isRunning: Bool { state == "running" }
+    /// Working right now (encoding, verifying, uploading to Drive or swapping the file in).
+    var isRunning: Bool { ["running", "verifying", "uploading", "replacing"].contains(state) }
+    var isActive: Bool { isRunning || state == "queued" || state == "paused" }
     var isFinished: Bool { state == "done" || state == "finished" || state == "complete" || state == "completed" }
     var isFailed: Bool { state == "failed" || state == "error" }
 
@@ -47,7 +52,14 @@ struct EncodeJob: Identifiable, Equatable {
         mode = str("mode", "speedMode")
         inputBytes = num("inputBytes", "input_bytes", "sizeBefore", "originalSize", "srcBytes")
         outputBytes = num("outputBytes", "output_bytes", "sizeAfter", "newSize", "dstBytes")
-        error = str("error", "message", "reason")
+        error = str("error", "message")
+        reason = str("reason")
+        phase = str("phase")
+        if let sizes = json["sizes"] as? [String: Any] {
+            func n(_ k: String) -> Double? { (sizes[k] as? NSNumber)?.doubleValue }
+            inputBytes = inputBytes ?? n("original")
+            outputBytes = outputBytes ?? n("final")
+        }
     }
 }
 
@@ -75,6 +87,7 @@ final class EncodeMonitor: ObservableObject {
     @Published private(set) var available = false
 
     var current: EncodeJob? { jobs.first(where: { $0.isRunning }) ?? jobs.first(where: { $0.state == "paused" }) }
+    var activeJobs: [EncodeJob] { jobs.filter { $0.isActive } }
     var queuedCount: Int { jobs.filter { $0.state == "queued" }.count }
     var isEncoding: Bool { jobs.contains { $0.isRunning } && !queuePaused }
     var hasActiveJobs: Bool { jobs.contains { $0.isActive } }
@@ -127,10 +140,16 @@ final class EncodeMonitor: ObservableObject {
         var modeString: String?
         var paused = false
         if let dict = json as? [String: Any] {
+            // {mode, paused, running, jobs: [queued/running/paused], history: [finished]}
             list = (dict["jobs"] as? [[String: Any]]) ?? (dict["queue"] as? [[String: Any]]) ?? []
-            if let current = dict["current"] as? [String: Any], !list.contains(where: { ($0["id"] as? String) == (current["id"] as? String) }) {
-                list.insert(current, at: 0)
+            for key in ["running", "current"] {
+                if let cur = dict[key] as? [String: Any], !list.contains(where: { ($0["id"] as? String) == (cur["id"] as? String) }) {
+                    list.insert(cur, at: 0)
+                }
             }
+            // Finished jobs leave `jobs` for `history`; keep them so we notice the moment one completes.
+            let history = (dict["history"] as? [[String: Any]]) ?? []
+            list += history.filter { h in !list.contains(where: { ($0["id"] as? String) == (h["id"] as? String) }) }
             modeString = (dict["mode"] as? String) ?? (dict["speedMode"] as? String)
             paused = (dict["paused"] as? Bool) ?? ((dict["state"] as? String) == "paused")
         } else if let arr = json as? [[String: Any]] {
@@ -159,8 +178,8 @@ final class EncodeMonitor: ObservableObject {
 
     // MARK: controls
 
-    func pause(jobId: String? = nil) { control(["action": "pause"], jobId: jobId) }
-    func resume(jobId: String? = nil) { control(["action": "resume"], jobId: jobId) }
+    func pause(jobId: String? = nil) { control(["action": jobId == nil ? "pauseAll" : "pause"], jobId: jobId) }
+    func resume(jobId: String? = nil) { control(["action": jobId == nil ? "resumeAll" : "resume"], jobId: jobId) }
     func cancel(jobId: String) { control(["action": "cancel"], jobId: jobId) }
 
     func setMode(_ m: Mode) {
@@ -177,14 +196,6 @@ final class EncodeMonitor: ObservableObject {
             _ = await HTTP.postJSON(url, body: b)
             await refresh()
         }
-    }
-
-    /// Best effort before quitting: ask the engine to pause so it stops at a clean chunk boundary.
-    /// The server resumes from the last finished chunk next launch either way.
-    func pauseForQuit() async {
-        guard let base = AppModel.shared.baseURL,
-              let url = URL(string: "/api/encode/control", relativeTo: base) else { return }
-        _ = await HTTP.postJSON(url, body: ["action": "pause", "reason": "quit"])
     }
 
     // MARK: keep awake (system sleep only — the display may still sleep)
@@ -218,7 +229,7 @@ final class EncodeMonitor: ObservableObject {
         guard seededStates else { return }     // don't notify about jobs that finished before we started watching
         for job in newJobs {
             guard let before = lastStates[job.id], before != job.state else { continue }
-            let wasActive = before == "running" || before == "queued" || before == "paused"
+            let wasActive = ["running", "verifying", "uploading", "replacing", "queued", "paused"].contains(before)
             guard wasActive else { continue }
             if job.isFinished { notify(title: Self.finishedTitle(job), body: Self.finishedBody(job)) }
             else if job.isFailed { notify(title: "Couldn't encode \(job.title)", body: job.error ?? "Open Nimbus to see what went wrong.") }

@@ -60,7 +60,9 @@ struct EncodeMenuSection: View {
             if encode.queuedCount > 0 {
                 Text("   \(encode.queuedCount) more queued")
             }
-            if job.state == "paused" || encode.queuePaused {
+            if encode.queuePaused {
+                Button("Resume Queue") { encode.resume() }
+            } else if job.state == "paused" {
                 Button("Resume") { encode.resume(jobId: job.id) }
             } else {
                 Button("Pause") { encode.pause(jobId: job.id) }
@@ -84,8 +86,15 @@ struct EncodeMenuSection: View {
     }
 
     static func detail(_ job: EncodeJob, paused: Bool) -> String {
-        if paused || job.state == "paused" { return "Paused" }
+        if paused { return "Queue paused" }
+        if job.state == "paused" { return job.reason ?? "Paused" }
         var parts: [String] = []
+        switch job.state {
+        case "verifying": parts.append("Checking the new file")
+        case "uploading": parts.append("Uploading to Google Drive")
+        case "replacing": parts.append("Swapping in the new file")
+        default: break
+        }
         if let eta = EncodeMonitor.formatETA(job.etaSeconds) { parts.append(eta) }
         if let fps = job.fps, fps > 0 { parts.append(String(format: "%.1f fps", fps)) }
         return parts.isEmpty ? "Working…" : parts.joined(separator: " · ")
