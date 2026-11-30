@@ -1981,7 +1981,7 @@ def row_registry():
         "popular-movie": ("Popular Films", "/movie/popular", r, "movie", False),
         "top-movie": ("Critically Acclaimed Films", "/movie/top_rated", r, "movie", False),
         "upcoming": ("Coming Soon", "/movie/upcoming", r, None, False),   # special: see coming_soon()
-        "popular-tv": ("Popular on TV", "/tv/popular", {}, "tv", False),
+        "popular-tv": ("Popular Shows", "/tv/popular", {}, "tv", False),
         "top-tv": ("Binge-worthy Shows", "/tv/top_rated", {}, "tv", False),
         "anime": ("Anime", "/discover/tv", {"with_genres": 16, "with_original_language": "ja", "sort_by": "popularity.desc"}, "tv", False),
         "anime-movie": ("Anime Films", "/discover/movie", {"with_genres": 16, "with_original_language": "ja", "sort_by": "popularity.desc", "vote_count.gte": 50}, "movie", False),
