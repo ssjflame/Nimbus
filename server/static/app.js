@@ -5025,7 +5025,7 @@ function reviewNudge(n) {
   if (!CAN_MANAGE || !n || n <= reviewNudged || $("#reviewWrap") || document.body.classList.contains("gated")) return;
   reviewNudged = n;
   $("#reviewNudge")?.remove();
-  const p = h(`<div id="reviewNudge" class="rv-nudge nav-nudge" role="button" tabindex="0" title="${n} title${n === 1 ? "" : "s"} need a quick check">
+  const p = h(`<div id="reviewNudge" class="rv-nudge nav-nudge" role="button" tabindex="0" title="${n} ${n === 1 ? "title needs" : "titles need"} a quick check">
       <span class="rv-stack"></span>
       <span class="rv-ntext"><b>${n}</b> to review</span>
       <button class="rv-nx" data-x aria-label="Dismiss">${I.x}</button></div>`);

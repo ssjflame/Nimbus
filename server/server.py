@@ -7147,7 +7147,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                               "remote": f["remote"]} for f in lib.get("folders", [])])
                 if lib["canManage"]:
                     maybe_auto_tidy(lib["titles"])
-                    lib["reviewCount"] = len(load_review())
+                    _rv = load_review()
+                    lib["reviewCount"] = len({r.get("group") or review_group_key(r["video"], r.get("parsed")) for r in _rv})  # questions, not files
+                    lib["reviewFiles"] = len(_rv)
                 return self.send_json(lib)
             if path == "/api/profiles":
                 return self.send_json({"profiles": load_profiles()})
