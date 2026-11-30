@@ -7,8 +7,9 @@
      NimbusFilters.query(f)           -> "&cert=…&subgenres=…" appended to /api/catalog/filter
      NimbusFilters.mount(bar, f, sync, onChange) -> adds the controls to a filter bar
      NimbusFilters.mountData(body)    -> adds the Data section to Settings
-   Server params (see server/API_NOTES.md): cert, subgenres, subexclude, year_from, year_to,
-   runtime (short|medium|long|epic), lang, country, min_score. */
+   Server params (see server/API_NOTES.md "Filters"): cert, sub, subExclude, from, to,
+   runtime (lt90|90-120|120-150|gt150 films, lt30|30-60|gt60 TV), lang, country, score.
+   Library titles are narrowed with /api/library/filter (NimbusFilters.refineLocal). */
 (function () {
   "use strict";
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -20,14 +21,18 @@
   const CERTS = ["U", "PG", "12", "15", "18"];
   const DECADES = [2020, 2010, 2000, 1990, 1980, 1970];
   const RUNTIMES = [
-    { k: "short", label: "Under 90 min", lo: 0, hi: 89 },
-    { k: "medium", label: "90–120 min", lo: 90, hi: 120 },
-    { k: "long", label: "2–2½ hours", lo: 121, hi: 150 },
-    { k: "epic", label: "Over 2½ hours", lo: 151, hi: 9999 },
+    { k: "lt90", label: "Under 90 min", lo: 0, hi: 89, kind: "movie" },
+    { k: "90-120", label: "90–120 min", lo: 90, hi: 120, kind: "movie" },
+    { k: "120-150", label: "2–2½ hours", lo: 120, hi: 150, kind: "movie" },
+    { k: "gt150", label: "Over 2½ hours", lo: 151, hi: 9999, kind: "movie" },
+    { k: "lt30", label: "Under 30 min", lo: 0, hi: 29, kind: "tv" },
+    { k: "30-60", label: "30–60 min", lo: 30, hi: 60, kind: "tv" },
+    { k: "gt60", label: "Over an hour", lo: 61, hi: 9999, kind: "tv" },
   ];
-  const LANGS = [["en", "English"], ["ko", "Korean"], ["ja", "Japanese"], ["fr", "French"], ["es", "Spanish"], ["de", "German"],
+  let LANGS = [["en", "English"], ["ko", "Korean"], ["ja", "Japanese"], ["fr", "French"], ["es", "Spanish"], ["de", "German"],
     ["it", "Italian"], ["hi", "Hindi"], ["zh", "Chinese"], ["pt", "Portuguese"], ["sv", "Swedish"], ["da", "Danish"], ["no", "Norwegian"], ["tr", "Turkish"]];
-  const COUNTRIES = [["GB", "UK"], ["US", "USA"], ["KR", "South Korea"], ["JP", "Japan"], ["FR", "France"], ["ES", "Spain"], ["DE", "Germany"], ["IN", "India"]];
+  let COUNTRIES = [["GB", "UK"], ["US", "USA"], ["KR", "South Korea"], ["JP", "Japan"], ["FR", "France"], ["ES", "Spain"], ["DE", "Germany"], ["IN", "India"]];
+  const SHORT_COUNTRY = { "United Kingdom": "UK", "United States": "USA" };
   const SCORES = [0, 6, 7, 8];
   const FALLBACK_SUBS = ["Psychological Thriller", "Crime Thriller", "Heist", "Spy", "Survival", "Dystopian", "Time Travel", "Superhero",
     "Zombie", "Slasher", "Supernatural", "Mystery / Whodunit", "Courtroom", "Coming of Age", "Romantic Comedy", "Dark Comedy", "Satire",
@@ -35,11 +40,15 @@
     "Musical", "Isekai", "Revenge", "Serial Killer"];
   const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-  /* ---------- sub-genre list (from the server when it has one) */
+  /* ---------- sub-genres, languages and countries (from /api/genres when the server has them) */
   let SUBS = FALLBACK_SUBS.map((n) => ({ key: slug(n), name: n }));
-  const subsReady = fetch("/api/catalog/subgenres").then((r) => (r.ok ? r.json() : null)).then((j) => {
-    const list = j && (j.subgenres || j.results);
-    if (Array.isArray(list) && list.length) SUBS = list.map((x) => (typeof x === "string" ? { key: slug(x), name: x } : { key: x.key || x.id || slug(x.name), name: x.name || x.key }));
+  const subsReady = fetch("/api/genres").then((r) => (r.ok ? r.json() : null)).then((j) => {
+    if (!j) return;
+    const list = j.subgenres;
+    if (Array.isArray(list) && list.length) SUBS = list.map((x) => (typeof x === "string" ? { key: slug(x), name: x } : { key: x.key || slug(x.name), name: x.name || x.key }));
+    if (Array.isArray(j.languages) && j.languages.length) LANGS = j.languages.map((x) => [x.code, x.name]);
+    if (Array.isArray(j.countries) && j.countries.length) COUNTRIES = j.countries.map((x) => [x.code, SHORT_COUNTRY[x.name] || x.name]);
+    document.querySelectorAll(".filter-wrap").forEach((b) => b._fxLists?.());
   }).catch(() => {});
   const subName = (k) => SUBS.find((x) => x.key === k)?.name || k;
 
@@ -60,22 +69,25 @@
     .map((x) => (typeof x === "string" ? x : x && (x.name || x.key)) || "").map((x) => String(x).toLowerCase());
   function match(t, f) {
     if (!active(f)) return true;
-    if (f.certs.length) { const c = itemCert(t); if (!c || !f.certs.includes(c)) return false; }
+    // lenient: only reject on data we actually have (the server has already filtered catalogue pages,
+    // and library titles are narrowed precisely by refineLocal)
+    if (f.certs.length) { const c = itemCert(t); if (c && !f.certs.includes(c)) return false; }
     const y = parseInt(t.year || (t.releaseDate || t.release_date || t.first_air_date || "").slice(0, 4), 10);
     if (f.yFrom && !(y >= +f.yFrom)) return false;
     if (f.yTo && !(y <= +f.yTo)) return false;
     if (f.runtime) {
-      const r = RUNTIMES.find((x) => x.k === f.runtime), m = +t.runtime || 0;
-      if (r && t.type !== "show" && !(m >= r.lo && m <= r.hi)) return false;
+      const r = RUNTIMES.find((x) => x.k === f.runtime);
+      if (r && (r.kind === "movie") !== (t.type !== "show")) return false;   // a film length hides shows and vice versa
+      const m = +(t.type === "show" ? t.episodeRuntime || t.runtime : t.runtime) || 0;
+      if (r && m && !(m >= r.lo && m <= r.hi)) return false;
     }
     if (f.lang && t.originalLanguage && t.originalLanguage !== f.lang) return false;
     if (f.lang && !t.originalLanguage && t.original_language && t.original_language !== f.lang) return false;
     if (f.country) { const cs = t.originCountry || t.origin_country || t.countries; if (Array.isArray(cs) && cs.length && !cs.includes(f.country)) return false; }
     if (f.score) { const s = +(t.voteAverage ?? t.vote_average ?? t.rating ?? 0); if (s && s < f.score) return false; }
-    if (f.subs.length || f.subsEx.length) {
+    if (f.subsEx.length) {   // exclusions we can see locally (sub-genre inclusion is decided by the server)
       const tags = itemTags(t);
-      const has = (k) => { const n = subName(k).toLowerCase(), base = n.split(" / ")[0]; return tags.some((x) => x === k || x.includes(base)); };
-      if (f.subs.length && !f.subs.every(has)) return false;
+      const has = (k) => { const base = subName(k).toLowerCase().split(" / ")[0]; return tags.some((x) => x === k || x === base); };
       if (f.subsEx.some(has)) return false;
     }
     return true;
@@ -85,11 +97,11 @@
     const p = [];
     const add = (k, v) => { if (v !== "" && v != null && v !== 0) p.push(`${k}=${encodeURIComponent(v)}`); };
     add("cert", f.certs.join(","));
-    add("subgenres", f.subs.join(","));
-    add("subexclude", f.subsEx.join(","));
-    add("year_from", f.yFrom); add("year_to", f.yTo);
+    add("sub", f.subs.join(","));
+    add("subExclude", f.subsEx.join(","));
+    add("from", f.yFrom); add("to", f.yTo);
     add("runtime", f.runtime); add("lang", f.lang); add("country", f.country);
-    add("min_score", f.score || "");
+    add("score", f.score || "");
     return p.length ? "&" + p.join("&") : "";
   }
 
@@ -111,13 +123,20 @@
         <button type="button" class="fx-pill" data-decade="old">Older</button></div>
         <div class="fx-range"><label>From <input type="number" inputmode="numeric" min="1900" max="${curY + 2}" placeholder="1900" data-y="yFrom"></label>
         <label>To <input type="number" inputmode="numeric" min="1900" max="${curY + 2}" placeholder="${curY}" data-y="yTo"></label></div></section>
-      <section class="fx-sec"><h4>Length <small>films</small></h4><div class="fx-chips">${RUNTIMES.map((r) => `<button type="button" class="fx-pill" data-run="${r.k}">${r.label}</button>`).join("")}</div></section>
-      <section class="fx-sec"><h4>Language</h4><div class="fx-chips">${LANGS.map(([k, n]) => `<button type="button" class="fx-pill" data-lang="${k}">${n}</button>`).join("")}</div></section>
-      <section class="fx-sec"><h4>Country</h4><div class="fx-chips">${COUNTRIES.map(([k, n]) => `<button type="button" class="fx-pill" data-country="${k}">${n}</button>`).join("")}</div></section>
+      <section class="fx-sec"><h4>Length</h4><div class="fx-chips fx-run-row"><span class="fx-lbl">Films</span>${RUNTIMES.filter((r) => r.kind === "movie").map((r) => `<button type="button" class="fx-pill" data-run="${r.k}">${r.label}</button>`).join("")}</div>
+        <div class="fx-chips fx-run-row"><span class="fx-lbl">Episodes</span>${RUNTIMES.filter((r) => r.kind === "tv").map((r) => `<button type="button" class="fx-pill" data-run="${r.k}">${r.label}</button>`).join("")}</div></section>
+      <section class="fx-sec"><h4>Language</h4><div class="fx-chips fx-langs"></div></section>
+      <section class="fx-sec"><h4>Country</h4><div class="fx-chips fx-countries"></div></section>
       <section class="fx-sec"><h4>Score</h4><div class="fx-chips">${SCORES.map((s) => `<button type="button" class="fx-pill" data-score="${s}">${s ? `★ ${s}+` : "Any"}</button>`).join("")}</div></section>
     </div>`);
     const anchor = bar.querySelector(".genre-pop");
     anchor.after(agePanel, morePanel);
+    const drawLists = () => {
+      morePanel.querySelector(".fx-langs").innerHTML = LANGS.map(([k, n]) => `<button type="button" class="fx-pill" data-lang="${esc(k)}">${esc(n)}</button>`).join("");
+      morePanel.querySelector(".fx-countries").innerHTML = COUNTRIES.map(([k, n]) => `<button type="button" class="fx-pill" data-country="${esc(k)}">${esc(n)}</button>`).join("");
+    };
+    drawLists();
+    bar._fxLists = () => { drawLists(); bar._fx?.(); };
 
     // sub-genres live in the Genres panel
     const subsSec = el(`<div class="fx-subs"><div class="fx-subs-head"><h4>More genres</h4>
@@ -322,5 +341,18 @@
     };
   }
 
-  window.NimbusFilters = { blank, active, match, query, mount, mountData, normCert };
+  /** narrow library titles with the server's /api/library/filter (it knows sub-genres, language, score… from cached TMDB details) */
+  async function refineLocal(list, f) {
+    if (!active(f) || !list.length) return list;
+    try {
+      const r = await fetch("/api/library/filter?" + query(f).slice(1) + `&type=${encodeURIComponent(f.type || "all")}&genres=${encodeURIComponent((f.genres || []).join(","))}&exclude=${encodeURIComponent((f.exclude || []).join(","))}`);
+      if (!r.ok) return list;
+      const j = await r.json();
+      if (!Array.isArray(j.ids)) return list;
+      const ok = new Set(j.ids);
+      return list.filter((t) => ok.has(t.id) || (t.copies || []).some((c) => ok.has(c)));
+    } catch { return list; }
+  }
+
+  window.NimbusFilters = { blank, active, match, query, mount, mountData, normCert, refineLocal };
 })();
