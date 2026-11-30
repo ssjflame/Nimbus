@@ -60,10 +60,18 @@ final class MPVController: @unchecked Sendable {
             ("osd-level", "0"),
             ("ytdl", "no"),
             ("sub-auto", "no"),
+            // Big 4K files + fast skipping: keep a large forward cache and a generous backward cache so
+            // seeking back is instant, and never wait for a full cache before (re)starting playback.
             ("cache", "yes"),
-            ("demuxer-max-bytes", "1GiB"),
-            ("demuxer-max-back-bytes", "256MiB"),
-            ("demuxer-readahead-secs", "90"),
+            ("demuxer-max-bytes", "1500MiB"),
+            ("demuxer-max-back-bytes", "500MiB"),
+            ("demuxer-readahead-secs", "60"),
+            ("demuxer-seekable-cache", "yes"),
+            ("cache-pause-initial", "no"),
+            ("cache-pause-wait", "0.6"),
+            ("hr-seek", "yes"),
+            ("hr-seek-framedrop", "yes"),
+            ("vd-lavc-threads", "0"),
             ("network-timeout", "30"),
             ("audio-exclusive", "no"),
             ("audio-spdif", ""),                     // decode everything to PCM (no bitstream passthrough)
@@ -91,6 +99,8 @@ final class MPVController: @unchecked Sendable {
         observe("seeking", MPV_FORMAT_FLAG)
         observe("eof-reached", MPV_FORMAT_FLAG)
         observe("demuxer-cache-time", MPV_FORMAT_DOUBLE)
+        observe("demuxer-cache-duration", MPV_FORMAT_DOUBLE)
+        observe("cache-buffering-state", MPV_FORMAT_INT64)
         observe("volume", MPV_FORMAT_DOUBLE)
         observe("mute", MPV_FORMAT_FLAG)
         observe("sub-delay", MPV_FORMAT_DOUBLE)
@@ -210,11 +220,29 @@ final class MPVController: @unchecked Sendable {
         }
     }
 
+    /// Where the bytes come from — decides how far ahead mpv reads and how big its stream buffer is.
+    enum SourceKind: String {
+        case localFile      // on this Mac's own disk: fast, small read-ahead is plenty
+        case driveFile      // on the rclone Google Drive mount: slow first bytes, read far ahead in big chunks
+        case http           // streamed from the Nimbus server (remote, or the file isn't reachable as a path)
+
+        var readAheadSecs: String { self == .localFile ? "60" : "120" }
+        var streamBufferSize: String { self == .driveFile ? "4MiB" : "512KiB" }
+    }
+
     /// Start position is set through the `start` option (works with every mpv version; the per-file
-    /// options argument of `loadfile` moved in mpv 0.38).
-    func load(_ url: URL, start: Double) {
+    /// options argument of `loadfile` moved in mpv 0.38). Local files are opened by path, so mpv reads them
+    /// directly instead of going through the Nimbus server's HTTP streaming.
+    func load(_ url: URL, start: Double, source: SourceKind) {
+        set("demuxer-readahead-secs", source.readAheadSecs)
+        set("stream-buffer-size", source.streamBufferSize)
         set("start", start > 1 ? String(format: "%.3f", start) : "none")
-        command(["loadfile", url.absoluteString, "replace"])
+        command(["loadfile", url.isFileURL ? url.path : url.absoluteString, "replace"])
+    }
+
+    /// Fast, approximate seek to the nearest keyframe — used while dragging the scrubber.
+    func seekKeyframe(to seconds: Double) {
+        command(["seek", String(format: "%.2f", max(0, seconds)), "absolute+keyframes"])
     }
 
     func applyAudio(spatial: Bool) {

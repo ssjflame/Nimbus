@@ -30,6 +30,9 @@ final class PlayerModel: ObservableObject {
     @Published var paused = false
     @Published var buffering = true
     @Published var cachedUntil: Double = 0
+    @Published var cacheSeconds: Double = 0       // how much is buffered ahead of the playhead
+    @Published var cachePercent: Int?             // mpv's cache-buffering-state while it's refilling (0–100)
+    @Published var sourceKind: MPVController.SourceKind = .http
     @Published var volume: Double = UserDefaults.standard.object(forKey: "playerVolume") as? Double ?? 100
     @Published var muted = false
     @Published var subDelay: Double = 0
@@ -64,6 +67,12 @@ final class PlayerModel: ObservableObject {
     private var mediaInfoAudio: [Int: String] = [:]      // ffprobe stream index → "Dolby TrueHD 7.1 + Atmos"
     private var externalSubOffsets: [String: Double] = [:]
     private var closed = false
+    private var pausedForCache = false
+    private var isSeeking = false
+    private var loadTask: Task<Void, Never>?
+    private var markersRefetchedLate = false
+    private var markersFetchLog = "–"
+    private var lastScrubSeek = Date.distantPast
 
     var item: PlayItem { request.items[request.current] }
     var hasNext: Bool { request.current + 1 < request.items.count }
@@ -113,7 +122,20 @@ final class PlayerModel: ObservableObject {
         mediaInfoAudio = [:]
         hdrLabel = nil
         externalSubOffsets = [:]
-        mpv?.load(item.url, start: start)
+        pausedForCache = false
+        isSeeking = false
+        cachePercent = nil
+        cacheSeconds = 0
+        markersRefetchedLate = false
+        // Open the file straight from disk / the Drive mount when this Mac has it; else stream over HTTP.
+        loadTask?.cancel()
+        let current = item
+        loadTask = Task { [weak self] in
+            let src = await LocalMedia.shared.resolve(current, baseURL: self?.baseURL)
+            guard let self, !Task.isCancelled, self.item.id == current.id, !self.closed else { return }
+            self.sourceKind = src.kind
+            self.mpv?.load(src.url, start: start, source: src.kind)
+        }
         fetchMarkers()
         fetchMediaInfo()
     }
@@ -123,7 +145,15 @@ final class PlayerModel: ObservableObject {
     private func propertyChanged(_ name: String, _ value: Any?) {
         switch name {
         case "time-pos":
-            if let v = value as? Double { position = v; checkMarkers() }
+            if let v = value as? Double {
+                position = v
+                checkMarkers()
+                // Late refetch: credits markers are often only worked out while the episode plays.
+                if !markersRefetchedLate, duration > 0, v / duration >= 0.8 {
+                    markersRefetchedLate = true
+                    fetchMarkers()
+                }
+            }
         case "duration":
             if let v = value as? Double { duration = v }
         case "pause":
@@ -132,8 +162,17 @@ final class PlayerModel: ObservableObject {
                 paused = p
                 if p { reportProgress("pause"); showControls() }
             }
-        case "paused-for-cache", "seeking":
-            buffering = (value as? Bool) ?? false
+        case "paused-for-cache":
+            pausedForCache = (value as? Bool) ?? false
+            buffering = pausedForCache || isSeeking
+            if !pausedForCache { cachePercent = nil }
+        case "seeking":
+            isSeeking = (value as? Bool) ?? false
+            buffering = pausedForCache || isSeeking
+        case "cache-buffering-state":
+            if let v = value as? Int64, pausedForCache { cachePercent = Int(min(max(v, 0), 100)) }
+        case "demuxer-cache-duration":
+            if let v = value as? Double { cacheSeconds = v }
         case "demuxer-cache-time":
             if let v = value as? Double { cachedUntil = v }
         case "volume":
@@ -189,6 +228,16 @@ final class PlayerModel: ObservableObject {
 
     func seek(to seconds: Double) {
         mpv?.command(["seek", String(format: "%.2f", max(0, seconds)), "absolute"])
+        poke()
+    }
+
+    /// While dragging the scrubber: cheap keyframe seeks (at most ~8 a second) so the picture follows the
+    /// finger without making mpv decode exact frames it'll throw away. The exact seek happens on release.
+    func scrub(to seconds: Double) {
+        let now = Date()
+        guard now.timeIntervalSince(lastScrubSeek) > 0.12 else { return }
+        lastScrubSeek = now
+        mpv?.seekKeyframe(to: seconds)
         poke()
     }
 
@@ -337,6 +386,12 @@ final class PlayerModel: ObservableObject {
                                 win.width, win.height, self.controlsVisible ? "shown" : "hidden",
                                 self.subtitleMode.label, self.targetSubMargin()))
             lines.append("aspect used: \(self.videoAspect.map { String(format: "%.4f", $0) } ?? "unknown")")
+            lines.append("source: \(self.sourceKind.rawValue)  id: \(self.item.id)")
+            lines.append(String(format: "cache: %.1f s ahead, until %.1f s, buffering: %@%@", self.cacheSeconds, self.cachedUntil,
+                                self.buffering ? "yes" : "no", self.cachePercent.map { " (\($0)%)" } ?? ""))
+            let mk = self.markers
+            func f(_ d: Double?) -> String { d.map { String(format: "%.1f", $0) } ?? "–" }
+            lines.append("markers: \(self.markersFetchLog) intro \(f(mk.introStart))–\(f(mk.introEnd)) recap \(f(mk.recapStart))–\(f(mk.recapEnd)) credits \(f(mk.creditsStart)) cue \(f(self.creditsCue))")
             self.debugLines = lines
         }
     }
@@ -369,21 +424,34 @@ final class PlayerModel: ObservableObject {
 
     // MARK: skip intro / next episode
 
+    /// Intro range: detected markers first, then the times set by hand in the Nimbus editor.
+    private var introRange: (Double, Double)? {
+        if let s = markers.introStart, let e = markers.introEnd, e > s { return (s, e) }
+        if let r = item.editorIntro { return (r.lowerBound, r.upperBound) }
+        return nil
+    }
+
     var skipLabel: String? {
-        if let s = markers.recapStart, let e = markers.recapEnd, position >= s, position < e - 1 { return "Skip Recap" }
-        if let s = markers.introStart, let e = markers.introEnd, position >= s, position < e - 1 { return "Skip Intro" }
+        if let s = markers.recapStart, let e = markers.recapEnd, position >= s - 0.5, position < e - 1 { return "Skip Recap" }
+        if let r = introRange, position >= r.0 - 0.5, position < r.1 - 1 { return "Skip Intro" }
         return nil
     }
 
     func skip() {
-        if let s = markers.recapStart, let e = markers.recapEnd, position >= s, position < e { seek(to: e); return }
-        if let e = markers.introEnd { seek(to: e) }
+        if let s = markers.recapStart, let e = markers.recapEnd, position >= s - 0.5, position < e { seek(to: e); return }
+        if let r = introRange { seek(to: r.1) }
     }
 
-    /// Credits reached (or the last 30 s when Nimbus doesn't know where they start).
+    /// When the "Next Episode" card appears: the detected credits start, otherwise the later of
+    /// "last 60 s" and "92 % through" — never as late as the old last-30-s fallback.
+    var creditsCue: Double? {
+        guard duration > 60 else { return nil }
+        if let c = markers.creditsStart, c > duration * 0.5, c < duration - 1 { return c }
+        return max(duration - 60, duration * 0.92)
+    }
+
     var inCredits: Bool {
-        guard duration > 60 else { return false }
-        let start = markers.creditsStart ?? (duration - 30)
+        guard let start = creditsCue else { return false }
         return position >= start && position < duration - 0.5
     }
 
@@ -438,15 +506,30 @@ final class PlayerModel: ObservableObject {
         }
     }
 
+    /// Markers come from `GET /api/markers?id=<video id>` — the same id the web player uses (the library-relative
+    /// path). Polls every 5 s while the server is still detecting them (`pending`), retries on network errors,
+    /// and gives up after ~20 minutes.
     private func fetchMarkers() {
         markerTask?.cancel()
-        guard let baseURL else { return }
+        guard let baseURL else { markersFetchLog = "no server"; return }
         let id = item.id
         markerTask = Task { [weak self] in
-            for _ in 0..<30 {                               // poll while Nimbus is still working them out
-                guard let url = URL(string: "api/markers?id=\(HTTP.queryEscape(id))", relativeTo: baseURL),
-                      let json = await HTTP.getJSON(url) else { return }
+            var failures = 0
+            for attempt in 0..<240 {
+                guard let url = URL(string: "api/markers?id=\(HTTP.queryEscape(id))", relativeTo: baseURL) else { return }
+                let json = await HTTP.getJSON(url)
                 guard let self, !Task.isCancelled, self.item.id == id else { return }
+                guard let json else {
+                    failures += 1
+                    self.markersFetchLog = "request failed ×\(failures) (id \(id))"
+                    if failures >= 6 { return }
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    continue
+                }
+                if let err = json["error"] as? String {
+                    self.markersFetchLog = "server error: \(err) (id \(id))"
+                    return
+                }
                 var m = Markers()
                 if let intro = json["intro"] as? [String: Any] {
                     m.introStart = (intro["start"] as? NSNumber)?.doubleValue
@@ -460,9 +543,11 @@ final class PlayerModel: ObservableObject {
                     m.creditsStart = (credits["start"] as? NSNumber)?.doubleValue
                 }
                 m.pending = (json["pending"] as? Bool) ?? false
-                self.markers = m
+                if m != self.markers { self.markers = m }
+                let src = (json["source"] as? String) ?? "?"
+                self.markersFetchLog = "\(src)\(m.pending ? " (pending, poll \(attempt + 1))" : "")"
                 if !m.pending { return }
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
         }
     }
@@ -639,6 +724,7 @@ final class PlayerModel: ObservableObject {
         subMarginTimer?.invalidate(); debugTimer?.invalidate()
         countdownTimer?.invalidate()
         markerTask?.cancel()
+        loadTask?.cancel()
         mpv?.shutdown()
         mpv = nil
         bridge?.sendClosed(titleId: request.titleId, lastItem: item)

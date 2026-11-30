@@ -59,6 +59,8 @@ enum BridgeScripts {
           subtitle: e ? ("S" + e.season + ":E" + e.episode + (e.title ? " “" + e.title + "”" : "")) : (t.year ? String(t.year) : ""),
           season: e ? e.season : null, episode: e ? e.episode : null, episodeTitle: e ? (e.title || null) : null,
           thumb: e && e.thumb ? abs(e.thumb) : null,
+          localPath: (e ? e.localPath : t.localPath) || null,
+          skipIntro: (e && e.skipIntro) || t.skipIntro || null,
           subtitles: subs(e || t)
         };
       }

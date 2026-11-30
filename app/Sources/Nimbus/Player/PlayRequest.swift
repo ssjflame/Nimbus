@@ -13,6 +13,11 @@ struct PlayItem: Hashable {
     let id: String          // Nimbus video id = library-relative path (also used for /api/markers and progress)
     let path: String
     let url: URL            // http://127.0.0.1:PORT/media/… — the raw file, streamed with byte ranges
+    /// Absolute path of the file on this Mac, when known (bridge `localPath`, or `localPath` from /api/mediainfo).
+    /// The player opens it directly — much faster seeking than streaming it back through the server.
+    var localPath: String? = nil
+    /// Skip-intro times set by hand in the Nimbus editor (`skipIntro` on the title/episode) — fallback markers.
+    var editorIntro: ClosedRange<Double>? = nil
     let title: String
     let subtitle: String    // "S10:E11 “Hell on Earth 2006”" or the year
     let season: Int?
@@ -63,7 +68,7 @@ struct PlayRequest {
                                     lang: (s["lang"] as? String) ?? "",
                                     offset: double(s["offset"]) ?? 0)
             }
-            items.append(PlayItem(
+            var it = PlayItem(
                 id: (raw["id"] as? String) ?? path,
                 path: path,
                 url: mediaURL,
@@ -73,7 +78,13 @@ struct PlayRequest {
                 episode: int(raw["episode"]),
                 episodeTitle: raw["episodeTitle"] as? String,
                 thumb: url(raw["thumb"]),
-                subtitles: subs))
+                subtitles: subs)
+            if let lp = raw["localPath"] as? String, lp.hasPrefix("/") { it.localPath = lp }
+            if let si = raw["skipIntro"] as? [String: Any], let e = double(si["end"]) {
+                let s = double(si["start"]) ?? 0
+                if e > s + 5 { it.editorIntro = s...e }
+            }
+            items.append(it)
         }
         guard !items.isEmpty else { return nil }
         self.items = items
