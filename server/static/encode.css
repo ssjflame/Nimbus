@@ -139,3 +139,16 @@ body:not(.can-manage) .enc-nav { display: none !important; }
   .enc-job-now { grid-template-columns: 1fr; } .enc-now-info { padding: 0 16px 16px; }
   .enc-page { padding-top: 90px; }
 }
+.enc-head-r { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+.enc-tracks { grid-column: 1 / -1; border-top: 1px solid #262626; padding-top: 14px; }
+.enc-tracks[hidden], .enc-tracks-sum[hidden] { display: none; }
+.enc-tracks p { margin: -4px 0 10px; }
+.enc-track { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; font-size: 14px; color: #ddd; }
+.enc-track > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.enc-seg { display: inline-flex; background: #232323; border: 1px solid #333; border-radius: 999px; padding: 2px; gap: 2px; flex: none; }
+.enc-seg button { background: transparent; border: 0; color: #bdbdbd; font: inherit; font-size: 12px; padding: 5px 11px; border-radius: 999px; cursor: pointer; }
+.enc-seg button:hover { color: #fff; }
+.enc-seg button.on { background: #fff; color: #111; font-weight: 600; }
+.enc-seg button[data-act="drop"].on { background: #5a2626; color: #ffd0d0; }
+.enc-tracks-sum h4 { margin: 0 0 4px; }
+.enc-tracks-sum p { margin: 0; }

@@ -1,10 +1,12 @@
 /* Nimbus — "Shrink" (re-encode) sheet, Encoding page (#/encoding) and the nav progress ring.
    Host-only. Talks to the encode engine:
      GET  /api/encode/caps
-     POST /api/encode/estimate   {ids, preset, video:{res, sdr}, audio:{mode, keepOriginal}}
-     GET  /api/encode/queue      → {current, queue, history, mode, savedBytes}
-     POST /api/encode/queue      {ids, preset, video, audio, mode}
-     POST /api/encode/control    {action: pause|resume|cancel|remove|move|mode|retry|clear, id?, mode?, dir?|to?}
+     POST /api/encode/estimate   {id, preset, settings} → {key,status,progress,result}; poll GET ?key=
+     GET  /api/encode/queue      → {mode, paused, running, jobs, history}
+     POST /api/encode/queue      {ids, preset, settings, mode}
+     POST /api/encode/control    {action: pause|resume|pauseAll|resumeAll|cancel|remove|move|mode, jobId?, to?, mode?}
+     GET  /api/encode/log?job=   (text)
+   settings = {video: keep|4k|1080p|720p, hdr: keep|sdr, audio: keep|opus71|eac351|aac20, keepOriginalAudio, audioTracks}
    Field names are read defensively (norm*) so small server-side naming differences don't break the UI.
    Uses globals from app.js: $, $$, h, esc, I, toast, mediaInfo, qualityBadges, BYID, CAN_MANAGE (read at call time). */
 (() => {
@@ -44,21 +46,21 @@
   /* ------------------------------------------------------------ presets & choices */
   const VIDEO = [
     { k: "keep", name: "Keep picture", d: "Untouched — copied bit-for-bit, no quality change." },
-    { k: "2160", name: "4K", d: "Re-encode at 4K, smaller file. Very slow at best quality." },
-    { k: "1080", name: "1080p", d: "Looks great on a laptop and 1080p TVs. About ¾ smaller." },
-    { k: "720", name: "720p", d: "For things you won't rewatch soon. Softer on big screens." },
+    { k: "4k", name: "4K", d: "Re-encode at 4K, smaller file. Very slow at best quality." },
+    { k: "1080p", name: "1080p", d: "Looks great on a laptop and 1080p TVs. About ¾ smaller." },
+    { k: "720p", name: "720p", d: "For things you won't rewatch soon. Softer on big screens." },
   ];
   const AUDIO = [
     { k: "keep", name: "Keep original", d: "Every bit kept (e.g. TrueHD 7.1 Atmos). Biggest." },
-    { k: "transparent71", name: "Transparent 7.1", d: "Sounds identical to the original for almost everyone; drops Atmos height." },
-    { k: "streaming51", name: "Streaming 5.1", d: "What Netflix and Disney+ stream — great surround, much smaller." },
-    { k: "stereo", name: "Stereo", d: "Ideal for headphones and laptop speakers. Smallest." },
+    { k: "opus71", name: "Transparent 7.1", d: "Sounds identical to the original for almost everyone; drops Atmos height." },
+    { k: "eac351", name: "Streaming 5.1", d: "What Netflix and Disney+ stream — great surround, much smaller." },
+    { k: "aac20", name: "Stereo", d: "Ideal for headphones and laptop speakers. Smallest." },
   ];
   const PRESETS = [
     { k: "loved", name: "Loved", d: "Keep everything exactly as it is.", video: "keep", audio: "keep" },
-    { k: "fine", name: "Fine", d: "Keep the 4K picture, shrink only the audio.", video: "keep", audio: "transparent71" },
-    { k: "mid", name: "Mid", d: "1080p best quality + transparent 7.1 audio.", video: "1080", audio: "transparent71" },
-    { k: "archive", name: "Archive", d: "720p + streaming 5.1 for things you won't rewatch for ages.", video: "720", audio: "streaming51" },
+    { k: "fine", name: "Fine", d: "Keep the 4K picture, shrink only the audio.", video: "keep", audio: "opus71" },
+    { k: "mid", name: "Mid", d: "1080p best quality + transparent 7.1 audio.", video: "1080p", audio: "opus71" },
+    { k: "archive", name: "Archive", d: "720p + streaming 5.1 for things you won't rewatch for ages.", video: "720p", audio: "eac351" },
     { k: "custom", name: "Custom", d: "Pick picture and sound separately." },
   ];
   const MODES = [
@@ -69,43 +71,49 @@
   const presetOf = (k) => PRESETS.find((p) => p.k === k) || PRESETS[2];
 
   /* ------------------------------------------------------------ normalisers */
-  function normEstimate(j) {
-    const e = j.estimate || j;
-    const cur = num(e.currentBytes ?? e.totalBytes ?? e.sizeBytes ?? e.size ?? e.before);
-    const est = num(e.estBytes ?? e.newBytes ?? e.estimatedBytes ?? e.after);
-    const saved = num(e.savedBytes ?? e.saving ?? (cur != null && est != null ? cur - est : null));
-    const times = e.times || e.eta || e.durations || {};
-    const T = (k) => num(times[k] ?? times[k + "Seconds"] ?? e[k + "Seconds"]);
-    const notes = [].concat(e.notes || [], e.warnings || []).map((x) => (typeof x === "string" ? x : x?.text || x?.message || "")).filter(Boolean);
+  const VLAB = { keep: "Original picture", "4k": "4K", "1080p": "1080p", "720p": "720p" };
+  const ALAB = { keep: "original sound", opus71: "Transparent 7.1", eac351: "Streaming 5.1", aac20: "Stereo" };
+  function settingsLabel(st, preset) {
+    if (!st && preset) { const p = presetOf(preset); if (p.video) st = { video: p.video, audio: p.audio }; }
+    if (!st) return preset ? presetOf(preset).name : "";
+    return [VLAB[st.video] || st.video, st.hdr === "sdr" ? "SDR" : "", ALAB[st.audio] || st.audio].filter(Boolean).join(" · ");
+  }
+  /** one estimate result (per file) */
+  function normResult(r) {
+    r = r || {};
+    const tm = r.timeByMode || r.times || {};
     return {
-      cur, est, saved, savedPct: num(e.savedPct) ?? (cur && saved != null ? (saved / cur) * 100 : null),
-      times: { background: T("background"), balanced: T("balanced"), full: T("full") },
-      quality: num(e.quality ?? e.vmaf ?? e.score), needBytes: num(e.needBytes ?? e.diskNeeded ?? e.tempBytes), freeBytes: num(e.freeBytes ?? e.diskFree),
-      notes, nothing: !!(e.nothing || e.noop || (est != null && cur != null && Math.abs(cur - est) < 1e6 && !e.sample)),
-      items: (e.items || e.files || []).map((i) => ({ id: i.id || i.video, name: i.name || i.title || "", cur: num(i.currentBytes ?? i.sizeBytes ?? i.size), est: num(i.estBytes ?? i.newBytes) })),
+      cur: num(r.size ?? r.currentBytes), est: num(r.newSize ?? r.estBytes), saved: num(r.saving ?? r.savedBytes),
+      times: { background: num(tm.background), balanced: num(tm.balanced), full: num(tm.full) }, upload: num(r.uploadSeconds),
+      quality: num(r.quality), qualityLabel: r.qualityLabel || "", notes: (r.notes || []).map((x) => (typeof x === "string" ? x : x?.text || "")).filter(Boolean),
+      needBytes: num(r.freeDiskNeeded ?? r.needBytes), freeBytes: num(r.freeDiskAvailable ?? r.freeBytes), enough: r.enoughDisk !== false,
     };
   }
   function normJob(j) {
     if (!j) return null;
     if (j._n) return j;
-    const status = String(j.status || j.state || "queued").toLowerCase();
+    const status = String(j.state || j.status || "queued").toLowerCase();
+    const ch = j.chunk && typeof j.chunk === "object" ? j.chunk : null;
+    const sz = j.sizes || {};
+    const name = j.file ? String(j.file).split("/").pop() : j.name || "";
+    const t = titleById(j.titleId || "") ;
     return {
-      id: j.id || j.jobId, video: j.video || j.videoId || j.id, titleId: j.titleId || j.title_id || j.libraryId || "",
-      name: j.name || j.file || j.title || "", title: j.title || j.titleName || "", ep: j.episodeLabel || j.episode || "",
-      status, progress: pct(j.progress ?? j.percent), chunk: num(j.chunk ?? j.chunkIndex ?? j.chunksDone), chunks: num(j.chunks ?? j.chunkCount ?? j.totalChunks),
-      fps: num(j.fps ?? j.speedFps), eta: num(j.eta ?? j.etaSeconds ?? j.remaining), cur: num(j.currentBytes ?? j.sizeBytes ?? j.size ?? j.before),
-      est: num(j.estBytes ?? j.newBytes), final: num(j.finalBytes ?? j.outBytes ?? j.after), saved: num(j.savedBytes),
-      error: j.error || j.message || "", log: j.log || j.logTail || "", preset: j.preset || "", summary: j.summary || j.settingsLabel || "",
-      mode: j.mode || "", startedAt: num(j.startedAt), finishedAt: num(j.finishedAt ?? j.doneAt), _n: true,
+      id: j.id || j.jobId, video: j.video || j.id, titleId: j.titleId || "", name, title: j.title || (t && t.title) || name,
+      ep: j.episodeLabel || "", status, reason: j.reason || "", phase: j.phase || "",
+      progress: pct(j.progress), chunk: ch ? num(ch.done) : num(j.chunk), chunks: ch ? num(ch.total) : num(j.chunks),
+      fps: num(j.fps), eta: num(j.eta), cur: num(sz.original ?? j.currentBytes), est: num(sz.estimated ?? j.estBytes), final: num(sz.final ?? j.finalBytes),
+      saved: num(j.saved ?? j.savedBytes), error: j.error || "", preset: j.preset || "", settings: j.settings || null,
+      summary: settingsLabel(j.settings, j.preset), mode: j.mode || "", _n: true,
     };
   }
+  const WORKING = /running|verifying|uploading|replacing/;
   function normQueue(j) {
-    const all = (j.jobs || []).map(normJob);
-    const current = normJob(j.current || j.running) || all.find((x) => x.status === "running" || (x.status === "paused" && x.progress > 0)) || null;
-    const queue = (j.queue || j.pending || all.filter((x) => x.status === "queued" || (x.status === "paused" && x !== current))).map(normJob);
-    const history = (j.history || j.done || all.filter((x) => /done|failed|error|cancel/.test(x.status))).map(normJob);
-    const savedTotal = num(j.savedBytes ?? j.totalSaved ?? j.savedTotalBytes) ?? history.reduce((s, x) => s + (x.status === "done" ? (x.saved ?? (x.cur != null && x.final != null ? x.cur - x.final : 0)) : 0), 0);
-    return { current: current && current.id ? current : null, queue: queue.filter((x) => x.id && (!current || x.id !== current.id)), history, mode: j.mode || "background", paused: !!(j.paused || j.globalPaused), savedTotal };
+    const jobs = (j.jobs || []).map(normJob);
+    const current = normJob(j.running || j.current) || jobs.find((x) => WORKING.test(x.status)) || null;
+    const queue = jobs.filter((x) => !current || x.id !== current.id);
+    const history = (j.history || []).map(normJob);
+    const savedTotal = history.reduce((s, x) => s + (x.status === "done" ? (x.saved ?? (x.cur != null && x.final != null ? x.cur - x.final : 0)) : 0), 0);
+    return { current, queue, history, mode: j.mode || "background", paused: !!j.paused, savedTotal };
   }
 
   /* ------------------------------------------------------------ helpers about library titles */
@@ -129,7 +137,7 @@
     document.querySelector(".enc-wrap")?.remove();
     const show = t.type === "show";
     const seasons = show ? [...new Set(all.map((x) => x.season))].sort((a, b) => a - b) : [];
-    const S = { preset: "mid", video: "1080", sdr: false, audio: "transparent71", keepOrig: false, mode: "background", season: seasons[0], sel: new Set(show ? all.filter((x) => x.season === seasons[0]).map((x) => x.id) : all.map((x) => x.id)), est: null, estFor: "", busy: false };
+    const S = { preset: "mid", video: "1080p", sdr: false, audio: "opus71", tracks: null, keepOrig: false, mode: "background", season: seasons[0], sel: new Set(show ? all.filter((x) => x.season === seasons[0]).map((x) => x.id) : all.map((x) => x.id)), est: null, estFor: "", busy: false };
     const w = document.createElement("div");
     w.className = "enc-wrap";
     w.innerHTML = `<div class="enc-sheet" role="dialog" aria-label="Shrink ${escH(t.title)}">
@@ -147,7 +155,9 @@
             <label class="enc-toggle"><input type="checkbox" class="enc-sdr"><span>Convert HDR to normal colour (SDR)</span></label></div>
           <div class="enc-col"><h4>Sound</h4><div class="enc-opts" data-g="audio">${AUDIO.map((o) => `<label class="enc-opt"><input type="radio" name="enca" value="${o.k}"><span><b>${o.name}</b><small>${escH(o.d)}</small></span></label>`).join("")}</div>
             <label class="enc-toggle"><input type="checkbox" class="enc-keeporig"><span>Also keep the original sound track</span></label></div>
+          <div class="enc-tracks" hidden><h4>Audio tracks</h4><p class="enc-muted">Every language is kept unless you drop it.</p><div class="enc-tracks-list"></div></div>
         </section>
+        <section class="enc-sec enc-tracks-sum" hidden></section>
         <section class="enc-sec enc-est" aria-live="polite"></section>
       </div>
       <div class="enc-foot">
@@ -168,6 +178,7 @@
     const firstId = [...S.sel][0] || all[0].id;
     (mi ? mi(firstId) : Promise.resolve(null)).then((info) => {
       const box = $w(".enc-facts"); if (!box) return;
+      if (info && info.audio && info.audio.length) { S.tracks = info.audio.map((a, i) => ({ index: num(a.index) ?? i, label: [a.lang || "Unknown language", a.label].filter(Boolean).join(" · ") + (a.title && !/^(stereo|surround|main)$/i.test(a.title) ? ` — ${a.title}` : ""), action: "convert" })); drawTracks(); }
       if (!info) { box.innerHTML = `<div class="enc-facts-line">${all.length > 1 ? `${all.length} files` : "1 file"}</div>`; return; }
       const qb = g("qualityBadges"); const badges = qb ? qb(info).join("") : "";
       const a = info.audio.find((x) => x.def) || info.audio[0];
@@ -203,16 +214,38 @@
     $$w(".enc-preset").forEach((b) => (b.onclick = () => {
       S.preset = b.dataset.p;
       const p = presetOf(S.preset);
-      if (p.video) { S.video = p.video; S.audio = p.audio; S.sdr = false; S.keepOrig = false; }
-      syncChoices(); changed();
+      if (p.video) { S.video = p.video; S.audio = p.audio; S.sdr = false; S.keepOrig = false; (S.tracks || []).forEach((x) => (x.action = "convert")); }
+      syncChoices(); drawTracks(); changed();
     }));
     $$w('input[name="encv"]').forEach((r) => (r.onchange = () => { S.video = r.value; changed(); }));
-    $$w('input[name="enca"]').forEach((r) => (r.onchange = () => { S.audio = r.value; if (S.audio === "keep") S.keepOrig = false; syncChoices(); changed(); }));
+    $$w('input[name="enca"]').forEach((r) => (r.onchange = () => { S.audio = r.value; if (S.audio === "keep") S.keepOrig = false; syncChoices(); drawTracks(); changed(); }));
     $w(".enc-sdr").onchange = (e) => { S.sdr = e.target.checked; changed(); };
     $w(".enc-keeporig").onchange = (e) => { S.keepOrig = e.target.checked; changed(); };
     $$w(".enc-mode").forEach((b) => (b.onclick = () => { S.mode = b.dataset.m; syncChoices(); drawEst(); }));
 
-    const body = () => ({ ids: [...S.sel], titleId: t.id, preset: S.preset, video: { res: S.video, sdr: S.sdr }, audio: { mode: S.audio, keepOriginal: S.keepOrig } });
+    function drawTracks() {
+      const box = $w(".enc-tracks"), list = $w(".enc-tracks-list"), sum = $w(".enc-tracks-sum");
+      if (!S.tracks || !S.tracks.length) { box.hidden = true; sum.hidden = true; return; }
+      box.hidden = S.tracks.length < 2 && S.preset !== "custom";
+      const convertLabel = S.audio === "keep" ? "Keep" : `Convert (${ALAB[S.audio]})`;
+      list.innerHTML = S.tracks.map((tr, i) => `<div class="enc-track"><span>${escH(tr.label)}</span>
+        <div class="enc-seg" data-i="${i}">${["convert", "keep", "drop"].filter((k) => !(S.audio === "keep" && k === "keep")).map((k) => `<button data-act="${k}" class="${tr.action === k ? "on" : ""}">${k === "convert" ? escH(convertLabel) : k === "keep" ? "Keep original" : "Drop"}</button>`).join("")}</div></div>`).join("");
+      list.querySelectorAll(".enc-seg button").forEach((b) => (b.onclick = () => {
+        const tr = S.tracks[+b.parentElement.dataset.i];
+        if (b.dataset.act === "drop" && S.tracks.filter((x) => x.action !== "drop").length <= 1 && tr.action !== "drop") { say("Keep at least one audio track"); return; }
+        tr.action = b.dataset.act; drawTracks(); changed();
+      }));
+      // short summary for presets (always keeps every language)
+      const kept = S.tracks.filter((x) => x.action !== "drop");
+      sum.hidden = S.preset === "custom" || S.tracks.length < 2;
+      sum.innerHTML = `<h4>Audio tracks</h4><p class="enc-muted">All ${kept.length} kept: ${kept.map((x) => escH(x.label.split(" · ")[0])).join(", ")} — change in Custom.</p>`;
+    }
+    const settings = () => {
+      const st = { video: S.video, hdr: S.sdr ? "sdr" : "keep", audio: S.audio, keepOriginalAudio: S.keepOrig, subs: "all" };
+      st.audioTracks = S.tracks && S.tracks.length ? S.tracks.map((x) => ({ index: x.index, action: S.audio === "keep" && x.action === "convert" ? "keep" : x.action })) : "all";
+      return st;
+    };
+    const body = () => ({ ids: [...S.sel], titleId: t.id, preset: S.preset === "custom" ? "custom" : S.preset, settings: settings() });
     const sig = () => JSON.stringify(body());
     let estTimer = 0, estSeq = 0;
     function changed() {
@@ -221,38 +254,83 @@
       const ids = [...S.sel];
       const box = $w(".enc-est");
       if (!ids.length) { box.innerHTML = `<p class="enc-muted">Pick at least one episode.</p>`; return; }
-      if (S.video === "keep" && S.audio === "keep") { box.innerHTML = `<div class="enc-est-noop">${ico("check")}<span>Loved — the file stays exactly as it is. Nothing to do.</span></div>`; return; }
+      if (S.video === "keep" && S.audio === "keep" && !(S.tracks || []).some((x) => x.action === "drop")) { box.innerHTML = `<div class="enc-est-noop">${ico("check")}<span>Loved — the file stays exactly as it is. Nothing to do.</span></div>`; return; }
       box.innerHTML = `<div class="enc-est-loading"><span class="enc-spin"></span><span>Estimating — test-encoding a few short samples…</span></div>`;
       estTimer = setTimeout(runEstimate, 500);
     }
+    /** estimate one file: POST starts (or returns cached), then poll GET ?key= until done */
+    async function estimateOne(id, my, onProg) {
+      let j = await api("POST", "/api/encode/estimate", { id, preset: S.preset === "custom" ? undefined : S.preset, settings: settings() });
+      const t0 = Date.now();
+      while (j.status === "running" || (!j.result && !j.error && j.key && j.status !== "error" && j.status !== "done")) {
+        if (my !== estSeq || !w.isConnected) throw Object.assign(new Error("stale"), { stale: true });
+        onProg(num(j.progress) || 0);
+        if (Date.now() - t0 > 6 * 60 * 1000) throw new Error("The estimate is taking too long — try again later");
+        await new Promise((r) => setTimeout(r, 1300));
+        j = await api("GET", `/api/encode/estimate?key=${encodeURIComponent(j.key)}`);
+      }
+      if (j.status === "error" || j.error) throw new Error(j.error || "Couldn't estimate this file");
+      return normResult(j.result || j);
+    }
     async function runEstimate() {
       const my = ++estSeq, s = sig();
+      const ids = [...S.sel];
+      // sample at most 3 files (first / middle / last) and scale by the others' sizes
+      const pick = ids.length <= 3 ? ids : [ids[0], ids[Math.floor(ids.length / 2)], ids[ids.length - 1]];
+      const box = $w(".enc-est");
+      const prog = new Array(pick.length).fill(0);
+      const show = () => { if (my === estSeq && w.isConnected && box.querySelector(".enc-est-loading span:last-child")) box.querySelector(".enc-est-loading span:last-child").textContent = `Estimating — test-encoding short samples… ${Math.round(prog.reduce((a, b) => a + b, 0) / pick.length)}%${pick.length > 1 ? ` (${pick.length} of ${ids.length} files sampled)` : ""}`; };
       try {
-        const j = await api("POST", "/api/encode/estimate", body());
+        const res = await Promise.all(pick.map((id, i) => estimateOne(id, my, (p) => { prog[i] = p; show(); })));
         if (my !== estSeq || !w.isConnected) return;
-        S.est = normEstimate(j); S.estFor = s; drawEst();
+        const sum = (f) => res.reduce((a, r) => a + (r[f] || 0), 0);
+        let cur = sum("cur"), est = sum("est");
+        const times = { background: 0, balanced: 0, full: 0 };
+        MODES.forEach((m) => (times[m.k] = res.reduce((a, r) => a + (r.times[m.k] || 0), 0)));
+        let upload = res.some((r) => r.upload != null) ? sum("upload") : null;
+        const notes = [...new Set(res.flatMap((r) => r.notes))];
+        if (ids.length > pick.length) {
+          const mi = g("mediaInfo");
+          const sizes = mi ? await Promise.all(ids.map((id) => mi(id).then((x) => x?.size ?? null).catch(() => null))) : [];
+          const known = sizes.filter((x) => x != null);
+          const total = known.length === ids.length ? known.reduce((a, b) => a + b, 0) : (cur / pick.length) * ids.length;
+          const k = cur ? total / cur : ids.length / pick.length;
+          est *= k; MODES.forEach((m) => (times[m.k] *= k)); if (upload != null) upload *= k; cur = total;
+          notes.unshift(`Based on ${pick.length} of ${ids.length} files — the rest are scaled by size.`);
+        }
+        if (my !== estSeq || !w.isConnected) return;
+        const qs = res.map((r) => r.quality).filter((x) => x != null);
+        S.est = {
+          cur, est, saved: cur - est, savedPct: cur ? ((cur - est) / cur) * 100 : null, times, upload,
+          quality: qs.length ? Math.min(...qs) : null, qualityLabel: res.find((r) => r.qualityLabel)?.qualityLabel || "",
+          needBytes: Math.max(...res.map((r) => r.needBytes || 0)) || null, freeBytes: res.find((r) => r.freeBytes != null)?.freeBytes ?? null,
+          enough: res.every((r) => r.enough), notes,
+        };
+        S.estFor = s; drawEst();
       } catch (e) {
-        if (my !== estSeq || !w.isConnected) return;
-        $w(".enc-est").innerHTML = `<div class="enc-est-err">${escH(e.message)}${e.old ? "" : ` <button class="small-btn enc-retry">Try again</button>`}</div>`;
+        if (e.stale || my !== estSeq || !w.isConnected) return;
+        box.innerHTML = `<div class="enc-est-err">${escH(e.message)}${e.old ? "" : ` <button class="small-btn enc-retry">Try again</button>`}</div>`;
         $w(".enc-retry")?.addEventListener("click", changed);
       }
     }
     function drawEst() {
       const e = S.est, box = $w(".enc-est"); if (!e || !box) return;
-      const lowDisk = e.needBytes != null && e.freeBytes != null && e.needBytes > e.freeBytes;
+      const lowDisk = !e.enough || (e.needBytes != null && e.freeBytes != null && e.needBytes > e.freeBytes);
       box.innerHTML = `
         <div class="enc-est-grid">
           <div class="enc-est-size"><div class="enc-est-k">Size</div>
             <div class="enc-est-v"><span class="enc-old">${GB(e.cur)}</span><span class="enc-arrow">→</span><b>${GB(e.est)}</b></div>
-            <div class="enc-est-save">${e.saved != null && e.saved > 0 ? `Saves <b>${GB(e.saved)}</b>${e.savedPct != null ? ` (${Math.round(e.savedPct)}%)` : ""}` : e.saved != null && e.saved < 0 ? `Gets bigger by ${GB(-e.saved)} — try a smaller option` : ""}</div></div>
+            <div class="enc-est-save">${e.saved > 0 ? `Saves <b>${GB(e.saved)}</b>${e.savedPct != null ? ` (${Math.round(e.savedPct)}%)` : ""}` : `Gets bigger by ${GB(-e.saved)} — try a smaller option`}</div></div>
           <div class="enc-est-time"><div class="enc-est-k">Time</div>
-            ${MODES.map((m) => `<div class="enc-t ${m.k === S.mode ? "on" : ""}"><span>${m.name}</span><b>${dur(e.times[m.k])}</b></div>`).join("")}</div>
+            ${MODES.map((m) => `<div class="enc-t ${m.k === S.mode ? "on" : ""}"><span>${m.name}</span><b>${dur(e.times[m.k] || null)}</b></div>`).join("")}
+            ${e.upload ? `<div class="enc-t"><span>+ upload to Drive</span><b>~${dur(e.upload)}</b></div>` : ""}</div>
           ${e.quality != null ? `<div class="enc-est-q"><div class="enc-est-k">Quality kept</div><div class="enc-q"><b>${Math.round(e.quality)}</b><small>/100</small></div>
-            <div class="enc-qbar"><i style="width:${Math.max(0, Math.min(100, e.quality))}%"></i></div><small class="enc-muted">${e.quality >= 93 ? "Practically identical" : e.quality >= 85 ? "Very close to the original" : "Noticeably softer"}</small></div>` : ""}
+            <div class="enc-qbar"><i style="width:${Math.max(0, Math.min(100, e.quality))}%"></i></div><small class="enc-muted">${escH(e.qualityLabel || (e.quality >= 93 ? "Visually identical" : e.quality >= 85 ? "Very good" : "Noticeably softer"))}</small></div>`
+            : S.video === "keep" ? `<div class="enc-est-q"><div class="enc-est-k">Picture</div><div class="enc-q"><b>Untouched</b></div><small class="enc-muted">Copied bit-for-bit</small></div>` : ""}
         </div>
         ${e.needBytes != null ? `<div class="enc-disk ${lowDisk ? "bad" : ""}">Needs ${GB(e.needBytes)} free space while working${e.freeBytes != null ? ` · ${GB(e.freeBytes)} free on your Mac` : ""}${lowDisk ? " — not enough space" : ""}</div>` : ""}
         ${e.notes.length ? `<ul class="enc-notes">${e.notes.map((n) => `<li>${escH(n)}</li>`).join("")}</ul>` : ""}`;
-      $w(".enc-go").disabled = lowDisk || (e.saved != null && e.saved <= 0 && !(S.video === "keep" && S.audio !== "keep"));
+      $w(".enc-go").disabled = lowDisk || !(e.saved > 0);
     }
     $w(".enc-go").onclick = async () => {
       if (!S.est || S.estFor !== sig()) return;
@@ -263,6 +341,10 @@
         close(); startPolling(true);
       } catch (e) { say(e.message); go.disabled = false; go.textContent = "Add to queue"; }
     };
+    // caps: tell the user up front if encoding can't run on this Mac
+    api("GET", "/api/encode/caps").then((c) => {
+      if (c && c.available === false && w.isConnected) $w(".enc-est").innerHTML = `<div class="enc-est-err">${escH(c.reason || "Encoding isn't available on this Mac.")}</div>`;
+    }).catch(() => {});
     syncChoices(); changed();
   }
 
@@ -270,7 +352,8 @@
   let Q = null, pollT = 0, pollBusy = false;
   const listeners = new Set();
   async function pollOnce() {
-    if (pollBusy || ENC_OK === false || !isHost()) return;
+    if (ENC_OK === false) { listeners.forEach((f) => f(null, { message: "This Nimbus server doesn't support shrinking yet — update Nimbus.", old: true })); return; }
+    if (pollBusy || !isHost()) return;
     pollBusy = true;
     try { Q = normQueue(await api("GET", "/api/encode/queue")); listeners.forEach((f) => f(Q)); }
     catch (e) { if (e.old) listeners.forEach((f) => f(null, e)); }
@@ -291,8 +374,10 @@
   addEventListener("hashchange", () => { if (location.hash.startsWith("#/encoding")) startPolling(true); });
 
   async function control(action, extra) {
-    try { await api("POST", "/api/encode/control", { action, ...extra }); await pollOnce(); }
-    catch (e) { say(e.message); }
+    try {
+      const j = await api("POST", "/api/encode/control", { action, ...extra });
+      if (j && (j.jobs || j.running !== undefined)) { Q = normQueue(j); listeners.forEach((f) => f(Q)); } else await pollOnce();
+    } catch (e) { say(e.message); }
   }
 
   /* ------------------------------------------------------------ Encoding page */
@@ -301,7 +386,7 @@
     const page = document.createElement("div");
     page.className = "enc-page";
     page.innerHTML = `<div class="enc-page-head"><div><h1>Encoding</h1><p class="enc-muted">Shrink files you've watched. Jobs run one after another and survive restarts.</p></div>
-        <div class="enc-saved"></div></div>
+        <div class="enc-head-r"><div class="enc-saved"></div><button class="small-btn enc-pauseall" hidden></button></div></div>
       <div class="enc-current"></div>
       <h2 class="enc-h2">Up next</h2><div class="enc-queue"></div>
       <h2 class="enc-h2">History</h2><div class="enc-history"></div>`;
@@ -311,6 +396,9 @@
       if (err) { page.querySelector(".enc-current").innerHTML = `<div class="enc-empty">${escH(err.message)}</div>`; return; }
       if (!q) return;
       page.querySelector(".enc-saved").innerHTML = q.savedTotal > 0 ? `<span class="enc-muted">Space saved so far</span><b>${GB(q.savedTotal)}</b>` : "";
+      const pa = page.querySelector(".enc-pauseall");
+      pa.hidden = !(q.current || q.queue.length); pa.textContent = q.paused ? "Resume queue" : "Pause queue";
+      pa.onclick = () => control(q.paused ? "resumeAll" : "pauseAll");
       drawCurrent(page.querySelector(".enc-current"), q);
       drawQueue(page.querySelector(".enc-queue"), q);
       drawHistory(page.querySelector(".enc-history"), q);
@@ -332,6 +420,7 @@
     }
     const art = jobArt(j);
     const paused = j.status === "paused" || q.paused;
+    const phaseTxt = { verifying: "Checking the new file", uploading: "Uploading to Google Drive", replacing: "Swapping in the new file" }[j.status] || "";
     const sig = `${j.id}|${art}`;
     if (box.dataset.sig !== sig) {
       box.dataset.sig = sig;
@@ -344,7 +433,7 @@
           <div class="enc-now-ctrl"><div class="enc-mode-slot"></div>
             <div class="enc-now-btns"><button class="small-btn enc-pp"></button><button class="small-btn enc-stop">Cancel</button></div></div>
         </div></div>`;
-      box.querySelector(".enc-stop").onclick = () => { if (confirm("Cancel this job? Finished chunks are thrown away; your original file isn't touched.")) control("cancel", { id: j.id }); };
+      box.querySelector(".enc-stop").onclick = () => { if (confirm("Cancel this job? Finished chunks are thrown away; your original file isn't touched.")) control("cancel", { jobId: j.id }); };
     }
     box.querySelector(".enc-now-title").textContent = j.title || j.name;
     box.querySelector(".enc-now-sub").textContent = [j.ep, j.summary].filter(Boolean).join(" · ") || j.name;
@@ -354,15 +443,15 @@
       `<b>${Math.floor(j.progress)}%</b>`,
       j.chunks ? `chunk ${Math.min(j.chunks, (j.chunk ?? 0) + (paused ? 0 : 1))} of ${j.chunks}` : "",
       j.fps != null && !paused ? `${j.fps.toFixed(j.fps < 10 ? 1 : 0)} fps` : "",
-      paused ? "Paused" : j.eta != null ? `about ${dur(j.eta)} left` : "",
+      paused ? escH(j.reason || (q.paused ? "Queue paused" : "Paused")) : phaseTxt || (j.eta != null ? `about ${dur(j.eta)} left` : ""),
       j.cur != null && j.est != null ? `${GB(j.cur)} → ~${GB(j.est)}` : "",
     ].filter(Boolean).join('<span class="enc-dot">·</span>');
     const pp = box.querySelector(".enc-pp");
     pp.textContent = paused ? "Resume" : "Pause";
-    pp.onclick = () => control(paused ? "resume" : "pause", { id: j.id });
+    pp.onclick = () => (q.paused ? control("resumeAll") : control(paused ? "resume" : "pause", { jobId: j.id }));
     const slot = box.querySelector(".enc-mode-slot");
     const mode = j.mode || q.mode;
-    if (slot.dataset.m !== mode) { slot.dataset.m = mode; slot.innerHTML = modeButtons(mode); slot.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => control("mode", { mode: b.dataset.mode, id: j.id }))); }
+    if (slot.dataset.m !== mode) { slot.dataset.m = mode; slot.innerHTML = modeButtons(mode); slot.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => control("mode", { mode: b.dataset.mode }))); }
   }
   function drawQueue(box, q) {
     if (!q.queue.length) { box.innerHTML = `<p class="enc-muted enc-pad">Nothing waiting.</p>`; return; }
@@ -372,12 +461,13 @@
         <div class="enc-row-btns">
           <button class="icon-sm" data-mv="up" title="Move up" ${i === 0 ? "disabled" : ""}>↑</button>
           <button class="icon-sm" data-mv="down" title="Move down" ${i === q.queue.length - 1 ? "disabled" : ""}>↓</button>
-          <button class="icon-sm" data-rm title="Remove from queue">✕</button></div></div>`).join("");
+          <button class="icon-sm" data-rm title="Remove from the queue">✕</button></div></div>`).join("");
     box.querySelectorAll(".enc-row").forEach((row) => {
       const id = row.dataset.id;
-      row.querySelector('[data-mv="up"]').onclick = () => control("move", { id, dir: "up" });
-      row.querySelector('[data-mv="down"]').onclick = () => control("move", { id, dir: "down" });
-      row.querySelector("[data-rm]").onclick = () => control("remove", { id });
+      const idx = q.queue.findIndex((x) => x.id === id);
+      row.querySelector('[data-mv="up"]').onclick = () => control("move", { jobId: id, to: Math.max(0, idx - 1) });
+      row.querySelector('[data-mv="down"]').onclick = () => control("move", { jobId: id, to: idx + 1 });
+      row.querySelector("[data-rm]").onclick = () => control("cancel", { jobId: id });
       row.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", id); row.classList.add("dragging"); });
       row.addEventListener("dragend", () => row.classList.remove("dragging"));
       row.addEventListener("dragover", (e) => { e.preventDefault(); row.classList.add("drop"); });
@@ -386,7 +476,7 @@
         e.preventDefault(); row.classList.remove("drop");
         const from = e.dataTransfer.getData("text/plain"); if (!from || from === id) return;
         const to = q.queue.findIndex((x) => x.id === id);
-        control("move", { id: from, to });
+        control("move", { jobId: from, to });
       });
     });
   }
@@ -400,11 +490,15 @@
         <div class="enc-row-main"><b>${escH(j.title || j.name)}</b><small>${escH([j.ep, j.summary,
           ok && saved != null ? `saved ${GB(saved)}${j.cur ? ` (${Math.round((saved / j.cur) * 100)}%)` : ""}` : "",
           !ok ? (j.status === "cancelled" ? "Cancelled" : j.error || "Failed") : ""].filter(Boolean).join(" · "))}</small></div>
-        <div class="enc-row-btns">${j.log ? `<button class="small-btn" data-log>View log</button>` : ""}${!ok && j.status !== "cancelled" ? `<button class="small-btn" data-retry>Retry</button>` : ""}</div></div>`;
+        <div class="enc-row-btns"><button class="small-btn" data-log>View log</button>${!ok ? `<button class="small-btn" data-retry>Retry</button>` : ""}<button class="icon-sm" data-rmh title="Remove from history">✕</button></div></div>`;
     }).join("") + `<div class="enc-hist-foot"><button class="small-btn" data-clear>Clear history</button></div>`;
     box.querySelectorAll("[data-log]").forEach((b) => (b.onclick = () => { const id = b.closest(".enc-row").dataset.id; const j = q.history.find((x) => x.id === id); showLog(j); }));
-    box.querySelectorAll("[data-retry]").forEach((b) => (b.onclick = () => control("retry", { id: b.closest(".enc-row").dataset.id })));
-    box.querySelector("[data-clear]").onclick = () => control("clear");
+    box.querySelectorAll("[data-retry]").forEach((b) => (b.onclick = async () => {
+      const j = q.history.find((x) => x.id === b.closest(".enc-row").dataset.id); if (!j) return;
+      try { await api("POST", "/api/encode/queue", { id: j.video, preset: j.preset || undefined, settings: j.settings || undefined }); say("Added back to the queue"); pollOnce(); } catch (e) { say(e.message); }
+    }));
+    box.querySelectorAll("[data-rmh]").forEach((b) => (b.onclick = () => control("remove", { jobId: b.closest(".enc-row").dataset.id })));
+    box.querySelector("[data-clear]").onclick = async () => { for (const j of q.history) await api("POST", "/api/encode/control", { action: "remove", jobId: j.id }).catch(() => {}); pollOnce(); };
   }
   function showLog(j) {
     document.querySelector(".enc-log-wrap")?.remove();
@@ -412,7 +506,10 @@
     w.className = "enc-wrap enc-log-wrap";
     w.innerHTML = `<div class="enc-sheet enc-log"><div class="enc-head"><div><h3>Log</h3><p>${escH(j.title || j.name)}</p></div><button class="round-btn sm enc-close">${ico("x") || "✕"}</button></div>
       <pre class="enc-pre"></pre></div>`;
-    w.querySelector(".enc-pre").textContent = typeof j.log === "string" ? j.log : JSON.stringify(j.log, null, 2);
+    const pre = w.querySelector(".enc-pre");
+    pre.textContent = "Loading…";
+    fetch(`/api/encode/log?job=${encodeURIComponent(j.id)}`, { cache: "no-store" }).then((r) => (r.ok ? r.text() : Promise.reject(new Error(`(${r.status})`))))
+      .then((t) => (pre.textContent = t || "(empty log)")).catch((e) => (pre.textContent = j.log ? String(j.log) : `Couldn't load the log ${e.message}`));
     document.body.appendChild(w);
     requestAnimationFrame(() => w.classList.add("open"));
     const close = () => { w.classList.remove("open"); setTimeout(() => w.remove(), 200); };
@@ -449,5 +546,5 @@
   new MutationObserver(() => { if (isHost() && !document.querySelector(".enc-nav")) boot(); }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 
-  window.NimbusEncode = { openShrink, renderPage, poll: pollOnce, _norm: { normEstimate, normQueue, normJob } };
+  window.NimbusEncode = { openShrink, renderPage, poll: pollOnce, _norm: { normResult, normQueue, normJob } };
 })();
