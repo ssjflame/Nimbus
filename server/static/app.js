@@ -1886,6 +1886,77 @@ function heroChips(t) {
   if (!t.available && out.length < 2) out.push(["lib", "Not in your library"]);
   return out.slice(0, 2).map(([i, x]) => `<span class="hero-chip">${CHIP_ICON[i]}${esc(x)}</span>`).join("");
 }
+/* ---- hero choice: mostly what's popular right now, sometimes one of your own titles.
+   One decision per page per page load (heroPick), so re-renders while browsing never swap the hero.
+   ~72% "popular" (server /api/catalog/hero: trending, released, has a trailer and a hero still; the last answer is
+   kept in localStorage so the hero shows instantly next time), ~28% "library" (titles you own that can get art).
+   The last 10 heroes per profile are skipped so the same title doesn't keep coming back. */
+const HERO_LIB_SHARE = 0.28;
+const heroRecentKey = () => "heroRecent." + (PROFILE ? PROFILE.id : "_");
+function heroRecent() { return store.get(heroRecentKey(), []); }
+function heroRemember(id) {
+  const r = heroRecent().filter((x) => x !== id);
+  r.unshift(id);
+  store.set(heroRecentKey(), r.slice(0, 10));
+}
+function heroPopCached(page) {
+  const items = store.get("heroPool." + page, []);
+  items.forEach((it) => { if (it && it.id && !CAT.has(it.id)) CAT.set(it.id, it); });
+  return items.filter((it) => it && it.id && !isUnreleased(it));
+}
+let heroPopReq = {};
+function heroPopFetch(page) {   // refreshes the cached pool; resolves to the fresh list ([] on failure)
+  if (!ONLINE) return Promise.resolve([]);
+  if (!heroPopReq[page]) {
+    heroPopReq[page] = fetch("/api/catalog/hero?page=" + page).then((r) => r.json()).then((j) => {
+      const items = (j.items || []).filter((it) => it && it.id && it.released !== false && (it.trailers || []).length);
+      items.forEach((it) => CAT.set(it.id, it));
+      if (items.length) store.set("heroPool." + page, items.map((it) => {
+        const { id, tmdbId, type, title, year, description, genres, poster, backdrop, rating, catalog, available,
+                hd, releaseDate, released, trailers, trailer, heroImage, heroImageHd, heroKind, heroLogo, logo,
+                tags, ageRating, cardImage, cardImageKind, cardLogo } = it;
+        return { id, tmdbId, type, title, year, description, genres, poster, backdrop, rating, catalog, available,
+                 hd, releaseDate, released, trailers, trailer, heroImage, heroImageHd, heroKind, heroLogo, logo,
+                 tags, ageRating, cardImage, cardImageKind, cardLogo };
+      }));
+      return items;
+    }).catch(() => []).finally(() => { setTimeout(() => { delete heroPopReq[page]; }, 60000); });
+  }
+  return heroPopReq[page];
+}
+function heroLibPool(avail) {
+  const pool = avail.filter((x) => !isUnreleased(resolve(x)));
+  const good = pool.filter((x) => { const a = artOf(x); return a && (a.logo || a.cardImage) && a.backdropLarge; });
+  const linked = pool.filter((x) => x.tmdbId || customArt(x) || localStill(x));
+  return good.length ? good : linked.length ? linked : pool;
+}
+function heroPickFrom(list, recent) {
+  if (!list.length) return null;
+  const fresh = list.filter((x) => !recent.includes(x.id));
+  const from = fresh.length ? fresh : list;
+  // mild bias towards the top of the popular list: pick from the first 2/3 more often
+  const i = Math.floor(Math.pow(Math.random(), 1.35) * from.length);
+  return from[Math.min(i, from.length - 1)];
+}
+/** returns the chosen title synchronously when possible, else null and calls later(t) once the popular pool arrives */
+function chooseHero(page, avail, later) {
+  const prev = heroPick[page] && getAny(heroPick[page]);
+  if (prev && !isUnreleased(prev)) return prev;
+  const lib = heroLibPool(avail);
+  const recent = heroRecent();
+  const wantLib = !ONLINE || (lib.length && Math.random() < HERO_LIB_SHARE);
+  const settle = (t) => { if (t) { heroPick[page] = t.id; heroRemember(t.id); } return t; };
+  if (wantLib && lib.length) { heroPopFetch(page); return settle(heroPickFrom(lib, recent)); }
+  const cached = heroPopCached(page);
+  const fresh = heroPopFetch(page);
+  if (cached.length) return settle(heroPickFrom(cached, recent));
+  fresh.then((items) => {
+    if (heroPick[page]) return;                     // something else already filled the slot
+    const t = heroPickFrom(items, heroRecent()) || heroPickFrom(lib, heroRecent());
+    if (t) later(settle(t));
+  });
+  return null;
+}
 function heroEl(pool, key) {
   pool = (pool || []).filter((x) => !isUnreleased(resolve(x)));
   if (!pool.length) return null;
@@ -1987,9 +2058,15 @@ function shuffleStable(arr, seed) {
 function renderBrowse(app, kind) {
   const page = kind === "show" ? "shows" : kind === "movie" ? "movies" : "home";
   const avail = AVAIL().filter((t) => !kind || t.type === kind);
-  let hero = avail.length ? heroEl(avail, page) : null;
+  let rows;
+  const placeHero = (el) => {   // the popular pool arrived after the page rendered: slot the hero in at the top
+    if (!el || hero || !document.body.contains(rows)) return;
+    hero = el; rows.before(hero); rows.classList.remove("page-top"); rows.querySelector(".page-title")?.remove();
+  };
+  const first = chooseHero(page, avail, (t) => placeHero(heroEl([t], page)));
+  let hero = first ? heroEl([first], page) : null;
   if (hero) app.append(hero);
-  const rows = h(`<div class="rows${hero ? "" : " page-top"}"></div>`);
+  rows = h(`<div class="rows${hero ? "" : " page-top"}"></div>`);
   app.append(rows);
   const f = getFilter(page);
   const body = h(`<div class="page-body"></div>`);
@@ -2017,10 +2094,13 @@ function renderBrowse(app, kind) {
         if (!avail.length && !CAN_MANAGE && ONLINE) body.append(h(`<p class="search-empty">The catalogue isn't available right now.</p>`));
         return;
       }
-      if (!hero) {
-        const pool = catRows[0].items.slice(0, 8).filter((x) => x.backdrop);
-        hero = heroEl(pool.length ? pool : catRows[0].items, page);
-        if (hero) { rows.before(hero); rows.classList.remove("page-top"); rows.querySelector(".page-title")?.remove(); }
+      if (!hero) {   // the hero pool hasn't answered yet: fall back to the page's first row (released, has a still)
+        setTimeout(() => {
+          if (hero || heroPick[page] || !document.body.contains(rows)) return;
+          const pool = catRows[0].items.slice(0, 8).filter((x) => x.backdrop && !isUnreleased(x));
+          const t = heroPickFrom(pool.length ? pool : catRows[0].items, heroRecent());
+          if (t) { heroPick[page] = t.id; heroRemember(t.id); placeHero(heroEl([t], page)); }
+        }, 2500);
       }
       catRows.forEach((r, i) => {
         add(rowEl(r.title, r.items.map(resolve), { numbered: r.numbered, mark: true, more: r.numbered ? null : r.key }));
