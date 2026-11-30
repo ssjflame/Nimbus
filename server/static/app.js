@@ -2446,6 +2446,28 @@ function lockScroll(on) {
 }
 const SUB_ICON_OLD = '<svg class="md-cc" viewBox="0 0 24 24" aria-label="Subtitles"><rect x="3" y="5" width="18" height="13" rx="2"/><path d="M7 11h4M13 11h4M7 14.5h7M16 14.5h1"/></svg>';
 const SUB_ICON = (() => { try { return window.NimbusIcons?.badge?.("CC") || SUB_ICON_OLD; } catch { return SUB_ICON_OLD; } })();
+const fmtOf = (t, d) => { const m = (x) => Math.max(0, Math.round(x / 60)); const dm = m(d); return dm >= 60 ? `${m(t)} of ${Math.floor(dm / 60)}h ${dm % 60}m` : `${m(t)} of ${dm}m`; };
+const DOTS = '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>';
+const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+function watchedToolLabel(t) {
+  const on = titleWatched(t);
+  return `${on ? I.check : EYE}<span>${on ? "Mark as unwatched" : t.type === "show" ? "Mark all as watched" : "Mark as watched"}</span>`;
+}
+/** Netflix keeps the action row clean: secondary/host actions live behind one round ⋯ button */
+function mdToolsMenu(t) {
+  const items = [];
+  if (t.available) items.push(`<button type="button" data-a="watched">${watchedToolLabel(t)}</button>`);
+  if (CAN_MANAGE) {
+    if (items.length) items.push("<hr>");
+    items.push(`<button type="button" data-a="edit">${I.edit}<span>Edit details</span></button>`);
+    if (t.tmdbId) items.push(`<button type="button" data-a="artpick">${I.artpick}<span>Change artwork</span></button>`);
+    if (t.available && window.NimbusEncode) items.push(`<button type="button" data-a="shrink">${I.shrink}<span>Shrink file size</span></button>`);
+    const rp = titleRevealPath(t);
+    if (rp) items.push(`<button type="button" class="reveal-btn" data-reveal="${esc(rp)}">${I.finder}<span>Show in Finder</span></button>`);
+  }
+  if (!items.length) return "";
+  return `<span class="md-more-wrap"><button class="round-btn md-more-btn" data-a="tools" title="More" aria-haspopup="menu">${DOTS}</button><div class="md-tools" role="menu">${items.join("")}</div></span>`;
+}
 function openModal(t, keepScroll, scrollTo) {
   t = resolve(t);
   hidePreview(true);
@@ -2463,6 +2485,7 @@ function openModal(t, keepScroll, scrollTo) {
       <button class="md-close" aria-label="Close">${I.x}</button>
       <div class="md-hero-info">
         <h2 class="md-title"><span class="ht-text">${esc(t.title)}</span></h2>
+        ${res && res.pct > 0 && res.d ? `<div class="md-hprog"><div class="bar"><i style="width:${Math.min(100, res.pct * 100)}%"></i></div><span>${fmtOf(res.t, res.d)}</span></div>` : ""}
         <div class="md-actions">
           ${t.available ? `<button class="btn btn-white md-play" data-a="play">${I.play}<span>${esc(playLabel)}</span></button>`
             : isUnreleased(t) ? `<button class="btn btn-white md-play md-remind" data-a="remind">${inList(t) ? I.check : BELL()}<span>${inList(t) ? "Reminder set" : "Remind me"}</span></button>`
@@ -2470,11 +2493,7 @@ function openModal(t, keepScroll, scrollTo) {
             : `<span class="na-pill">Not in library</span>`}
           <button class="round-btn" data-a="list" title="${inList(t) ? "Remove from My List" : "Add to My List"}">${inList(t) ? I.check : I.plus}</button>
           <button class="round-btn" data-a="like" title="I like this">${likes()[t.id] ? I.thumbOn : I.thumb}</button>
-          ${t.available ? watchedBtn(t) : ""}
-          ${CAN_MANAGE ? `<button class="round-btn sm" data-a="edit" title="Edit details &amp; artwork">${I.edit}</button>` : ""}
-          ${CAN_MANAGE && t.tmdbId ? `<button class="round-btn sm" data-a="artpick" title="Change artwork">${I.artpick}</button>` : ""}
-          ${CAN_MANAGE && t.available && window.NimbusEncode ? `<button class="round-btn sm" data-a="shrink" title="Shrink file size">${I.shrink}</button>` : ""}
-          ${revealBtn(titleRevealPath(t), { cls: "round-btn sm" })}
+          ${mdToolsMenu(t)}
           <span class="md-media-btns"><button class="round-btn pp-toggle" title="Pause">${I.pause}</button>
           <button class="round-btn mute-toggle" title="Sound">${muted() ? I.mute : I.vol}</button></span>
         </div>
@@ -2489,6 +2508,10 @@ function openModal(t, keepScroll, scrollTo) {
   m.onclick = (e) => {
     const btn = e.target.closest("[data-a]");
     const a = btn?.dataset.a;
+    const moreWrap = m.querySelector(".md-more-wrap");
+    if (a === "tools") { e.stopPropagation(); moreWrap?.classList.toggle("open"); return; }
+    if (moreWrap && !e.target.closest(".md-tools")) moreWrap.classList.remove("open");
+    if (e.target.closest(".md-tools button")) moreWrap?.classList.remove("open");
     if (a === "play") playTitle(t);
     if (a === "addfile") addFileFlow(t, btn);
     if (a === "remind") { const on = toggleList(t); btn.innerHTML = `${on ? I.check : BELL()}<span>${on ? "Reminder set" : "Remind me"}</span>`; refreshListRow(); }
@@ -2500,7 +2523,7 @@ function openModal(t, keepScroll, scrollTo) {
     if (a === "watched") {
       const on = !titleWatched(t);
       setWatched(titlePaths(t), t.id, on);
-      btn.outerHTML = watchedBtn(t);
+      btn.innerHTML = watchedToolLabel(t);
       refreshContinueRow();
       toast(on ? "Marked as watched" : "Marked as unwatched");
     }
@@ -2577,7 +2600,6 @@ function renderModalBody(t, d) {
       <div class="md-left">
         <div class="md-line1">${line1}</div>
         ${certOf(x) || desc ? `<div class="md-line2">${ratingBadge(certOf(x))}<span>${esc(desc)}</span></div>` : ""}
-        ${res && res.pct > 0 ? `<div class="md-progress"><div class="bar"><i style="width:${res.pct * 100}%"></i></div><span>${fmtLeft(res.d - res.t)}</span></div>` : ""}
         ${hook ? `<p class="md-hook">${hook}</p>` : ""}
         <p class="md-desc">${esc(x.description || (d === null && t.tmdbId ? "" : "No description yet."))}</p>
         ${t.root && t.available ? `<div class="md-src">${srcChip(t)}</div>` : ""}
@@ -2658,7 +2680,7 @@ async function renderCatalogEpisodes(t, d, season) {
       <div class="ep-desc">${esc(ep.description || "")}</div></div></div>`)));
   if (!j.episodes?.length) list.innerHTML = `<p class="search-empty" style="padding:0">No episode info yet.</p>`;
 }
-document.addEventListener("click", () => $$(".season-dd.open").forEach((x) => x.classList.remove("open")));
+document.addEventListener("click", () => $$(".season-dd.open, .md-more-wrap.open").forEach((x) => x.classList.remove("open")));
 function renderEpisodes(t, season) {
   const box = $("#mdEpisodes");
   const eps = t.episodes.filter((e) => e.season === season);
@@ -3916,7 +3938,7 @@ function fillModalQuality(t) {
     const about = $("#mdAbout");
     if (about && !about.querySelector(".td-wrap")) {
       const ep = t.type === "show" ? (resumeInfo(t)?.ep || firstEp(t)) : null;
-      about.insertAdjacentHTML("beforeend", `<details class="td-wrap"><summary><span class="lbl">Technical details</span>${ep ? `<em>S${ep.season}:E${ep.episode}</em>` : ""}<i>${I.down}</i></summary>${techDetailsHTML(mi, null)}</details>`);
+      about.insertAdjacentHTML("beforeend", `<details class="td-wrap"><summary><span class="lbl">Technical details</span>${ep ? `<em>S${ep.season}:E${ep.episode}</em>` : ""}<i>${I.down}</i></summary>${t.root ? `<div class="td-folder"><span class="lbl">Library folder:</span> ${srcChip(t, "sm")}</div>` : ""}${techDetailsHTML(mi, null)}</details>`);
     }
   });
 }
