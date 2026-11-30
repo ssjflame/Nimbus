@@ -11,7 +11,7 @@ packages:
   # libmpv (+ FFmpeg, libplacebo, MoltenVK) prebuilt as xcframeworks — https://github.com/mpvkit/MPVKit
   MPVKit:
     url: https://github.com/mpvkit/MPVKit
-    from: "0.39.0"
+    from: "1.0.0"
 
 settings:
   base:
