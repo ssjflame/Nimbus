@@ -2633,10 +2633,10 @@ function showPlayError(kind) {
     text.innerHTML = `${esc(BRAND)} couldn't stream this file right now. If it's on Google Drive, check Drive is still connected, then try again.`;
   } else if (kind === "mse") {
     title.textContent = "This browser can't stream this file";
-    text.innerHTML = `Try Safari or Chrome, or use <b>Make browser-friendly copy</b> in Add → Library.`;
+    text.innerHTML = `This browser can't play this file. Open it in the ${esc(BRAND)} app, which plays every format directly.`;
   } else {
     title.textContent = "This file can't be played";
-    text.innerHTML = `The file may be damaged or use a very unusual format. Try <b>Make browser-friendly copy</b> in Add → Library.`;
+    text.innerHTML = `The file may be damaged or use a very unusual format. Try opening it in the ${esc(BRAND)} app.`;
   }
   el.querySelector(".pl-error").classList.add("show");
 }
@@ -4243,24 +4243,6 @@ function manageLibrary(body) {
       } catch (err) { tidyPanel.innerHTML = `<p class="tidy-done err">⚠️ ${esc(err.message)}</p>`; }
     }
   };
-  const isNative = (p) => /\.(mp4|m4v|webm|mov)$/i.test(p || "");
-  const needs = [...LIB.filter((t) => t.type === "movie" && t.videoPath && !isNative(t.videoPath)).map((t) => t.videoPath),
-    ...LIB.filter((t) => t.type === "show").flatMap((t) => t.episodes.filter((e) => !isNative(e.videoPath)).map((e) => e.videoPath))];
-  const opt = h(`<div class="opt-box">
-    <div class="opt-head"><div><b>Browser-friendly copies</b><p>${needs.length ? `${needs.length} file${needs.length === 1 ? "" : "s"} (MKV, AVI…) are converted on the fly while you watch. Making an MP4 copy once means less work for your Mac and instant seeking.` : "Every file already plays directly in the browser. 🎉"}</p>
-      <p class="opt-ff"></p></div>
-      ${needs.length ? `<div class="opt-actions"><label class="check"><input type="checkbox" id="optReplace"> Delete originals after converting</label><button class="small-btn accent" id="optAll">Optimise all (${needs.length})</button></div>` : ""}
-    </div><div class="opt-jobs"></div></div>`);
-  body.querySelector(".lib-list").before(opt);
-  fetch("/api/media-info").then((r) => r.json()).then((m) => {
-    opt.querySelector(".opt-ff").innerHTML = m.ffmpeg ? `<span class="chip-ok">● ffmpeg ready</span> ${m.hw ? "· hardware encoding (" + esc(m.hw) + ")" : "· software encoding"}`
-      : `<span class="chip-na">ffmpeg not installed</span> — MKV/AVI files won't play until you run <code>brew install ffmpeg</code> in Terminal and restart ${esc(BRAND)}.`;
-  }).catch(() => {});
-  opt.querySelector("#optAll")?.addEventListener("click", async () => {
-    try { const r = await api("/api/optimise", { videos: needs, replace: opt.querySelector("#optReplace").checked }); toast(`${r.queued.length} file${r.queued.length === 1 ? "" : "s"} queued`); pollJobs(opt, body); }
-    catch (e) { toast(e.message); }
-  });
-  pollJobs(opt, body);
   const box = body.querySelector(".lib-list");
   if (!items.length) box.innerHTML = `<p class="search-empty" style="padding:0">No titles yet.</p>`;
   items.forEach((t) => {
@@ -4273,19 +4255,11 @@ function manageLibrary(body) {
       <div class="li-btns">
         ${t.available ? `<button class="small-btn" data-a="play">Play</button>` : `<button class="small-btn" data-a="addfile">${t.type === "show" ? "Add episodes" : "Add file"}</button>`}
         ${TMDB ? `<button class="small-btn" data-a="tmdb">Fetch from TMDB</button>` : ""}
-        ${t.type === "movie" && t.videoPath && !/\.(mp4|m4v|webm|mov)$/i.test(t.videoPath) ? `<button class="small-btn" data-a="optimise" title="Convert to MP4 so it plays directly">Make browser-friendly</button>` : ""}
-        ${t.type === "show" && t.episodes.some((e) => !/\.(mp4|m4v|webm|mov)$/i.test(e.videoPath)) ? `<button class="small-btn" data-a="optimise" title="Convert this show's episodes to MP4">Make browser-friendly</button>` : ""}
         <button class="small-btn accent" data-a="edit">Edit</button>
       </div></div>`);
     if (!img) needThumb(el.querySelector(".li-img"), t);
     el.querySelector('[data-a="play"]')?.addEventListener("click", () => playTitle(t));
     el.querySelector('[data-a="addfile"]')?.addEventListener("click", (e) => addFileFlow(t, e.currentTarget));
-    el.querySelector('[data-a="optimise"]')?.addEventListener("click", async (e) => {
-      const vids = t.type === "movie" ? [t.videoPath] : t.episodes.map((x) => x.videoPath).filter((p) => !/\.(mp4|m4v|webm|mov)$/i.test(p));
-      try { const r = await api("/api/optimise", { videos: vids, replace: body.querySelector("#optReplace")?.checked || false });
-        e.target.textContent = r.queued.length ? "Queued ✓" : "Already queued"; pollJobs(body.querySelector(".opt-box"), body); }
-      catch (err) { toast(err.message); }
-    });
     el.querySelector('[data-a="tmdb"]')?.addEventListener("click", async (e) => {
       e.target.textContent = "Fetching…";
       try { await api("/api/tmdb", { id: t.id }); await loadLibrary(); toast("Updated from TMDB"); manageLibrary(body); }
@@ -4707,21 +4681,6 @@ function reviewNudge(n) {
     const posters = (st.review || []).map((x) => x.candidates?.[0]?.poster).filter(Boolean).slice(0, 3);
     p.querySelector(".rv-stack").innerHTML = posters.length ? posters.map((u) => `<img src="${esc(u)}" alt="">`).join("") : `<i>✨</i>`;
   }).catch(() => { p.querySelector(".rv-stack").innerHTML = "<i>✨</i>"; });
-}
-let jobsTimer = null;
-async function pollJobs(box, body) {
-  clearTimeout(jobsTimer);
-  if (!box || !document.body.contains(box)) return;
-  let j; try { j = await (await fetch("/api/jobs")).json(); } catch { return; }
-  const list = box.querySelector(".opt-jobs");
-  const recent = j.jobs.filter((x) => x.status !== "done" || Date.now() / 1000 - x.at < 3600).slice(-30).reverse();
-  list.innerHTML = recent.map((x) => `<div class="upl ${x.status === "done" ? "done" : x.status === "error" ? "err" : ""}">
-      <div>${esc(x.name)}</div><div class="st">${x.status === "running" ? `${x.progress}%` : x.status === "queued" ? "waiting…" : x.status === "done" ? (x.error ? "Done (" + esc(x.error) + ")" : "Done ✓") : esc(x.error || "Failed")}</div>
-      <div class="bar"><i style="width:${x.status === "done" ? 100 : x.progress}%"></i></div></div>`).join("");
-  const active = j.jobs.some((x) => x.status === "running" || x.status === "queued");
-  if (active) jobsTimer = setTimeout(() => pollJobs(box, body), 1500);
-  else if (box.dataset.wasActive === "1") { box.dataset.wasActive = "0"; await loadLibrary(); toast("Conversions finished ✓"); }
-  if (active) box.dataset.wasActive = "1";
 }
 /* ---------------------------------------------------------------- title editor (details + episodes) */
 function titleEditor(t, startTab) {

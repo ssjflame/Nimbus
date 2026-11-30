@@ -98,6 +98,7 @@ Added fields:
 
 ## GET /api/library
 - `artPending`: number of library titles whose TMDB art is being fetched in the background right now (0 = done). After a scan, titles with a `tmdbId` and no cached art are fetched 6 at a time (~10/s), skipped offline or without a TMDB key; a failed title is retried after 10 min. If `artPending > 0`, re-fetch /api/library (or call /api/art with `lib:` ids) a few seconds later.
+- Movie titles carry `altVideos`: library ids of same-named lesser copies (e.g. an old `Film.mp4` next to `Film.mkv`). The original - non-MP4 container first, then the larger file - is always `videoPath`; the same rule picks episode files. The old "browser-friendly copy" jobs (`/api/jobs`, `/api/optimise`) were removed: the native app plays originals directly, and browsers still get live remux/transcode via `/api/stream`.
 - Every title gets the card fields (above) and `artCached: bool`. Titles with cached TMDB art also get:
   `tmdbLogo`, `art` (an /api/art entry), `backdropClean`, `backdropKind`, `backdropText`, `backdropTextKind`, `backdrops`, `tmdbPoster`,
   `logo` / `poster` when the title has none of its own, and `thumb`, `thumbKind`, `logoHd` when fanart.tv is on.
