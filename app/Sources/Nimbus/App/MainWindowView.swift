@@ -8,16 +8,36 @@ struct MainWindowView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TitleBarStrip()
-                .frame(height: 28)
+            // The strip sits under the traffic lights so they never cover the Nimbus nav. In full screen there are
+            // no traffic lights, so it goes away and the page/player get the whole screen.
+            if !model.isFullScreen {
+                TitleBarStrip()
+                    .frame(height: 28)
+            }
             ZStack {
                 Theme.background
                 content
+                if let player = model.player {
+                    PlayerView(model: player)
+                        .transition(.opacity)
+                        .zIndex(1)
+                }
             }
         }
         .background(Theme.background)
+        .background(WindowConfigurator())
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
+            guard Self.isMainWindow(note.object) else { return }
+            model.isFullScreen = true
+            PlayerWindowManager.shared.fullScreenChanged(true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { note in
+            guard Self.isMainWindow(note.object) else { return }
+            model.isFullScreen = false
+            PlayerWindowManager.shared.fullScreenChanged(false)
+        }
         .onAppear {
             model.openMainWindowAction = { openWindow(id: "main") }
             if model.launchedHidden {
@@ -25,6 +45,11 @@ struct MainWindowView: View {
                 dismissWindow(id: "main")
             }
         }
+    }
+
+    private static func isMainWindow(_ object: Any?) -> Bool {
+        guard let window = object as? NSWindow else { return false }
+        return window.identifier?.rawValue.hasPrefix("main") == true || window.title == "Nimbus"
     }
 
     @ViewBuilder
@@ -98,22 +123,51 @@ struct NimbusButtonStyle: ButtonStyle {
     }
 }
 
-/// The 28-pt strip under the traffic lights: drag to move the window, double-click to zoom.
+/// The 28-pt strip under the traffic lights: drag to move the window, double-click does what the user chose in
+/// System Settings → Desktop & Dock ("Double-click a window's title bar to zoom / minimise / do nothing").
 struct TitleBarStrip: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { DragView() }
     func updateNSView(_ nsView: NSView, context: Context) {}
 
     final class DragView: NSView {
         override var mouseDownCanMoveWindow: Bool { true }
+        override var isOpaque: Bool { true }
         override func draw(_ dirtyRect: NSRect) {
             Theme.nsBackground.setFill()
             dirtyRect.fill()
         }
         override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
             if event.clickCount == 2 {
-                window?.performZoom(nil)
+                switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+                case "Minimize": window.performMiniaturize(nil)
+                case "None": break
+                default: window.performZoom(nil)
+                }
             } else {
-                window?.performDrag(with: event)
+                window.performDrag(with: event)
+            }
+        }
+    }
+}
+
+/// Reaches the NSWindow behind the SwiftUI scene once, to make sure it supports native full screen
+/// (green button, ⌃⌘F) and resizes freely. Frame saving/restoring is left entirely to SwiftUI.
+struct WindowConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            window.collectionBehavior.insert(.fullScreenPrimary)
+            window.collectionBehavior.remove(.fullScreenAuxiliary)
+            window.styleMask.insert(.resizable)
+            window.backgroundColor = Theme.nsBackground
+            window.isOpaque = true
+            if window.styleMask.contains(.fullScreen) {
+                Task { @MainActor in AppModel.shared.isFullScreen = true }
             }
         }
     }
