@@ -5887,8 +5887,158 @@ def state_file(pid):
 def get_state(pid):
     f = state_file(pid)
     st = read_json(f) if f and f.exists() else {}
-    return {"progress": st.get("progress", {}), "mylist": st.get("mylist", []),
-            "likes": st.get("likes", {}), "plays": st.get("plays", {}), "prefs": st.get("prefs", {})}
+    out = {"progress": st.get("progress", {}), "mylist": st.get("mylist", []),
+           "likes": st.get("likes", {}), "plays": st.get("plays", {}), "prefs": st.get("prefs", {})}
+    out["lists"] = _norm_lists(st.get("lists"), out["mylist"])
+    out["mylist"] = [i["key"] for i in out["lists"][0]["items"]]   # "My List" is always the first list
+    return out
+
+
+# ---- named lists ("My List", "MCU", "Watch soon"...). The first list (id "mylist") is the classic My List:
+# the old `mylist` array in /api/state stays in sync with it, so older clients and the app bridge keep working.
+LIST_DEFAULT_ID = "mylist"
+MAX_LISTS, MAX_LIST_ITEMS = 50, 2000
+_CTRL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _clean_text(v, n):
+    return _CTRL.sub("", str(v or "")).strip()[:n]
+
+
+def _clean_key(k):
+    k = str(k or "")
+    if not k or len(k) > 500 or _CTRL.search(k):
+        raise ValueError("Bad title")
+    return k
+
+
+def _norm_lists(lists, mylist=None):
+    """Valid list-of-lists with the default "My List" first; builds it from the old mylist array if needed."""
+    out, seen = [], set()
+    for l in lists if isinstance(lists, list) else []:
+        if not isinstance(l, dict) or not l.get("id") or l["id"] in seen:
+            continue
+        items, keys = [], set()
+        for it in l.get("items") or []:
+            k = it.get("key") if isinstance(it, dict) else it
+            if isinstance(k, str) and k and k not in keys:
+                keys.add(k)
+                items.append({"key": k, "added": (it.get("added") if isinstance(it, dict) else None) or 0})
+        seen.add(l["id"])
+        out.append({"id": str(l["id"]), "title": _clean_text(l.get("title"), 40) or "Untitled list",
+                    "subtitle": _clean_text(l.get("subtitle"), 80), "showOnHome": bool(l.get("showOnHome")),
+                    "items": items[:MAX_LIST_ITEMS]})
+    default = next((l for l in out if l["id"] == LIST_DEFAULT_ID), None)
+    if default is None:
+        now = int(time.time())
+        default = {"id": LIST_DEFAULT_ID, "title": "My List", "subtitle": "", "showOnHome": True,
+                   "items": [{"key": k, "added": now} for k in dict.fromkeys(x for x in (mylist or []) if isinstance(x, str) and x)]}
+    out = [default] + [l for l in out if l["id"] != LIST_DEFAULT_ID]
+    for i, l in enumerate(out):
+        l["order"] = i
+    return out
+
+
+def _sync_mylist_into(lists, keys):
+    """An old client sent the whole `mylist` array: make the default list match it, keeping 'added' times."""
+    d = lists[0]
+    old = {i["key"]: i for i in d["items"]}
+    now = int(time.time())
+    d["items"] = [old.get(k) or {"key": k, "added": now} for k in dict.fromkeys(x for x in keys if isinstance(x, str) and x)][:MAX_LIST_ITEMS]
+
+
+def list_action(pid, body):
+    f = state_file(pid)
+    if not f or pid not in {p["id"] for p in load_profiles()}:
+        raise ValueError("Unknown profile")
+    action = body.get("action")
+    with STATE_LOCK:
+        st = read_json(f) if f.exists() else {}
+        lists = _norm_lists(st.get("lists"), st.get("mylist", []))
+        byid = {l["id"]: l for l in lists}
+
+        def need(lid):
+            l = byid.get(str(lid or ""))
+            if not l:
+                raise ValueError("That list doesn't exist any more")
+            return l
+
+        if action == "create":
+            if len(lists) >= MAX_LISTS:
+                raise ValueError(f"You can have up to {MAX_LISTS} lists")
+            title = _clean_text(body.get("title"), 40)
+            if not title:
+                raise ValueError("Give the list a name")
+            lid = "l" + hashlib.sha1(f"{pid}{title}{time.time()}".encode()).hexdigest()[:10]
+            new = {"id": lid, "title": title, "subtitle": _clean_text(body.get("subtitle"), 80),
+                   "showOnHome": bool(body.get("showOnHome", True)), "items": []}
+            if body.get("key"):
+                new["items"].append({"key": _clean_key(body["key"]), "added": int(time.time())})
+            lists.append(new)
+            result = {"created": lid}
+        elif action in ("rename", "update"):
+            l = need(body.get("id"))
+            if "title" in body:
+                t = _clean_text(body.get("title"), 40)
+                if not t:
+                    raise ValueError("Give the list a name")
+                l["title"] = t
+            if "subtitle" in body:
+                l["subtitle"] = _clean_text(body.get("subtitle"), 80)
+            if "showOnHome" in body:
+                l["showOnHome"] = bool(body.get("showOnHome"))
+            result = {}
+        elif action == "delete":
+            l = need(body.get("id"))
+            if l["id"] == LIST_DEFAULT_ID:
+                raise ValueError("My List can't be deleted, but you can rename it")
+            lists = [x for x in lists if x["id"] != l["id"]]
+            result = {}
+        elif action == "reorderLists":
+            ids = [str(x) for x in body.get("ids") or []]
+            rank = {lid: i for i, lid in enumerate(ids)}
+            rest = sorted(lists[1:], key=lambda l: (rank.get(l["id"], len(ids)), l["order"]))
+            lists = [lists[0]] + rest                       # My List always stays first
+            result = {}
+        elif action in ("add", "remove"):
+            key = _clean_key(body.get("key"))
+            targets = body.get("ids") if isinstance(body.get("ids"), list) else [body.get("id")]
+            for lid in targets:
+                l = need(lid)
+                l["items"] = [i for i in l["items"] if i["key"] != key]
+                if action == "add":
+                    if len(l["items"]) >= MAX_LIST_ITEMS:
+                        raise ValueError("That list is full")
+                    l["items"].insert(0, {"key": key, "added": int(time.time())})
+            result = {}
+        elif action == "move":
+            l = need(body.get("id"))
+            key = _clean_key(body.get("key"))
+            it = next((i for i in l["items"] if i["key"] == key), None)
+            if not it:
+                raise ValueError("That title isn't in this list")
+            l["items"].remove(it)
+            to = max(0, min(int(body.get("to", 0)), len(l["items"])))
+            l["items"].insert(to, it)
+            result = {}
+        elif action == "set":                               # the "+" popover: exactly these lists contain the title
+            key = _clean_key(body.get("key"))
+            want = {str(x) for x in body.get("ids") or []}
+            for l in lists:
+                has = any(i["key"] == key for i in l["items"])
+                if l["id"] in want and not has:
+                    l["items"].insert(0, {"key": key, "added": int(time.time())})
+                elif l["id"] not in want and has:
+                    l["items"] = [i for i in l["items"] if i["key"] != key]
+            result = {}
+        else:
+            raise ValueError("Unknown action")
+        lists = _norm_lists(lists)
+        st["lists"] = lists
+        st["mylist"] = [i["key"] for i in lists[0]["items"]]
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        write_json(f, st)
+    return dict(result, ok=True, lists=lists, mylist=st["mylist"])
 
 
 def patch_state(pid, patch):
@@ -5901,9 +6051,13 @@ def patch_state(pid, patch):
             st["progress"].update(patch["progress"])
         if isinstance(patch.get("prefs"), dict):
             st["prefs"].update(patch["prefs"])
-        for k in ("mylist", "likes", "plays"):
+        for k in ("likes", "plays"):
             if k in patch:
                 st[k] = patch[k]
+        if isinstance(patch.get("mylist"), list):            # older clients: keep the default list in sync
+            _sync_mylist_into(st["lists"], patch["mylist"])
+        st["lists"] = _norm_lists(st["lists"])
+        st["mylist"] = [i["key"] for i in st["lists"][0]["items"]]
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         write_json(f, st)
     return {"ok": True}
@@ -6848,6 +7002,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path == "/api/state":
                 qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
                 return self.send_json(get_state(qs.get("p")))
+            if path == "/api/lists":
+                qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+                return self.send_json({"lists": get_state(qs.get("p"))["lists"]})
             if path == "/api/play":
                 qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
                 caps = json.loads(qs.get("caps") or "{}")
@@ -7033,6 +7190,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if n > 2_000_000:
                     raise ValueError("Too big")
                 return self.send_json(patch_state(qs.get("p"), self.read_body_json()))
+            if path == "/api/lists":
+                if n > 100_000:
+                    raise ValueError("Too big")
+                return self.send_json(list_action(qs.get("p"), self.read_body_json()))
             if not self.can_manage():
                 self.close_connection = True
                 return self.send_error_json(403, "Adding and editing titles only works on the computer running " + BRAND)
