@@ -136,11 +136,87 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) { if 
 
 const progressAll = () => STATE.progress;
 const getProg = (path) => STATE.progress[path];
-function setProg(path, t, d, titleId) {
-  if (!d || !isFinite(d)) return;
-  const entry = { t, d, at: Date.now(), title: titleId };
+/* ---- "finished" rules (Netflix-like). Stopping during the credits counts as watched:
+   - at/after the detected credits start (/api/markers, cached per file), else
+   - films: within the last 8 min AND ≥ 92% in;  episodes: within the last 2.5 min AND ≥ 94% in
+     (both conditions, so short episodes/clips don't complete early), or the very end.
+   A finished entry is saved as { t: 0, done: true, completedAt } so the next play starts over and it
+   leaves Continue Watching (episodes hand over to the next one). Tiny progress (< 2 min or < 3%) is
+   treated as an accidental click and not shown. */
+const MARK_CACHE = new Map();      // video path → markers json (credits start etc.)
+const markFetching = new Set();
+function cachedCreditsStart(path) { const c = MARK_CACHE.get(path)?.credits; const s = c && +c.start; return isFinite(s) && s > 0 ? s : null; }
+function isEpisodePath(path, titleId) {
+  const t = titleId && getAny(titleId);
+  if (t) return t.type === "show";
+  return LIB.some((x) => x.type === "show" && x.episodes?.some((e) => e.videoPath === path));
+}
+function reachedEnd(path, t, d, episode) {
+  if (!d || !isFinite(d) || !isFinite(t)) return false;
+  if (t >= d - 2) return true;
+  const cs = cachedCreditsStart(path);
+  if (cs && cs < d && cs > d * 0.5 && t >= cs) return true;
+  return episode ? (t >= d - 150 && t / d >= 0.94) : (t >= d - 480 && t / d >= 0.92);
+}
+const tinyProg = (p) => !p || p.done || !p.d || p.t < 120 || p.t / p.d < 0.03;
+function lazyCredits(path, titleId) {   // near the end with no markers cached: ask once, then re-check
+  if (MARK_CACHE.has(path) || markFetching.has(path) || MARKERS_OK === false || !ONLINE) return;
+  markFetching.add(path);
+  fetch(`/api/markers?id=${encodeURIComponent(path)}`, { cache: "no-store" }).then((r) => r.ok ? r.json() : null).then((j) => {
+    if (j && !j.error && !j.pending) MARK_CACHE.set(path, j);
+    const p = STATE.progress[path];
+    if (p && !p.done && reachedEnd(path, p.t, p.d, isEpisodePath(path, p.title))) markDone(path, p.d, p.title, p.at);
+  }).catch(() => {}).finally(() => markFetching.delete(path));
+}
+function markDone(path, d, titleId, at) {
+  const entry = { t: 0, d: d || 0, at: at || Date.now(), title: titleId, done: true, completedAt: Date.now() };
   STATE.progress[path] = entry;
   queueState({ progress: { [path]: entry } });
+  return entry;
+}
+function setProg(path, t, d, titleId) {
+  if (!d || !isFinite(d)) return;
+  const prev = STATE.progress[path];
+  if (reachedEnd(path, t, d, isEpisodePath(path, titleId))) {
+    if (prev && prev.done && Date.now() - (prev.completedAt || 0) < 60000) return;   // already counted (credits still rolling)
+    markDone(path, d, titleId);
+    return;
+  }
+  // rewatching a finished title keeps its watched mark until it's finished again
+  const entry = { t, d, at: Date.now(), title: titleId };
+  if (prev && (prev.watched || prev.done)) entry.watched = true;
+  STATE.progress[path] = entry;
+  queueState({ progress: { [path]: entry } });
+  if (t / d >= 0.85) lazyCredits(path, titleId);
+}
+const isWatched = (path) => { const p = STATE.progress[path]; return !!(p && (p.done || p.watched)); };
+function setWatched(paths, titleId, on) {
+  const patch = {};
+  for (const path of paths) {
+    const prev = STATE.progress[path];
+    const e = on ? { t: 0, d: prev?.d || 0, at: Date.now(), title: titleId, done: true, completedAt: Date.now() }
+                 : { t: 0, d: prev?.d || 0, at: prev?.at || Date.now(), title: titleId, dismissed: true };
+    STATE.progress[path] = e; patch[path] = e;
+  }
+  if (Object.keys(patch).length) queueState({ progress: patch });
+}
+function titlePaths(t) { return t.type === "show" ? (t.episodes || []).map((e) => e.videoPath).filter(Boolean) : [t.videoPath].filter(Boolean); }
+function removeFromContinue(t) {   // hides it from the row without touching watched marks; new progress brings it back
+  const patch = {};
+  for (const path of titlePaths(t)) { const p = STATE.progress[path]; if (p && !p.dismissed) { const e = { ...p, dismissed: true }; STATE.progress[path] = e; patch[path] = e; } }
+  if (Object.keys(patch).length) queueState({ progress: patch });
+}
+/* one-time tidy of progress saved before these rules existed (uses whatever markers are cached) */
+function sweepFinished() {
+  const patch = {};
+  for (const [path, p] of Object.entries(STATE.progress || {})) {
+    if (!p || p.done || !p.d) continue;
+    if (reachedEnd(path, p.t, p.d, isEpisodePath(path, p.title))) {
+      const e = { t: 0, d: p.d, at: p.at, title: p.title, done: true, completedAt: p.at || Date.now() };
+      STATE.progress[path] = e; patch[path] = e;
+    }
+  }
+  if (Object.keys(patch).length) queueState({ progress: patch });
 }
 const myList = () => STATE.mylist;
 const listIds = () => [...STATE.mylist, ...Object.keys(STATE.likes).filter((k) => STATE.likes[k] && !STATE.mylist.includes(k))];
@@ -187,6 +263,7 @@ async function loadLibrary() {
   const r = await fetch("/api/library", { cache: "no-store" });
   const j = await r.json();
   LIB = j.titles || [];
+  if (PROFILE) { try { sweepFinished(); } catch {} }
   TMDB = !!j.tmdb;
   CAN_MANAGE = !!j.canManage;
   if (CAN_MANAGE && j.version !== APP_VERSION) showRestartBanner();
@@ -247,8 +324,10 @@ function resumeInfo(t) {
   if (!t.available) return null;
   if (t.type === "movie") {
     const p = getProg(t.videoPath);
-    if (p && p.t / p.d > 0.02 && p.t / p.d < 0.95) return { ep: null, t: p.t, d: p.d, pct: p.t / p.d, at: p.at };
-    return p ? { finished: p.t / p.d >= 0.95, at: p.at } : null;
+    if (!p) return null;
+    if (p.done) return { finished: true, at: p.at, dismissed: p.dismissed };
+    if (p.d && p.t / p.d > 0.02) return { ep: null, t: p.t, d: p.d, pct: p.t / p.d, at: p.at, tiny: tinyProg(p), dismissed: p.dismissed };
+    return { finished: false, at: p.at, tiny: true, dismissed: p.dismissed };
   }
   let latest = null;
   for (const ep of t.episodes) {
@@ -257,11 +336,13 @@ function resumeInfo(t) {
   }
   if (!latest) return null;
   const { ep, p } = latest;
-  if (p.t / p.d >= 0.95) {
-    const nxt = t.episodes[t.episodes.indexOf(ep) + 1];
-    return nxt ? { ep: nxt, t: 0, d: 0, pct: 0, at: p.at, nextUp: true } : { finished: true, at: p.at };
+  if (p.done) {
+    // next episode that isn't already watched
+    const i = t.episodes.indexOf(ep);
+    const nxt = t.episodes.slice(i + 1).find((e) => !isWatched(e.videoPath));
+    return nxt ? { ep: nxt, t: 0, d: 0, pct: 0, at: p.at, nextUp: true, dismissed: p.dismissed } : { finished: true, at: p.at, dismissed: p.dismissed };
   }
-  return { ep, t: p.t, d: p.d, pct: p.t / p.d, at: p.at };
+  return { ep, t: p.t, d: p.d, pct: p.d ? p.t / p.d : 0, at: p.at, tiny: tinyProg(p), dismissed: p.dismissed };
 }
 
 function toast(msg) {
@@ -991,6 +1072,7 @@ function showPreview(cardEl, t, opts = {}) {
         <button class="round-btn" data-a="list" title="${inList(t) ? "Remove from My List" : "Add to My List"}">${inList(t) ? I.check : I.plus}</button>`}
         <button class="round-btn" data-a="like" title="I like this">${liked ? I.thumbOn : I.thumb}</button>
         <span class="spacer"></span>
+        ${opts.cw ? `<button class="round-btn" data-a="cwremove" title="Remove from Continue Watching">${I.x}</button>` : ""}
         <button class="round-btn" data-a="more" title="More info">${I.down}</button>
       </div>
       ${res && res.pct > 0 ? `<div class="pv-progress"><div class="bar"><i style="width:${res.pct * 100}%"></i></div><span>${res.ep ? `S${res.ep.season}:E${res.ep.episode} · ` : ""}${fmtLeft(res.d - res.t)}</span></div>` : ""}
@@ -1040,6 +1122,7 @@ function showPreview(cardEl, t, opts = {}) {
     if (a === "list") { const b = e.target.closest("button"); listBtn(t, b, (on) => { b.innerHTML = on ? I.check : I.plus; }); return; }
     if (a === "remind") { const b = e.target.closest("button"); const on = toggleList(t); b.innerHTML = on ? I.check : BELL(); b.classList.toggle("on", on); b.title = on ? "Reminder set" : "Remind me"; refreshListRow(); return; }
     if (a === "like") { e.target.closest("button").innerHTML = toggleLike(t.id) ? I.thumbOn : I.thumb; return; }
+    if (a === "cwremove") { hidePreview(true); removeFromContinue(t); refreshContinueRow(); toast("Removed from Continue Watching"); return; }
     if (a === "more" || e.target.closest(".pv-media")) { hidePreview(); openModal(t); }
   };
   const v = pv.querySelector("video");
@@ -1156,7 +1239,7 @@ function rowEl(title, items, opts = {}) {
       </div>
     </section>`);
   const track = row.querySelector(".track");
-  items.forEach((it, i) => track.append(tileEl(it.t || it, opts.numbered ? { top10: true, rank: i + 1, rankOf: title } : { progress: it.progress, label: it.label })));
+  items.forEach((it, i) => track.append(tileEl(it.t || it, opts.numbered ? { top10: true, rank: i + 1, rankOf: title } : { progress: it.progress, label: it.label, cw: opts.key === "continue" })));
   const L = row.querySelector(".left"), R = row.querySelector(".right"), dots = row.querySelector(".dots");
   let offset = 0;
   const pad = () => parseFloat(getComputedStyle(track).paddingLeft) || 0;
@@ -1258,13 +1341,27 @@ function fmtLeft(s) {
 }
 function continueItems() {
   return LIB.map((t) => ({ t, r: resumeInfo(t) }))
-    .filter((x) => x.r && !x.r.finished && (x.r.pct > 0 || x.r.nextUp))
+    .filter((x) => x.r && !x.r.finished && !x.r.dismissed && (x.r.nextUp || (x.r.pct > 0 && !x.r.tiny)))
     .sort((a, b) => b.r.at - a.r.at)
     .map(({ t, r }) => ({
       t, progress: r.pct || 0.001,
       sub: r.nextUp ? `Next: S${r.ep.season}:E${r.ep.episode}` : (r.ep ? `S${r.ep.season}:E${r.ep.episode} · ` : "") + fmtLeft(r.d - r.t),
       label: r.nextUp ? `Next · S${r.ep.season}:E${r.ep.episode}` : r.ep ? `S${r.ep.season}:E${r.ep.episode}` : fmtLeft(r.d - r.t),
     }));
+}
+const titleWatched = (t) => { const ps = titlePaths(t); return ps.length > 0 && ps.every(isWatched); };
+function watchedBtn(t) {
+  const on = titleWatched(t);
+  const lbl = on ? "Watched — mark as unwatched" : (t.type === "show" ? "Mark all episodes as watched" : "Mark as watched");
+  return `<button class="round-btn sm md-watched${on ? " on" : ""}" data-a="watched" title="${lbl}" aria-pressed="${on}">${on ? I.check : '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>'}</button>`;
+}
+function refreshContinueRow() {
+  const old = $('[data-row="continue"]');
+  if (!old) return;
+  const kind = old.dataset.kind || null;
+  const fresh = rowEl("Continue Watching", continueItems().filter((x) => !kind || x.t.type === kind), { key: "continue" });
+  if (fresh && kind) fresh.dataset.kind = kind;
+  fresh ? old.replaceWith(fresh) : old.remove();
 }
 function refreshListRow() {
   const old = $('[data-row="mylist"]');
@@ -2358,6 +2455,7 @@ function openModal(t, keepScroll, scrollTo) {
             : `<span class="na-pill">Not in library</span>`}
           <button class="round-btn" data-a="list" title="${inList(t) ? "Remove from My List" : "Add to My List"}">${inList(t) ? I.check : I.plus}</button>
           <button class="round-btn" data-a="like" title="I like this">${likes()[t.id] ? I.thumbOn : I.thumb}</button>
+          ${t.available ? watchedBtn(t) : ""}
           ${CAN_MANAGE ? `<button class="round-btn sm" data-a="edit" title="Edit details &amp; artwork">${I.edit}</button>` : ""}
           ${CAN_MANAGE && t.tmdbId ? `<button class="round-btn sm" data-a="artpick" title="Change artwork">${I.artpick}</button>` : ""}
           ${CAN_MANAGE && t.available && window.NimbusEncode ? `<button class="round-btn sm" data-a="shrink" title="Shrink file size">${I.shrink}</button>` : ""}
@@ -2384,6 +2482,13 @@ function openModal(t, keepScroll, scrollTo) {
     if (a === "shrink") window.NimbusEncode?.openShrink(t);
     if (a === "list") listBtn(t, btn, (on) => { btn.innerHTML = on ? I.check : I.plus; });
     if (a === "like") btn.innerHTML = toggleLike(t.id) ? I.thumbOn : I.thumb;
+    if (a === "watched") {
+      const on = !titleWatched(t);
+      setWatched(titlePaths(t), t.id, on);
+      btn.outerHTML = watchedBtn(t);
+      refreshContinueRow();
+      toast(on ? "Marked as watched" : "Marked as unwatched");
+    }
     if (e.target.closest(".md-close")) closeModal();
   };
   if (!wrap.classList.contains("open")) SFX.open();
@@ -2554,7 +2659,7 @@ function renderEpisodes(t, season) {
       <div class="ep-num">${ep.episode}</div>
       <div class="ep-thumb">${thumb ? `<img loading="lazy" src="${esc(thumb)}" alt="">` : `<div class="ep-fallback poster-fallback" style="font-size:12px;background:#2a2a2a"></div>`}
         <div class="ep-play">${I.play}</div>
-        ${p ? `<div class="progress"><i style="width:${Math.min(100, (p.t / p.d) * 100)}%"></i></div>` : ""}</div>
+        ${p && p.d ? `<div class="progress${p.done ? " done" : ""}" ${p.done ? 'title="Watched"' : ""}><i style="width:${p.done ? 100 : Math.min(100, (p.t / p.d) * 100)}%"></i></div>` : ""}</div>
       <div class="ep-main"><div class="ep-top"><span>${esc(ep.title)}</span><span class="ep-rt">${ep.runtime ? fmtMins(ep.runtime) : p ? fmtMins(Math.round(p.d / 60)) : ""}</span></div>
         <div class="ep-desc">${esc(ep.description || "")}</div>
         <div class="ep-file" ${absPath(ep.videoPath) ? `title="${esc(absPath(ep.videoPath))}"` : ""}>${folderOf(t)?.remote ? FICON.cloud : FICON.folder}<span class="ep-fn">${esc(ep.file || ep.videoPath.split("/").pop())}</span>${revealBtn(ep.videoPath, { label: "Show in Finder", cls: "link-btn ep-reveal" })}</div></div>
@@ -3510,7 +3615,7 @@ async function loadMarkers(path, tries = 0) {
     MARKERS_OK = true;
   } catch { j = null; failed = true; }
   if (P.path !== path) return;
-  if (j && !j.error) P.markers = j;
+  if (j && !j.error) { P.markers = j; if (!j.pending) MARK_CACHE.set(path, j); }
   // keep asking while the server is still detecting (every 5 s), and retry a few network hiccups —
   // a single failed request used to mean no Skip Intro for the whole episode
   const again = j?.pending || (failed && tries < 6);
@@ -5286,6 +5391,7 @@ async function selectProfile(p, quiet) {
   for (const k of ["progress", "likes", "plays"]) STATE[k] = STATE[k] || {};
   STATE.mylist = STATE.mylist || [];
   STATE.lists = Array.isArray(STATE.lists) ? STATE.lists : [];
+  try { sweepFinished(); } catch (e) { console.warn("sweep", e); }
   $(".avatar").innerHTML = avatarSVG(p);
   $("#gate")?.classList.add("leaving");
   setTimeout(() => $("#gate")?.remove(), 450);
