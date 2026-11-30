@@ -314,3 +314,29 @@ verdict assumes Safari on a Mac.
   fanart.tv image URLs are accepted, 400 otherwise); `{key, reset:true}` goes back to automatic.
 - Front end: `artSet()` never replaces a card picture with a lower `cardTier` (pinned always wins); library items'
   own card fields are merged into the art cache so library, catalogue, hover and modal paint the same picture.
+
+## Data folder, migration and backups
+
+### Where data lives
+- `NIMBUS_DATA_DIR` – data folder (profiles, state, caches…). `NIMBUS_CONFIG` – settings file (default `<data dir>/config.json`).
+- Neither set: plain folder install keeps `./data` and `./config.json` next to `server.py` (unchanged behaviour).
+- Running from inside a macOS `.app` bundle (path contains `.app/Contents/`): default `~/Library/Application Support/Nimbus` (config inside it).
+- `nimbus.sh` honours the same variables (run.json / auto_host lookup).
+
+### One-time migration
+- `NIMBUS_MIGRATE_FROM=<old Nimbus folder>` copies that folder's `data/` and `config.json` into the new data folder; also done automatically when the new data folder is empty and an old `./data` sits next to `server.py`.
+- Copies, never moves; never overwrites a file that is newer in the destination. Small state (profiles, state/, artchoice, subtitle offsets/scales, markers, tidy files, overlay, meta) is copied before the server starts; caches follow in a background thread.
+- Writes `<data>/.migrated.json` (`{from, at, log}`); with the marker present it never runs again.
+
+### `/api/status` (host only extras)
+`dataDir`, `configPath` are added when the request can manage (never for Funnel visitors).
+
+### `GET /api/backup?keys=0|1` (host only, 403 for visitors)
+Streams `Nimbus-backup-YYYY-MM-DD.zip`: `nimbus-backup.json` (manifest `{format:1, app:"Nimbus", appVersion, created, includesKeys, files}`), `config.json` (any string setting whose name contains key/token/secret/password/jwt is replaced by `"__redacted__"` unless `keys=1`), and `data/…`: profiles.json, state/*.json, artchoice.json, sub_offsets.json, sub_scales.json, markers/manual.json, rename_log.json, review.json, tidy_seen.json, tidy_kept.json, meta.json, overlay/*.json. Caches are never included.
+
+### `POST /api/backup/import` (host only)
+Body: the zip (`Content-Type: application/zip`) or a `multipart/form-data` upload (first file). Limits: 64 MB zip, 16 MB per file, 5,000 files. Only the known files above are restored, all must be valid JSON; anything else (paths with `..`, absolute paths, non-JSON, unknown files) is skipped and listed. A safety backup with keys is written to `<data>/backups/pre-import-*.zip` first. Config is merged: `"__redacted__"` values keep the current setting. In-memory caches are reset.
+Response: `{ok, restored, profiles, skipped:[…], includedKeys, safetyBackup, created}`; 400 `{error}` for a damaged / non-Nimbus / newer-format backup.
+
+### `GET /api/backups` (host only)
+`{dir, backups:[{name, size, at}]}` – automatic weekly backups (`auto-*.zip`, last 3 kept, checked every 6 h) and `pre-import-*.zip` safety copies, newest first.
