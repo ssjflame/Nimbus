@@ -96,8 +96,8 @@ Open Terminal and run `brew install ffmpeg`, then restart Nimbus. After that:
 - 💬 → **🔊 Audio** switches between audio tracks (your choice of language is remembered per profile).
 - Subtitles built into MKV files show up in the 💬 menu automatically.
 - Episode/film pictures are taken from the files themselves (and from TMDB for linked shows).
-- **Add → Library → Make browser-friendly / Optimise all** makes MP4 copies (keeps built-in subtitles as .srt)
-  so your Mac does less work; tick "Delete originals" only if you want to replace them.
+- In the native **Nimbus app** every file plays in its original form (MKV, HEVC, HDR, TrueHD/DTS) — no copies are
+  ever made. If an old `Film.mp4` sits next to `Film.mkv`, Nimbus plays the original and lists the other as a copy.
 
 ## Which files play?
 MP4 (H.264 + AAC) plays everywhere. WebM works in Chrome/Firefox/Edge. MKV only in Chrome/Edge and only with H.264 video + AAC audio. To convert:

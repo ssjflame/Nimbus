@@ -1023,17 +1023,9 @@ video::cue { opacity: 0; } /* native rendering off – we draw our own */
 .sk-line { height: 12px; width: 70%; margin-top: 10px; border-radius: 999px; background: #232323; }
 
 /* =====================================================================
-   v9 – play anything (ffmpeg), optimise jobs
+   v9 – play anything (ffmpeg)
    ===================================================================== */
 .pl-code { background: #1d1d1d; padding: 6px 12px; display: inline-block; margin: 12px 0; border-radius: 10px; color: #fff; font-size: 15px; user-select: all; }
-.opt-box { background: #1a1a1a; border-radius: 16px; padding: 16px 18px; margin-bottom: 18px; }
-.opt-head { display: flex; gap: 18px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
-.opt-head p { color: #aaa; font-size: 13px; margin-top: 4px; line-height: 1.5; max-width: 640px; }
-.opt-head code { background: #262626; padding: 1px 6px; border-radius: 6px; color: #fff; }
-.opt-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.opt-actions .check { font-size: 13px; color: #ccc; }
-.opt-jobs { display: grid; gap: 8px; margin-top: 12px; }
-.opt-jobs:empty { display: none; }
 .thumb-failed { background: linear-gradient(135deg, #2a2a2a, #1b1b1b); }
 
 
@@ -1782,7 +1774,7 @@ body, button, input, textarea, select { font-family: var(--font); }
 
 /* ---- manage / settings / popups: same type, smaller radii, no glows */
 .review, .tidy-panel, .tidy-panel.tidy-sheet { border-radius: 14px; box-shadow: 0 16px 50px rgba(0,0,0,.55); }
-.rv-item, .rv-cand, .opt-box, .upl, .lib-item, .help, .edit-panel, .ep-row, .drop, .ts-row, .tp-row { border-radius: 10px; }
+.rv-item, .rv-cand, .upl, .lib-item, .help, .edit-panel, .ep-row, .drop, .ts-row, .tp-row { border-radius: 10px; }
 .field input, .field textarea, .field select, .ed-name { border-radius: 8px; }
 .small-btn, .pill-btn { transform: none !important; box-shadow: none !important; }
 .key-banner { border-radius: 14px; }
