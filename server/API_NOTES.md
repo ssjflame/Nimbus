@@ -298,3 +298,19 @@ verdict assumes Safari on a Mac.
 - Labels by width (3840×1600 scope = "4K"). Atmos from the codec profile (TrueHD/E-AC-3 JOC) or an "Atmos" track title.
 - HDR: Dolby Vision from the DOVI configuration record, HDR10+ from the first frame's SMPTE 2094-40 side data,
   HDR10 = smpte2084 transfer, HLG = arib-std-b67.
+
+## Stable card art + artwork picker
+
+- Every card-field response (`/api/library` items, `/api/art`, `/api/catalog/details`, list rows) now also carries
+  `cardTier` (number) and `cardPinned` (bool). The server persists one card-picture choice per TMDB title in
+  `data/artchoice.json` (key `movie:<id>` / `tv:<id>`); a later computation only replaces it with a strictly better tier.
+  Tiers: 100 pinned by the host · 50 fanart.tv thumb · 40 sharp English key art (37 small, 34 other language) ·
+  30 clean still + logo · 20 clean still alone · 10 local frame (not persisted).
+- fanart.tv thumbs already in `data/fanart_cache` keep being used even when no key is set any more or the cache is
+  older than 14 days (the image files are public), so removing a key never downgrades cards.
+- `GET /api/art/candidates?key=movie:603` → `{key, logo, candidates:[{url, urlHd, kind:"text"|"clean", source:
+  "fanart"|"tmdb-keyart"|"tmdb-backdrop", label, width, height, votes, lang}], current, pinned}`.
+- `POST /api/art/pin` (host only, 403 for visitors) `{key, url, urlHd?, kind, logo?}` pins a candidate (only TMDB /
+  fanart.tv image URLs are accepted, 400 otherwise); `{key, reset:true}` goes back to automatic.
+- Front end: `artSet()` never replaces a card picture with a lower `cardTier` (pinned always wins); library items'
+  own card fields are merged into the art cache so library, catalogue, hover and modal paint the same picture.

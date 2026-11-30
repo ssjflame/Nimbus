@@ -1286,8 +1286,8 @@ def _card_from_cache(k, tid):
         out = {"artCached": True}
         if a.get("backdrop"):
             out["backdropClean"] = a.get("clean") or a["backdrop"]
-        cf = card_fields(a)
-        out.update({x: cf[x] for x in ("cardImage", "cardImageHd", "cardImageKind", "cardLogo", "cardNeedsTitle")})
+        cf = card_fields(a, key=art_choice_key(k, tid))
+        out.update({x: cf[x] for x in ("cardImage", "cardImageHd", "cardImageKind", "cardLogo", "cardNeedsTitle", "cardTier", "cardPinned")})
         if a.get("logo"):
             out["logo"] = a["logo"]
         return out
@@ -2037,10 +2037,10 @@ def catalog_details(kind, tid):
     if art.get("backdrop"):
         base["backdropClean"] = art.get("clean")
         base["backdropCleanLarge"] = art["backdrop"]
-    cf = card_fields(art)
+    cf = card_fields(art, key=art_choice_key(k, tid))
     base.update(heroImage=cf["heroImage"], heroImageHd=cf["heroImageHd"], heroKind=cf["heroKind"], heroLogo=cf["heroLogo"],
                 backdrops=entry["backdrops"], cardImage=cf["cardImage"], cardImageHd=cf["cardImageHd"], cardImageKind=cf["cardImageKind"],
-                cardLogo=cf["cardLogo"], cardNeedsTitle=cf["cardNeedsTitle"])
+                cardLogo=cf["cardLogo"], cardNeedsTitle=cf["cardNeedsTitle"], cardTier=cf["cardTier"], cardPinned=cf["cardPinned"])
     m = meta_from_details(d, is_show)
     meta_store(k, tid, m)
     base["ageRating"], base["descriptors"], base["descriptorsSource"] = m["ageRating"], m["descriptors"], m["descriptorsSource"]
@@ -2360,6 +2360,8 @@ def pick_art(images):
     if text:
         out["backdropText"] = img(text[0]["file_path"], "w1280")
         out["backdropTextCard"] = img(text[0]["file_path"], "w780")
+        t0 = text[0]
+        out["backdropTextTier"] = (40 if t0.get("iso_639_1") == "en" else 34) + (0 if (t0.get("width") or 0) >= 1280 else -3)
     posters = [x for x in images.get("posters", []) if x.get("file_path")]
     pen = best([x for x in posters if x.get("iso_639_1") == "en"]) or best([x for x in posters if not x.get("iso_639_1")]) or best(posters)
     if pen:
@@ -2387,6 +2389,7 @@ def title_art(kind, tid):
     a = pick_art(im)
     if fanart_on():
         a.update(fanart_art(k, tid))
+    a.update({x: v for x, v in fanart_any(k, tid).items() if not a.get(x)})
     _art_mem[f"{k}:{int(tid)}"] = a
     want_lum(a.get("_lumWant"), f"{k}:{int(tid)}")
     return a
@@ -2403,8 +2406,12 @@ def cached_art(kind, tid, need_fanart=True):
     if a is not None and fanart_on():
         fa = fanart_cached(k, tid)
         if fa is None:
-            return a if not need_fanart else None    # TMDB art cached but fanart.tv not looked up yet
+            if need_fanart:
+                return None    # TMDB art cached but fanart.tv not looked up (recently) yet
+            fa = fanart_any(k, tid)
         a.update(fa)
+    elif a is not None:
+        a.update(fanart_any(k, tid))
     if a is not None:
         _art_mem[key] = a
         want_lum(a.get("_lumWant"), key)
@@ -2424,13 +2431,165 @@ def art_entry(a):
     out["heroImage"], out["heroImageHd"] = a.get("hero"), a.get("heroHd")
     out["heroKind"] = "clean" if a.get("hero") else "text" if a.get("backdropText") else None
     out["backdrops"] = a.get("backdrops") or []
-    if fanart_on():
+    if fanart_on() or a.get("thumb") or a.get("logoHd"):
         out["thumb"], out["logoHd"] = a.get("thumb"), a.get("logoHd")
         out["thumbKind"] = "text" if a.get("thumb") else None
     return out
 
 
-def card_fields(a, local=None):
+# ---- stable card art: one persisted choice per TMDB title (data/artchoice.json). Once a picture is chosen it is
+# never swapped for a worse one (cache refreshes, fanart key removed, library vs catalogue code paths...). Only a
+# strictly better tier replaces it; a picture the host picks ("pinned") always wins until reset.
+ART_CHOICE = DATA / "artchoice.json"
+_ac = {"d": None, "lock": threading.Lock()}
+CARD_FIELDS = ("cardImage", "cardImageHd", "cardImageKind", "cardLogo", "cardNeedsTitle")
+TIER_PINNED, TIER_FANART, TIER_CLEAN_LOGO, TIER_CLEAN = 100, 50, 30, 20
+
+
+def art_choice_key(kind, tid):
+    try:
+        return f"{'tv' if kind in ('show', 'tv') else 'movie'}:{int(tid)}" if tid else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _ac_data():
+    with _ac["lock"]:
+        if _ac["d"] is None:
+            d = read_json(ART_CHOICE) if ART_CHOICE.exists() else {}
+            _ac["d"] = d if isinstance(d, dict) else {}
+        return _ac["d"]
+
+
+def _ac_save():
+    with _ac["lock"]:
+        snap = dict(_ac["d"] or {})
+    try:
+        write_json(ART_CHOICE, snap)
+    except OSError:
+        pass
+
+
+def _card_tier(c, a):
+    kind, url = c.get("cardImageKind"), c.get("cardImage") or ""
+    if not url:
+        return 0
+    if kind == "text":
+        if "fanart" in url or (a or {}).get("thumb") == url:
+            return TIER_FANART
+        return int((a or {}).get("backdropTextTier") or 38)
+    if kind == "clean":
+        return TIER_CLEAN_LOGO if c.get("cardLogo") else TIER_CLEAN
+    return 10   # frames grabbed from the file / unknown local pictures (not persisted)
+
+
+def stable_card(key, c, a):
+    """Applies the persisted choice to card fields `c` (in place). Adds cardTier / cardPinned."""
+    tier = _card_tier(c, a)
+    if not key:
+        c.update(cardTier=tier, cardPinned=False)
+        return c
+    d = _ac_data()
+    rec = d.get(key)
+    if rec and rec.get("cardImage") and (rec.get("pinned") or int(rec.get("tier") or 0) >= tier):
+        c.update({x: rec.get(x) for x in CARD_FIELDS})
+        c.update(cardTier=int(rec.get("tier") or 0), cardPinned=bool(rec.get("pinned")))
+        return c
+    c.update(cardTier=tier, cardPinned=False)
+    if tier >= TIER_CLEAN and c.get("cardImage") and str(c["cardImage"]).startswith("http"):
+        with _ac["lock"]:
+            d[key] = dict({x: c.get(x) for x in CARD_FIELDS}, tier=tier, pinned=False, t=int(time.time()))
+        _ac_save()
+    return c
+
+
+def _art_url_ok(u):
+    """Only TMDB / fanart.tv image URLs (the same hosts the candidates come from) can be pinned."""
+    u = str(u or "")
+    bases = ("https://image.tmdb.org/", "https://assets.fanart.tv/", TMDB_IMG, FANART_ASSETS)
+    return any(b and u.startswith(b) for b in bases) and len(u) < 600 and not any(c in u for c in "\"'<> ")
+
+
+def pin_card_art(body):
+    """Host picks a picture for a title's cards: {key, url, urlHd?, kind: text|clean, logo?} or {key, reset: true}."""
+    key = art_choice_key(*(str(body.get("key", "")).split(":", 1) + [None])[:2]) if ":" in str(body.get("key", "")) else None
+    if not key:
+        raise ValueError("Unknown title")
+    d = _ac_data()
+    if body.get("reset"):
+        with _ac["lock"]:
+            d.pop(key, None)
+        _ac_save()
+        _art_mem.pop(key, None)
+        return {"ok": True, "reset": True}
+    url = str(body.get("url") or "")
+    if not _art_url_ok(url):
+        raise ValueError("Pick one of the suggested pictures")
+    hd = str(body.get("urlHd") or url)
+    if not _art_url_ok(hd):
+        hd = url
+    kind = "text" if body.get("kind") == "text" else "clean"
+    logo = str(body.get("logo") or "") or None
+    if logo and not _art_url_ok(logo):
+        logo = None
+    rec = {"cardImage": url, "cardImageHd": hd, "cardImageKind": kind, "cardLogo": logo if kind == "clean" else None,
+           "cardNeedsTitle": kind == "clean" and not logo, "tier": TIER_PINNED, "pinned": True, "t": int(time.time())}
+    with _ac["lock"]:
+        d[key] = rec
+    _ac_save()
+    return {"ok": True, "choice": {x: rec[x] for x in CARD_FIELDS}}
+
+
+def art_candidates(key):
+    """Every picture that could be a title's card, for the host's artwork picker."""
+    key = art_choice_key(*(str(key).split(":", 1) + [None])[:2]) if ":" in str(key) else None
+    if not key:
+        raise ValueError("Unknown title")
+    k, tid = key.split(":")
+    out, seen = [], set()
+
+    def add(url, hd, kind, source, label, w=None, h=None, votes=None, lang=None):
+        if url and url not in seen:
+            seen.add(url)
+            out.append({"url": url, "urlHd": hd or url, "kind": kind, "source": source, "label": label,
+                        "width": w, "height": h, "votes": votes, "lang": lang})
+    try:
+        im = tmdb_cached(f"/{k}/{int(tid)}/images", ART_PARAMS, ttl=14 * 86400)
+    except Exception:
+        im = None
+    if im is None:
+        f = _art_path(k, tid)
+        im = read_json(f) if f.exists() else {}
+    a = pick_art(im or {})
+    logo = a.get("logo")
+    fa_raw = {}
+    f = _fanart_file(k, tid)
+    if fanart_on() and net_online():
+        try:
+            fanart_art(k, tid)
+        except Exception:
+            pass
+    if f.exists():
+        fa_raw = read_json(f) or {}
+    for x in (fa_raw.get("moviethumb" if k == "movie" else "tvthumb") or [])[:24]:
+        if isinstance(x, dict) and x.get("url"):
+            u = _fanart_url(x["url"])
+            add(u, u, "text", "fanart", "fanart.tv thumbnail", 1000, 562, int(x.get("likes") or 0), x.get("lang"))
+    backs = [b for b in (im or {}).get("backdrops", []) if b.get("file_path")]
+    rank = lambda b: (-(b.get("vote_average") or 0), -(b.get("vote_count") or 0), -(b.get("width") or 0))
+    for b in sorted([b for b in backs if b.get("iso_639_1") not in (None, "", "xx")], key=rank)[:24]:
+        add(img(b["file_path"], "w780"), img(b["file_path"], "w1280"), "text", "tmdb-keyart",
+            "Key art" + (f" ({b['iso_639_1']})" if b.get("iso_639_1") != "en" else ""),
+            b.get("width"), b.get("height"), b.get("vote_count"), b.get("iso_639_1"))
+    for b in sorted([b for b in backs if b.get("iso_639_1") in (None, "", "xx")], key=rank)[:24]:
+        add(img(b["file_path"], "w780"), img(b["file_path"], "w1280"), "clean", "tmdb-backdrop",
+            "Still + logo" if logo else "Still", b.get("width"), b.get("height"), b.get("vote_count"), None)
+    rec = _ac_data().get(key) or {}
+    return {"key": key, "logo": logo, "candidates": out,
+            "current": {x: rec.get(x) for x in CARD_FIELDS} if rec else None, "pinned": bool(rec.get("pinned"))}
+
+
+def card_fields(a, local=None, key=None):
     """The server's recommended card + hero picture for a title.
     Card order: fanart thumb (designed, title baked in) > TMDB key art (backdrop with the title designed in,
     English first) > clean backdrop + logo > clean backdrop alone (needs a drawn title) > local art.
@@ -2462,6 +2621,7 @@ def card_fields(a, local=None):
             kind = "frame" if str(lb).startswith("/api/thumb") or "epthumb" in str(lb) else "unknown"
             c.update(cardImage=lb, cardImageHd=lb, cardImageKind=kind, cardLogo=local.get("logo"),
                      cardNeedsTitle=not local.get("logo"))
+    stable_card(key, c, a)
     if a.get("hero"):
         c.update(heroImage=a["hero"], heroImageHd=a.get("heroHd"), heroKind="clean")
     elif a.get("backdropText"):
@@ -2534,9 +2694,9 @@ def library_art(t):
             out["logo"] = a["logo"]
         if not t.get("poster") and a.get("poster"):
             out["poster"] = a["poster"]
-        if fanart_on():
+        if fanart_on() or a.get("thumb"):
             out.update(thumb=a.get("thumb"), logoHd=a.get("logoHd"), thumbKind=e.get("thumbKind"))
-    out.update(card_fields(a, t))
+    out.update(card_fields(a, t, key=art_choice_key(t.get("type"), t.get("tmdbId"))))
     out["artCached"] = bool(a)
     out.update(library_meta(t))
     return out
@@ -2672,6 +2832,18 @@ def fanart_cached(k, tid):
     return None
 
 
+def fanart_any(k, tid):
+    """fanart.tv picks from the disk cache whatever its age, and even when no key is set any more: the image files are
+    public, so a thumbnail found once keeps being used (no downgrade when a key is removed or the cache gets old)."""
+    f = _fanart_file(k, tid)
+    if not f.exists():
+        return {}
+    try:
+        return {x: v for x, v in pick_fanart(read_json(f) or {}, k).items() if v}
+    except Exception:
+        return {}
+
+
 def fanart_art(k, tid):
     """fanart.tv art for a TMDB title, cached 14 days. Skipped (empty) when offline or on any error."""
     hit = fanart_cached(k, tid)
@@ -2775,7 +2947,7 @@ def fanart_status():
 
 def batch_art(ids, wait=6.0):
     """ids like ["movie:603", "show:1399", "lib:<library title id>"] (max 40) -> {id: art_entry + card fields}.
-    Cached ones come back instantly; uncached ones are fetched 6 at a time and whatever finishes within
+    Cached ones come back instantly; uncached ones are fetched 16 at a time and whatever finishes within
     `wait` seconds is returned (the rest arrive on the next call, already cached). Offline: cache only, instantly."""
     ids = list(dict.fromkeys(i for i in ids if i))[:40]
     lib_ids = [i for i in ids if i.startswith("lib:")]
@@ -2803,7 +2975,7 @@ def batch_art(ids, wait=6.0):
         else:
             todo.append(i)
     if todo and net_online() and clean_key(load_config().get("tmdb_api_key", "")):
-        ex = concurrent.futures.ThreadPoolExecutor(max_workers=6)
+        ex = concurrent.futures.ThreadPoolExecutor(max_workers=16)   # cards on screen wait on this: ~3x faster than 6
         futs = {ex.submit(title_art, *want[i]): i for i in todo}
         try:
             for f in concurrent.futures.as_completed(futs, timeout=wait):
@@ -2821,12 +2993,14 @@ def batch_art(ids, wait=6.0):
         if i in want:
             kind, tid = want[i]
             a = _art_mem.get(f"{'tv' if kind == 'show' else 'movie'}:{int(tid)}") or cached_art(kind, tid, need_fanart=False)
-        out[i] = dict(out.get(i) or art_entry(None), tmdbId=t.get("tmdbId"), **card_fields(a, t), **library_meta(t))
+        out[i] = dict(out.get(i) or art_entry(None), tmdbId=t.get("tmdbId"),
+                      **card_fields(a, t, key=art_choice_key(t.get("type"), t.get("tmdbId"))), **library_meta(t))
     for i in [i for i in ids if i.startswith("lib:") and i not in lib_titles]:
         out[i] = {"error": "not found"}
     for i, (kind, tid) in want.items():
         if i in out and not i.startswith("lib:"):
-            out[i].update(card_fields(_art_mem.get(f"{'tv' if kind == 'show' else 'movie'}:{int(tid)}")))
+            out[i].update(card_fields(_art_mem.get(f"{'tv' if kind == 'show' else 'movie'}:{int(tid)}") or cached_art(kind, tid, need_fanart=False),
+                                      key=art_choice_key(kind, tid)))
             out[i].update(meta_fields(kind, tid), hd=True)
     warm_meta([v for i, v in want.items() if not i.startswith("lib:") and not meta_cached(*v)])
     return out
@@ -5839,6 +6013,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                        "ffmpeg": bool(FFMPEG), "fanart": fanart_on(), "version": APP_VERSION})
             if path == "/api/ratings":
                 return self.send_json(batch_ratings([x for x in qs_get(url, "ids").split(",") if x]))
+            if path == "/api/art/candidates":
+                return self.send_json(art_candidates(qs_get(url, "key")))
             if path == "/api/art":
                 q_ = urllib.parse.parse_qs(url.query)
                 ids = [x for x in qs_get(url, "ids").split(",") if x]
@@ -6030,6 +6206,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         try:
             n = int(self.headers.get("Content-Length") or 0)
+            if path == "/api/art/pin":   # host picks the picture a title's cards use
+                if not self.can_manage():
+                    return self.send_error_json(403, "Only the host can change artwork")
+                return self.send_json(pin_card_art(self.read_body_json()))
             if path == "/api/markers":   # host corrects skip-intro / credits times
                 if not self.can_manage():
                     return self.send_error_json(403, "Only the host can change intro and credits times")
