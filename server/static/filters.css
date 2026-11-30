@@ -1,0 +1,68 @@
+/* Nimbus — extra filters + Settings → Data (filters.js). Same quiet outlined-pill language as the filter bar. */
+
+/* the Genres panel now also holds "More genres" — give it room */
+.filter-wrap .genre-pop.open { max-height: 760px; }
+.fx-subs { width: 100%; margin-top: 10px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); }
+.fx-subs-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 4px 10px; flex-wrap: wrap; }
+.fx-subs-head h4, .fx-sec h4 { margin: 0; font-size: 13px; font-weight: 600; color: #bdbdbd; letter-spacing: .02em; }
+.fx-sec h4 small { font-weight: 400; color: #777; margin-left: 4px; }
+.fx-subs-search { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,.22); color: #aaa; }
+.fx-subs-search:focus-within { border-color: rgba(255,255,255,.6); color: #fff; }
+.fx-subs-search svg { width: 13px; height: 13px; flex: none; }
+.fx-subs-search input { background: none; border: 0; outline: none; color: #fff; font: inherit; font-size: 13px; width: 150px; }
+.fx-subs-search input::-webkit-search-cancel-button { filter: invert(1) opacity(.5); }
+.fx-subs-list { display: flex; flex-wrap: wrap; gap: 8px; max-height: 210px; overflow-y: auto; padding: 2px; overscroll-behavior: contain; }
+
+/* our own panels */
+.fx-panel { flex-direction: column; flex-wrap: nowrap; }
+.fx-panel.open { max-height: 640px; overflow-y: auto; }
+.fx-more { gap: 16px; }
+.fx-sec { display: flex; flex-direction: column; gap: 8px; }
+.fx-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.fx-pill, .fx-cert {
+  display: inline-flex; align-items: center; gap: 7px; padding: 6px 13px; border-radius: 999px; font-size: 13px; font-weight: 500;
+  color: #d0d0d0; border: 1px solid rgba(255,255,255,.22); background: transparent; transition: background .2s, border-color .2s, color .2s;
+}
+.fx-pill:hover, .fx-cert:hover { border-color: rgba(255,255,255,.55); color: #fff; }
+.fx-pill.on, .fx-cert.on { background: #e5e5e5; color: #141414; border-color: #e5e5e5; }
+.fx-cert { padding: 4px 13px 4px 5px; }
+.fx-cert svg { width: 22px; height: 22px; flex: none; display: block; }
+.fx-range { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 2px; }
+.fx-range label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #9a9a9a; }
+.fx-range input { width: 84px; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.22); background: rgba(255,255,255,.04);
+  color: #fff; font: inherit; font-size: 13px; outline: none; -moz-appearance: textfield; }
+.fx-range input::-webkit-outer-spin-button, .fx-range input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.fx-range input:focus { border-color: rgba(255,255,255,.6); }
+
+/* wide screens: Age rating has its own button; narrow screens: it lives in "More filters" */
+.fx-more .fx-sec-age { display: none; }
+@media (max-width: 899px) {
+  .fx-age-btn { display: none !important; }
+  .fx-panel[data-xpanel="age"] { display: none !important; }
+  .fx-more .fx-sec-age { display: flex; }
+}
+
+/* active filter chips */
+.fx-active { display: none; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+.fx-active.show { display: flex; }
+.fx-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 12px; border-radius: 999px; font-size: 12.5px; font-weight: 500;
+  background: rgba(255,255,255,.1); color: #e8e8e8; border: 1px solid transparent; transition: background .2s; }
+.fx-chip:hover { background: rgba(255,255,255,.18); }
+.fx-chip.exc { color: #ff9d8f; background: rgba(255,80,60,.08); border-color: rgba(255,107,87,.4); }
+.fx-chip svg { width: 11px; height: 11px; opacity: .75; }
+.fx-clearall { height: 28px; padding: 0 10px; font-size: 12.5px; font-weight: 600; color: #bcd6ff; border-radius: 999px; }
+.fx-clearall:hover { text-decoration: underline; }
+/* the active-chip row replaces the bar's own "Clear filters" pill */
+.filter-wrap:has(.fx-active.show) .fb-clear { display: none !important; }
+
+/* Settings → Data */
+.fx-data-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; max-width: 900px; }
+.fx-data-card { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 18px 20px; border-radius: 10px;
+  background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); }
+.fx-data-card h4 { margin: 0; font-size: 16px; font-weight: 700; }
+.fx-data-card .sub { margin: 0; }
+.fx-data-card .check { margin: 2px 0; }
+.fx-data-msg { min-height: 1em; color: #9fd29a; }
+.fx-data-msg.bad { color: #ff9d8f; }
+.fx-data code { font-size: 12.5px; background: rgba(255,255,255,.06); padding: 2px 6px; border-radius: 5px; word-break: break-all; }

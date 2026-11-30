@@ -1450,9 +1450,9 @@ function unifyGenres(list) {
   return out;
 }
 const FILTERS = {};
-const blankFilter = () => ({ avail: "all", type: "all", genres: [], exclude: [], franchise: "", sort: "popular" });
+const blankFilter = () => ({ avail: "all", type: "all", genres: [], exclude: [], franchise: "", sort: "popular", ...(window.NimbusFilters?.blank() || {}) });
 const getFilter = (page) => FILTERS[page] || (FILTERS[page] = blankFilter());
-const filterActive = (f) => f.avail !== "all" || f.type !== "all" || f.genres.length > 0 || f.exclude.length > 0 || !!f.franchise || f.sort !== "popular";
+const filterActive = (f) => f.avail !== "all" || f.type !== "all" || f.genres.length > 0 || f.exclude.length > 0 || !!f.franchise || f.sort !== "popular" || !!window.NimbusFilters?.active(f);
 let FRANCHISES = [];
 const franchisesReady = fetch("/api/franchises").then((r) => r.json()).then((j) => (FRANCHISES = j.franchises || [])).catch(() => []);
 const frNames = () => store.get("frNames", {});
@@ -1533,6 +1533,7 @@ function matchLocal(t, f, kind) {
     if (!f.genres.every((g) => u.has(g) || (g === "Anime" && u.has("Animation")))) return false;
     if (f.exclude.some((g) => u.has(g))) return false;
   }
+  if (window.NimbusFilters && !NimbusFilters.match(t, f)) return false;   // age rating, year, length… (filters.js)
   return true;
 }
 function sortLocal(list, sort) {
@@ -1580,6 +1581,7 @@ function filterBar(page, { avail = true, type = true, sort = true, franchise = t
     picker?.refresh();
     const sel = bar.querySelector("select"); if (sel) sel.value = f.sort;
     bar.querySelector(".fb-clear").classList.toggle("show", filterActive(f));
+    bar._fx?.();   // extra filters (filters.js)
   };
   const openPanel = (name) => {
     const cur = bar.dataset.open === name;
@@ -1609,6 +1611,7 @@ function filterBar(page, { avail = true, type = true, sort = true, franchise = t
   const sel = bar.querySelector("select"); if (sel) sel.onchange = (e) => { f.sort = e.target.value; sync(); onChange(); };
   fillFranchises();
   if (!FRANCHISES.length) franchisesReady.then(fillFranchises);
+  window.NimbusFilters?.mount(bar, f, sync, onChange);
   sync();
   return bar;
 }
@@ -1673,7 +1676,7 @@ async function filteredGrid(body, f, { kind = null, source = "all" } = {}) {
   const useCatalog = ONLINE && source === "all" && f.avail !== "have";
   if (!useCatalog) { if (!seen.size) body.append(empty); return; }
   const type = kind || f.type;
-  const q = (p) => `/api/catalog/filter?type=${type}&genres=${encodeURIComponent(f.genres.join(","))}&exclude=${encodeURIComponent(f.exclude.join(","))}&franchise=${encodeURIComponent(f.franchise)}&sort=${f.sort}&page=${p}`;
+  const q = (p) => `/api/catalog/filter?type=${type}&genres=${encodeURIComponent(f.genres.join(","))}&exclude=${encodeURIComponent(f.exclude.join(","))}&franchise=${encodeURIComponent(f.franchise)}&sort=${f.sort}${window.NimbusFilters?.query(f) || ""}&page=${p}`;
   infiniteGrid(body, { url: q, grid: g, seen, keep: (t) => (f.avail !== "not" || !t.available) && matchLocal(t, { ...f, avail: "all", type: "all" }, null), onEnd: (n) => { if (!n) body.append(empty); } });
 }
 /** Home: one compact "Browse by franchise" control that opens the franchise popover */
@@ -4008,6 +4011,7 @@ function renderManage(app, tab) {
   if (onTab && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft = onTab.offsetLeft - (tabs.clientWidth - onTab.offsetWidth) / 2;
   const body = page.querySelector(".tab-body");
   ({ movie: manageMovie, show: manageShow, library: manageLibrary, settings: manageSettings }[tab] || manageMovie)(body);
+  if (tab === "settings") window.NimbusFilters?.mountData(body);   // Settings → Data (filters.js)
 }
 
 function manageMovie(body) {
