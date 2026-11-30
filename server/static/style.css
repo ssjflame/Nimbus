@@ -2358,6 +2358,12 @@ button, .btn, .round-btn, a.btn, [role="button"] { cursor: pointer; -webkit-tap-
 .pl-back-mini svg { width: 16px; height: 16px; }
 .md-person.no-link { cursor: default; } .md-person.no-link:hover { background: none; color: #ddd; }
 
+/* low-res placeholder shown on slow networks until the sharp picture fades in over it */
+.art-lq { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; opacity: 0;
+  filter: blur(6px) saturate(1.05); transform: scale(1.04); transition: opacity .25s ease; pointer-events: none; }
+.art-lq.in { opacity: 1; }
+.art-lq.out { opacity: 0; transition-duration: .45s; }
+
 /* ---- artwork picker (host only): calm Netflix-style sheet ------------------------------------------------------ */
 .ap-wrap { position: fixed; inset: 0; z-index: 3000; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center;
   opacity: 0; transition: opacity .2s ease; padding: 4vh 3vw; }
