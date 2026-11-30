@@ -1,0 +1,60 @@
+name: Build Nimbus.app
+
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/build-app.yml']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select latest Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Cache Swift packages
+        uses: actions/cache@v4
+        with:
+          path: app/build/SourcePackages
+          key: spm-${{ hashFiles('app/project.yml') }}
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project Nimbus.xcodeproj -scheme Nimbus -configuration Release \
+            -derivedDataPath build -destination 'platform=macOS,arch=arm64' \
+            CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee build.log | grep -E 'error:|warning: .*Nimbus|BUILD (SUCCEEDED|FAILED)' || true
+          grep -q 'BUILD SUCCEEDED' build.log
+
+      - name: Zip app
+        run: |
+          cd build/Build/Products/Release
+          ditto -c -k --keepParent Nimbus.app "$GITHUB_WORKSPACE/Nimbus.app.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nimbus.app
+          path: Nimbus.app.zip
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: app/build.log
