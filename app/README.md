@@ -3,7 +3,9 @@
 A real Mac app for Nimbus:
 
 - **Runs the Nimbus server for you.** No Terminal window. If Nimbus is already running (e.g. from `nimbus` in Terminal) it just uses that one.
-- **Shows the Nimbus you know** in its own window (same web UI, same profiles, progress and My List — they live in your Nimbus folder's `data/`).
+- **Shows the Nimbus you know** in its own window (same web UI, same profiles, progress and My List).
+- **Everything in one download.** The Nimbus server is bundled inside the app; your profiles, progress, keys and caches live in `~/Library/Application Support/Nimbus`, so updating never loses them. The first launch copies them over from your old Nimbus folder (the old folder is left untouched).
+- **One-click updates** from GitHub Releases (*Check for Updates…*).
 - **Plays everything natively** with mpv (the engine inside IINA): MKV, HEVC 10-bit, AV1, HDR10 / HDR10+ / HLG / Dolby Vision on your XDR screen, and **Dolby TrueHD, DTS-HD MA, E-AC-3, FLAC — decoded losslessly**, no converting while you watch, instant seeking.
 - **Lives in the menu bar.** Close the window and Nimbus keeps running up there (server, Google Drive, and later the encoding queue). Optional *Open at Login*.
 - Connects **Google Drive** with rclone (same settings as `nimbus.sh`) if you've set up the `gdrive` remote.
@@ -43,12 +45,38 @@ brew install mpv
 - **Play in Nimbus Player** (on by default): pressing Play on anything in your library opens the native player.
   Turn it off to use the web player inside the app instead.
 - **Player keys**: space / K play-pause · ← → (J / L) 10 s · ↑ ↓ volume · F full screen · M mute ·
-  S skip intro (or subtitles on/off) · N next episode · Esc leave full screen / close.
+  S skip intro (or subtitles on/off) · N next episode · Esc close the player.
+- **Full screen**: green button, ⌃⌘F, ⌃Esc, or F in the player. **Esc never leaves full screen** — it only closes things
+  (menus, the details window, the player), so you can browse in full screen without getting thrown out.
 - **Audio & subtitles** (speech-bubble button): every audio track with its real name ("Dolby TrueHD 7.1 + Atmos"),
   Spatial Audio switch, subtitles from Nimbus and the file, and ±0.1 s / ±0.5 s timing.
 - Progress is saved to your Nimbus profile every few seconds, on pause and when you close the player — Continue
   Watching works exactly like the web player.
 - Server log: `~/Library/Logs/Nimbus/server.log` (menu → Show Server Log).
+- Your data: `~/Library/Application Support/Nimbus` (menu → Show Data Folder) — `config.json` (keys/settings) plus
+  profiles, progress and caches.
+- **Developer option** (menu → Developer → Use External Nimbus Folder): run `server.py` from a Nimbus folder you choose,
+  with that folder's own `data/` and `config.json`, instead of the bundled copy.
+
+## Updates
+
+The app checks GitHub Releases once a day (and whenever you pick *Check for Updates…* in the Nimbus menu or the menu
+bar). If there's a newer version you get the release notes and an **Update** button: it downloads `Nimbus.app.zip`,
+checks its signature, quits Nimbus, moves the old app to the Trash, puts the new one in its place and reopens it.
+Nimbus needs to live somewhere it can replace itself — your Applications folder is ideal.
+
+### Publishing a release (for the developer)
+
+1. Commit and push your changes to `main` (the *Build Nimbus.app* workflow checks every push compiles).
+2. Tag the version and push the tag:
+   ```bash
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+3. The *Release Nimbus.app* workflow builds the app with that version number, bundles `server/`, ad-hoc signs it and
+   publishes a GitHub Release with `Nimbus.app.zip` and auto-generated notes. Every Nimbus.app out there will offer it.
+
+Versions are plain `vMAJOR.MINOR.PATCH`; untagged CI builds report `0.1.0`, so any release counts as newer.
 
 ## About the sound (honest version)
 
@@ -77,14 +105,17 @@ NimbusApp/
     Player/     libmpv wrapper, Metal view, player model + SwiftUI controls, player window
     Support/    theme (colours from static/style.css), shell + HTTP helpers
   Resources/    Info.plist, entitlements (not sandboxed), app icon + menu-bar glyph
-  .github/workflows/build.yml   builds on GitHub's macOS runners and uploads Nimbus.app.zip
+  ../.github/workflows/build-app.yml    builds every push on GitHub's macOS runners (artifact: Nimbus.app.zip)
+  ../.github/workflows/release-app.yml  on a v* tag: builds, signs and publishes a GitHub Release
 ```
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| "Nimbus couldn't start" | Menu → Show Server Log. Usually the wrong folder (Choose Nimbus Folder…) or an old Nimbus still running in Terminal (close that window, then Restart Server). |
+| "Nimbus couldn't start" | Menu → Show Server Log. Usually an old Nimbus still running in Terminal (close that window, then Restart Server). |
+| My profiles/keys didn't come across | They're copied once from your old Nimbus folder on first launch. Menu → Show Data Folder to check; copy `config.json` and the contents of `data/` there by hand if needed. |
+| Update says it can't replace itself | Move Nimbus.app into Applications (not run from Downloads or a disk image), then try again. |
 | "Python 3 isn't installed" | `xcode-select --install` |
 | Google Drive: not set up | Set up the `gdrive` rclone remote (Nimbus README → Google Drive), then restart the app. |
 | No picture, sound only | Turn off *Play in Nimbus Player* and report a playback issue — it's the Metal/MoltenVK output. |
