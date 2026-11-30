@@ -14,7 +14,7 @@ from pathlib import Path
 FORMAT = 1
 # files / folders (relative to the data folder) that make up "your stuff"
 STATE_FILES = ("profiles.json", "artchoice.json", "sub_offsets.json", "sub_scales.json", "rename_log.json",
-               "review.json", "tidy_seen.json", "tidy_kept.json", "meta.json", "markers/manual.json")
+               "review.json", "tidy_seen.json", "tidy_kept.json", "match_memory.json", "meta.json", "markers/manual.json")
 STATE_DIRS = ("state", "overlay")          # *.json inside only
 SECRET_RE = re.compile(r"(key|token|secret|password|passwd|jwt)", re.I)
 REDACTED = "__redacted__"
