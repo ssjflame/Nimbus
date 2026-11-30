@@ -1665,6 +1665,7 @@ async function filteredGrid(body, f, { kind = null, source = "all" } = {}) {
   empty.querySelector("[data-clear]").onclick = () => body.closest(".rows")?.querySelector('.filter-bar [data-a="clear"]')?.click();
   const base = source === "list" ? myListTitles() : source === "library" ? AVAIL() : LIB.filter((t) => t.available || f.avail === "not");
   let local = sortLocal(base.filter((t) => matchLocal(t, f, kind)), f.sort);
+  if (window.NimbusFilters) local = await NimbusFilters.refineLocal(local, f);   // sub-genres, language, score… (server)
   if (f.franchise && local.length && ONLINE) {
     const ids = local.filter((t) => t.tmdbId).map((t) => `${t.type}:${t.tmdbId}`);
     let ok = [];
