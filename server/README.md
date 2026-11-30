@@ -2,6 +2,23 @@
 
 Runs on your computer with Python only (no installs, no accounts).
 
+## What's new in v0.1.0
+
+- **Native Mac app** (`app/`): plays originals directly (MKV, HEVC, HDR, lossless TrueHD/DTS 7.1), menu-bar icon,
+  one-click updates, your data kept in `~/Library/Application Support/Nimbus` so updates never touch it.
+- **Skip Intro / Skip Recap / Next Episode**: detected per season in the background (chapters → audio fingerprints →
+  fallbacks), ready before you press play; the host can correct markers from the player.
+- **People pages**, real file-quality badges (4K, HDR10, Dolby Vision, Atmos, 7.1) and a Technical details panel.
+- **Filters**: age rating (U/PG/12/15/18), 30 extra genres (Psychological Thriller, Heist, Time Travel…), year/decade,
+  length, language/country and minimum score — all combinable, for the catalogue and your own titles.
+- **Artwork**: one stable picture per title (never downgrades), host-only *Change artwork* picker, key art and
+  fanart.tv thumbs, local picture cache for instant reloads, sharp hero with a multi-colour ambient glow.
+- **Subtitles**: stricter matching and *Auto-sync to audio* (offset + frame-rate drift).
+- **Backups**: Settings → Data → Export / Import (API keys optional), plus weekly automatic backups.
+- Faster loading (keep-alive TMDB, stale-while-revalidate cache, gzip, lazy images), smoother 4K seeking and
+  streaming-friendly Google Drive settings, Coming Soon row and released-only rows, "New on Nimbus".
+- Removed: browser-friendly copies (originals always play).
+
 ## Start it — one command
 - **Mac:** double-click **`Nimbus.command`** (first time: right-click → Open). That's everything: it checks what's
   installed, connects Google Drive (if you've set up rclone), starts Nimbus and opens **http://localhost:8080**.
