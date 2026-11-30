@@ -35,7 +35,7 @@ final class MPVController: @unchecked Sendable {
         var errorDescription: String? { message }
     }
 
-    init(layer: CAMetalLayer, spatialAudio: Bool) throws {
+    init(layer: CAMetalLayer, spatialAudio: Bool, subtitleOptions: [(String, String)] = []) throws {
         guard let h = mpv_create() else { throw InitError(message: "libmpv couldn't be created") }
         handle = h
 
@@ -60,10 +60,6 @@ final class MPVController: @unchecked Sendable {
             ("osd-level", "0"),
             ("ytdl", "no"),
             ("sub-auto", "no"),
-            ("sub-font-size", "46"),
-            ("sub-border-size", "2.6"),
-            ("sub-shadow-offset", "1.5"),
-            ("sub-margin-y", "46"),
             ("cache", "yes"),
             ("demuxer-max-bytes", "1GiB"),
             ("demuxer-max-back-bytes", "256MiB"),
@@ -75,7 +71,7 @@ final class MPVController: @unchecked Sendable {
             ("alang", "en,eng"),
             ("slang", "en,eng"),
             ("screenshot-directory", "~/Pictures"),
-        ] + MPVController.audioOptions(spatial: spatialAudio)
+        ] + MPVController.audioOptions(spatial: spatialAudio) + subtitleOptions
 
         for (k, v) in options {
             mpv_set_option_string(h, k, v)

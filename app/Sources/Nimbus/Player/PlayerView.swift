@@ -296,7 +296,19 @@ private struct TrackMenu: View {
                 }
                 if model.subtitleTracks.contains(where: \.selected) {
                     Divider().overlay(Color.white.opacity(0.15)).padding(.vertical, 4)
+                    Text("Style").font(.system(size: 13, weight: .semibold))
+                    Picker("Style", selection: Binding(get: { model.subtitleMode }, set: { model.setSubtitleMode($0) })) {
+                        ForEach(SubtitleMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 200)
+                    Text(model.subtitleMode == .nimbus
+                         ? "Your Nimbus subtitle style, also on built-in tracks"
+                         : "Built-in tracks keep their own look and placement")
+                        .font(.system(size: 11)).foregroundStyle(Theme.muted)
                     Text("Timing").font(.system(size: 13, weight: .semibold))
+                        .padding(.top, 4)
                     HStack(spacing: 10) {
                         Button("−0.5s") { model.nudgeSubtitles(-0.5) }
                         Button("−0.1s") { model.nudgeSubtitles(-0.1) }

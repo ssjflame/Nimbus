@@ -62,6 +62,13 @@ enum BridgeScripts {
           subtitles: subs(e || t)
         };
       }
+      function subStyleNow() {
+        try {
+          var s = (typeof STATE !== "undefined" && STATE && STATE.prefs && STATE.prefs.subStyle) || null;
+          if (!s) s = JSON.parse(localStorage.getItem("ember.subStyle") || "null");
+          return s && typeof s === "object" ? s : null;
+        } catch (e) { return null; }
+      }
       function build(t, ep, from) {
         var items = [], current = 0;
         if (t.type === "show") {
@@ -75,7 +82,7 @@ enum BridgeScripts {
         if (from != null) start = +from || 0;
         else if (typeof getProg === "function") { var pr = getProg(path); if (pr && pr.d && pr.t / pr.d < 0.95) start = pr.t; }
         return { action: "play", v: 1, titleId: t.id, title: t.title || "", type: t.type, start: start, current: current, items: items,
-                 backdrop: abs(t.backdrop || null), logo: abs(t.logo || null) };
+                 backdrop: abs(t.backdrop || null), logo: abs(t.logo || null), subStyle: subStyleNow() };
       }
       var orig = window.openPlayer;
       if (typeof orig !== "function") return;
