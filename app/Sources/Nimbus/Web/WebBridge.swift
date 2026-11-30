@@ -1,0 +1,160 @@
+import AppKit
+import WebKit
+
+/// Owns the WKWebView's delegates and the JS ↔ Swift bridge (`window.webkit.messageHandlers.nimbus`).
+@MainActor
+final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
+    private static var all: [WeakBridge] = []
+
+    weak var webView: WKWebView?
+    let baseURL: URL
+
+    init(baseURL: URL) {
+        self.baseURL = baseURL
+        super.init()
+        Self.all.append(WeakBridge(self))
+    }
+
+    // MARK: messages from the page
+
+    func handle(_ body: Any) {
+        guard let msg = body as? [String: Any], let action = msg["action"] as? String else { return }
+        switch action {
+        case "play":
+            guard let request = PlayRequest(message: msg, baseURL: baseURL) else {
+                NSLog("Nimbus: couldn't read play request")
+                return
+            }
+            PlayerWindowManager.shared.open(request, bridge: self)
+        case "openExternal":
+            if let s = msg["url"] as? String, let url = URL(string: s) { NSWorkspace.shared.open(url) }
+        case "revealInFinder":
+            if let p = msg["path"] as? String { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
+        case "log":
+            NSLog("Nimbus page: %@", String(describing: msg["message"] ?? ""))
+        default:
+            break
+        }
+    }
+
+    // MARK: calls into the page
+
+    func evaluate(_ js: String) {
+        webView?.evaluateJavaScript(js) { _, error in
+            if let error { NSLog("Nimbus JS error: %@", error.localizedDescription) }
+        }
+    }
+
+    /// event: "tick" | "pause" | "ended" | "closed"
+    func sendProgress(item: PlayItem, titleId: String, position: Double, duration: Double, event: String) {
+        let payload: [String: Any] = [
+            "id": item.id, "path": item.path, "titleId": titleId,
+            "position": position.isFinite ? position : 0, "duration": duration.isFinite ? duration : 0, "event": event,
+        ]
+        evaluate("window.NimbusNative && window.NimbusNative.onProgress && window.NimbusNative.onProgress(\(BridgeScripts.jsJSON(payload)));")
+    }
+
+    func sendClosed(titleId: String, lastItem: PlayItem?) {
+        let payload: [String: Any] = ["titleId": titleId, "path": lastItem?.path ?? ""]
+        evaluate("window.NimbusNative && window.NimbusNative.onClosed && window.NimbusNative.onClosed(\(BridgeScripts.jsJSON(payload)));")
+    }
+
+    func pushSettings() {
+        let model = AppModel.shared
+        evaluate("window.NimbusApp && (window.NimbusApp.nativePlayer = \(model.nativePlayer ? "true" : "false"), window.NimbusApp.spatialAudio = \(model.spatialAudio ? "true" : "false"));")
+    }
+
+    static func broadcastSettings() {
+        all = all.filter { $0.bridge != nil }
+        all.forEach { $0.bridge?.pushSettings() }
+    }
+
+    // MARK: WKNavigationDelegate
+    // (async variants: their signatures don't depend on closure attributes that changed between SDKs)
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard let url = navigationAction.request.url else { return .allow }
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        let local = url.host == "127.0.0.1" || url.host == "localhost" || ["about", "blob", "data"].contains(url.scheme ?? "")
+        // External links clicked in Nimbus (IMDb, TMDB…) open in your normal browser; iframes (trailers) load normally.
+        if isMainFrame && !local && navigationAction.navigationType == .linkActivated {
+            NSWorkspace.shared.open(url)
+            return .cancel
+        }
+        return .allow
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        pushSettings()
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        webView.reload()
+    }
+
+    // MARK: WKUIDelegate
+
+    /// target=_blank links → default browser
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = navigationAction.request.url {
+            if url.host == "127.0.0.1" || url.host == "localhost" { webView.load(URLRequest(url: url)) }
+            else { NSWorkspace.shared.open(url) }
+        }
+        return nil
+    }
+
+    /// <input type="file"> (Add films, upload subtitles…)
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.canChooseFiles = true
+        return panel.runModal() == .OK ? panel.urls : nil
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo) async {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.runModal()
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo) async -> Bool {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo) async -> String? {
+        let alert = NSAlert()
+        alert.messageText = prompt
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        field.stringValue = defaultText ?? ""
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+    }
+}
+
+/// WKUserContentController keeps its handlers alive forever — this proxy avoids a retain cycle.
+final class ScriptMessageProxy: NSObject, WKScriptMessageHandler {
+    weak var bridge: WebBridge?
+    init(_ bridge: WebBridge) { self.bridge = bridge }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        let body = message.body
+        MainActor.assumeIsolated { bridge?.handle(body) }
+    }
+}
+
+private struct WeakBridge {
+    weak var bridge: WebBridge?
+    init(_ b: WebBridge) { bridge = b }
+}

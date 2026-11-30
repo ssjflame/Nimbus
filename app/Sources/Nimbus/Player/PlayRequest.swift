@@ -1,0 +1,85 @@
+import Foundation
+
+/// One external subtitle offered by Nimbus.
+struct SubtitleFile: Hashable {
+    let url: URL
+    let label: String
+    let lang: String
+    let offset: Double      // seconds, same meaning as the web player (cue time + offset)
+}
+
+/// One playable video (a film, or one episode).
+struct PlayItem: Hashable {
+    let id: String          // Nimbus video id = library-relative path (also used for /api/markers and progress)
+    let path: String
+    let url: URL            // http://127.0.0.1:PORT/media/… — the raw file, streamed with byte ranges
+    let title: String
+    let subtitle: String    // "S10:E11 “Hell on Earth 2006”" or the year
+    let season: Int?
+    let episode: Int?
+    let episodeTitle: String?
+    let thumb: URL?
+    let subtitles: [SubtitleFile]
+}
+
+/// The bridge "play" message (see BRIDGE.md).
+struct PlayRequest {
+    let titleId: String
+    let title: String
+    let type: String
+    let items: [PlayItem]
+    var current: Int
+    var start: Double
+    let backdrop: URL?
+
+    init?(message m: [String: Any], baseURL: URL) {
+        func url(_ any: Any?) -> URL? {
+            guard let s = any as? String, !s.isEmpty else { return nil }
+            return URL(string: s, relativeTo: baseURL)?.absoluteURL
+        }
+        func double(_ any: Any?) -> Double? { (any as? NSNumber)?.doubleValue }
+        func int(_ any: Any?) -> Int? { (any as? NSNumber)?.intValue }
+
+        var items: [PlayItem] = []
+        let rawItems: [[String: Any]]
+        if let list = m["items"] as? [[String: Any]] {
+            rawItems = list
+        } else {
+            rawItems = [m]    // simple form: {action:"play", id, path, url, title, …}
+        }
+        for raw in rawItems {
+            let path = (raw["path"] as? String) ?? (raw["id"] as? String) ?? ""
+            guard !path.isEmpty else { continue }
+            let mediaURL = url(raw["url"]) ?? URL(string: "media/" + path.split(separator: "/").map {
+                String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0)
+            }.joined(separator: "/"), relativeTo: baseURL)?.absoluteURL
+            guard let mediaURL else { continue }
+            let subs: [SubtitleFile] = ((raw["subtitles"] as? [[String: Any]]) ?? []).compactMap { s in
+                guard let u = url(s["url"]) else { return nil }
+                return SubtitleFile(url: u,
+                                    label: (s["label"] as? String) ?? (s["lang"] as? String) ?? "Subtitles",
+                                    lang: (s["lang"] as? String) ?? "",
+                                    offset: double(s["offset"]) ?? 0)
+            }
+            items.append(PlayItem(
+                id: (raw["id"] as? String) ?? path,
+                path: path,
+                url: mediaURL,
+                title: (raw["title"] as? String) ?? (m["title"] as? String) ?? "",
+                subtitle: (raw["subtitle"] as? String) ?? "",
+                season: int(raw["season"]),
+                episode: int(raw["episode"]),
+                episodeTitle: raw["episodeTitle"] as? String,
+                thumb: url(raw["thumb"]),
+                subtitles: subs))
+        }
+        guard !items.isEmpty else { return nil }
+        self.items = items
+        self.current = min(max(int(m["current"]) ?? 0, 0), items.count - 1)
+        self.start = max(0, double(m["start"]) ?? double(m["startAt"]) ?? 0)
+        self.titleId = (m["titleId"] as? String) ?? items[0].id
+        self.title = (m["title"] as? String) ?? items[0].title
+        self.type = (m["type"] as? String) ?? (items.count > 1 ? "show" : "movie")
+        self.backdrop = url(m["backdrop"])
+    }
+}
