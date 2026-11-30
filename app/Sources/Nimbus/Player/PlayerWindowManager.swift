@@ -80,9 +80,12 @@ final class PlayerWindowManager: NSObject {
         }
         if event.modifierFlags.intersection([.command, .control, .option]).isEmpty == false { return event }
         model.poke()
-        if model.showTrackMenu {                                 // the audio/subtitle menu is open
-            if event.keyCode == 53 { model.showTrackMenu = false; return nil }   // Esc closes the menu, not the player
-            if [123, 124, 125, 126, 36, 76].contains(event.keyCode) { return event }
+        if model.showTrackMenu {                                 // the settings panel is open: it gets the keys
+            if event.keyCode == 53 {                             // Esc closes the panel, not the player
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showTrackMenu = false }
+                return nil
+            }
+            return event                                         // arrows/Return/typing in search go to the panel
         }
         switch event.keyCode {
         case 49: model.togglePause(); return nil                 // space
