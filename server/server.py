@@ -3606,7 +3606,11 @@ def catalog_filter(kind, include, exclude, sort, page, franchise="", extra=None)
     genre_map()
     today = today_str()
     jobs = []
+    status = f.get("status") or []
+    rel_set, _ser = filters.status_split(status)
     for k in kinds:
+        if not filters.status_kind_ok(status, k):
+            continue  # e.g. "Ongoing" picked on films: series-only status -> no films
         inc, lang = genre_ids_for(include, k)
         if inc is None:
             continue
@@ -3624,7 +3628,9 @@ def catalog_filter(kind, include, exclude, sort, page, franchise="", extra=None)
                 continue
             langs = [lang]
         params = {"page": page, "include_adult": "false", **sort_params(sort, k)}
-        params = filters.merge_params(params, filters.year_params(f["yearFrom"], f["yearTo"], k, today))
+        params = filters.merge_params(params, filters.year_params(f["yearFrom"], f["yearTo"], k, today, rel_set))
+        if k == "tv":
+            params.update(filters.tv_status_param(status))
         ids = list(inc) + [g for g in sub_genres if g not in inc]
         if ids:
             params["with_genres"] = ",".join(map(str, ids))
@@ -3651,7 +3657,8 @@ def catalog_filter(kind, include, exclude, sort, page, franchise="", extra=None)
     def run(job):
         k, params = job
         d = tmdb_cached(f"/discover/{k}", params)
-        return norm_list(d.get("results"), k, 20), min(int(d.get("total_pages") or 1), 500)
+        want = None if rel_set == {"released", "upcoming"} else (False if rel_set == {"upcoming"} else True)
+        return norm_list(d.get("results"), k, 20, released=want), min(int(d.get("total_pages") or 1), 500)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
         res = list(ex.map(run, jobs))
@@ -3716,7 +3723,9 @@ def library_filter(qs):
     gm = genre_map()
     titles = [t for t in scan_library().get("titles", [])
               if kind == "all" or (kind == "show") == (t.get("type") == "show")]
-    need_tmdb = bool(f["subgenres"] or f["subExclude"] or f["langs"] or f["countries"] or f["score"])
+    status = f.get("status") or []
+    rel_set, ser_set = filters.status_split(status)
+    need_tmdb = bool(f["subgenres"] or f["subExclude"] or f["langs"] or f["countries"] or f["score"] or ser_set)
     details = {}
     if need_tmdb:
         def det(t):
@@ -3740,6 +3749,11 @@ def library_filter(qs):
         for g in exclude:
             if names & ({gm.get(i) for i in UNIFIED_GENRES[g].get(k, [])} - {None}):
                 ok = False
+        if status:
+            if not filters.status_kind_ok(status, k):
+                continue
+            if rel_set == {"upcoming"}:
+                continue      # library titles are files you have: they're out
         y = t.get("year")
         if f["yearFrom"] is not None and (not y or y < f["yearFrom"]):
             ok = False
@@ -3776,6 +3790,9 @@ def library_filter(qs):
                         ok = False
                 if f["score"] and (d.get("vote_average") or 0) < f["score"]:
                     ok = False
+                if ser_set and k == "tv":
+                    m_ = filters.tv_status_matches(d.get("status"), status)
+                    unknown, ok = unknown or m_ is None, ok and m_ is not False
                 kwl = (d.get("keywords") or {})
                 kws = {x.get("id") for x in kwl.get("keywords", []) + kwl.get("results", [])}
                 for key in f["subgenres"]:

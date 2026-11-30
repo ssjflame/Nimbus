@@ -193,14 +193,61 @@ def parse_years(qs):
     return lo, hi
 
 
-def year_params(lo, hi, k, today):
+def year_params(lo, hi, k, today, release=None):
+    """Date window for /discover. release: set of {"released","upcoming"} (None/empty = released only, the default)."""
     key = "primary_release_date" if k == "movie" else "first_air_date"
+    release = set(release or ()) or {"released"}
     p = {}
     if lo is not None:
         p[key + ".gte"] = f"{lo:04d}-01-01"
-    end = f"{hi:04d}-12-31" if hi is not None else today
-    p[key + ".lte"] = min(end, today)       # released-only stays
+    if hi is not None:
+        p[key + ".lte"] = f"{hi:04d}-12-31"
+    if release == {"released"}:
+        p[key + ".lte"] = min(p.get(key + ".lte", today), today)       # released-only stays
+    elif release == {"upcoming"}:
+        tomorrow = time.strftime("%Y-%m-%d", time.localtime(time.time() + 86400))
+        p[key + ".gte"] = max(p.get(key + ".gte", tomorrow), tomorrow)
     return p
+
+
+# ---- status: released / upcoming (both kinds) and ongoing / ended (series only)
+STATUSES = ("released", "upcoming", "ongoing", "ended")
+TV_STATUS_IDS = {"ongoing": "0|1|2|5", "ended": "3|4"}   # TMDB discover/tv with_status: Returning, Planned, In Production, Pilot | Ended, Canceled
+TV_ONGOING_NAMES = {"returning series", "planned", "in production", "pilot"}
+TV_ENDED_NAMES = {"ended", "canceled", "cancelled"}
+
+
+def parse_status(v):
+    return [s for s in dict.fromkeys(x.strip().lower() for x in str(v or "").split(",")) if s in STATUSES]
+
+
+def status_split(status):
+    """-> (release set, series set). Series statuses only apply to shows; picking only series statuses hides films."""
+    st = set(status or ())
+    return st & {"released", "upcoming"}, st & {"ongoing", "ended"}
+
+
+def status_kind_ok(status, k):
+    rel, ser = status_split(status)
+    return not (k == "movie" and ser and not rel)
+
+
+def tv_status_param(status):
+    _, ser = status_split(status)
+    if not ser:
+        return {}
+    return {"with_status": "|".join(TV_STATUS_IDS[s] for s in ("ongoing", "ended") if s in ser)}
+
+
+def tv_status_matches(name, status):
+    """True/False, or None when the show's status isn't known (yet)."""
+    _, ser = status_split(status)
+    if not ser:
+        return True
+    n = str(name or "").strip().lower()
+    if not n:
+        return None
+    return ("ongoing" in ser and n in TV_ONGOING_NAMES) or ("ended" in ser and n in TV_ENDED_NAMES)
 
 
 # films: whole film; TV: episode length
@@ -322,12 +369,13 @@ def parse_extra(qs):
         "langs": parse_codes(qs.get("lang")),
         "countries": parse_codes(qs.get("country"), upper=True),
         "score": parse_score(qs.get("score")),
+        "status": parse_status(qs.get("status")),
     }
 
 
 def has_extra(f):
     return bool(f["subgenres"] or f["subExclude"] or f["certs"] or f["yearFrom"] is not None or f["yearTo"] is not None
-                or f["runtime"] or f["langs"] or f["countries"] or f["score"])
+                or f["runtime"] or f["langs"] or f["countries"] or f["score"] or f.get("status"))
 
 
 def options():
@@ -342,4 +390,6 @@ def options():
         "languages": [{"code": c, "name": n} for c, n in LANGUAGES],
         "countries": [{"code": c, "name": n} for c, n in COUNTRIES],
         "scores": [6, 7, 8],
+        "statuses": [{"key": "released", "name": "Released"}, {"key": "upcoming", "name": "Coming soon"},
+                     {"key": "ongoing", "name": "Ongoing series"}, {"key": "ended", "name": "Ended series"}],
     }
