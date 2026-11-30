@@ -53,6 +53,7 @@ const I = {
   speed: '<svg viewBox="0 0 24 24"><path d="M4.5 18a9 9 0 1 1 15 0"/><path d="m12 13 4.5-5"/></svg>',
   upload: '<svg viewBox="0 0 24 24"><path d="M12 16V4M6.5 9.5 12 4l5.5 5.5M4 20h16"/></svg>',
   edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
+  shrink: '<svg viewBox="0 0 24 24"><path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/></svg>',
   artpick: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/><circle cx="15.5" cy="9.5" r="1.5"/></svg>',
   search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>',
 };
@@ -2293,6 +2294,7 @@ async function renderPage(hash) {
     case "downloads": renderDownloads(app); break;
     case "browse": renderRowPage(app, params); break;
     case "person": renderPerson(app, parts[1] || ""); break;
+    case "encoding": if (window.NimbusEncode && CAN_MANAGE) window.NimbusEncode.renderPage(app); else renderBrowse(app, null); break;
     case "manage": MANAGE_PARAMS = params; renderManage(app, params.get("tab") || "movie"); break;
     default: renderBrowse(app, null);
   }
@@ -2350,6 +2352,7 @@ function openModal(t, keepScroll, scrollTo) {
           <button class="round-btn" data-a="like" title="I like this">${likes()[t.id] ? I.thumbOn : I.thumb}</button>
           ${CAN_MANAGE ? `<button class="round-btn sm" data-a="edit" title="Edit details &amp; artwork">${I.edit}</button>` : ""}
           ${CAN_MANAGE && t.tmdbId ? `<button class="round-btn sm" data-a="artpick" title="Change artwork">${I.artpick}</button>` : ""}
+          ${CAN_MANAGE && t.available && window.NimbusEncode ? `<button class="round-btn sm" data-a="shrink" title="Shrink file size">${I.shrink}</button>` : ""}
           ${revealBtn(titleRevealPath(t), { cls: "round-btn sm" })}
           <span class="md-media-btns"><button class="round-btn pp-toggle" title="Pause">${I.pause}</button>
           <button class="round-btn mute-toggle" title="Sound">${muted() ? I.mute : I.vol}</button></span>
@@ -2370,6 +2373,7 @@ function openModal(t, keepScroll, scrollTo) {
     if (a === "remind") { const on = toggleList(t); btn.innerHTML = `${on ? I.check : BELL()}<span>${on ? "Reminder set" : "Remind me"}</span>`; refreshListRow(); }
     if (a === "edit") openEditor(t);
     if (a === "artpick") openArtPicker(t);
+    if (a === "shrink") window.NimbusEncode?.openShrink(t);
     if (a === "list") { btn.innerHTML = toggleList(t) ? I.check : I.plus; refreshListRow(); }
     if (a === "like") btn.innerHTML = toggleLike(t.id) ? I.thumbOn : I.thumb;
     if (e.target.closest(".md-close")) closeModal();
