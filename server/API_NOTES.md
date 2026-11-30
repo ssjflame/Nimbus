@@ -421,16 +421,45 @@ same ids as `/api/play?v=` (library rel path, e.g. `movies/Street Fighter (2026)
 { "video": "keep" | "4k" | "1080p" | "720p",        // keep = stream copy (Dolby Vision kept), others = x265 10-bit, preset slow
   "hdr":   "keep" | "sdr",                          // keep = HDR10 metadata carried over; sdr = tone-map to SDR (needs zscale)
   "audio": "keep" | "opus71" | "eac351" | "aac20",  // Transparent 7.1 Opus ~768k | Streaming 5.1 E-AC-3 640k | Stereo AAC 256k
-  "audioTracks": "all" | "primary" | [{"index": 0, "action": "keep"|"convert"|"drop"}, ...],
-        // DEFAULT "all": every audio track (all languages, e.g. anime JP + EN dub, plus commentary) is kept and
-        // converted with `audio`; order, language tags, titles and default/forced/commentary flags are preserved.
-        // A list = per-track choice by source audio index (0-based, as /api/mediainfo audio[].index); tracks not
-        // listed get the default action; "keep" = untouched copy. At least one track must stay.
-  "keepOriginalAudio": false,                       // also keep the untouched original of the primary track
-  "subs": "all" | "none" }                          // subtitles are always stream-copied (text + PGS)
+  "audioTracks": [{"index": 0, "action": "keep"|"convert"|"drop"}, ...],   // ONE file: per-track choice by source
+        // audio index (0-based, as /api/mediainfo audio[].index); unlisted tracks follow the rules below.
+        // (older clients: "all" / "primary" still accepted = audioRule)
+  "audioLangs": ["jpn", "eng"],                     // SEASON-WIDE: keep these languages (ISO 639-1/2 codes, matched by
+                                                    // language, not index — indexes differ between episodes)
+  "audioRule": "smart" | "all" | "primary",         // default from config (smart): English + the title's ORIGINAL language
+        // (TMDB original_language / origin country, else the first audio track's language); commentary dropped unless
+        // keepCommentary; nothing matching → the default track; untagged tracks kept when the original isn't tagged.
+  "subTracks": [{"index": 0, "action": "keep"|"drop"}, ...],   // ONE file: per subtitle track (0-based subtitle index)
+  "subLangs": ["eng"],                              // SEASON-WIDE subtitle languages
+  "subRule": "english" | "smart" | "all" | "none",  // default from config (english): every English track (full, SDH,
+        // forced) [+ untagged tracks when none is tagged English]; smart = english + forced tracks in kept audio languages
+  "keepCommentary": false, "keepForced": true,      // defaults from config; keepForced keeps forced subs (eng + kept audio langs)
+  "keepOriginalAudio": false }                      // also keep the untouched original of the primary track
+// Font attachments (MKV, used by ASS subtitles) are kept only while an ASS/SSA subtitle stays; cover images always kept.
+// Chapters are always kept. "subs": "all"|"none" (older clients) still maps to subRule all/none.
 ```
-**Presets** (`preset` key instead of / merged with `settings`): `fine` (video keep, audio opus71), `mid` (1080p, opus71),
-`archive` (720p, eac351). `loved` = do nothing (rejected by queue). `custom` = settings as given.
+**Presets** (`preset` key instead of / merged with `settings`): `tidy` ("Tidy tracks only": video + kept audio copied,
+unwanted audio/subtitles/fonts removed — lossless, minutes, estimate is instant), `fine` (video keep, audio opus71), `mid`
+(1080p, opus71), `archive` (720p, eac351). `loved` = do nothing (rejected by queue). `custom` = settings as given.
+Every preset applies the track rules above. Files where the settings change nothing are skipped (queue) or error with
+"Nothing to change…" (estimate).
+
+### POST /api/encode/tracks  `{id, preset?, settings?}`  (also GET ?id=)
+Instant (ffprobe only). Every track of one file and what the rules keep:
+`{id, file, size, duration, changes, originalLanguage: "jpn", originalLanguageName,
+  audio: [{index, lang, langName, title, label: "Dolby TrueHD 7.1 + Atmos", codec, channels, bytes, commentary, default,
+           keep, action: keep|convert|drop, why}],
+  subs: [{index, lang, langName, title, format: SRT|ASS|PGS|VobSub…, codec, forced, sdh, bytes, bytesEstimated, keep, why}],
+  attachments: [{index, filename, mimetype, bytes, keep, why}], defaults: {…}, settings: {audioRule, audioLangs, subRule, …}}`
+Sizes come from MKV statistics tags (NUMBER_OF_BYTES / BPS) or bitrate × duration; `bytesEstimated` marks a guess.
+
+### GET /api/encode/defaults · POST /api/encode/defaults
+Host-wide track defaults (config.json `encode_defaults`): `{audioRule, subRule, keepCommentary, keepForced,
+extraAudioLangs: ["fra"], extraSubLangs: []}` (POST any subset; codes normalised to ISO 639-2/T). Also in caps as `trackDefaults`.
+
+**Estimate result additions:** `split: {video:{before,after,saved}, audio:{before,after,saved,dropped:[{label,lang,bytes}]},
+subs:{before,after,saved,dropped,kept}, fonts:{before,after,saved,dropped}}`, `tracks` (as /api/encode/tracks), `lossless`.
+**Queue response:** `{ok, jobs, skipped: [{video, file, reason: "nothing to change"}]}`.
 
 ### GET /api/encode/caps
 `{available, reason?, ffmpeg, x265:{ok,version}, opus, eac3, aac, vmaf, zscale, tonemap, taskpolicy, rclone,

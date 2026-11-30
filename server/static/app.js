@@ -4267,6 +4267,7 @@ function renderManage(app, tab) {
   if (tab === "settings") window.NimbusTheme?.mountSettings(body);   // Settings → Appearance (theme.js)
   if (tab === "settings") window.NimbusFilters?.mountData(body);   // Settings → Data (filters.js)
   if (tab === "settings") window.NimbusLang?.mountPlayback(body);   // Settings → Playback · audio language (lang.js)
+  if (tab === "settings") window.NimbusEncode?.mountDefaults(body);   // Settings → Shrinking · languages & subtitles (encode.js)
 }
 
 function manageMovie(body) {

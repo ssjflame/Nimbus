@@ -58,6 +58,7 @@
   ];
   const PRESETS = [
     { k: "loved", name: "Loved", d: "Keep everything exactly as it is.", video: "keep", audio: "keep" },
+    { k: "tidy", name: "Tidy tracks", d: "Remove extra languages & subtitles only — lossless, takes minutes.", video: "keep", audio: "keep" },
     { k: "fine", name: "Fine", d: "Keep the 4K picture, shrink only the audio.", video: "keep", audio: "opus71" },
     { k: "mid", name: "Mid", d: "1080p best quality + transparent 7.1 audio.", video: "1080p", audio: "opus71" },
     { k: "archive", name: "Archive", d: "720p + streaming 5.1 for things you won't rewatch for ages.", video: "720p", audio: "eac351" },
@@ -87,7 +88,28 @@
       times: { background: num(tm.background), balanced: num(tm.balanced), full: num(tm.full) }, upload: num(r.uploadSeconds),
       quality: num(r.quality), qualityLabel: r.qualityLabel || "", notes: (r.notes || []).map((x) => (typeof x === "string" ? x : x?.text || "")).filter(Boolean),
       needBytes: num(r.freeDiskNeeded ?? r.needBytes), freeBytes: num(r.freeDiskAvailable ?? r.freeBytes), enough: r.enoughDisk !== false,
+      split: r.split || null, lossless: !!r.lossless,
     };
+  }
+  /** add up per-file savings splits (video / audio / subtitles / fonts) */
+  function sumSplits(list, k) {
+    const out = { video: { saved: 0 }, audio: { saved: 0, dropped: [] }, subs: { saved: 0, dropped: 0 }, fonts: { saved: 0, dropped: 0 } };
+    let any = false;
+    list.forEach((sp) => { if (!sp) return; any = true;
+      ["video", "audio", "subs", "fonts"].forEach((x) => { out[x].saved += (sp[x]?.saved || 0) * k; });
+      out.subs.dropped += (sp.subs?.dropped || 0); out.fonts.dropped += (sp.fonts?.dropped || 0);
+      (sp.audio?.dropped || []).forEach((d) => { const e = out.audio.dropped.find((y) => y.label === d.label); if (e) e.bytes += d.bytes * k; else out.audio.dropped.push({ label: d.label, bytes: d.bytes * k }); });
+    });
+    return any ? out : null;
+  }
+  function splitLine(sp) {
+    if (!sp) return "";
+    const parts = [];
+    if (sp.video.saved > 1e6) parts.push(`Video −${GB(sp.video.saved)}`);
+    if (sp.audio.saved > 1e5) parts.push(`Audio −${GB(sp.audio.saved)}${sp.audio.dropped.length ? ` <small>(dropped ${sp.audio.dropped.map((d) => `${escH(d.label)}, ${GB(d.bytes)}`).join("; ")})</small>` : ""}`);
+    if (sp.subs.dropped) parts.push(`Subtitles −${GB(sp.subs.saved)} <small>(${sp.subs.dropped} track${sp.subs.dropped > 1 ? "s" : ""})</small>`);
+    if (sp.fonts.dropped) parts.push(`Fonts −${GB(sp.fonts.saved)}`);
+    return parts.length ? `<div class="enc-split">${parts.join(" <span>·</span> ")}</div>` : "";
   }
   function normJob(j) {
     if (!j) return null;
@@ -137,7 +159,7 @@
     document.querySelector(".enc-wrap")?.remove();
     const show = t.type === "show";
     const seasons = show ? [...new Set(all.map((x) => x.season))].sort((a, b) => a - b) : [];
-    const S = { preset: "mid", video: "1080p", sdr: false, audio: "opus71", tracks: null, keepOrig: false, mode: "background", season: seasons[0], sel: new Set(show ? all.filter((x) => x.season === seasons[0]).map((x) => x.id) : all.map((x) => x.id)), est: null, estFor: "", busy: false };
+    const S = { preset: "mid", video: "1080p", sdr: false, audio: "opus71", tr: null, rules: null, aKeep: null, sKeep: null, langsOpen: false, keepOrig: false, mode: "background", season: seasons[0], sel: new Set(show ? all.filter((x) => x.season === seasons[0]).map((x) => x.id) : all.map((x) => x.id)), est: null, estFor: "", busy: false };
     const w = document.createElement("div");
     w.className = "enc-wrap";
     w.innerHTML = `<div class="enc-sheet" role="dialog" aria-label="Shrink ${escH(t.title)}">
@@ -155,9 +177,17 @@
             <label class="enc-toggle"><input type="checkbox" class="enc-sdr"><span>Convert HDR to normal colour (SDR)</span></label></div>
           <div class="enc-col"><h4>Sound</h4><div class="enc-opts" data-g="audio">${AUDIO.map((o) => `<label class="enc-opt"><input type="radio" name="enca" value="${o.k}"><span><b>${o.name}</b><small>${escH(o.d)}</small></span></label>`).join("")}</div>
             <label class="enc-toggle"><input type="checkbox" class="enc-keeporig"><span>Also keep the original sound track</span></label></div>
-          <div class="enc-tracks" hidden><h4>Audio tracks</h4><p class="enc-muted">Every language is kept unless you drop it.</p><div class="enc-tracks-list"></div></div>
         </section>
-        <section class="enc-sec enc-tracks-sum" hidden></section>
+        <section class="enc-sec enc-langs" hidden>
+          <div class="enc-sec-h"><h4>Languages &amp; subtitles</h4><button class="small-btn enc-langs-more" aria-expanded="false">Change ▸</button></div>
+          <p class="enc-langs-sum enc-muted">Reading the tracks…</p>
+          <div class="enc-langs-body" hidden>
+            <div class="enc-langs-quick"><button class="small-btn" data-q="smart">English + original only</button><button class="small-btn" data-q="all">Keep all</button></div>
+            <div class="enc-langs-cols"><div><h5>Audio</h5><div class="enc-langs-audio"></div></div>
+              <div><h5>Subtitles</h5><div class="enc-langs-subs"></div></div></div>
+            <p class="enc-langs-fonts enc-muted"></p>
+          </div>
+        </section>
         <section class="enc-sec enc-est" aria-live="polite"></section>
       </div>
       <div class="enc-foot">
@@ -178,7 +208,6 @@
     const firstId = [...S.sel][0] || all[0].id;
     (mi ? mi(firstId) : Promise.resolve(null)).then((info) => {
       const box = $w(".enc-facts"); if (!box) return;
-      if (info && info.audio && info.audio.length) { S.tracks = info.audio.map((a, i) => ({ index: num(a.index) ?? i, label: [a.lang || "Unknown language", a.label].filter(Boolean).join(" · ") + (a.title && !/^(stereo|surround|main)$/i.test(a.title) ? ` — ${a.title}` : ""), action: "convert" })); drawTracks(); }
       if (!info) { box.innerHTML = `<div class="enc-facts-line">${all.length > 1 ? `${all.length} files` : "1 file"}</div>`; return; }
       const qb = g("qualityBadges"); const badges = qb ? qb(info).join("") : "";
       const a = info.audio.find((x) => x.def) || info.audio[0];
@@ -214,7 +243,7 @@
     $$w(".enc-preset").forEach((b) => (b.onclick = () => {
       S.preset = b.dataset.p;
       const p = presetOf(S.preset);
-      if (p.video) { S.video = p.video; S.audio = p.audio; S.sdr = false; S.keepOrig = false; (S.tracks || []).forEach((x) => (x.action = "convert")); }
+      if (p.video) { S.video = p.video; S.audio = p.audio; S.sdr = false; S.keepOrig = false; }
       syncChoices(); drawTracks(); changed();
     }));
     $$w('input[name="encv"]').forEach((r) => (r.onchange = () => { S.video = r.value; changed(); }));
@@ -223,26 +252,85 @@
     $w(".enc-keeporig").onchange = (e) => { S.keepOrig = e.target.checked; changed(); };
     $$w(".enc-mode").forEach((b) => (b.onclick = () => { S.mode = b.dataset.m; syncChoices(); drawEst(); }));
 
-    function drawTracks() {
-      const box = $w(".enc-tracks"), list = $w(".enc-tracks-list"), sum = $w(".enc-tracks-sum");
-      if (!S.tracks || !S.tracks.length) { box.hidden = true; sum.hidden = true; return; }
-      box.hidden = S.tracks.length < 2 && S.preset !== "custom";
-      const convertLabel = S.audio === "keep" ? "Keep" : `Convert (${ALAB[S.audio]})`;
-      list.innerHTML = S.tracks.map((tr, i) => `<div class="enc-track"><span>${escH(tr.label)}</span>
-        <div class="enc-seg" data-i="${i}">${["convert", "keep", "drop"].filter((k) => !(S.audio === "keep" && k === "keep")).map((k) => `<button data-act="${k}" class="${tr.action === k ? "on" : ""}">${k === "convert" ? escH(convertLabel) : k === "keep" ? "Keep original" : "Drop"}</button>`).join("")}</div></div>`).join("");
-      list.querySelectorAll(".enc-seg button").forEach((b) => (b.onclick = () => {
-        const tr = S.tracks[+b.parentElement.dataset.i];
-        if (b.dataset.act === "drop" && S.tracks.filter((x) => x.action !== "drop").length <= 1 && tr.action !== "drop") { say("Keep at least one audio track"); return; }
-        tr.action = b.dataset.act; drawTracks(); changed();
-      }));
-      // short summary for presets (always keeps every language)
-      const kept = S.tracks.filter((x) => x.action !== "drop");
-      sum.hidden = S.preset === "custom" || S.tracks.length < 2;
-      sum.innerHTML = `<h4>Audio tracks</h4><p class="enc-muted">All ${kept.length} kept: ${kept.map((x) => escH(x.label.split(" · ")[0])).join(", ")} — change in Custom.</p>`;
+    /* ---- languages & subtitles: the server says which tracks its rules keep (POST /api/encode/tracks); the user can
+       untick/tick. One file → per-track choices (by index). Several files (a season) → per-language choices, because
+       track numbers differ between episodes. */
+    const multi = () => S.sel.size > 1;
+    const LANGQ = (x) => x.langName || x.lang || "Unknown language";
+    async function loadTracks() {
+      const id = [...S.sel][0] || all[0].id;
+      const sum = $w(".enc-langs-sum");
+      try {
+        const st = S.rules ? { audioRule: S.rules.audio, subRule: S.rules.sub } : {};
+        const tr = await api("POST", "/api/encode/tracks", { id, preset: "tidy", settings: st });
+        if (!w.isConnected) return;
+        S.tr = tr; S.aKeep = null; S.sKeep = null;
+        drawTracks(); changed();
+      } catch (e) { if (sum) sum.textContent = e.old ? "Update Nimbus to choose languages." : "Couldn't read this file's tracks."; }
     }
+    function langGroups(list) {   // [{lang, name, n, bytes, keep}] aggregated by language
+      const m = new Map();
+      list.forEach((x) => { const k = x.lang || "und"; const g0 = m.get(k) || { lang: k, name: LANGQ(x), n: 0, bytes: 0, keep: false, forcedOnly: true };
+        g0.n++; g0.bytes += x.bytes || 0; g0.keep = g0.keep || x.keep; if (!x.forced) g0.forcedOnly = false; m.set(k, g0); });
+      return [...m.values()].sort((a, b) => (b.keep - a.keep) || (a.lang === "eng" ? -1 : b.lang === "eng" ? 1 : a.name.localeCompare(b.name)));
+    }
+    function keptA() { return S.aKeep || new Set((multi() ? langGroups(S.tr.audio).filter((g0) => g0.keep).map((g0) => g0.lang) : S.tr.audio.filter((a) => a.keep).map((a) => a.index))); }
+    function keptS() { return S.sKeep || new Set((multi() ? langGroups(S.tr.subs).filter((g0) => g0.keep).map((g0) => g0.lang) : S.tr.subs.filter((x) => x.keep).map((x) => x.index))); }
+    function drawTracks() {
+      const box = $w(".enc-langs");
+      box.hidden = S.preset === "loved";
+      if (!S.tr) return;
+      const A = keptA(), Sx = keptS();
+      const aList = S.tr.audio, sList = S.tr.subs;
+      const aKeptItems = multi() ? langGroups(aList).filter((g0) => A.has(g0.lang)) : aList.filter((a) => A.has(a.index));
+      const sKeptItems = multi() ? langGroups(sList).filter((g0) => Sx.has(g0.lang)) : sList.filter((x) => Sx.has(x.index));
+      const dropA = aList.length - (multi() ? aList.filter((a) => A.has(a.lang)).length : aKeptItems.length);
+      const dropS = sList.length - (multi() ? sList.filter((x) => Sx.has(x.lang)).length : sKeptItems.length);
+      const names = (arr) => { const u = [...new Set(arr.map((x) => (x.name || LANGQ(x)) + (x.forced && !multi() ? " (forced)" : "")))];
+        return u.length > 6 ? `${u.slice(0, 5).join(", ")} + ${u.length - 5} more` : u.join(", "); };
+      $w(".enc-langs-sum").innerHTML = `Audio: <b>${escH(names(aKeptItems) || "—")}</b>${dropA ? ` <span class="enc-drop">· ${dropA} removed</span>` : ""} &nbsp;·&nbsp; Subtitles: <b>${escH(names(sKeptItems) || "none")}</b>${dropS ? ` <span class="enc-drop">· ${dropS} removed</span>` : ""}${multi() ? `<br><small>Applies by language to all ${S.sel.size} files.</small>` : ""}`;
+      $w(".enc-langs-body").hidden = !S.langsOpen;
+      $w(".enc-langs-more").textContent = S.langsOpen ? "Done ▾" : "Change ▸";
+      $w(".enc-langs-more").setAttribute("aria-expanded", String(S.langsOpen));
+      if (!S.langsOpen) return;
+      const row = (kind, key, on, title, sub, bytes) => `<label class="enc-lrow ${on ? "" : "off"}"><input type="checkbox" data-k="${kind}" value="${escH(String(key))}" ${on ? "checked" : ""}>
+        <span class="enc-lrow-t"><b>${escH(title)}</b>${sub ? `<small>${escH(sub)}</small>` : ""}</span><span class="enc-lrow-s">${bytes ? GB(bytes) : ""}</span></label>`;
+      if (multi()) {
+        $w(".enc-langs-audio").innerHTML = langGroups(aList).map((g0) => row("a", g0.lang, A.has(g0.lang), g0.name, `${g0.n} track${g0.n > 1 ? "s" : ""} in the first file`, g0.bytes)).join("");
+        $w(".enc-langs-subs").innerHTML = langGroups(sList).map((g0) => row("s", g0.lang, Sx.has(g0.lang), g0.name, `${g0.n} track${g0.n > 1 ? "s" : ""}${g0.forcedOnly ? " · forced only" : ""}`, g0.bytes)).join("") || `<p class="enc-muted">No subtitles in this file.</p>`;
+      } else {
+        $w(".enc-langs-audio").innerHTML = aList.map((a) => row("a", a.index, A.has(a.index), `${LANGQ(a)} · ${a.label}`, [a.title, a.commentary ? "Commentary" : "", a.default ? "Default" : ""].filter(Boolean).join(" · "), a.bytes)).join("");
+        $w(".enc-langs-subs").innerHTML = sList.map((x) => row("s", x.index, Sx.has(x.index), LANGQ(x) + (x.forced ? " (forced)" : x.sdh ? " (SDH)" : ""), [x.format, x.title].filter(Boolean).join(" · "), x.bytes)).join("") || `<p class="enc-muted">No subtitles in this file.</p>`;
+      }
+      const atts = S.tr.attachments || [];
+      const assLeft = multi() ? true : sList.some((x) => Sx.has(x.index) && /^(ass|ssa)$/i.test(x.codec || ""));
+      $w(".enc-langs-fonts").textContent = atts.length ? (assLeft ? `${atts.length} font${atts.length > 1 ? "s" : ""} kept — the styled subtitles need them.` : `${atts.length} font${atts.length > 1 ? "s" : ""} removed — no styled subtitles left (${GB(atts.reduce((a, b) => a + (b.bytes || 0), 0))}).`) : "";
+      $$w(".enc-lrow input").forEach((c) => (c.onchange = () => {
+        const isA = c.dataset.k === "a", set = new Set(isA ? keptA() : keptS());
+        const key = multi() ? c.value : +c.value;
+        if (c.checked) set.add(key); else set.delete(key);
+        if (isA && !set.size) { c.checked = true; say("Keep at least one audio track"); return; }
+        if (isA) S.aKeep = set; else S.sKeep = set;
+        drawTracks(); changed();
+      }));
+    }
+    $w(".enc-langs-more").onclick = () => { S.langsOpen = !S.langsOpen; drawTracks(); };
+    $$w(".enc-langs-quick button").forEach((b) => (b.onclick = () => {
+      S.rules = b.dataset.q === "all" ? { audio: "all", sub: "all" } : { audio: "smart", sub: "english" };
+      $$w(".enc-langs-quick button").forEach((x) => x.classList.toggle("on", x === b));
+      loadTracks();
+    }));
     const settings = () => {
-      const st = { video: S.video, hdr: S.sdr ? "sdr" : "keep", audio: S.audio, keepOriginalAudio: S.keepOrig, subs: "all" };
-      st.audioTracks = S.tracks && S.tracks.length ? S.tracks.map((x) => ({ index: x.index, action: S.audio === "keep" && x.action === "convert" ? "keep" : x.action })) : "all";
+      const st = { video: S.video, hdr: S.sdr ? "sdr" : "keep", audio: S.audio, keepOriginalAudio: S.keepOrig };
+      if (S.rules) { st.audioRule = S.rules.audio; st.subRule = S.rules.sub; }
+      if (S.tr && S.aKeep) {
+        if (multi()) st.audioLangs = [...S.aKeep];
+        else st.audioTracks = S.tr.audio.map((a) => ({ index: a.index, action: S.aKeep.has(a.index) ? (S.audio === "keep" ? "keep" : "convert") : "drop" }));
+      }
+      if (S.tr && S.sKeep) {
+        if (multi()) st.subLangs = [...S.sKeep];
+        else st.subTracks = S.tr.subs.map((x) => ({ index: x.index, action: S.sKeep.has(x.index) ? "keep" : "drop" }));
+      }
       return st;
     };
     const body = () => ({ ids: [...S.sel], titleId: t.id, preset: S.preset === "custom" ? "custom" : S.preset, settings: settings() });
@@ -254,8 +342,11 @@
       const ids = [...S.sel];
       const box = $w(".enc-est");
       if (!ids.length) { box.innerHTML = `<p class="enc-muted">Pick at least one episode.</p>`; return; }
-      if (S.video === "keep" && S.audio === "keep" && !(S.tracks || []).some((x) => x.action === "drop")) { box.innerHTML = `<div class="enc-est-noop">${ico("check")}<span>Loved — the file stays exactly as it is. Nothing to do.</span></div>`; return; }
-      box.innerHTML = `<div class="enc-est-loading"><span class="enc-spin"></span><span>Estimating — test-encoding a few short samples…</span></div>`;
+      if (S.preset === "loved") { box.innerHTML = `<div class="enc-est-noop">${ico("check")}<span>Loved — the file stays exactly as it is. Nothing to do.</span></div>`; drawTracks(); return; }
+      if (multi() !== S.multiWas) { S.multiWas = multi(); S.aKeep = null; S.sKeep = null; drawTracks(); }
+      if (S.tr && S.tr.id !== ids[0] && !S.loadingTr) { S.loadingTr = true; loadTracks().finally(() => (S.loadingTr = false)); return; }
+      const quick = S.video === "keep";
+      box.innerHTML = `<div class="enc-est-loading"><span class="enc-spin"></span><span>${quick ? "Working out the savings…" : "Estimating — test-encoding a few short samples…"}</span></div>`;
       estTimer = setTimeout(runEstimate, 500);
     }
     /** estimate one file: POST starts (or returns cached), then poll GET ?key= until done */
@@ -300,7 +391,8 @@
         }
         if (my !== estSeq || !w.isConnected) return;
         const qs = res.map((r) => r.quality).filter((x) => x != null);
-        S.est = {
+        const kSplit = ids.length > pick.length && cur ? cur / res.reduce((a, r) => a + (r.cur || 0), 0) : 1;
+        S.est = { split: sumSplits(res.map((r) => r.split), kSplit), lossless: res.every((r) => r.lossless),
           cur, est, saved: cur - est, savedPct: cur ? ((cur - est) / cur) * 100 : null, times, upload,
           quality: qs.length ? Math.min(...qs) : null, qualityLabel: res.find((r) => r.qualityLabel)?.qualityLabel || "",
           needBytes: Math.max(...res.map((r) => r.needBytes || 0)) || null, freeBytes: res.find((r) => r.freeBytes != null)?.freeBytes ?? null,
@@ -309,6 +401,7 @@
         S.estFor = s; drawEst();
       } catch (e) {
         if (e.stale || my !== estSeq || !w.isConnected) return;
+        if (/nothing to change|wouldn't change/i.test(e.message)) { box.innerHTML = `<div class="enc-est-noop">${ico("check")}<span>${S.video === "keep" && S.audio === "keep" ? "Already tidy — this file only has the tracks you're keeping." : escH(e.message)}</span></div>`; return; }
         box.innerHTML = `<div class="enc-est-err">${escH(e.message)}${e.old ? "" : ` <button class="small-btn enc-retry">Try again</button>`}</div>`;
         $w(".enc-retry")?.addEventListener("click", changed);
       }
@@ -328,6 +421,7 @@
             <div class="enc-qbar"><i style="width:${Math.max(0, Math.min(100, e.quality))}%"></i></div><small class="enc-muted">${escH(e.qualityLabel || (e.quality >= 93 ? "Visually identical" : e.quality >= 85 ? "Very good" : "Noticeably softer"))}</small></div>`
             : S.video === "keep" ? `<div class="enc-est-q"><div class="enc-est-k">Picture</div><div class="enc-q"><b>Untouched</b></div><small class="enc-muted">Copied bit-for-bit</small></div>` : ""}
         </div>
+        ${splitLine(e.split)}
         ${e.needBytes != null ? `<div class="enc-disk ${lowDisk ? "bad" : ""}">Needs ${GB(e.needBytes)} free space while working${e.freeBytes != null ? ` · ${GB(e.freeBytes)} free on your Mac` : ""}${lowDisk ? " — not enough space" : ""}</div>` : ""}
         ${e.notes.length ? `<ul class="enc-notes">${e.notes.map((n) => `<li>${escH(n)}</li>`).join("")}</ul>` : ""}`;
       $w(".enc-go").disabled = lowDisk || !(e.saved > 0);
@@ -336,8 +430,9 @@
       if (!S.est || S.estFor !== sig()) return;
       const go = $w(".enc-go"); go.disabled = true; go.textContent = "Adding…";
       try {
-        await api("POST", "/api/encode/queue", { ...body(), mode: S.mode });
-        say(S.sel.size > 1 ? `Added ${S.sel.size} files to the encoding queue` : "Added to the encoding queue");
+        const r = await api("POST", "/api/encode/queue", { ...body(), mode: S.mode });
+        const nAdded = (r.jobs || []).length, nSkip = (r.skipped || []).length;
+        say(nAdded > 1 ? `Added ${nAdded} files to the encoding queue${nSkip ? ` (${nSkip} already tidy)` : ""}` : `Added to the encoding queue${nSkip ? ` (${nSkip} already tidy)` : ""}`);
         close(); startPolling(true);
       } catch (e) { say(e.message); go.disabled = false; go.textContent = "Add to queue"; }
     };
@@ -345,7 +440,8 @@
     api("GET", "/api/encode/caps").then((c) => {
       if (c && c.available === false && w.isConnected) $w(".enc-est").innerHTML = `<div class="enc-est-err">${escH(c.reason || "Encoding isn't available on this Mac.")}</div>`;
     }).catch(() => {});
-    syncChoices(); changed();
+    S.multiWas = multi();
+    syncChoices(); changed(); loadTracks();
   }
 
   /* ------------------------------------------------------------ queue polling (shared by page + nav ring) */
@@ -546,5 +642,41 @@
   new MutationObserver(() => { if (isHost() && !document.querySelector(".enc-nav")) boot(); }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 
-  window.NimbusEncode = { openShrink, renderPage, poll: pollOnce, _norm: { normResult, normQueue, normJob } };
+  /* ------------------------------------------------------------ Settings → Shrinking: which tracks to keep (host-wide) */
+  async function mountDefaults(body) {
+    if (!isHost() || !body || body.querySelector(".enc-defaults")) return;
+    const sec = document.createElement("section");
+    sec.className = "enc-defaults set-card";
+    sec.innerHTML = `<h3>Shrinking · languages &amp; subtitles</h3><p class="enc-muted">What Shrink keeps by default. You can still change it for each title.</p><div class="enc-def-body enc-muted">Loading…</div>`;
+    body.appendChild(sec);
+    let d;
+    try { d = await api("GET", "/api/encode/defaults"); } catch (e) { sec.querySelector(".enc-def-body").textContent = e.old ? "Update Nimbus to use this." : e.message; return; }
+    const AR = [["smart", "English + original language", "Japanese anime keeps Japanese and English; English films keep English."], ["all", "Every language", "Nothing removed."], ["primary", "Main track only", "Just the default audio track."]];
+    const SR = [["english", "English only", "Full, SDH and forced English tracks."], ["smart", "English + forced", "Also forced tracks in the kept audio languages."], ["all", "All subtitles", "Nothing removed."], ["none", "No subtitles", "Remove every built-in subtitle."]];
+    const radio = (name, opts, cur) => opts.map(([k, n, h]) => `<label class="enc-opt"><input type="radio" name="${name}" value="${k}" ${k === cur ? "checked" : ""}><span><b>${n}</b><small>${escH(h)}</small></span></label>`).join("");
+    const b = sec.querySelector(".enc-def-body");
+    b.classList.remove("enc-muted");
+    b.innerHTML = `<div class="enc-def-cols"><div><h5>Audio</h5><div class="enc-opts">${radio("encdefa", AR, d.audioRule)}</div>
+        <label class="enc-toggle"><input type="checkbox" class="enc-def-comm" ${d.keepCommentary ? "checked" : ""}><span>Keep commentary tracks</span></label>
+        <label class="enc-field"><span>Also keep these audio languages</span><input type="text" class="enc-def-xa" placeholder="e.g. fr, de" value="${escH((d.extraAudioLangs || []).join(", "))}"></label></div>
+      <div><h5>Subtitles</h5><div class="enc-opts">${radio("encdefs", SR, d.subRule)}</div>
+        <label class="enc-toggle"><input type="checkbox" class="enc-def-forced" ${d.keepForced ? "checked" : ""}><span>Always keep forced subtitles (signs &amp; foreign lines)</span></label>
+        <label class="enc-field"><span>Also keep these subtitle languages</span><input type="text" class="enc-def-xs" placeholder="e.g. es" value="${escH((d.extraSubLangs || []).join(", "))}"></label></div></div>
+      <div class="enc-def-foot"><button class="btn btn-white enc-def-save">Save</button><span class="enc-muted enc-def-msg"></span></div>`;
+    const codes = (v) => v.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
+    b.querySelector(".enc-def-save").onclick = async () => {
+      const msg = b.querySelector(".enc-def-msg");
+      try {
+        const r = await api("POST", "/api/encode/defaults", {
+          audioRule: b.querySelector('input[name="encdefa"]:checked')?.value, subRule: b.querySelector('input[name="encdefs"]:checked')?.value,
+          keepCommentary: b.querySelector(".enc-def-comm").checked, keepForced: b.querySelector(".enc-def-forced").checked,
+          extraAudioLangs: codes(b.querySelector(".enc-def-xa").value), extraSubLangs: codes(b.querySelector(".enc-def-xs").value) });
+        b.querySelector(".enc-def-xa").value = (r.extraAudioLangs || []).join(", ");
+        b.querySelector(".enc-def-xs").value = (r.extraSubLangs || []).join(", ");
+        msg.textContent = "Saved"; setTimeout(() => (msg.textContent = ""), 2000);
+      } catch (e) { msg.textContent = e.message; }
+    };
+  }
+
+  window.NimbusEncode = { openShrink, renderPage, mountDefaults, poll: pollOnce, _norm: { normResult, normQueue, normJob } };
 })();
