@@ -299,6 +299,12 @@
     get current() { return current; },
     get tokens() { return currentGen ? Object.assign({}, currentGen.vars) : null; },
     get contrast() { return currentGen ? currentGen.contrast : null; },
+    // the accent as #rrggbb (for the native player's checkmarks/progress); honours an accent override
+    get accentHex() {
+      if (!currentGen) return null;
+      const v = String((currentGen.vars || {})["--accent"] || "").trim();
+      return /^#[0-9a-f]{6}$/i.test(v) ? v : rgbToHex(currentGen.accentRgb);
+    },
     _maths: { hexToRgb, rgbToHex, rgbToOklch, oklch, contrast },
   };
 

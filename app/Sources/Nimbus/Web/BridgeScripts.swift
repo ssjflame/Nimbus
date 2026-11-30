@@ -117,7 +117,8 @@ enum BridgeScripts {
         else if (typeof getProg === "function") { var pr = getProg(path); if (pr && pr.d && pr.t / pr.d < 0.95) start = pr.t; }
         return { action: "play", v: 1, titleId: t.id, title: t.title || "", type: t.type, start: start, current: current, items: items,
                  backdrop: abs(t.backdrop || null), logo: abs(t.logo || null), subStyle: subStyleNow(),
-                 audioPrefs: (window.NimbusLang && window.NimbusLang.bridgePrefs(t)) || null };
+                 audioPrefs: (window.NimbusLang && window.NimbusLang.bridgePrefs(t)) || null,
+                 themeAccent: (window.NimbusTheme && window.NimbusTheme.accentHex) || null };
       }
       var orig = window.openPlayer;
       if (typeof orig !== "function") return;
