@@ -751,6 +751,8 @@ function paintArt(t, { host, media, title, large = false, card = false, onImg, l
         if (/\/img\?u=/.test(im.currentSrc || im.src)) IMG_PROXY_OK = true;
         if (host._sig !== sig) return;
         if ((card || p.thumb) && !okLandscape(im)) { BAD_IMG.add(p.img); host._sig = null; return host._paint(); }
+        // hero / modal / hover pictures: fully decode before swapping, so the old picture stays until the new one is crisp
+        if (!lazy && im.decode && !im._decoded) { im._decoded = true; im.decode().catch(() => {}).then(() => im.onload && im.onload()); return; }
         const old = [...media.querySelectorAll(":scope > img.art-img, :scope > .art-blur")].filter((x) => x !== im);
         media.prepend(im);
         // designed-title art must be shown whole: if its shape differs from the box by >2%, contain it over a blurred copy
@@ -775,11 +777,16 @@ function paintArt(t, { host, media, title, large = false, card = false, onImg, l
       // 2x screens: the w1280 version when the server (or TMDB's size ladder) has one. Cards are ~20% of the window,
       // so even retina cards pick w780; w1280 is for hover cards / hero / modal.
       const hd = ok(p.hd) || (isTmdbImg(p.img) && /\/w780\//.test(p.img) ? big(p.img) : null);
-      const sizes = card ? "(min-width: 1400px) 16vw, (min-width: 1100px) 20vw, 34vw" : "100vw";
+      const sizes = lazy ? "(min-width: 1400px) 16vw, (min-width: 1100px) 20vw, 34vw" : card ? "30vw" : "100vw";
       const srcset = hd && hd !== p.img ? `${px(p.img)} 780w, ${px(hd)} 1280w` : null;
-      queueImg(im, px(p.img), { srcset, sizes, host, prio: inView(host) ? 0 : undefined });
+      if (!lazy) {   // hero / modal / hover card: straight to the network at high priority, never behind row cards
+        try { im.fetchPriority = "high"; } catch {}
+        if (srcset) { im.srcset = srcset; im.sizes = sizes; }
+        im.src = px(p.img);
+      } else queueImg(im, px(p.img), { srcset, sizes, host, prio: inView(host) ? 0 : undefined });
       // slow network: a tiny low-res copy shows almost at once and the sharp picture fades in over it
-      const lq = lowRes(p.img);
+      // (row cards only — the hero, modal and hover card never show a blurry picture)
+      const lq = lazy ? lowRes(p.img) : null;
       if (lq && lq !== p.img && !media.querySelector(":scope > img.art-img.in")) {
         lqT = setTimeout(() => {
           if (im.complete && im.naturalWidth) return;
@@ -1708,46 +1715,98 @@ function overlayPauseHero(on) {
 }
 function ytCommand(f, func) { f.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args: [] }), "*"); }
 
-/* ---------------------------------------------------------------- ambient colour (Netflix tints the page around the hero with the art's colour) */
+/* ---------------------------------------------------------------- ambient colour (Netflix tints the page around the hero with the art's colours)
+   Five regions of the picture (corners + centre) each give a muted colour; CSS layers them as soft radial glows
+   around the hero card, fading into #141414. While a trailer plays (YouTube can't be sampled) the palette drifts
+   slowly between other stills of the same title. */
 const AMB_FALLBACK = [28, 36, 52];   // cloud navy
-function ambientFrom(r, g, b) {
-  // keep the hue, mute it, and pin the brightness so white text always reads
+function rgbToHsl(r, g, b) {
   const mx = Math.max(r, g, b) / 255, mn = Math.min(r, g, b) / 255, l = (mx + mn) / 2, d = mx - mn;
-  let hh = 0, s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  let hh = 0; const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
   if (d) { const R = r / 255, G = g / 255, B = b / 255; hh = mx === R ? ((G - B) / d) % 6 : mx === G ? (B - R) / d + 2 : (R - G) / d + 4; hh = (hh * 60 + 360) % 360; }
-  s = Math.min(s, 0.32);
-  return { peak: `hsl(${hh.toFixed(0)} ${(s * 100).toFixed(0)}% 24%)`, low: `hsl(${hh.toFixed(0)} ${(s * 80).toFixed(0)}% 11%)` };
+  return [hh, s, l];
 }
+// keep the hue, mute it, and pin the brightness so white text always reads
+const mutedHsl = (rgb, light, satCap = 0.34, satMul = 1) => { const [hh, s] = rgbToHsl(...rgb); return `hsl(${hh.toFixed(0)} ${(Math.min(s, satCap) * satMul * 100).toFixed(0)}% ${light}%)`; };
+function ambientFrom(r, g, b) { return { peak: mutedHsl([r, g, b], 24, 0.32), low: mutedHsl([r, g, b], 11, 0.32, 0.8) }; }
 function setAmbient(target, prefix, rgb) {
   const a = ambientFrom(...rgb);
   target.style.setProperty(prefix, a.peak);
   target.style.setProperty(prefix + "-low", a.low);
 }
-const CORS_OK = (u) => { try { const h = new URL(u, location.href); return h.origin === location.origin || /(^|\.)tmdb\.org$/.test(h.hostname); } catch { return false; } };
-function sampleColor(src, cb) {
-  if (!src || !CORS_OK(src)) return cb(null);
-  const im = new Image();
-  im.crossOrigin = "anonymous";
-  im.onload = () => {
-    try {
-      const c = document.createElement("canvas"); c.width = 32; c.height = 18;
-      const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(im, 0, 0, 32, 18);
-      const d = x.getImageData(0, 0, 32, 18).data;
-      let r = 0, g = 0, b = 0, n = 0;
-      for (let i = 0; i < d.length; i += 4) {
-        const w = 1 + (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2])) / 64;   // favour coloured pixels a little
-        r += d[i] * w; g += d[i + 1] * w; b += d[i + 2] * w; n += w;
-      }
-      cb([r / n, g / n, b / n]);
-    } catch { cb(null); }   // picture without CORS: can't read it
-  };
-  im.onerror = () => cb(null);
-  im.src = src;
+// region lightness: top corners glow brightest (behind the nav), centre a touch darker, bottom corners darkest
+const AMB_REGION_L = [26, 26, 22, 17, 17];
+function setPalette(target, prefix, pal) {
+  if (!pal) pal = [AMB_FALLBACK, AMB_FALLBACK, AMB_FALLBACK, AMB_FALLBACK, AMB_FALLBACK];
+  pal.forEach((rgb, i) => target.style.setProperty(`${prefix}${i + 1}`, mutedHsl(rgb, AMB_REGION_L[i], 0.38)));
+  setAmbient(target, prefix, pal[2]);   // the centre colour stays available as the single tint (--amb / --mamb)
 }
+const CORS_OK = (u) => { try { const h = new URL(u, location.href); return h.origin === location.origin || /(^|\.)tmdb\.org$/.test(h.hostname); } catch { return false; } };
+/* same-origin copy of a picture (the server's /img cache) so the canvas is never "tainted"; small size is plenty */
+const sampleSrc = (u) => {
+  if (!u) return null;
+  const sm = isTmdbImg(u) ? u.replace(/\/(w\d+|original)\//, "/w300/") : u;
+  return IMG_PROXY && /^https?:\/\//i.test(sm) && (isTmdbImg(sm) || isFanart(sm)) ? location.origin + "/img?u=" + encodeURIComponent(sm) : sm;
+};
+const PALETTES = new Map();   // picture url -> [5 rgb] (or null when it can't be read)
+function samplePalette(src, cb) {
+  if (!src) return cb(null);
+  if (PALETTES.has(src)) return cb(PALETTES.get(src));
+  const tryLoad = (url, fallback) => {
+    if (!url || !(CORS_OK(url))) return fallback ? tryLoad(fallback, null) : (PALETTES.set(src, null), cb(null));
+    const im = new Image();
+    im.crossOrigin = "anonymous";
+    im.decoding = "async";
+    im.onload = () => {
+      try {
+        const W = 48, H = 27, c = document.createElement("canvas"); c.width = W; c.height = H;
+        const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(im, 0, 0, W, H);
+        const d = x.getImageData(0, 0, W, H).data;
+        const regions = [[0, 0, 16, 10], [32, 0, 48, 10], [14, 8, 34, 19], [0, 17, 16, 27], [32, 17, 48, 27]];
+        const pal = regions.map(([x0, y0, x1, y1]) => {
+          let r = 0, g = 0, b = 0, n = 0;
+          for (let y = y0; y < y1; y++) for (let xx = x0; xx < x1; xx++) {
+            const i = (y * W + xx) * 4;
+            const w = 1 + (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2])) / 48;   // favour coloured pixels
+            r += d[i] * w; g += d[i + 1] * w; b += d[i + 2] * w; n += w;
+          }
+          return [r / n, g / n, b / n];
+        });
+        PALETTES.set(src, pal); cb(pal);
+      } catch { if (fallback) tryLoad(fallback, null); else { PALETTES.set(src, null); cb(null); } }
+    };
+    im.onerror = () => { if (fallback) tryLoad(fallback, null); else { PALETTES.set(src, null); cb(null); } };
+    im.src = url;
+  };
+  const viaCache = sampleSrc(src), direct = isTmdbImg(src) ? src.replace(/\/(w\d+|original)\//, "/w300/") : src;
+  tryLoad(viaCache, viaCache !== direct ? direct : null);
+}
+// single-colour sampler kept for callers that want one tint
+function sampleColor(src, cb) { samplePalette(src, (pal) => cb(pal ? pal[2] : null)); }
 function setTint(src, t) {
   const root = document.documentElement;
-  if (!src) return setAmbient(root, "--amb", AMB_FALLBACK);
-  sampleColor(src, (rgb) => setAmbient(root, "--amb", rgb || AMB_FALLBACK));
+  if (!src) return setPalette(root, "--amb", null);
+  samplePalette(src, (pal) => setPalette(root, "--amb", pal));
+}
+/* while the hero trailer is on screen, drift the page palette between other stills of the same title */
+function ambientDrift(el, t) {
+  clearInterval(el._drift);
+  if (!t || !t.tmdbId) return;
+  let i = 0, list = null;
+  el._drift = setInterval(async () => {
+    if (!document.body.contains(el)) return clearInterval(el._drift);
+    if (!el.classList.contains("has-media") || document.hidden) {   // trailer paused / over: back to the hero picture's own colours
+      if (el._drifted && el._heroSrc && !document.hidden) { el._drifted = false; setTint(el._heroSrc, t); }
+      return;
+    }
+    if (!list) {
+      try { const d = await catalogDetails(t.type, t.tmdbId); list = (d && Array.isArray(d.backdrops) ? d.backdrops : []).filter(Boolean); } catch { list = []; }
+      if (el._heroSrc) list = [el._heroSrc, ...list.filter((u) => u !== el._heroSrc)];
+    }
+    if (list.length < 2) return;
+    i = (i + 1) % list.length;
+    samplePalette(list[i], (pal) => { if (pal && el.classList.contains("has-media") && document.body.contains(el)) { el._drifted = true; setPalette(document.documentElement, "--amb", pal); } });
+  }, 7000);
 }
 /* ---------------------------------------------------------------- hero (inset rounded billboard) */
 function heroMeta(t) {
@@ -1817,7 +1876,8 @@ function heroEl(pool, key) {
       </div>
     </section>`);
   const frame = el.querySelector(".hero-frame");
-  paintArt(t, { host: frame, media: el.querySelector(".hero-media"), title: el.querySelector(".hero-title"), large: true, onImg: (src) => setTint(src, t) });
+  paintArt(t, { host: frame, media: el.querySelector(".hero-media"), title: el.querySelector(".hero-title"), large: true, onImg: (src) => { el._heroSrc = src; setTint(src, t); } });
+  ambientDrift(el, t);
   if (frame.classList.contains("art-pending") || !frame.classList.contains("has-img")) setTint(null, t);
   el.querySelector('[data-a="play"]')?.addEventListener("click", () => playTitle(t));
   el.querySelector('[data-a="list"]')?.addEventListener("click", (e) => { e.currentTarget.innerHTML = (toggleList(t) ? I.check : I.plus) + "My List"; refreshListRow(); });
@@ -2168,8 +2228,8 @@ function openModal(t, keepScroll, scrollTo) {
     <div class="md-body"></div>`;
   const hero = m.querySelector(".md-hero");
   paintArt(t, { host: hero, media: m.querySelector(".md-media"), title: m.querySelector(".md-title"), large: true,
-    onImg: (src) => sampleColor(src, (rgb) => modalTitle === t && setAmbient(m, "--mamb", rgb || AMB_FALLBACK)) });
-  setAmbient(m, "--mamb", AMB_FALLBACK);
+    onImg: (src) => samplePalette(src, (pal) => modalTitle === t && setPalette(m, "--mamb", pal)) });
+  setPalette(m, "--mamb", null);
   renderModalBody(t, null);
   m.onclick = (e) => {
     const btn = e.target.closest("[data-a]");
