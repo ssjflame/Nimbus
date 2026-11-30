@@ -2408,3 +2408,13 @@ button, .btn, .round-btn, a.btn, [role="button"] { cursor: pointer; -webkit-tap-
 .ap-dim { color: #777; }
 .ap-msg { grid-column: 1 / -1; color: #a3a3a3; padding: 30px 0; text-align: center; }
 .ap-foot { display: flex; justify-content: space-between; align-items: center; padding: 12px 26px 18px; border-top: 1px solid #2a2a2a; color: #8c8c8c; font-size: 13px; }
+
+/* hover card: media layers never take wheel/pointer events (a trailer iframe would swallow sideways swipes);
+   the card's own .pv-media still gets clicks, the mute button stays clickable */
+.preview .pv-media > :not(.pv-mute) { pointer-events: none; }
+.preview .pv-media iframe, .preview .pv-media .yt, .preview .pv-media video { pointer-events: none !important; }
+/* hover card meta/tags: quiet placeholder until the final line is known, then a single fade-in (no swap) */
+.preview .pv-meta.pending, .preview .pv-tags.pending { min-height: 1.35em; display: flex; align-items: center; }
+.preview .pv-sk { display: block; height: .8em; border-radius: 4px; background: linear-gradient(100deg, #2a2a2a 30%, #363636 50%, #2a2a2a 70%); background-size: 300% 100%; animation: shimmer 1.4s infinite linear; }
+.preview .pv-in { animation: pvIn .28s ease-out; }
+@keyframes pvIn { from { opacity: 0; } to { opacity: 1; } }
