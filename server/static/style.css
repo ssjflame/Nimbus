@@ -2469,3 +2469,36 @@ button, .btn, .round-btn, a.btn, [role="button"] { cursor: pointer; -webkit-tap-
 .card.nf.art-baked .card-ep, .card.nf.art-baked .card-rt { border-radius: var(--r-sm); }
 .avatar, .nav .avatar, .profile .av, .pf-av { border-radius: 10px; }
 .menu, .dropdown, .pop, .popover, .ctx-menu, .pl-menu, .av-menu, .fr-pop, .genre-pop, .filter-pop { border-radius: var(--r-lg); }
+
+/* ================================================================ v7 · details modal, closer to Netflix */
+.md-hero { container-type: inline-size; }
+.md-hero-info { bottom: 9%; }
+.md-title { width: 38cqw; max-width: 38cqw; margin: 0 0 18px; font-size: clamp(28px, 4.6cqw, 44px); font-weight: 800; line-height: 1.02; }
+.md-hero .md-title .logo-img, .md-hero img.logo-img { width: auto; max-width: 100% !important; max-height: 19cqw !important; min-height: 0; object-fit: contain; object-position: left bottom; }
+.md-hero .md-title.has-logo .logo-img { width: 100%; }
+/* progress between the logo and the buttons ("19 of 27m"), like Netflix */
+.md-hprog { display: flex; align-items: center; gap: 12px; width: min(380px, 52cqw); margin: -4px 0 18px; font-size: 15px; font-weight: 600; color: #e6e6e6; text-shadow: 0 1px 6px rgba(0,0,0,.6); }
+.md-hprog .bar { flex: 1; height: 3px; border-radius: 2px; background: rgba(255,255,255,.35); overflow: hidden; }
+.md-hprog .bar i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+.md-hprog span { flex: none; font-variant-numeric: tabular-nums; }
+.md-actions { gap: 10px; }
+.md-actions .md-play { height: 42px; padding: 0 24px 0 18px; font-size: 17px; }
+.md-actions .round-btn { width: 42px; height: 42px; padding: 9px; border-radius: 50%; }
+/* host tools live behind one ⋯ button */
+.md-more-wrap { position: relative; display: inline-flex; }
+.md-more-btn svg { width: 20px; height: 20px; }
+.md-tools { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 6; min-width: 230px; padding: 6px; display: none; flex-direction: column;
+  background: rgba(var(--surface-rgb, 30,30,30), .97); border: 1px solid rgba(255,255,255,.12); border-radius: var(--r-lg); box-shadow: 0 14px 40px rgba(0,0,0,.6); backdrop-filter: blur(14px); }
+.md-more-wrap.open .md-tools { display: flex; }
+.md-tools button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: var(--r-md); color: #f0f0f0; font-size: 14.5px; font-weight: 600; text-align: left; background: none; border: 0; cursor: pointer; }
+.md-tools button:hover, .md-tools button:focus-visible { background: rgba(255,255,255,.1); }
+.md-tools button svg { width: 18px; height: 18px; flex: none; opacity: .9; }
+.md-tools hr { border: 0; border-top: 1px solid rgba(255,255,255,.1); margin: 4px 6px; }
+/* body: no folder chips (they moved into Technical details) */
+.md-body .md-src, .md-season-src { display: none !important; }
+.td-folder { display: flex; align-items: center; gap: 8px; margin: 2px 0 12px; color: var(--text-dim); font-size: 13px; }
+.md-hook { font-size: 19px; font-weight: 700; margin: 18px 0 10px; }
+.md-section-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.episode { transition: background .2s; }
+.episode:hover { background: rgba(255,255,255,.06); }
+.episode.current { background: rgba(255,255,255,.08); }
