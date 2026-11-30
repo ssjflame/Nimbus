@@ -4482,6 +4482,8 @@ _sub_locks = {}
 _streams = {}          # sid -> ffmpeg process
 _streams_lock = threading.Lock()
 MAX_STREAMS = 4
+STREAM_CHUNK = 2 * 1024 * 1024    # read size for file ranges / ffmpeg pipes
+_kf_cache = {}                     # (file key, rounded time) -> keyframe time (seeking a remux restarts at a keyframe)
 
 
 def detect_encoders():
@@ -4662,23 +4664,45 @@ def keyframe_before(f, t, p):
     st0 = p.get("start") or 0.0
     at = t + st0
     try:
-        r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,dts_time,flags",
-                            "-read_intervals", f"{max(0.0, at - 30):.3f}%{at + 0.05:.3f}", "-of", "csv=p=0", str(f)],
-                           capture_output=True, text=True, timeout=40)
-    except subprocess.TimeoutExpired:
-        return None
-    best = None
-    for line in r.stdout.splitlines():
-        parts = line.split(",")
-        if len(parts) < 3 or "K" not in parts[2]:
-            continue
+        ck = (_file_key(f, "kf"), round(t, 1))
+    except OSError:
+        ck = None
+    if ck and ck in _kf_cache:
+        return _kf_cache[ck]
+
+    def scan(back):
+        # Only the last `back` seconds before the target are demuxed (no decoding). A 12 s window covers the usual
+        # 2-10 s keyframe spacing and reads ~3x less of a 4K file than the old 30 s window - that read is most of the
+        # wait after a seek, especially over Google Drive.
         try:
-            pt = float(parts[0] if parts[0] not in ("", "N/A") else parts[1])
-        except ValueError:
-            continue
-        if pt <= at + 0.001 and (best is None or pt > best):
-            best = pt
-    return max(0.0, best - st0) if best is not None else None
+            r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,dts_time,flags",
+                                "-read_intervals", f"{max(0.0, at - back):.3f}%{at + 0.05:.3f}", "-of", "csv=p=0", str(f)],
+                               capture_output=True, text=True, timeout=40)
+        except subprocess.TimeoutExpired:
+            return "timeout"
+        best = None
+        for line in r.stdout.splitlines():
+            parts = line.split(",")
+            if len(parts) < 3 or "K" not in parts[2]:
+                continue
+            try:
+                pt = float(parts[0] if parts[0] not in ("", "N/A") else parts[1])
+            except ValueError:
+                continue
+            if pt <= at + 0.001 and (best is None or pt > best):
+                best = pt
+        return best
+    best = scan(12.0)
+    if best is None:
+        best = scan(32.0)
+    if best is None or best == "timeout":
+        return None
+    out = max(0.0, best - st0)
+    if ck:
+        if len(_kf_cache) > 4000:
+            _kf_cache.clear()
+        _kf_cache[ck] = out
+    return out
 
 
 def make_thumb(video_rel, width=640):
@@ -6325,6 +6349,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     server_version = BRAND.title() + "/1.0"
     protocol_version = "HTTP/1.1"
 
+    def setup(self):
+        super().setup()
+        try:   # small responses (seek replies, JSON) go out immediately instead of waiting on Nagle's algorithm
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except Exception:
+            pass
+
     def log_message(self, fmt, *args):
         if "--verbose" in sys.argv:
             super().log_message(fmt, *args)
@@ -6393,16 +6424,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         try:
             with open(path, "rb") as f:
-                f.seek(start)
-                remaining = length
-                while remaining > 0:
-                    chunk = f.read(min(1024 * 512, remaining))
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
-                    remaining -= len(chunk)
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self._copy_range(f, start, length)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, socket.timeout, OSError):
             pass  # the browser seeked / closed the stream - totally normal
+
+    def _copy_range(self, f, start, length):
+        """Send `length` bytes of an open file from `start`. Zero-copy sendfile() where the OS has it (macOS/Linux),
+        else 2 MiB reads - big 4K files stream at disk/network speed instead of being copied through Python 512 KB at a time."""
+        try:
+            self.wfile.flush()
+        except Exception:
+            pass
+        if hasattr(os, "sendfile") and not getattr(self.server, "no_sendfile", False):
+            try:
+                sent = self.connection.sendfile(f, start, length)
+                if sent >= length:
+                    return
+                start, length = start + sent, length - sent
+            except (AttributeError, NotImplementedError, ValueError, OSError) as e:
+                if isinstance(e, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+                    raise
+        f.seek(start)
+        remaining = length
+        while remaining > 0:
+            chunk = f.read(min(STREAM_CHUNK, remaining))
+            if not chunk:
+                break
+            self.wfile.write(chunk)
+            remaining -= len(chunk)
 
     def stream_video(self, url):
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
@@ -6426,7 +6475,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         sid = re.sub(r"[^a-zA-Z0-9]", "", qs.get("sid", ""))[:40] or "x"
         vcopy = qs.get("vc") == "1"
         real_start = start
-        if vcopy and p.get("video"):
+        if vcopy and p.get("video") and start > 0.3:
+            # copied video can only start on a keyframe: restart there (cached lookup over a short window).
+            # Transcodes keep ffmpeg's accurate seek - measured faster end-to-end than -noaccurate_seek, even for 4K.
             k = keyframe_before(f, start, p)
             real_start = k if k is not None else start
         # seek a hair past the keyframe so the demuxer lands exactly on it; output time 0 == real_start
@@ -6452,7 +6503,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.close_connection = True
         try:
             while True:
-                chunk = proc.stdout.read(256 * 1024)
+                chunk = proc.stdout.read(STREAM_CHUNK)
                 if not chunk:
                     break
                 self.wfile.write(chunk)
@@ -6464,6 +6515,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             with _streams_lock:
                 if _streams.get(sid) is proc:
                     _streams.pop(sid, None)
+
+    def is_local_host(self):
+        """Strictly this computer: loopback and not relayed by Tailscale Funnel (allow_remote_manage doesn't widen this)."""
+        if self.headers.get("Tailscale-Funnel-Request") or self.headers.get("X-Forwarded-For"):
+            return False
+        return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
     def can_manage(self):
         """Uploads/edits are only allowed from the host computer (or your own Tailscale devices),
@@ -6657,7 +6714,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
                 caps = json.loads(qs.get("caps") or "{}")
                 try:
-                    return self.send_json(play_plan(qs.get("v", ""), caps, qs.get("audio"), qs.get("lang"), qs.get("vt") == "1"))
+                    plan = play_plan(qs.get("v", ""), caps, qs.get("audio"), qs.get("lang"), qs.get("vt") == "1")
+                    if self.is_local_host():
+                        # the native app on this Mac opens the file itself (mpv: instant seeks, no HTTP in between)
+                        plan["localPath"] = str(lib_path(qs.get("v", "")))
+                    return self.send_json(plan)
                 except ValueError as e:
                     return self.send_error_json(404, str(e))
             if path == "/api/stream":
