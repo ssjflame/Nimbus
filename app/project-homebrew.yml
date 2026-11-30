@@ -12,7 +12,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.0"
+    MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
 
 targets:
@@ -45,3 +45,25 @@ targets:
         LIBRARY_SEARCH_PATHS: "/opt/homebrew/lib"
         OTHER_LDFLAGS: "$(inherited) -lmpv"
         ARCHS: arm64
+    postBuildScripts:
+      - name: Bundle Nimbus server
+        basedOnDependencyAnalysis: false
+        shell: /bin/bash
+        script: |
+          # Copies the Nimbus server (no data, no keys) into Nimbus.app/Contents/Resources/server so one app
+          # download updates everything. Profiles, progress and keys live in ~/Library/Application Support/Nimbus.
+          set -euo pipefail
+          SRC="${PROJECT_DIR}/../server"
+          DST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/server"
+          if [ ! -f "$SRC/server.py" ]; then
+            echo "warning: ../server/server.py not found — Nimbus.app will need an external Nimbus folder"
+            exit 0
+          fi
+          rm -rf "$DST"
+          mkdir -p "$DST"
+          for f in server.py subsync.py intros.py; do
+            if [ -f "$SRC/$f" ]; then cp "$SRC/$f" "$DST/"; fi
+          done
+          cp -R "$SRC/static" "$DST/static"
+          find "$DST" \( -name "__pycache__" -o -name ".DS_Store" \) -prune -exec rm -rf {} +
+          echo "Bundled Nimbus server into $DST"
