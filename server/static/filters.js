@@ -50,12 +50,13 @@
     if (Array.isArray(j.countries) && j.countries.length) COUNTRIES = j.countries.map((x) => [x.code, SHORT_COUNTRY[x.name] || x.name]);
     document.querySelectorAll(".filter-wrap").forEach((b) => b._fxLists?.());
   }).catch(() => {});
-  const subName = (k) => SUBS.find((x) => x.key === k)?.name || k;
+  const subName = (k) => { const n = SUBS.find((x) => x.key === k)?.name || k; return n.startsWith("Mystery / ") ? n.slice(10) : n; };
 
   /* ---------- state hooks */
-  const blank = () => ({ certs: [], subs: [], subsEx: [], yFrom: "", yTo: "", runtime: "", lang: "", country: "", score: 0 });
+  const blank = () => ({ certs: [], subs: [], subsEx: [], yFrom: "", yTo: "", runtime: "", lang: "", country: "", score: 0, status: [] });
+  const STATUSES = [["released", "Released"], ["upcoming", "Coming soon"], ["ongoing", "Ongoing series"], ["ended", "Ended series"]];
   const active = (f) => !!f && ((f.certs || []).length > 0 || (f.subs || []).length > 0 || (f.subsEx || []).length > 0 ||
-    !!f.yFrom || !!f.yTo || !!f.runtime || !!f.lang || !!f.country || !!f.score);
+    !!f.yFrom || !!f.yTo || !!f.runtime || !!f.lang || !!f.country || !!f.score || (f.status || []).length > 0);
   const normCert = (c) => {
     c = String(c || "").toUpperCase().trim();
     if (!c) return "";
@@ -72,6 +73,16 @@
     // lenient: only reject on data we actually have (the server has already filtered catalogue pages,
     // and library titles are narrowed precisely by refineLocal)
     if (f.certs.length) { const c = itemCert(t); if (c && !f.certs.includes(c)) return false; }
+    if ((f.status || []).length) {
+      const d = t.releaseDate || t.release_date || t.first_air_date || "";
+      const upcoming = !t.available && (t.released === false || (t.released !== true && !!d && d > new Date().toISOString().slice(0, 10)));
+      const st = String(t.tvStatus || t.status || "").toLowerCase();
+      const isShow = t.type === "show" || t.type === "tv";
+      const ok = f.status.some((s) => s === "released" ? !upcoming : s === "upcoming" ? upcoming
+        : s === "ongoing" ? isShow && !upcoming && (!st || /returning|production|planned|pilot/.test(st))
+        : s === "ended" ? isShow && !upcoming && (!st || /ended|cancel/.test(st)) : true);
+      if (!ok) return false;
+    }
     const y = parseInt(t.year || (t.releaseDate || t.release_date || t.first_air_date || "").slice(0, 4), 10);
     if (f.yFrom && !(y >= +f.yFrom)) return false;
     if (f.yTo && !(y <= +f.yTo)) return false;
@@ -102,6 +113,7 @@
     add("from", f.yFrom); add("to", f.yTo);
     add("runtime", f.runtime); add("lang", f.lang); add("country", f.country);
     add("score", f.score || "");
+    add("status", (f.status || []).join(","));
     return p.length ? "&" + p.join("&") : "";
   }
 
@@ -127,6 +139,7 @@
         <div class="fx-chips fx-run-row"><span class="fx-lbl">Episodes</span>${RUNTIMES.filter((r) => r.kind === "tv").map((r) => `<button type="button" class="fx-pill" data-run="${r.k}">${r.label}</button>`).join("")}</div></section>
       <section class="fx-sec"><h4>Language</h4><div class="fx-chips fx-langs"></div></section>
       <section class="fx-sec"><h4>Country</h4><div class="fx-chips fx-countries"></div></section>
+      <section class="fx-sec"><h4>Status</h4><div class="fx-chips">${STATUSES.map(([k, n]) => `<button type="button" class="fx-pill" data-status="${k}">${n}</button>`).join("")}</div></section>
       <section class="fx-sec"><h4>Score</h4><div class="fx-chips">${SCORES.map((s) => `<button type="button" class="fx-pill" data-score="${s}">${s ? `★ ${s}+` : "Any"}</button>`).join("")}</div></section>
     </div>`);
     const anchor = bar.querySelector(".genre-pop");
@@ -138,19 +151,36 @@
     drawLists();
     bar._fxLists = () => { drawLists(); bar._fx?.(); };
 
-    // sub-genres live in the Genres panel
-    const subsSec = el(`<div class="fx-subs"><div class="fx-subs-head"><h4>More genres</h4>
-      <label class="fx-subs-search">${SEARCH}<input type="search" placeholder="Search genres" aria-label="Search more genres" autocomplete="off" spellcheck="false"></label></div>
-      <div class="fx-subs-list"></div></div>`);
-    anchor.append(subsSec);
-    const subsList = subsSec.querySelector(".fx-subs-list"), subsInput = subsSec.querySelector("input");
+    // ONE combined genre list: the base genres + the sub-genres, merged, de-duplicated and alphabetical
+    anchor.classList.add("fx-merged");
+    const baseGenres = () => [...anchor.querySelectorAll("button[data-g]")].map((b) => b.dataset.g);
+    const mergedList = () => {
+      const base = baseGenres(), lower = new Set(base.map((g) => g.toLowerCase()));
+      const out = base.map((g) => ({ id: "g:" + g, name: g, g }));
+      for (const sg of SUBS) {
+        const parts = sg.name.split(" / ").map((x) => x.trim());
+        if (lower.has(sg.name.toLowerCase()) || (parts.length === 1 && lower.has(parts[0].toLowerCase()))) continue;   // e.g. Anime, War
+        // "Mystery / Whodunit" next to the Mystery genre → just "Whodunit"
+        const name = parts.length > 1 && lower.has(parts[0].toLowerCase()) ? parts.slice(1).join(" / ") : sg.name;
+        if (lower.has(name.toLowerCase()) || out.some((o) => o.name.toLowerCase() === name.toLowerCase())) continue;
+        out.push({ id: "s:" + sg.key, name, s: sg.key });
+      }
+      return out.sort((a, b) => a.name.localeCompare(b.name));
+    };
+    const gHead = el(`<div class="fx-gen-head"><p class="fb-hint">Tap once to include, twice to exclude.</p>
+      <label class="fx-subs-search">${SEARCH}<input type="search" placeholder="Search genres" aria-label="Search genres" autocomplete="off" spellcheck="false"></label></div>`);
+    const gList = el(`<div class="fx-gen-list"></div>`);
+    anchor.prepend(gHead); anchor.append(gList);
+    const subsInput = gHead.querySelector("input");
+    const stateOf = (m) => m.g ? (f.genres.includes(m.g) ? "inc" : f.exclude.includes(m.g) ? "exc" : "")
+      : (f.subs.includes(m.s) ? "inc" : f.subsEx.includes(m.s) ? "exc" : "");
     const drawSubs = () => {
       const q = subsInput.value.trim().toLowerCase();
-      const items = SUBS.filter((s) => !q || s.name.toLowerCase().includes(q));
-      subsList.innerHTML = items.length ? items.map((s) => {
-        const st = f.subs.includes(s.key) ? "inc" : f.subsEx.includes(s.key) ? "exc" : "";
-        return `<button type="button" data-sub="${esc(s.key)}" class="${st === "inc" ? "on" : st === "exc" ? "exc" : ""}"
-          title="${st === "inc" ? "Included — tap to exclude" : st === "exc" ? "Excluded — tap to clear" : "Tap to include"}"><i class="gi">${st === "inc" ? "✓" : st === "exc" ? "✕" : ""}</i>${esc(s.name)}</button>`;
+      const items = mergedList().filter((m) => !q || m.name.toLowerCase().includes(q));
+      gList.innerHTML = items.length ? items.map((m) => {
+        const st = stateOf(m);
+        return `<button type="button" data-mg="${esc(m.id)}" class="${st === "inc" ? "on" : st === "exc" ? "exc" : ""}"
+          title="${st === "inc" ? "Included — tap to exclude" : st === "exc" ? "Excluded — tap to clear" : "Tap to include"}"><i class="gi">${st === "inc" ? "✓" : st === "exc" ? "✕" : ""}</i>${esc(m.name)}</button>`;
       }).join("") : `<p class="fb-hint">No genres match “${esc(subsInput.value)}”</p>`;
     };
     subsInput.addEventListener("input", drawSubs);
@@ -176,13 +206,14 @@
       const x = e.target.closest("[data-x]"); if (x) { openMine(x.dataset.x); return; }
       const c = e.target.closest("[data-cert]");
       if (c) { const v = c.dataset.cert; f.certs = f.certs.includes(v) ? f.certs.filter((z) => z !== v) : [...f.certs, v]; return changed(); }
-      const s = e.target.closest("[data-sub]");
+      const s = e.target.closest("[data-mg]");
       if (s) {
         e.stopPropagation();
-        const k = s.dataset.sub;
-        if (f.subs.includes(k)) { f.subs = f.subs.filter((z) => z !== k); f.subsEx = [...f.subsEx, k]; }
-        else if (f.subsEx.includes(k)) f.subsEx = f.subsEx.filter((z) => z !== k);
-        else f.subs = [...f.subs, k];
+        const [kind, k] = [s.dataset.mg.slice(0, 1), s.dataset.mg.slice(2)];
+        const [inc, exc] = kind === "g" ? ["genres", "exclude"] : ["subs", "subsEx"];
+        if (f[inc].includes(k)) { f[inc] = f[inc].filter((z) => z !== k); f[exc] = [...f[exc], k]; }
+        else if (f[exc].includes(k)) f[exc] = f[exc].filter((z) => z !== k);
+        else f[inc] = [...f[inc], k];
         return changed();
       }
       const d = e.target.closest("[data-decade]");
@@ -195,6 +226,8 @@
       const r = e.target.closest("[data-run]"); if (r) { f.runtime = f.runtime === r.dataset.run ? "" : r.dataset.run; return changed(); }
       const l = e.target.closest("[data-lang]"); if (l) { f.lang = f.lang === l.dataset.lang ? "" : l.dataset.lang; return changed(); }
       const co = e.target.closest("[data-country]"); if (co) { f.country = f.country === co.dataset.country ? "" : co.dataset.country; return changed(); }
+      const stb = e.target.closest("[data-status]");
+      if (stb) { const v = stb.dataset.status; f.status = (f.status || []).includes(v) ? f.status.filter((z) => z !== v) : [...(f.status || []), v]; return changed(); }
       const sc = e.target.closest("[data-score]"); if (sc) { f.score = +sc.dataset.score; return changed(); }
       const rm = e.target.closest("[data-rm]");
       if (rm) {
@@ -205,6 +238,7 @@
         else if (k === "year") { f.yFrom = ""; f.yTo = ""; }
         else if (k === "franchise") f.franchise = "";
         else if (k === "score") f.score = 0;
+        else if (k === "status") f.status = (f.status || []).filter((z) => z !== v);
         else f[k] = "";
         return changed();
       }
@@ -238,10 +272,11 @@
       bar.querySelectorAll("[data-lang]").forEach((b) => b.classList.toggle("on", f.lang === b.dataset.lang));
       bar.querySelectorAll("[data-country]").forEach((b) => b.classList.toggle("on", f.country === b.dataset.country));
       bar.querySelectorAll("[data-score]").forEach((b) => b.classList.toggle("on", (f.score || 0) === +b.dataset.score));
+      bar.querySelectorAll("[data-status]").forEach((b) => b.classList.toggle("on", (f.status || []).includes(b.dataset.status)));
       morePanel.querySelectorAll("[data-y]").forEach((inp) => { if (document.activeElement !== inp) inp.value = f[inp.dataset.y] || ""; });
       drawSubs();
       const nAge = f.certs.length;
-      const nMore = (f.yFrom || f.yTo ? 1 : 0) + (f.runtime ? 1 : 0) + (f.lang ? 1 : 0) + (f.country ? 1 : 0) + (f.score ? 1 : 0);
+      const nMore = (f.yFrom || f.yTo ? 1 : 0) + (f.runtime ? 1 : 0) + (f.lang ? 1 : 0) + (f.country ? 1 : 0) + (f.score ? 1 : 0) + (f.status || []).length;
       ageBtn.querySelector(".fx-c-age").textContent = nAge ? `· ${nAge}` : "";
       ageBtn.classList.toggle("on", nAge > 0);
       moreBtn.querySelector(".fx-c-more").textContent = nMore ? `· ${nMore}` : "";
@@ -264,6 +299,7 @@
       if (f.lang) chip("lang:", LANGS.find(([k]) => k === f.lang)?.[1] || f.lang);
       if (f.country) chip("country:", COUNTRIES.find(([k]) => k === f.country)?.[1] || f.country);
       if (f.score) chip("score:", `★ ${f.score}+`);
+      (f.status || []).forEach((v) => chip(`status:${v}`, STATUSES.find(([k]) => k === v)?.[1] || v));
       if (f.franchise) chip("franchise:", typeof franchiseName === "function" ? franchiseName(f.franchise) : f.franchise);   // eslint-disable-line no-undef
       chips.innerHTML = list.length ? list.join("") + `<button type="button" class="fx-clearall" data-clearall>Clear all</button>` : "";
       chips.classList.toggle("show", list.length > 0);
