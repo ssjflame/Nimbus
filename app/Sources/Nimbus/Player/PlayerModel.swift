@@ -39,7 +39,8 @@ final class PlayerModel: ObservableObject {
     @Published var subtitleTracks: [MediaTrack] = []
 
     // UI
-    @Published var controlsVisible = true
+    @Published var controlsVisible = true { didSet { if controlsVisible != oldValue { updateSubtitlePosition() } } }
+    @Published var subtitleMode: SubtitleMode = .current
     @Published var showTrackMenu = false
     @Published var isFullScreen = false
     @Published var markers = Markers()
@@ -75,11 +76,14 @@ final class PlayerModel: ObservableObject {
     func attach(layer: CAMetalLayer) {
         guard mpv == nil else { return }
         do {
-            let player = try MPVController(layer: layer, spatialAudio: AppModel.shared.spatialAudio)
+            let player = try MPVController(layer: layer, spatialAudio: AppModel.shared.spatialAudio,
+                                           subtitleOptions: subtitleStyle.mpvProperties(mode: subtitleMode))
             player.onProperty = { [weak self] name, value in self?.propertyChanged(name, value) }
             player.onEvent = { [weak self] event in self?.handle(event) }
             mpv = player
             player.set("volume", double: volume)
+            subPos = targetSubPos()
+            player.set("sub-pos", double: subPos)
             loadCurrent(start: request.start)
             progressTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.reportProgress("tick") }
@@ -220,10 +224,62 @@ final class PlayerModel: ObservableObject {
         window?.toggleFullScreen(nil)
     }
 
+    // MARK: subtitle look & placement
+
+    private var subtitleStyle: SubtitleStyle { SubtitleStyle(prefs: request.subStyle) }
+    private var subPos: Double = 100
+    private var subPosTimer: Timer?
+
+    func setSubtitleMode(_ mode: SubtitleMode) {
+        guard mode != subtitleMode else { return }
+        subtitleMode = mode
+        SubtitleMode.current = mode
+        for (k, v) in subtitleStyle.mpvProperties(mode: mode) { mpv?.set(k, v) }
+    }
+
+    /// Where subtitles sit (mpv's sub-pos, 100 = bottom). Near the bottom like Netflix; while the control bar is
+    /// showing they move up just enough to clear it, then glide back down when it hides.
+    private func targetSubPos() -> Double {
+        var pos = 100 - subtitleStyle.raise
+        if controlsVisible {
+            let height = window?.contentLayoutRect.height ?? 800
+            let controlBar: Double = 120                         // scrubber + buttons, in points
+            pos -= min(28, controlBar / max(Double(height), 300) * 100)
+        }
+        return min(100, max(50, pos))
+    }
+
+    private var subPosFrom: Double = 100
+    private var subPosTo: Double = 100
+    private var subPosStep = 0
+    private static let subPosSteps = 8
+
+    private func updateSubtitlePosition() {
+        let target = targetSubPos()
+        guard abs(target - subPos) > 0.1 else { return }
+        subPosTimer?.invalidate()
+        subPosFrom = subPos
+        subPosTo = target
+        subPosStep = 0
+        subPosTimer = Timer.scheduledTimer(withTimeInterval: 0.025, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.subPosTick() }
+        }
+    }
+
+    private func subPosTick() {
+        subPosStep += 1
+        let t = min(1, Double(subPosStep) / Double(Self.subPosSteps))
+        let eased = 1 - pow(1 - t, 3)
+        subPos = subPosFrom + (subPosTo - subPosFrom) * eased
+        mpv?.set("sub-pos", double: (subPos * 10).rounded() / 10)
+        if t >= 1 { subPosTimer?.invalidate(); subPosTimer = nil }
+    }
+
     /// The video area changed size. While playing, mpv/libplacebo rebuild the swapchain on the next frame; while
     /// paused nothing is drawn, so ask for the current frame again (a zero-length exact seek) to repaint it at the
     /// new size instead of leaving a stretched/small picture.
     func videoResized() {
+        updateSubtitlePosition()
         guard paused, duration > 0 else { return }
         mpv?.command(["seek", "0", "relative+exact"])
     }
@@ -477,6 +533,7 @@ final class PlayerModel: ObservableObject {
         reportProgress("closed")
         progressTimer?.invalidate()
         hideTimer?.invalidate()
+        subPosTimer?.invalidate()
         countdownTimer?.invalidate()
         markerTask?.cancel()
         mpv?.shutdown()

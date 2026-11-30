@@ -31,6 +31,8 @@ struct PlayRequest {
     var current: Int
     var start: Double
     let backdrop: URL?
+    /// The web player's subtitle style (`STATE.prefs.subStyle`), nil if the user never customised it.
+    let subStyle: [String: Any]?
 
     init?(message m: [String: Any], baseURL: URL) {
         func url(_ any: Any?) -> URL? {
@@ -81,5 +83,6 @@ struct PlayRequest {
         self.title = (m["title"] as? String) ?? items[0].title
         self.type = (m["type"] as? String) ?? (items.count > 1 ? "show" : "movie")
         self.backdrop = url(m["backdrop"])
+        self.subStyle = m["subStyle"] as? [String: Any]
     }
 }
