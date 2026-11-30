@@ -425,6 +425,7 @@ async function checkStatus() {
     if (!r.ok || !json) { if (r.status === 404 || !json) showRestartBanner(); return; }   // server.py older than these pages
     const j = await r.json();
     if (typeof j.online === "boolean") setOnline(j.online);
+    if (typeof j.imgProxy === "boolean") IMG_PROXY = j.imgProxy;
     if (j.version != null && j.version !== APP_VERSION) showRestartBanner();
   } catch {}
 }
@@ -549,6 +550,115 @@ function localStill(t) {
 /** a picture the user uploaded for this title (we can't know whether it has a title in it, so it's used as-is) */
 const customArt = (t) => (t.backdrop && !isTmdbImg(t.backdrop) && !isFanart(t.backdrop) && !/^blob:/.test(t.backdrop) && !BAD_IMG.has(t.backdrop) ? t.backdrop : null);
 const ok = (u) => (u && !BAD_IMG.has(u) ? u : null);
+/* Pictures go through the server's local image cache (/img) when it offers one (this computer, LAN, your tailnet):
+   a picture seen once then shows instantly, even on bad Wi-Fi. Public Funnel visitors load from TMDB's CDN directly. */
+let IMG_PROXY = !/\.ts\.net$/i.test(location.hostname), IMG_PROXY_OK = false;
+/* Browsers allow only ~6 parallel connections per host, and the page's own API calls (some wait several seconds for
+   artwork) share them. On this computer the pictures are fetched via the other loopback name (localhost <-> 127.0.0.1),
+   which the browser treats as a separate host with its own 6 connections. */
+const IMG_ORIGIN = location.hostname === "localhost" ? `${location.protocol}//127.0.0.1${location.port ? ":" + location.port : ""}`
+  : location.hostname === "127.0.0.1" ? `${location.protocol}//localhost${location.port ? ":" + location.port : ""}` : "";
+const px = (u) => (IMG_PROXY && u && /^https?:\/\//i.test(u) && (isTmdbImg(u) || isFanart(u)) ? IMG_ORIGIN + "/img?u=" + encodeURIComponent(u) : u);
+const lowRes = (u) => (isTmdbImg(u) ? u.replace(/\/(w\d+|original)\//, "/w300/") : null);
+const inView = (el, pad = 0) => {
+  if (!el || !el.isConnected) return false;
+  const r = el.getBoundingClientRect();
+  if (!r.width && !r.height) return false;
+  return r.bottom > -pad && r.top < innerHeight + pad && r.right > -pad && r.left < innerWidth + pad;
+};
+/* Image loading queue. On a slow link, bandwidth is the bottleneck, so: pictures on screen always go first (up to 8
+   in parallel); prefetches for cards just off screen get at most 2 and only while nothing visible is waiting; and a
+   queued prefetch whose card has been scrolled far away is dropped (the card re-arms and loads when it comes back),
+   so a fast scroll past 10 rows doesn't queue 100 pictures in front of the ones you stop on. (On-screen lane: 12 queued into the browser, which runs ~6 per host.) */
+const IMGQ = { hi: 0, lo: 0, q: [], active: new Set() };
+function viewDist(el) {   // 0 = on screen, otherwise distance in screens (vertical, or sideways within a row)
+  if (!el || !el.isConnected) return 99;
+  const r = el.getBoundingClientRect();
+  if (!r.width && !r.height) return 99;
+  const dy = r.top > innerHeight ? (r.top - innerHeight) / innerHeight : r.bottom < 0 ? -r.bottom / innerHeight : 0;
+  const dx = r.left > innerWidth ? (r.left - innerWidth) / innerWidth : r.right < 0 ? -r.right / innerWidth : 0;
+  return dy + dx;
+}
+function queueImg(im, src, { srcset, sizes, host, prio } = {}) {
+  IMGQ.q.push({ im, src, srcset, sizes, host, d: prio === 0 ? 0 : viewDist(host || im) });
+  pumpImg();
+}
+function reprioImg() {
+  for (const j of IMGQ.q) j.d = viewDist(j.host || j.im);
+  // a picture still downloading for a card you've scrolled well past is cancelled, freeing bandwidth for what's on screen
+  for (const j of [...IMGQ.active]) {
+    if (j.im.complete || !j.host || !j.host._lazy || viewDist(j.host) <= 2) continue;
+    j.cancel();
+  }
+}
+function pumpImg() {
+  for (;;) {
+    if (!IMGQ.q.length) return;
+    let bi = 0;
+    for (let i = 1; i < IMGQ.q.length; i++) if (IMGQ.q[i].d < IMGQ.q[bi].d) bi = i;
+    const j0 = IMGQ.q[bi];
+    if (j0.d === 0) { if (IMGQ.hi >= 12) return; }
+    else if (IMGQ.lo >= 3 || IMGQ.hi >= 6) return;
+    IMGQ.q.splice(bi, 1);
+    const j = j0;
+    if (j.host && (!j.host.isConnected)) continue;
+    if (j.d > 3 && j.host && j.host._lazy) {   // scrolled far away while waiting: drop, re-arm for later
+      j.host._near = false; j.host._imgObs = false; j.host._sig = null; j.host._paint();
+      continue;
+    }
+    const lane = j.d === 0 ? "hi" : "lo";
+    IMGQ[lane]++;
+    IMGQ.active.add(j);
+    let done = false;
+    const fin = () => { if (done) return; done = true; IMGQ[lane]--; IMGQ.active.delete(j); pumpImg(); };
+    j.cancel = () => {
+      j.im.onload = j.im.onerror = null;
+      j.im.removeAttribute("srcset"); j.im.src = "data:,";
+      const h = j.host; h._near = false; h._imgObs = false; h._sig = null;
+      fin(); h._paint();
+    };
+    j.im.addEventListener("load", fin, { once: true });
+    j.im.addEventListener("error", fin, { once: true });
+    setTimeout(fin, 12000);
+    try { j.im.fetchPriority = lane === "hi" ? "high" : "low"; } catch {}
+    if (j.srcset) { j.im.srcset = j.srcset; j.im.sizes = j.sizes; }
+    j.im.src = j.src;
+  }
+}
+/* When the browser is idle (and nothing visible is still loading), warm the first cards of the rows just above and
+   below the screen, nearest first, so scrolling a little finds pictures already there. */
+let idleT = null;
+function idlePrefetch() {
+  if (idleT) return;
+  const ric = window.requestIdleCallback || ((f) => setTimeout(() => f({ timeRemaining: () => 10 }), 120));
+  idleT = ric(() => {
+    idleT = null;
+    if (document.hidden) return;
+    if (IMGQ.hi || IMGQ.q.some((j) => j.d === 0)) { setTimeout(idlePrefetch, 500); return; }
+    const vh = innerHeight, rows = new Map();
+    for (const h of document.querySelectorAll(".art-pending")) {
+      const par = h.parentElement;
+      if (!par) continue;
+      let i = rows.get(par);
+      if (!i) { const r = par.getBoundingClientRect(); i = { d: r.top > vh ? r.top - vh : r.bottom < 0 ? -r.bottom : 0, list: [] }; rows.set(par, i); }
+      i.list.push(h);
+    }
+    const order = [...rows.entries()].filter(([, i]) => i.d < vh * 1.5).sort((a, b) => a[1].d - b[1].d);
+    let n = 0;
+    for (const [par, info] of order) {
+      for (const h of info.list) {
+        if (n >= 8) break;
+        if (Array.prototype.indexOf.call(par.children, h) < 8) { nearLoad(h); n++; }
+      }
+      if (n >= 8) break;
+    }
+    if (n) setTimeout(idlePrefetch, 600);
+  }, { timeout: 2000 });
+}
+addEventListener("scroll", () => {
+  clearTimeout(idlePrefetch._s);
+  idlePrefetch._s = setTimeout(() => { reprioImg(); pumpImg(); idlePrefetch(); }, 120);
+}, { passive: true });
 /** what to draw for a title.
     mode: "pending" (art on its way – neutral placeholder), "baked" (the picture already has the title in it: no overlay),
           "logo" (text-free picture + title logo), "text" (text-free picture or our gradient + white title text) */
@@ -604,8 +714,8 @@ const imgIO = "IntersectionObserver" in window
   ? new IntersectionObserver((ents) => ents.forEach((e) => {
       if (!e.isIntersecting) return;
       let s = e.target;
-      for (let i = 0; i < 7 && s; i++, s = s.nextElementSibling) nearLoad(s);
-    }), { rootMargin: "600px 0px" })
+      for (let i = 0; i < 12 && s; i++, s = s.nextElementSibling) nearLoad(s);
+    }), { rootMargin: "175% 0px" })
   : null;
 function nearLoad(h) {
   if (!h || h._near) return;
@@ -614,6 +724,7 @@ function nearLoad(h) {
   if (h._paint) { h._sig = null; h._paint(); }
 }
 function paintArt(t, { host, media, title, large = false, card = false, onImg, lazy = false }) {
+  host._lazy = lazy && !!imgIO;
   host._paint = () => {
     if (lazy && imgIO && !host._near) {   // not near the screen yet: keep the quiet placeholder, load later
       if (!host._imgObs) { host._imgObs = true; imgIO.observe(host); }
@@ -631,11 +742,13 @@ function paintArt(t, { host, media, title, large = false, card = false, onImg, l
     if (!p.img) {
       if (cur) { cur.classList.add("out"); setTimeout(() => cur.remove(), 400); }
       host.classList.remove("has-img");
-    } else if (!cur || cur.getAttribute("src") !== p.img) {
+    } else if (!cur || cur.getAttribute("src") !== px(p.img)) {
       const im = new Image();
       im.className = "art-img"; im.alt = ""; im.draggable = false; im.decoding = "async";
-      if (large) { try { im.fetchPriority = "high"; } catch {} }
+      let lqT = null;
       im.onload = () => {
+        clearTimeout(lqT);
+        if (/\/img\?u=/.test(im.currentSrc || im.src)) IMG_PROXY_OK = true;
         if (host._sig !== sig) return;
         if ((card || p.thumb) && !okLandscape(im)) { BAD_IMG.add(p.img); host._sig = null; return host._paint(); }
         const old = [...media.querySelectorAll(":scope > img.art-img, :scope > .art-blur")].filter((x) => x !== im);
@@ -645,7 +758,7 @@ function paintArt(t, { host, media, title, large = false, card = false, onImg, l
           const box = media.getBoundingClientRect(), br = box.width / Math.max(1, box.height), ir = im.naturalWidth / Math.max(1, im.naturalHeight);
           if (box.width && Math.abs(ir - br) / br > 0.02) {
             im.classList.add("fit-contain");
-            const bl = document.createElement("div"); bl.className = "art-blur"; bl.style.backgroundImage = `url("${p.img}")`;
+            const bl = document.createElement("div"); bl.className = "art-blur"; bl.style.backgroundImage = `url("${px(p.img)}")`;
             media.prepend(bl);
           }
         }
@@ -654,22 +767,45 @@ function paintArt(t, { host, media, title, large = false, card = false, onImg, l
         old.forEach((x) => { x.classList.add("out"); setTimeout(() => x.remove(), 450); });
         onImg && onImg(p.img, im);
       };
-      im.onerror = () => { BAD_IMG.add(p.img); if (host._sig === sig) { host._sig = null; host._paint(); } };
-      // 2x screens: the w1280 version when the server (or TMDB's size ladder) has one
+      im.onerror = () => {
+        clearTimeout(lqT);
+        // an older server without the image cache: stop using it and load straight from TMDB instead
+        if (/\/img\?u=/.test(im.currentSrc || im.src) && !IMG_PROXY_OK) { IMG_PROXY = false; if (host._sig === sig) { host._sig = null; host._paint(); } return; }
+        BAD_IMG.add(p.img); if (host._sig === sig) { host._sig = null; host._paint(); } };
+      // 2x screens: the w1280 version when the server (or TMDB's size ladder) has one. Cards are ~20% of the window,
+      // so even retina cards pick w780; w1280 is for hover cards / hero / modal.
       const hd = ok(p.hd) || (isTmdbImg(p.img) && /\/w780\//.test(p.img) ? big(p.img) : null);
-      if (hd && hd !== p.img) { im.srcset = `${p.img} 780w, ${hd} 1280w`; im.sizes = card ? "(min-width: 1400px) 16vw, (min-width: 1100px) 20vw, 34vw" : "100vw"; }
-      im.src = p.img;
+      const sizes = card ? "(min-width: 1400px) 16vw, (min-width: 1100px) 20vw, 34vw" : "100vw";
+      const srcset = hd && hd !== p.img ? `${px(p.img)} 780w, ${px(hd)} 1280w` : null;
+      queueImg(im, px(p.img), { srcset, sizes, host, prio: inView(host) ? 0 : undefined });
+      // slow network: a tiny low-res copy shows almost at once and the sharp picture fades in over it
+      const lq = lowRes(p.img);
+      if (lq && lq !== p.img && !media.querySelector(":scope > img.art-img.in")) {
+        lqT = setTimeout(() => {
+          if (im.complete && im.naturalWidth) return;
+          if (host._sig !== sig || media.querySelector(":scope > .art-lq")) return;
+          const q = new Image();
+          q.className = "art-lq"; q.alt = ""; q.draggable = false; q.decoding = "async";
+          q.onload = () => { if (host._sig === sig && !(im.complete && im.naturalWidth && im.parentNode)) { media.prepend(q); requestAnimationFrame(() => q.classList.add("in")); } };
+          try { q.fetchPriority = "high"; } catch {}
+          q.src = px(lq);
+          const drop = () => { q.classList.add("out"); setTimeout(() => q.remove(), 500); };
+          im.addEventListener("load", drop, { once: true });
+          im.addEventListener("error", drop, { once: true });
+        }, 700);
+      }
     }
     // title
     if (title) {
       if (p.mode === "logo") {
         const have = title.querySelector("img.logo-img");
-        if (!have || have.getAttribute("src") !== p.logo) {
+        if (!have || have.getAttribute("src") !== px(p.logo)) {
           const lg = new Image();
           lg.className = "logo-img"; lg.alt = t.title || ""; lg.draggable = false;
           lg.onload = () => { if (host._sig !== sig) return; title.querySelectorAll("img.logo-img").forEach((x) => x.remove()); title.prepend(lg); title.classList.add("has-logo"); };
           lg.onerror = () => { BAD_IMG.add(p.logo); if (host._sig === sig) { host._sig = null; host._paint(); } };
-          lg.src = p.logo;
+          lg.decoding = "async";
+          lg.src = px(p.logo);
         }
       } else {
         title.querySelectorAll("img.logo-img").forEach((x) => x.remove());
@@ -681,12 +817,13 @@ function paintArt(t, { host, media, title, large = false, card = false, onImg, l
   artSubscribe(host, [artKey(t), thumbKey(t) && "f:" + thumbKey(t)]);
   host._sig = null;
   host._paint();
+  if (lazy) idlePrefetch();
   if (artPending(t)) {
     if (lazy && artIO) { host._art = () => requestArt(t); artIO.observe(host); } else requestArt(t);
   }
 }
 const artIO = "IntersectionObserver" in window
-  ? new IntersectionObserver((ents) => ents.forEach((e) => { if (e.isIntersecting) { artIO.unobserve(e.target); e.target._art?.(); } }), { rootMargin: "300px 900px" })
+  ? new IntersectionObserver((ents) => ents.forEach((e) => { if (e.isIntersecting) { artIO.unobserve(e.target); e.target._art?.(); } }), { rootMargin: "200% 900px" })
   : null;
 /* ---------------------------------------------------------------- maturity + meta helpers */
 function maturityCls(m) {
@@ -969,9 +1106,15 @@ function rowEl(title, items, opts = {}) {
   const view = () => track.clientWidth - pad() * 2;
   const clamp = (o) => Math.max(0, Math.min(maxOff(), o));
   const snap = (o) => clamp(Math.round(o / step()) * step());
+  const warmAhead = () => {     // cards from the current position to two screens ahead load before you get there
+    const st = step() || 1, first = Math.max(0, Math.floor(offset / st) - 1), n = Math.ceil((view() * 2.5) / st) + 2;
+    for (let i = first; i < first + n && i < track.children.length; i++) nearLoad(track.children[i]);
+    clearTimeout(warmAhead._t); warmAhead._t = setTimeout(() => { reprioImg(); pumpImg(); }, 120);
+  };
   const apply = (anim = true) => {
     track.style.transition = anim ? "" : "none";
     track.style.transform = `translateX(${-offset}px)`;
+    if (offset > 0) warmAhead();
     const m = maxOff();
     L.classList.toggle("hidden", offset <= 2);
     R.classList.toggle("hidden", offset >= m - 2);
@@ -986,6 +1129,7 @@ function rowEl(title, items, opts = {}) {
   };
   L.onclick = () => pageBy(-1);
   R.onclick = () => pageBy(1);
+  row.addEventListener("pointerenter", () => { for (let i = 0, c = track.firstElementChild; c && i < 14; i++, c = c.nextElementSibling) nearLoad(c); }, { passive: true });
   requestAnimationFrame(() => apply(false));
   addEventListener("resize", () => { offset = clamp(offset); apply(false); });
 
