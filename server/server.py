@@ -5926,11 +5926,12 @@ def _norm_lists(lists, mylist=None):
                 items.append({"key": k, "added": (it.get("added") if isinstance(it, dict) else None) or 0})
         seen.add(l["id"])
         out.append({"id": str(l["id"]), "title": _clean_text(l.get("title"), 40) or "Untitled list",
-                    "subtitle": _clean_text(l.get("subtitle"), 80), "items": items[:MAX_LIST_ITEMS]})
+                    "subtitle": _clean_text(l.get("subtitle"), 80), "items": items[:MAX_LIST_ITEMS],
+                    "showOnHome": l.get("showOnHome") is True})
     default = next((l for l in out if l["id"] == LIST_DEFAULT_ID), None)
     if default is None:
         now = int(time.time())
-        default = {"id": LIST_DEFAULT_ID, "title": "My List", "subtitle": "",
+        default = {"id": LIST_DEFAULT_ID, "title": "My List", "subtitle": "", "showOnHome": False,
                    "items": [{"key": k, "added": now} for k in dict.fromkeys(x for x in (mylist or []) if isinstance(x, str) and x)]}
     out = [default] + [l for l in out if l["id"] != LIST_DEFAULT_ID]
     for i, l in enumerate(out):
@@ -5983,6 +5984,12 @@ def list_action(pid, body):
                 l["title"] = t
             if "subtitle" in body:
                 l["subtitle"] = _clean_text(body.get("subtitle"), 80)
+            if "showOnHome" in body:
+                l["showOnHome"] = body.get("showOnHome") is True
+            result = {}
+        elif action == "home":                              # show / hide one list as a row on Home
+            l = need(body.get("id"))
+            l["showOnHome"] = body.get("on") is True
             result = {}
         elif action == "delete":
             l = need(body.get("id"))

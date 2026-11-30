@@ -498,7 +498,8 @@ what finished within ~4 s and keeps warming the rest. The front end picks ~72% f
 user's own library (titles with art), skipping the profile's last 10 heroes; one choice per page per page load.
 ## Named lists (per profile)
 
-`/api/state?p=<pid>` now also returns `lists`: `[{id, title, subtitle, order, items:[{key, added}]}]`. Lists only show on the My List page (not Home).
+`/api/state?p=<pid>` now also returns `lists`: `[{id, title, subtitle, order, showOnHome, items:[{key, added}]}]`.
+Lists show on the My List page; a list appears as a row on Home only when its `showOnHome` is true (default false for every list, including My List).
 The first list is always the default **My List** (`id: "mylist"`); the old `mylist` array stays in sync with it
 (both ways: a PATCH of `mylist` from an older client rewrites that list's items, keeping `added` times).
 Keys are the same title ids the front end already stores (`movie:123`, `tv:456`, library ids).
@@ -506,7 +507,8 @@ Keys are the same title ids the front end already stores (`movie:123`, `tv:456`,
 - `GET /api/lists?p=<pid>` → `{lists}`
 - `POST /api/lists?p=<pid>` with JSON `{action, ...}` → `{ok, lists, mylist, created?}`; errors are 400 `{error}`.
   - `create {title, subtitle?, key?}` → `created: <id>` (max 50 lists)
-  - `rename|update {id, title?, subtitle?}`
+  - `rename|update {id, title?, subtitle?, showOnHome?}`
+  - `home {id, on: true|false}` — show / hide that list as a row on Home
   - `delete {id}` (My List can't be deleted)
   - `reorderLists {ids:[...]}` (My List always stays first)
   - `add {id | ids:[...], key}` (added to the front) / `remove {id | ids:[...], key}`
