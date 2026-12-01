@@ -1,12 +1,13 @@
 import Foundation
 
-/// Tiny blocking + async JSON helpers for talking to the local Nimbus server.
+/// Tiny blocking + async JSON helpers for talking to the Nimbus server (the one on this Mac, or the one
+/// this Mac is connected to — those requests carry this device's token and pin its certificate).
 enum HTTP {
     static let session: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 4
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: cfg)
+        return URLSession(configuration: cfg, delegate: PinningDelegate.shared, delegateQueue: nil)
     }()
 
     private final class Box: @unchecked Sendable { var value: [String: Any]? }
@@ -15,6 +16,7 @@ enum HTTP {
     static func getJSONBlocking(_ url: URL, timeout: TimeInterval = 2) -> [String: Any]? {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
+        RemoteAuth.authorize(&request)
         let box = Box()
         let done = DispatchSemaphore(value: 0)
         let task = session.dataTask(with: request) { data, response, _ in
@@ -33,7 +35,9 @@ enum HTTP {
 
     static func getJSON(_ url: URL) async -> [String: Any]? {
         do {
-            let (data, response) = try await session.data(from: url)
+            var request = URLRequest(url: url.absoluteURL)
+            RemoteAuth.authorize(&request)
+            let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
             return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         } catch {
@@ -44,7 +48,9 @@ enum HTTP {
     /// GET returning any JSON value (object or array); nil on any error or non-200.
     static func getJSONAny(_ url: URL) async -> Any? {
         do {
-            let (data, response) = try await session.data(from: url)
+            var request = URLRequest(url: url.absoluteURL)
+            RemoteAuth.authorize(&request)
+            let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
             return try? JSONSerialization.jsonObject(with: data)
         } catch {
@@ -57,6 +63,7 @@ enum HTTP {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        RemoteAuth.authorize(&request)
         do {
             let (data, _) = try await session.data(for: request)
             return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]

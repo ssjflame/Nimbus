@@ -127,7 +127,7 @@ final class EncodeMonitor: ObservableObject {
     }
 
     func refresh() async {
-        guard let base = AppModel.shared.baseURL,
+        guard let base = AppModel.shared.localBaseURL,
               let url = URL(string: "/api/encode/queue", relativeTo: base) else {
             apply(jobs: [], mode: nil, paused: false, reachable: false)
             return
@@ -188,7 +188,7 @@ final class EncodeMonitor: ObservableObject {
     }
 
     private func control(_ body: [String: Any], jobId: String?) {
-        guard let base = AppModel.shared.baseURL,
+        guard let base = AppModel.shared.localBaseURL,
               let url = URL(string: "/api/encode/control", relativeTo: base) else { return }
         var b = body
         if let jobId { b["jobId"] = jobId }

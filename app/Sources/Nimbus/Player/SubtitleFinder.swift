@@ -44,12 +44,13 @@ enum SubFinderAPI {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 60
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: cfg)
+        return URLSession(configuration: cfg, delegate: PinningDelegate.shared, delegateQueue: nil)
     }()
 
     /// GET (body nil) or POST JSON; returns the JSON object (also for error statuses) and the HTTP status (0 = no answer).
     static func request(_ url: URL, body: [String: Any]? = nil) async -> ([String: Any]?, Int) {
         var req = URLRequest(url: url.absoluteURL)
+        RemoteAuth.authorize(&req)
         if let body {
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")

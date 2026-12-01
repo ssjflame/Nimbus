@@ -1,0 +1,146 @@
+import Foundation
+import CryptoKit
+import Security
+
+/// The Nimbus server this Mac is connected to when it runs as a client ("Connect to a server").
+/// Saved between launches: addresses to try, the HTTPS certificate fingerprint to pin, and (in the Keychain) this
+/// device's token.
+struct RemoteLink: Codable, Equatable {
+    var id: String = ""
+    var name: String = ""
+    /// Candidate base URLs ("http://192.168.1.20:8000"), best first: home Wi-Fi → direct → Tailscale.
+    var urls: [String] = []
+    /// SHA-256 of the server's self-signed certificate (lower-case hex), "" until known.
+    var fingerprint: String = ""
+    var token: String = ""
+}
+
+/// Thread-safe view of the current link for code that runs off the main thread (URLSession delegates, mpv set-up).
+/// Only requests to the connected server's own hosts ever get the token or the pinned-certificate treatment.
+enum RemoteAuth {
+    private static let lock = NSLock()
+    private static var hosts: Set<String> = []
+    private static var token = ""
+    private static var fingerprint = ""
+    /// Called (on any thread) when an unknown certificate was accepted on first use, so it can be saved.
+    static var onFirstUseFingerprint: ((String) -> Void)?
+
+    static func update(_ link: RemoteLink?) {
+        lock.lock(); defer { lock.unlock() }
+        guard let link else { hosts = []; token = ""; fingerprint = ""; return }
+        hosts = Set(link.urls.compactMap { URL(string: $0)?.host?.lowercased() })
+        token = link.token
+        fingerprint = normalise(link.fingerprint)
+    }
+
+    static var isClient: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !hosts.isEmpty
+    }
+
+    static func isRemoteHost(_ host: String?) -> Bool {
+        guard let host = host?.lowercased(), !host.isEmpty else { return false }
+        lock.lock(); defer { lock.unlock() }
+        return hosts.contains(host) || hosts.contains(host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
+    }
+
+    /// The token for a request to `url`, or nil when the URL isn't the connected server.
+    static func token(for url: URL?) -> String? {
+        guard let url, isRemoteHost(url.host) else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        return token.isEmpty ? nil : token
+    }
+
+    static func authorize(_ request: inout URLRequest) {
+        if let t = token(for: request.url) { request.setValue("Bearer " + t, forHTTPHeaderField: "Authorization") }
+    }
+
+    static func normalise(_ fp: String) -> String {
+        fp.lowercased().filter { $0.isHexDigit }
+    }
+
+    static func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Decide a TLS server-trust challenge. The connected server's self-signed certificate is accepted only when it
+    /// matches the pinned fingerprint; with no fingerprint yet, the first certificate seen is pinned (trust on first use).
+    /// Everything else gets the system's normal checks.
+    static func evaluate(_ challenge: URLAuthenticationChallenge) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = space.serverTrust, isRemoteHost(space.host) else {
+            return (.performDefaultHandling, nil)
+        }
+        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first else {
+            return (.cancelAuthenticationChallenge, nil)
+        }
+        let seen = sha256Hex(SecCertificateCopyData(leaf) as Data)
+        lock.lock()
+        let pinned = fingerprint
+        lock.unlock()
+        if !pinned.isEmpty {
+            return seen == pinned ? (.useCredential, URLCredential(trust: trust)) : (.cancelAuthenticationChallenge, nil)
+        }
+        // A certificate the system already trusts (a real domain with a real certificate) needs no pin.
+        if SecTrustEvaluateWithError(trust, nil) { return (.performDefaultHandling, nil) }
+        lock.lock()
+        fingerprint = seen
+        lock.unlock()
+        onFirstUseFingerprint?(seen)
+        return (.useCredential, URLCredential(trust: trust))
+    }
+
+    // MARK: Keychain
+
+    private static let service = "io.github.ssjflame.nimbus.server-link"
+    private static let account = "current"
+
+    private static let defaultsKey = "serverLink"
+
+    /// Addresses, name and fingerprint live in the app's preferences; only the token is a Keychain secret. (If the
+    /// Keychain can't be read — e.g. right after an update of this unsigned app — the link survives and the token is
+    /// picked up again from the page's sign-in cookie.)
+    static func loadLink() -> RemoteLink? {
+        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
+              var link = try? JSONDecoder().decode(RemoteLink.self, from: data), !link.urls.isEmpty else { return nil }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+            kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var out: CFTypeRef?
+        if SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let secret = out as? Data {
+            link.token = String(data: secret, encoding: .utf8) ?? ""
+        } else {
+            link.token = ""
+        }
+        return link
+    }
+
+    static func saveLink(_ link: RemoteLink?) {
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(base as CFDictionary)
+        guard let link else { UserDefaults.standard.removeObject(forKey: defaultsKey); return }
+        var plain = link
+        plain.token = ""
+        if let data = try? JSONEncoder().encode(plain) { UserDefaults.standard.set(data, forKey: defaultsKey) }
+        guard !link.token.isEmpty, let secret = link.token.data(using: .utf8) else { return }
+        var add = base
+        add[kSecValueData as String] = secret
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(add as CFDictionary, nil)
+    }
+}
+
+/// URLSession delegate for every native request to a Nimbus server: pins the connected server's certificate.
+final class PinningDelegate: NSObject, URLSessionDelegate {
+    static let shared = PinningDelegate()
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let (disposition, credential) = RemoteAuth.evaluate(challenge)
+        completionHandler(disposition, credential)
+    }
+}

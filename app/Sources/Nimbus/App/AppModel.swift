@@ -31,6 +31,14 @@ final class AppModel: ObservableObject {
             switchSource()
         }
     }
+    /// Connected to another server ("client mode"): also keep this Mac's own server running in the background.
+    @Published var alsoServeLocally: Bool = UserDefaults.standard.bool(forKey: "alsoServeLocally") {
+        didSet {
+            guard oldValue != alsoServeLocally else { return }
+            UserDefaults.standard.set(alsoServeLocally, forKey: "alsoServeLocally")
+            applyAlsoServe()
+        }
+    }
     /// True while running the server bundled inside the app (the normal, update-friendly setup).
     @Published private(set) var usingBundledServer = false
     /// The native player currently shown over the web UI (nil = browsing).
@@ -52,18 +60,43 @@ final class AppModel: ObservableObject {
         return nil
     }
 
+    /// True when this Mac shows another Nimbus server's library instead of its own.
+    var isClient: Bool { ClientMode.shared.isClient }
+
+    /// This Mac's own server (nil when it isn't running), whatever the window is showing.
+    var localBaseURL: URL? {
+        guard let port else { return nil }
+        return URL(string: "http://127.0.0.1:\(port)")
+    }
+
+    /// The server the window and the player talk to: the connected one in client mode, else this Mac's own.
     var baseURL: URL? {
+        if isClient { return ClientMode.shared.activeURL }
         guard let port else { return nil }
         return URL(string: "http://127.0.0.1:\(port)")
     }
 
     var statusLine: String {
+        if isClient {
+            let name = ClientMode.shared.serverName
+            switch ClientMode.shared.status {
+            case .connected: return "Connected to \(name)"
+            case .unreachable: return "Can't reach \(name)"
+            default: return "Connecting to \(name)…"
+            }
+        }
         switch serverState {
         case .idle: return "Nimbus is stopped"
         case .starting: return "Starting Nimbus…"
         case .running(let port, let owned): return owned ? "Running on port \(port)" : "Using the Nimbus already running (port \(port))"
         case .failed: return "Nimbus couldn't start"
         }
+    }
+
+    /// Client mode with "Also use this Mac as a server": how this Mac's own server is doing.
+    var ownServerLine: String {
+        if let port { return "This Mac's server: port \(port)" }
+        return "This Mac's server: starting…"
     }
 
     // MARK: where things live
@@ -91,8 +124,14 @@ final class AppModel: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
-        startFromPreferredSource()
-        EncodeMonitor.shared.start()
+        if isClient {
+            // Connected to another server: don't run a library server here (unless asked to keep one going).
+            ClientMode.shared.begin()
+            if alsoServeLocally { startFromPreferredSource() }
+        } else {
+            startFromPreferredSource()
+            EncodeMonitor.shared.start()
+        }
         healthTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.server?.healthCheck() }
         }
@@ -107,6 +146,87 @@ final class AppModel: ObservableObject {
             useFolder(chosen)
         } else {
             serverState = .failed("Choose your Nimbus folder (the one with server.py) to get started.")
+        }
+    }
+
+    // MARK: client mode ("Connect to a server")
+
+    /// The page asked to join another server (address + where its page should open, e.g. "#/pair?c=123456").
+    @discardableResult
+    func connectToServer(_ address: String, hash: String, fingerprint: String = "", more: [String] = []) -> Bool {
+        guard ClientMode.shared.connect(to: address, hash: hash, fingerprint: fingerprint, more: more) else { return false }
+        enterClientMode()
+        return true
+    }
+
+    @discardableResult
+    func connectToServer(pairLink: String) -> Bool {
+        guard ClientMode.shared.connect(pairLink: pairLink) else { return false }
+        enterClientMode()
+        return true
+    }
+
+    private func enterClientMode() {
+        PlayerWindowManager.shared.closeAll()
+        EncodeMonitor.shared.stop()
+        if !alsoServeLocally, let server {
+            self.server = nil
+            serverState = .idle
+            server.stop {}
+        }
+        objectWillChange.send()
+    }
+
+    /// Back to this Mac's own server. `signOut` also removes this Mac from the other server's device list.
+    func leaveServer(signOut: Bool) {
+        guard isClient else { return }
+        PlayerWindowManager.shared.closeAll()
+        ClientMode.shared.leave(signOut: signOut) { [weak self] in
+            guard let self else { return }
+            self.objectWillChange.send()
+            if self.server == nil { self.startFromPreferredSource() }
+            EncodeMonitor.shared.start()
+        }
+    }
+
+    private func applyAlsoServe() {
+        guard started, isClient else { return }
+        if alsoServeLocally {
+            if server == nil { startFromPreferredSource() }
+        } else if let server {
+            self.server = nil
+            serverState = .idle
+            server.stop {}
+        }
+        WebBridge.broadcastClient()
+    }
+
+    /// Menu bar → "Connect to a Server…": ask for the address, then open that server's sign-in page.
+    func promptConnectToServer() {
+        let alert = NSAlert()
+        alert.messageText = "Connect to a Nimbus server"
+        alert.informativeText = "Enter the server's address (shown on the server under Settings → Account → Add a device), for example 192.168.1.20:8000."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.placeholderString = "192.168.1.20:8000"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Connect")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        var text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        if text.lowercased().hasPrefix("nimbus://") {
+            if connectToServer(pairLink: text) { showMainWindow() }
+            return
+        }
+        if !text.lowercased().hasPrefix("http://") && !text.lowercased().hasPrefix("https://") { text = "http://" + text }
+        if connectToServer(text, hash: "#/signin") {
+            showMainWindow()
+        } else {
+            let bad = NSAlert()
+            bad.messageText = "That doesn't look like a server address"
+            bad.informativeText = "Use something like 192.168.1.20:8000 or https://nimbus.example.com."
+            bad.runModal()
         }
     }
 
@@ -200,6 +320,7 @@ final class AppModel: ObservableObject {
     }
 
     func restartServer() {
+        if isClient, server == nil { ClientMode.shared.probe(keepCurrent: false); return }
         guard let server else { start(); return }
         serverState = .starting
         server.restart()
@@ -251,7 +372,7 @@ final class AppModel: ObservableObject {
     }
 
     func openInBrowser() {
-        if let baseURL { NSWorkspace.shared.open(baseURL) }
+        if let localBaseURL { NSWorkspace.shared.open(localBaseURL) }
     }
 
     func revealFolder() {
@@ -280,7 +401,7 @@ final class AppModel: ObservableObject {
 
     /// When we're using a Nimbus that was already running, make sure it knows about the Drive folder too.
     private func registerDriveWithRunningServer() {
-        guard drive.mountedByUs || connectDrive, let baseURL else { return }
+        guard drive.mountedByUs || connectDrive, let baseURL = localBaseURL else { return }
         let path = drive.libraryPath.path
         guard FileManager.default.fileExists(atPath: path) else { return }
         Task {

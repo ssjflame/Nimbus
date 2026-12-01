@@ -160,6 +160,8 @@ final class PlayerModel: ObservableObject {
         self.request = request
         self.bridge = bridge
         self.audioPrefs = request.audioPrefs
+        // Connected to another server: start at that server's default for where this Mac is (home Wi-Fi / away).
+        if let q = ClientMode.shared.defaultQuality { self.streamQuality = q }
     }
 
     /// Language preferences for this show (updated when you pick a track, so the next episodes follow it).
@@ -1439,7 +1441,8 @@ final class PlayerModel: ObservableObject {
         var req = URLRequest(url: url.absoluteURL)
         req.httpMethod = "POST"
         req.timeoutInterval = 3
-        URLSession.shared.dataTask(with: req).resume()
+        RemoteAuth.authorize(&req)
+        HTTP.session.dataTask(with: req).resume()
     }
 
     // MARK: progress (→ Nimbus web page → server, exactly like the web player)
