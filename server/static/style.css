@@ -2522,6 +2522,11 @@ button, .btn, .round-btn, a.btn, [role="button"] { cursor: pointer; -webkit-tap-
 /* ---------- Library & Settings: concise section cards ---------- */
 .lib-btn { gap: 6px; }
 .lib-btn svg path, .lib-btn svg rect { stroke: currentColor; }
+.set-btn { gap: 6px; }
+.set-btn svg path, .set-btn svg circle { stroke: currentColor; }
+.lib-btn + .set-btn { margin-left: -8px; }   /* Library and Settings sit together as a pair */
+.add-btn.on { border-color: rgba(255,255,255,.75); background: rgba(255,255,255,.08); }
+@media (max-width: 1100px) { .set-btn span { display: none; } .set-btn { padding: 0 8px; } }
 .set-card { background: var(--bg-elev, #1a1a1a); border: 1px solid var(--border, rgba(255,255,255,.08)); border-radius: var(--r-lg, 12px);
   padding: 18px 20px; margin-bottom: 14px; max-width: 920px; }
 .set-card > h3 { font-size: 17px; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
