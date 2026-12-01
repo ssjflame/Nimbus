@@ -22,6 +22,7 @@ window.NimbusRemote = (() => {
         `<button type="button" class="rem-mode" role="radio" data-mode="${v}">${l}</button>`).join("")}</div>
       <p class="set-sub rem-mode-sub"></p>
       <label class="rem-check"><input type="checkbox" data-lan> <span>Also allow devices on my home Wi-Fi</span></label>
+      <label class="rem-check rem-auto-check" hidden><input type="checkbox" data-automap> <span>Set up my router automatically</span></label>
       <form class="fa-form rem-pf" autocomplete="off" hidden>
         <div class="field"><label for="remHost">Your public address</label>
           <input id="remHost" name="publicHost" type="text" placeholder="203.0.113.7 or home.example.org" spellcheck="false"></div>
@@ -36,7 +37,8 @@ window.NimbusRemote = (() => {
     </section>`);
     after.after(card);
     const q = (s) => card.querySelector(s);
-    const chip = q(".rem-chip"), info = q(".rem-info"), msg = q(".rem-msg"), pf = q(".rem-pf"), lan = q("[data-lan]");
+    const chip = q(".rem-chip"), info = q(".rem-info"), msg = q(".rem-msg"), pf = q(".rem-pf"), lan = q("[data-lan]"), auto = q("[data-automap]");
+    let poll = null;
     let st = null;
     const say = (t, bad) => { msg.textContent = t || ""; msg.classList.toggle("rem-bad", !!bad); };
 
@@ -46,6 +48,12 @@ window.NimbusRemote = (() => {
       q(".rem-mode-sub").textContent = MODES.find((m) => m[0] === j.mode)[2];
       lan.checked = !!j.lan;
       pf.hidden = j.mode !== "portforward";
+      q(".rem-auto-check").hidden = j.mode !== "portforward";
+      auto.checked = j.autoMap !== false;
+      const a = j.auto || {};
+      // the router conversation takes a few seconds: keep looking until it has an answer
+      clearTimeout(poll);
+      if (j.mode === "portforward" && j.autoMap !== false && a.state === "off" && card.isConnected) poll = setTimeout(() => api("status").then(paint).catch(() => {}), 1500);
       if (document.activeElement !== pf.elements.publicHost) pf.elements.publicHost.value = j.publicHost || "";
       if (document.activeElement !== pf.elements.port) pf.elements.port.value = j.port;
       chip.innerHTML = j.mode === "off" && !j.lan ? `<span class="chip-na">off</span>` : `<span class="chip-ok">● on</span>`;
@@ -56,10 +64,21 @@ window.NimbusRemote = (() => {
         : "Install the free Tailscale app on this computer and on your phone, and sign in to both with the same account."}</p>`);
       if (j.mode === "portforward") {
         if (!j.authEnforced) rows.push(`<p class="rem-warn">Nimbus stays closed to the internet until accounts are set up, so strangers can never browse your library.</p>`);
-        rows.push(`<div class="rem-rule"><b>Router rule to add</b>
+        const manual = a.state !== "mapped";
+        if (a.state === "mapped") rows.push(`<p class="rem-ok"><b>Router configured automatically ✓</b>
+          <span>${esc(a.router || "Your router")} now sends port <code>${a.externalPort}</code> to this computer (${esc(a.method)}). Nimbus keeps it renewed and removes it when you turn this off.</span></p>`);
+        else if (a.state === "cgnat") rows.push(`<p class="rem-warn"><b>Port forwarding can’t work on this connection.</b>
+          ${a.cgnat ? "Your internet provider shares one public address between many homes (carrier-grade NAT)"
+            : "Your router sits behind another router (double NAT)"}: its outside address is <code>${esc(a.externalIp)}</code>, which the internet can’t reach.
+          <button class="small-btn" type="button" data-use-ts>Use Tailscale instead</button></p>`);
+        else if (a.state === "failed") rows.push(`<p class="rem-warn"><b>${a.refused ? "Your router didn’t allow it" : "Your router didn’t answer"} — add this rule manually.</b>
+          ${a.refused ? "" : "Automatic setup needs UPnP or NAT-PMP switched on in the router. "}<button class="small-btn ghost" type="button" data-retry>Try again</button></p>`);
+        else if (j.autoMap !== false) rows.push(`<p class="set-sub rem-working">Asking your router to open the port…</p>`);
+        if (manual && a.state !== "cgnat") rows.push(`<div class="rem-rule"><b>Router rule to add</b>
           <span>Protocol <code>TCP</code></span><span>Outside port <code>${j.rule.externalPort}</code></span>
           <span>Send to <code>${esc(j.rule.internalIp || "this computer")}</code> port <code>${j.rule.internalPort}</code></span></div>
           <p class="set-sub">Look for “Port forwarding” or “Virtual server” in your router’s settings. To check it works, turn Wi-Fi off on your phone and open the address below over mobile data.</p>`);
+        if (!manual && !j.publicHost) rows.push(`<p class="set-sub">Home internet addresses can change. If yours does, Nimbus picks up the new one from the router; a free dynamic-DNS name in “Your public address” keeps one address for good.</p>`);
         if (j.publicIp && !j.publicHost) rows.push(`<p class="set-sub">Your public address looks like <code>${esc(j.publicIp)}</code>.</p>`);
       }
       if (j.urls.length) rows.push(`<div class="rem-urls"><b>Addresses for your other devices</b>${j.urls.map((u) =>
@@ -68,6 +87,9 @@ window.NimbusRemote = (() => {
         <button class="small-btn ghost" type="button" data-regen>New certificate</button></p>`);
       if (j.test) rows.push(`<p class="${j.test.ok ? "set-sub" : "rem-warn"}">${esc(j.test.detail)}</p>`);
       info.innerHTML = rows.join("");
+      const retry = info.querySelector("[data-retry]"), useTs = info.querySelector("[data-use-ts]");
+      if (retry) retry.onclick = async () => { say("Asking your router…"); try { paint(await api("automap", {})); say(""); } catch (e) { say(e.message, true); } };
+      if (useTs) useTs.onclick = () => save({ mode: "tailscale" });
       const regen = info.querySelector("[data-regen]");
       if (regen) regen.onclick = async () => {
         if (!confirm("Make a new certificate? Devices you've already connected over HTTPS will need to pair again.")) return;
@@ -77,6 +99,7 @@ window.NimbusRemote = (() => {
     const save = async (body, done) => { try { paint(await api("settings", body)); say(done || "Saved."); } catch (e) { say(e.message, true); api("status").then(paint).catch(() => {}); } };
     card.querySelectorAll(".rem-mode").forEach((b) => { b.onclick = () => save({ mode: b.dataset.mode }); });
     lan.onchange = () => save({ lan: lan.checked });
+    auto.onchange = () => save({ autoMap: auto.checked });
     pf.onsubmit = (e) => { e.preventDefault(); save({ publicHost: pf.elements.publicHost.value, port: Number(pf.elements.port.value) }); };
     q("[data-test]").onclick = async () => { say("Testing…"); try { const t = await api("test", {}); paint(await api("status")); say(t.ok ? "Reachable." : ""); } catch (e) { say(e.message, true); } };
     q("[data-ip]").onclick = async () => {
