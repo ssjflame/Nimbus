@@ -6470,6 +6470,8 @@ def profile_action(body, owner=None):
             f = state_file(pid) if mine else None
             if f and f.exists():
                 f.unlink()
+            if f:
+                (DATA / "sync" / f"{pid}.json").unlink(missing_ok=True)   # a reused profile id starts a fresh sync history
             try:
                 nimbus_recs.forget(pid)
             except Exception:
@@ -6687,6 +6689,46 @@ def list_action(pid, body):
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         write_json(f, st)
     return dict(result, ok=True, lists=lists, mylist=st["mylist"])
+
+
+# ---- sync for other devices (sync.py): the state file stays the truth; a sidecar numbers every change so a
+# phone or second computer can pull what's new and push what it queued offline. Changes made through
+# /api/state and /api/lists are noticed by diffing, so the web UI and the Mac app need nothing new.
+SYNC_DIR = DATA / "sync"
+
+
+def _sync_run(pid, fn):
+    f = state_file(pid)
+    if not f or pid not in {p["id"] for p in load_profiles()}:
+        raise ValueError("Unknown profile")
+    mf = SYNC_DIR / f"{pid}.json"
+    now = int(time.time() * 1000)
+    with STATE_LOCK:
+        st = get_state(pid)
+        meta = nimbus_sync.ensure_meta(read_json(mf) if mf.exists() else None)
+        before = (meta["seq"], meta["floor"], len(meta["ids"]))
+        out, dirty = fn(st, meta, now)
+        if dirty:
+            st["lists"] = _norm_lists(st["lists"])
+            st["mylist"] = [i["key"] for i in st["lists"][0]["items"]]
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            write_json(f, st)
+        if dirty or before != (meta["seq"], meta["floor"], len(meta["ids"])) or not mf.exists():
+            SYNC_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = mf.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(meta, separators=(",", ":"), ensure_ascii=False), "utf-8")
+            tmp.replace(mf)
+    return out
+
+
+def sync_pull(pid, since, limit=None):
+    return _sync_run(pid, lambda st, meta, now: (nimbus_sync.pull(st, meta, since, now, limit or nimbus_sync.MAX_PAGE), False))
+
+
+def sync_push(pid, body):
+    if not isinstance(body, dict):
+        raise ValueError("Expected {changes: [...]}")
+    return _sync_run(pid, lambda st, meta, now: nimbus_sync.push(st, meta, body, now))
 
 
 def patch_state(pid, patch):
@@ -7234,6 +7276,7 @@ def start_backup_scheduler():
 # ---------------------------------------------------------------- shrinking files (encode.py)
 import encode as nimbus_encode
 import recs as nimbus_recs
+import sync as nimbus_sync
 
 
 def _encode_title_of(vid):
@@ -7820,6 +7863,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path == "/api/lists":
                 qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
                 return self.send_json({"lists": get_state(qs.get("p"))["lists"]})
+            if path == "/api/sync":                          # other devices: what changed since my cursor?
+                qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+                try:
+                    lim = int(qs.get("limit") or 0)
+                    return self.send_json(sync_pull(qs.get("p"), qs.get("since"), lim))
+                except ValueError as e:
+                    return self.send_error_json(400, str(e))
             if path == "/api/play":
                 qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
                 caps = json.loads(qs.get("caps") or "{}")
@@ -8104,6 +8154,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if n > 100_000:
                     raise ValueError("Too big")
                 return self.send_json(list_action(qs.get("p"), self.read_body_json()))
+            if path == "/api/sync":                          # other devices: here is what I changed (maybe offline)
+                if n > 4_000_000:
+                    raise ValueError("Too big")
+                return self.send_json(sync_push(qs.get("p"), self.read_body_json()))
             if not self.can_manage():
                 self.close_connection = True
                 return self.send_error_json(403, "Adding and editing titles only works on the computer running " + BRAND)
