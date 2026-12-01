@@ -58,6 +58,8 @@ struct PlayRequest {
     let themeAccentHex: String?
     /// Other copies of this film on linked devices (empty unless there are at least two).
     var versions: [VersionOption] = []
+    /// Settings → Playback → "Quality on this device" (the page's localStorage): auto | max | 1080p | 720p | 480p | saver.
+    var deviceQuality: String?
 
     init?(message m: [String: Any], baseURL: URL) {
         func url(_ any: Any?) -> URL? {
@@ -133,5 +135,6 @@ struct PlayRequest {
             return VersionOption(path: p, label: (v["label"] as? String) ?? "Version", selected: (v["selected"] as? Bool) ?? false)
         }
         self.versions = parsed.count > 1 ? parsed : []
+        self.deviceQuality = m["quality"] as? String
     }
 }

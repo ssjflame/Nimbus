@@ -96,6 +96,10 @@ final class PlayerWindowManager: NSObject {
             default: break
             }
         }
+        if model.showQualityMenu, event.keyCode == 53 {          // Esc closes the Quality menu, not the player
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showQualityMenu = false }
+            return nil
+        }
         if model.showTrackMenu {                                 // the settings panel is open: it gets the keys
             if event.keyCode == 53 {                             // Esc closes the panel, not the player
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showTrackMenu = false }
