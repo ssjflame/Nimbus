@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.nimbus.android.NimbusApp
+import app.nimbus.android.R
 import app.nimbus.android.data.Row as MediaRow
 import app.nimbus.android.data.Title
 import app.nimbus.android.ui.theme.Nimbus
@@ -59,7 +60,7 @@ fun app(): NimbusApp = LocalContext.current.applicationContext as NimbusApp
 @Composable
 fun Wordmark(size: Int = 34, modifier: Modifier = Modifier) {
     androidx.compose.foundation.Image(
-        painter = androidx.compose.ui.res.painterResource(app.nimbus.android.R.drawable.wordmark), contentDescription = "Nimbus",
+        painter = androidx.compose.ui.res.painterResource(R.drawable.wordmark), contentDescription = "Nimbus",
         modifier = modifier.height((size * 1.05f).dp).aspectRatio(2557f / 820f),
     )
 }

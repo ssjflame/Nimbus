@@ -17,6 +17,7 @@ import app.nimbus.android.data.PairLink
 import app.nimbus.android.ui.main.MainShell
 import app.nimbus.android.ui.onboarding.Onboarding
 import app.nimbus.android.ui.onboarding.ProfilePicker
+import app.nimbus.android.ui.theme.Nimbus
 import app.nimbus.android.ui.theme.NimbusTheme
 import kotlinx.coroutines.launch
 
@@ -34,7 +35,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             NimbusTheme {
                 val session by app.session.state.collectAsState()
-                androidx.compose.runtime.LaunchedEffect(session.prefs) { app.nimbus.android.ui.theme.Nimbus.apply(session.pref("accent", "nimbus"), session.pref("bg", "navy")) }
+                androidx.compose.runtime.LaunchedEffect(session.prefs) { Nimbus.apply(session.pref("accent", "nimbus"), session.pref("bg", "navy")) }
                 val size = calculateWindowSizeClass(this)     // recalculated on fold / unfold / rotate / resize
                 when {
                     !loaded -> Loading()
