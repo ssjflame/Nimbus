@@ -7759,6 +7759,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         try:
             n = int(self.headers.get("Content-Length") or 0)
+            if path == "/api/prowlarr/grab":   # .torrent via Prowlarr -> default torrent app (host only)
+                if not self.can_use_prowlarr():
+                    self.close_connection = True
+                    return self.send_error_json(403, "Prowlarr is available on the computer running Nimbus.")
+                if n <= 0 or n > 1024 or self.headers.get_content_type() != "application/json":
+                    self.close_connection = True
+                    return self.send_error_json(400, "Expected a JSON grab request.")
+                body = self.read_body_json()
+                if not isinstance(body, dict) or not isinstance(body.get("id"), str) or len(body["id"]) > 64:
+                    raise ValueError("Expected a result id.")
+                try:
+                    return self.send_json(prowlarr.grab(load_config(), body["id"], str(DATA / "torrents")))
+                except prowlarr.ProwlarrError as e:
+                    return self.send_error_json(502, str(e))
             if path in ("/api/prowlarr/config", "/api/prowlarr/indexers"):
                 if not self.can_use_prowlarr():
                     self.close_connection = True

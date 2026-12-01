@@ -182,7 +182,11 @@ window.NimbusProwlarr = (() => {
           <div class="prow-idx">${esc(row.indexer || "—")}</div>
           <div class="prow-links">
             ${row.details ? `<a class="round-btn prow-act" href="${esc(row.details)}" target="_blank" rel="noopener noreferrer" title="Release details" aria-label="Release details">${I.info}</a>` : ""}
-            ${row.magnet ? `<a class="round-btn prow-act prow-mag" href="${esc(row.magnet)}" title="Open in your torrent app" aria-label="Open magnet in your torrent app">${window.NimbusIcons ? NimbusIcons.icon("download", { size: 18 }) : I.down}</a>` : ""}
+            ${(() => {
+              const can = row.magnet || row.grab;
+              const tip = can ? "Download with your torrent app" : "No magnet or .torrent available for this release";
+              return `<button type="button" class="btn btn-accent prow-dl" ${row.magnet ? `data-magnet="${esc(row.magnet)}"` : ""} ${row.grab ? `data-grab="${esc(row.grab)}"` : ""} ${can ? "" : "disabled"} title="${tip}" aria-label="${tip}">${window.NimbusIcons ? NimbusIcons.icon("download", { size: 16 }) : I.down}<span>Download</span></button>`;
+            })()}
           </div>
         </article>`);
       }));
@@ -260,6 +264,34 @@ window.NimbusProwlarr = (() => {
       search();
     }).catch((error) => { if (!attempted.signal.aborted) setState("error", error.message); });
   }
+
+  // Hand a magnet link to the default torrent app. In the Mac app the bridge opens it natively;
+  // in a browser a normal link click does the same through the OS.
+  function openMagnet(magnet) {
+    const bridge = window.webkit?.messageHandlers?.nimbus;
+    if (bridge) { bridge.postMessage({ action: "openMagnet", url: magnet }); return; }
+    const a = document.createElement("a");
+    a.href = magnet; a.rel = "noopener"; a.style.display = "none";
+    document.body.append(a); a.click(); a.remove();
+  }
+  async function download(btn) {
+    if (btn.disabled || btn.classList.contains("busy")) return;
+    const sent = () => (typeof toast === "function" ? toast("Sent to your torrent app") : null);
+    if (btn.dataset.magnet) { openMagnet(btn.dataset.magnet); sent(); return; }
+    btn.classList.add("busy"); btn.setAttribute("aria-busy", "true");
+    try {
+      const res = await api("/api/prowlarr/grab", { id: btn.dataset.grab });
+      if (res && res.magnet) openMagnet(res.magnet);
+      sent();
+    } catch (e) {
+      if (typeof toast === "function") toast(e.message || "Couldn't send that release to your torrent app.");
+    } finally { btn.classList.remove("busy"); btn.removeAttribute("aria-busy"); }
+  }
+  document.addEventListener("click", (e) => {
+    const t = e.target;
+    const btn = t && t.nodeType === 1 ? t.closest(".prow-dl") : null;
+    if (btn) { e.preventDefault(); download(btn); }
+  });
 
   function onHost() {
     return ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);

@@ -31,6 +31,11 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             if let s = msg["url"] as? String, let url = URL(string: s), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
                 NSWorkspace.shared.open(url)
             }
+        case "openMagnet":
+            // Prowlarr results: hand a magnet link to the default torrent app (qBittorrent, Transmission…).
+            if let s = msg["url"] as? String, let url = Self.magnetURL(s) {
+                NSWorkspace.shared.open(url)
+            }
         case "revealInFinder":
             if let p = msg["path"] as? String { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
         case "playback":
@@ -92,6 +97,14 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         all.forEach { $0.bridge?.pushSettings() }
     }
 
+    /// A well-formed BitTorrent magnet link (`magnet:?xt=urn:btih:…` / `urn:btmh:…`), or nil.
+    static func magnetURL(_ s: String) -> URL? {
+        guard s.count < 8192,
+              s.range(of: "^magnet:\\?xt=urn:bt(ih|mh):[A-Za-z0-9]+(&|$)", options: [.regularExpression, .caseInsensitive]) != nil,
+              let url = URL(string: s), url.scheme?.lowercased() == "magnet" else { return nil }
+        return url
+    }
+
     // MARK: WKNavigationDelegate
     // (async variants: their signatures don't depend on closure attributes that changed between SDKs)
 
@@ -99,6 +112,15 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard let url = navigationAction.request.url else { return .allow }
         let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
         let local = url.host == "127.0.0.1" || url.host == "localhost" || ["about", "blob", "data"].contains(url.scheme ?? "")
+        let scheme = url.scheme?.lowercased() ?? ""
+        // Magnet links from the Nimbus page itself → default torrent app. Never from iframes, never other app schemes.
+        if scheme == "magnet" {
+            let fromPage = navigationAction.sourceFrame.isMainFrame
+                && ScriptMessageProxy.isLocal(navigationAction.sourceFrame.securityOrigin.host)
+            if fromPage, let magnet = Self.magnetURL(url.absoluteString) { NSWorkspace.shared.open(magnet) }
+            return .cancel
+        }
+        if !local && !["http", "https"].contains(scheme) { return .cancel }
         // External links clicked in Nimbus (IMDb, TMDB…) open in your normal browser; iframes (trailers) load normally.
         if isMainFrame && !local && navigationAction.navigationType == .linkActivated {
             NSWorkspace.shared.open(url)

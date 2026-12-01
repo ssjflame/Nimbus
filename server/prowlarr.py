@@ -1,7 +1,13 @@
 """Host-side Prowlarr search. Credentials stay in Nimbus's server config."""
 import http.client
 import json
+import os
 import re
+import secrets
+import subprocess
+import sys
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -99,7 +105,93 @@ def _result(row):
         "size": _count(row.get("size")), "seeders": _count(row.get("seeders")),
         "leechers": _count(row.get("leechers")), "date": row.get("publishDate"),
         "details": details if _web_url(details) else "", "magnet": magnet,
+        "_dl": row.get("downloadUrl") if not magnet and row.get("protocol") == "torrent" else None,
     }
+
+
+# Short-lived map from an opaque result id to the .torrent link Prowlarr gave us in a search.
+# The page only ever sends the id back, so the server never fetches a URL chosen by the client.
+_GRABS = {}
+_GRABS_LOCK = threading.Lock()
+_GRAB_TTL = 6 * 3600
+_TORRENT_MAX = 5 * 1024 * 1024
+
+
+def _same_service(url, base):
+    u, b = _web_url(url), _web_url(base)
+    return bool(u and b and u.scheme == b.scheme and u.hostname == b.hostname and u.port == b.port)
+
+
+def _attach(rows, base):
+    now = time.time()
+    with _GRABS_LOCK:
+        for k in [k for k, v in _GRABS.items() if v[1] < now]:
+            del _GRABS[k]
+        for row in rows:
+            dl = row.pop("_dl", None)
+            row["grab"] = ""
+            if isinstance(dl, str) and _same_service(dl, base):
+                gid = secrets.token_urlsafe(12)
+                _GRABS[gid] = (dl, now + _GRAB_TTL)
+                row["grab"] = gid
+    return rows
+
+
+def _open_file(path):
+    if sys.platform == "darwin":
+        cmd = ["open", path]
+    elif os.name == "nt":
+        os.startfile(path)  # noqa: S606 - local host only
+        return
+    else:
+        cmd = ["xdg-open", path]
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        raise ProwlarrError("Couldn't open your torrent app. Set one as the default for .torrent files.") from None
+
+
+def grab(config, gid, folder, opener=None):
+    """Download the .torrent for a search result via Prowlarr and hand it to the default torrent app.
+    Returns {"magnet": ...} when Prowlarr resolves the release to a magnet link instead."""
+    base, key = _credentials(config)
+    with _GRABS_LOCK:
+        entry = _GRABS.get(gid) if isinstance(gid, str) else None
+    if not entry or entry[1] < time.time():
+        raise ValueError("That result has expired. Search again.")
+    url = entry[0]
+    if not _same_service(url, base):
+        raise ValueError("That result no longer matches your Prowlarr connection. Search again.")
+    request = urllib.request.Request(url, headers={"X-Api-Key": key, "Accept": "application/x-bittorrent"})
+    try:
+        with _opener.open(request, timeout=30) as response:
+            data = response.read(_TORRENT_MAX + 1)
+    except urllib.error.HTTPError as err:
+        loc = err.headers.get("Location", "") if err.headers else ""
+        if 300 <= err.code < 400 and re.match(r"magnet:\?xt=urn:bt(?:ih|mh):[a-z0-9]+(?:&|$)", loc, re.I):
+            return {"magnet": loc}
+        if 300 <= err.code < 400:
+            raise ProwlarrError("The indexer redirected the download somewhere Nimbus won't follow.") from None
+        raise ProwlarrError(f"Prowlarr couldn't fetch the torrent (HTTP {err.code}).") from None
+    except (OSError, urllib.error.URLError, http.client.HTTPException):
+        raise ProwlarrError("Could not reach Prowlarr or the download timed out.") from None
+    if len(data) > _TORRENT_MAX:
+        raise ProwlarrError("That torrent file is unexpectedly large.")
+    if not data.startswith(b"d") or b"4:info" not in data:
+        raise ProwlarrError("Prowlarr didn't return a valid .torrent file.")
+    os.makedirs(folder, exist_ok=True)
+    for name in os.listdir(folder):   # keep the folder tidy: drop files older than a day
+        p = os.path.join(folder, name)
+        try:
+            if name.endswith(".torrent") and os.path.getmtime(p) < time.time() - 86400:
+                os.remove(p)
+        except OSError:
+            pass
+    path = os.path.join(folder, gid + ".torrent")
+    with open(path, "wb") as f:
+        f.write(data)
+    (opener or _open_file)(path)
+    return {"opened": True}
 
 
 def _credentials(config):
@@ -168,9 +260,9 @@ def search(config, query, kind, year="", indexer=None):
     for term in dict.fromkeys(terms):
         rows = [_result(row) for row in _search_releases(base, key, term, category, indexer_ids)]
         if results := [row for row in rows if row]:
-            return {"query": term, "results": results}
+            return {"query": term, "results": _attach(results, base)}
 
     # Indexers can handle a category-restricted query differently. Retry without sending the
     # category, then keep the requested video type using Prowlarr's returned metadata.
     rows = [_result(row) for row in _search_releases(base, key, simpler, indexer_ids=indexer_ids) if _has_category(row, category)]
-    return {"query": simpler, "results": [row for row in rows if row]}
+    return {"query": simpler, "results": _attach([row for row in rows if row], base)}
