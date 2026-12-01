@@ -9,6 +9,7 @@ mod admin;
 mod avatars;
 mod backup;
 mod bars;
+mod browse;
 mod catalog;
 mod episodes;
 mod features;
@@ -183,29 +184,6 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
                 out["configPath"] = json!(app.config.to_string_lossy());
             }
             return Ok(Resp::json(&out, 200));
-        }
-        if path == "/api/browse" {
-            // folder picker for server settings: this computer before accounts exist, then owner / co-owner only
-            let settings_ok = if a.active { a.can("settings") } else { legacy_local(req) };
-            if !settings_ok {
-                return Ok(Resp::error(403, &format!("Only on the computer running {}", BRAND)));
-            }
-            let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
-            let want = qs_first(&req.query, "path");
-            let cur = if want.trim().is_empty() { PathBuf::from(&home) } else { expand_home(want.trim()) };
-            let mut dirs: Vec<Value> = vec![];
-            if let Ok(rd) = std::fs::read_dir(&cur) {
-                let mut names: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
-                names.sort();
-                for d in names {
-                    let n = d.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
-                    if !n.starts_with('.') {
-                        dirs.push(json!({"name": n, "path": d.to_string_lossy()}));
-                    }
-                }
-            }
-            return Ok(Resp::json(&json!({"path": cur.to_string_lossy(), "parent": cur.parent().map(|p| p.to_string_lossy().into_owned()),
-                                         "dirs": dirs, "shortcuts": [{"name": "Home", "path": home, "icon": "home"}]}), 200));
         }
         if path == "/api/prowlarr/config" {
             if !app.accounts.can_use_prowlarr(a, req, legacy_local(req)) {
