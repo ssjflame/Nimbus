@@ -122,3 +122,26 @@
   .rq-card h3 { font-size: 21px; }
   .rq-actions .btn { flex: 1; justify-content: center; margin-left: 0; }
 }
+
+/* where a request went (this server and / or linked servers), with Cancel per server */
+.rq-s-sending { background: transparent; border: 1px dashed var(--border); color: var(--text-soft); }
+.rq-s-cancelled { background: transparent; border: 1px solid var(--border); color: var(--text-faint); text-decoration: line-through; }
+.rq-where { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.rq-where li { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 4px 3px 12px; border-radius: 999px;
+  border: 1px solid var(--border); font-size: 13px; color: var(--text-soft); max-width: 100%; flex-wrap: wrap; }
+.rq-where li:not(:has(.rq-wx)) { padding-right: 6px; }
+.rq-wn { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.rq-ws { height: 22px; padding: 0 8px; display: inline-flex; align-items: center; border-radius: 999px; font-size: 11.5px; font-weight: 800; letter-spacing: .02em; }
+.rq-where q { flex-basis: 100%; color: var(--text-dim); quotes: "“" "”"; padding: 0 4px 4px 0; }
+.rq-wx { width: 26px; height: 26px; display: inline-grid; place-items: center; border-radius: 50%; border: 0; background: transparent; color: var(--text-dim); cursor: pointer; }
+.rq-wx:hover, .rq-wx:focus-visible { background: rgba(255, 255, 255, .1); color: var(--text); }
+.rq-wx svg { width: 14px; height: 14px; }
+.rq-confirm { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; color: var(--text); font-weight: 600; }
+.rq-to .rq-targets { display: flex; flex-wrap: wrap; gap: 8px; }
+.rq-tgt { display: inline-flex; align-items: center; gap: 8px; height: auto; min-height: 34px; }
+.rq-tgt small { font-size: 11px; font-weight: 700; opacity: .7; text-transform: uppercase; letter-spacing: .04em; }
+.rq-tgt .rq-ts { font-style: normal; height: 20px; padding: 0 7px; border-radius: 999px; font-size: 11px; display: inline-flex; align-items: center; }
+.rq-tgt.on .rq-ts { background: var(--bg); color: var(--text); border: 0; }
+.rq-tohint { margin: 6px 0 0; font-size: 13px; color: var(--text-dim); min-height: 0; }
+.rq-tohint:empty { display: none; }
+.rq-wx[hidden], .rq-acts [hidden] { display: none !important; }

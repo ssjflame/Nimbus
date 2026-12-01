@@ -75,18 +75,42 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     var rate by remember { mutableStateOf(false) }
     var more by remember(t0.id) { mutableStateOf(false) }
     var requested by remember(t0.id) { mutableStateOf<String?>(null) }
+    var requestRow by remember(t0.id) { mutableStateOf<kotlinx.serialization.json.JsonObject?>(null) }
+    var sendTo by remember(t0.id) { mutableStateOf<List<kotlinx.serialization.json.JsonObject>?>(null) }
+    var cancelling by remember(t0.id) { mutableStateOf(false) }
     var askDownload by remember(t0.id) { mutableStateOf<List<DownloadItem>?>(null) }   // always confirmed first: what, how big, how much room
     var canFind by remember(t0.id) { mutableStateOf(false) }                             // the server says who may search Prowlarr
     var find by remember(t0.id) { mutableStateOf(false) }
     LaunchedEffect(t0.id) { canFind = try { api?.prowlarrAccess()?.let { it.allowed && it.configured } ?: false } catch (e: Exception) { false } }
     val scope = rememberCoroutineScope()
+    fun sendRequest(targets: List<String>?) = scope.launch {
+        requested = try {
+            val r = api?.request(t.tmdbId ?: 0, t.type, targets)
+            requestRow = r?.get("request").obj()
+            val refused = r?.get("sent").obj()?.filterValues { it.str() == "declined" }?.keys.orEmpty()
+            if (refused.isNotEmpty() && targets?.all { it in refused } == true) "Not accepted" else "Requested"
+        } catch (e: Exception) { e.message ?: "Couldn't send the request" }
+    }
+    sendTo?.let { ts -> SendToDialog(t.title, ts, onSend = { sendTo = null; sendRequest(it) }, onDismiss = { sendTo = null }) }
+    if (cancelling) requestRow?.let { row ->
+        CancelRequestDialog(row, onCancel = { which ->
+            cancelling = false
+            scope.launch {
+                try {
+                    api?.cancelRequest(row.s("id") ?: "", which)
+                    val again = api?.requests()?.firstOrNull { it.s("id") == row.s("id") && it["mine"].bool() && requestOpen(it.s("status")) }
+                    requestRow = again; requested = if (again == null) null else "Requested"
+                } catch (e: Exception) { requested = e.message ?: "Couldn't cancel" }
+            }
+        }, onDismiss = { cancelling = false })
+    }
     var season by rememberSaveable(t.id) { mutableStateOf(t.episodes.firstOrNull { it.season > 0 }?.season ?: t.episodes.firstOrNull()?.season ?: 1) }
     LaunchedEffect(t0.id) {
         val id = t.tmdbId ?: return@LaunchedEffect
         extra = try { api?.details(t.type, id) } catch (e: Exception) { null }
         if (t.isShow && t.episodes.isNotEmpty()) missing = try { api?.missing(t.id) } catch (e: Exception) { null }
         if (requested == null) try {
-            api?.requests()?.firstOrNull { it["tmdbId"].int() == id && ((it.s("kind") ?: t.type) == "show") == t.isShow }?.let { requested = (it.s("status") ?: "pending").replaceFirstChar { c -> c.uppercase() } }
+            api?.requests()?.firstOrNull { it["tmdbId"].int() == id && ((it.s("kind") ?: t.type) == "show") == t.isShow && it["mine"].bool() && it.s("status") != "cancelled" }?.let { requestRow = it; requested = requestStatusLabel(it.s("status")).let { l -> if (l == "Waiting") "Requested" else l } }
         } catch (e: Exception) { }
     }
     val downloads = app.downloads.items.value
@@ -143,7 +167,13 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 // not on the server: asking for it is the main action
                 val can = t.tmdbId != null && requested == null
                 WideButton(requested ?: if (t.released) "Request this title" else "Request when it's out", if (requested != null) Icons.Filled.Check else Icons.Outlined.NotificationsNone, can, if (layout.compact) Modifier.fillMaxWidth() else Modifier.width(300.dp), enabled = can) {
-                    scope.launch { requested = try { api?.request(t.tmdbId ?: 0, t.type); "Requested" } catch (e: Exception) { e.message ?: "Couldn't send the request" } }
+                    scope.launch {
+                        val ts = try { api?.requestTargets() ?: emptyList() } catch (e: Exception) { emptyList() }
+                        if (ts.size > 1) sendTo = ts else sendRequest(null)   // linked servers too: pick where it goes
+                    }
+                }
+                if (requestRow != null && requestOpen(requestRow?.s("status"))) {
+                    TextButton(onClick = { cancelling = true }) { Text("Cancel request", color = Nimbus.Dim) }
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(if (t.released) "It isn't on your server yet. Whoever runs it will see your request." else "Not released yet.", color = Nimbus.Faint, fontSize = 12.sp)

@@ -224,7 +224,16 @@ private fun RequestsPage(onBack: () -> Unit) {
     val app = app()
     var list by remember { mutableStateOf<List<JsonObject>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) { try { list = app.api?.requests() ?: emptyList() } catch (e: Exception) { list = emptyList(); error = if ((e as? ApiException)?.code == 404) "This server doesn't take requests yet. Update Nimbus on the server." else e.message } }
+    var cancelling by remember { mutableStateOf<JsonObject?>(null) }
+    var reload by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(reload) { try { list = app.api?.requests() ?: emptyList(); error = null } catch (e: Exception) { list = emptyList(); error = if ((e as? ApiException)?.code == 404) "This server doesn't take requests yet. Update Nimbus on the server." else e.message } }
+    cancelling?.let { row ->
+        CancelRequestDialog(row, onCancel = { which ->
+            cancelling = null
+            scope.launch { try { app.api?.cancelRequest(row.s("id") ?: "", which) } catch (e: Exception) { error = e.message }; reload++ }
+        }, onDismiss = { cancelling = null })
+    }
     SubPage("Requests", onBack, ready = list != null) {
         val l = list
         when {
@@ -241,8 +250,17 @@ private fun RequestsPage(onBack: () -> Unit) {
                         Text(r.s("title") ?: "Title", color = Nimbus.Text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(listOfNotNull(r["year"].int()?.toString(), r["by"].arr().mapNotNull { it.obj()?.s("name") }.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: r.s("userName")).joinToString("  ·  "), color = Nimbus.Faint, fontSize = 12.sp)
                         r.s("reason")?.let { Text(it, color = Nimbus.Dim, fontSize = 12.sp, maxLines = 2) }
+                        // where my request went (this server and / or linked servers), with each one's answer
+                        val where = r["targets"].arr().mapNotNull { it.obj() }
+                        if (r["mine"].bool() && (where.size > 1 || r["remote"].bool())) {
+                            Text(where.joinToString("   ") { w -> "${w.s("name") ?: "Server"} · ${requestStatusLabel(w.s("status"))}${if (w["syncing"].bool()) "…" else ""}" },
+                                color = Nimbus.Dim, fontSize = 12.sp, maxLines = 3)
+                        }
                     }
-                    Text(when (status) { "available" -> "Ready"; "approved" -> "Approved"; "declined" -> "Declined"; else -> "Waiting" }, color = colour, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(requestStatusLabel(status), color = colour, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        if (r["mine"].bool() && requestOpen(status)) TextButton(onClick = { cancelling = r }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Cancel", color = Nimbus.Dim, fontSize = 13.sp) }
+                    }
                 }
             }
         }
