@@ -19,6 +19,7 @@ mod media;
 mod tmdb;
 mod p2p;
 mod parental;
+mod playinfo;
 mod prowlarr;
 mod qr;
 mod routes;

@@ -252,6 +252,10 @@ pub fn classify(ip: &str) -> &'static str {
 }
 
 impl Transcoder {
+    pub fn has_ffmpeg(&self) -> bool {
+        self.ffmpeg.is_some()
+    }
+
     // ---- settings
     pub fn settings(&self) -> Value {
         let cfg = read_json(&self.config);
