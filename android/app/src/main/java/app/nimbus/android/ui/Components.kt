@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -119,11 +120,19 @@ fun TitleCard(t: Title, width: Dp, rank: Int? = null, progress: Float? = null, p
     }
 }
 
+/** Row title on the left, "View more" on the right on the same baseline. */
 @Composable
-fun RowSection(row: MediaRow, cardWidth: Dp, gutter: Dp, progressOf: (Title) -> Float? = { null }, onOpen: (Title) -> Unit) {
+fun RowHeader(title: String, gutter: Dp, onMore: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().padding(start = gutter, end = gutter - 6.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = Nimbus.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (onMore != null) Text("View more", color = Nimbus.Dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onMore).padding(horizontal = 6.dp, vertical = 4.dp))
+    }
+}
+
+@Composable
+fun RowSection(row: MediaRow, cardWidth: Dp, gutter: Dp, progressOf: (Title) -> Float? = { null }, onOpen: (Title) -> Unit, onMore: (() -> Unit)? = null) {
     Column(Modifier.padding(top = 22.dp)) {
-        Text(row.title, Modifier.padding(horizontal = gutter), style = MaterialTheme.typography.titleMedium, color = Nimbus.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(10.dp))
+        RowHeader(row.title, gutter, onMore)
         LazyRow(contentPadding = PaddingValues(horizontal = gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(row.items, key = { i, t -> "${row.key}:${t.id}:$i" }) { i, t ->
                 TitleCard(t, cardWidth, rank = if (row.top10) i + 1 else null, progress = progressOf(t)) { onOpen(t) }
@@ -145,34 +154,38 @@ fun Pill(text: String, modifier: Modifier = Modifier) {
 }
 
 
-/** Original Nimbus avatar faces, drawn in code (no artwork needed): a soft rounded square, two eyes and a mouth.
- *  `face` picks the expression, `color` the palette. A server avatar image or custom photo replaces it when set. */
+/** The same profile faces as the desktop and web app (app.js AV_COLORS / AV_FACES): white eyes and mouth on a gradient
+ *  tile. `color` and `face` come from the profile. A library avatar or uploaded photo replaces the drawing when set. */
 val AvatarPalettes: List<Pair<Color, Color>> = listOf(
-    Color(0xFF5AB8FF) to Color(0xFF3F6FE8), Color(0xFFFF8A65) to Color(0xFFE5484D), Color(0xFF7BE0A2) to Color(0xFF2FA77A),
-    Color(0xFFFFD166) to Color(0xFFF08A3C), Color(0xFFC6A2FF) to Color(0xFF7B5CF0), Color(0xFFFF9EC4) to Color(0xFFE0569A),
-    Color(0xFF6FE3E1) to Color(0xFF2F8FB8), Color(0xFFB8C2D6) to Color(0xFF5E6B85),
+    Color(0xFFFF5F6D) to Color(0xFFFFC371), Color(0xFF36D1DC) to Color(0xFF5B86E5), Color(0xFFA18CD1) to Color(0xFFFBC2EB), Color(0xFF43E97B) to Color(0xFF38F9D7),
+    Color(0xFFF7971E) to Color(0xFFFFD200), Color(0xFFEE0979) to Color(0xFFFF6A00), Color(0xFF4FACFE) to Color(0xFF00F2FE), Color(0xFFB721FF) to Color(0xFF21D4FD),
 )
 
 @Composable
-fun Avatar(name: String, color: Int, face: Int, imageUrl: String?, size: Dp, modifier: Modifier = Modifier, corner: Float = 0.24f) {
+fun Avatar(name: String, color: Int, face: Int, imageUrl: String?, size: Dp, modifier: Modifier = Modifier, corner: Float = 0.18f) {
     val pal = AvatarPalettes[color.mod(AvatarPalettes.size)]
     Box(modifier.size(size).clip(RoundedCornerShape(size * corner)).background(Brush.linearGradient(listOf(pal.first, pal.second)))) {
         if (!imageUrl.isNullOrEmpty()) AsyncImage(model = imageUrl, contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         else androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-            val w = this.size.width; val ink = Color(0xE6101420)
-            val f = face.mod(6)
-            val eyeY = w * 0.42f; val ex = w * 0.17f; val r = w * 0.055f
-            if (f == 3) {   // happy closed eyes
-                for (sx in listOf(-1f, 1f)) drawArc(ink, 200f, 140f, false, topLeft = androidx.compose.ui.geometry.Offset(w / 2 + sx * ex - r * 1.6f, eyeY - r), size = androidx.compose.ui.geometry.Size(r * 3.2f, r * 2.6f), style = androidx.compose.ui.graphics.drawscope.Stroke(w * 0.04f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
-            } else {
-                drawCircle(ink, r, androidx.compose.ui.geometry.Offset(w / 2 - ex, eyeY)); drawCircle(ink, if (f == 4) r * 0.5f else r, androidx.compose.ui.geometry.Offset(w / 2 + ex, eyeY))
+            val k = this.size.width / 100f; val white = Color.White
+            fun o(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(x * k, y * k)
+            fun stroke(w: Float) = androidx.compose.ui.graphics.drawscope.Stroke(w * k, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            fun curve(x0: Float, y0: Float, cx: Float, cy: Float, x1: Float, y1: Float, close: Boolean = false) = androidx.compose.ui.graphics.Path().apply {
+                moveTo(x0 * k, y0 * k); quadraticTo((x0 + cx) * k, (y0 + cy) * k, (x0 + x1) * k, (y0 + y1) * k); if (close) close()
             }
-            val mw = w * (if (f == 1) 0.2f else 0.34f); val my = w * 0.56f
-            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(w * 0.045f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            when (f) {
-                2 -> drawLine(ink, androidx.compose.ui.geometry.Offset(w / 2 - mw / 2, my + w * 0.08f), androidx.compose.ui.geometry.Offset(w / 2 + mw / 2, my + w * 0.05f), w * 0.045f, androidx.compose.ui.graphics.StrokeCap.Round)
-                5 -> drawCircle(ink, w * 0.05f, androidx.compose.ui.geometry.Offset(w / 2, my + w * 0.1f))
-                else -> drawArc(ink, 20f, 140f, false, topLeft = androidx.compose.ui.geometry.Offset(w / 2 - mw / 2, my - mw * 0.35f), size = androidx.compose.ui.geometry.Size(mw, mw * 0.8f), style = stroke)
+            when (face.mod(6)) {
+                0 -> { drawCircle(white, 6 * k, o(35f, 42f)); drawCircle(white, 6 * k, o(65f, 42f)); drawPath(curve(30f, 62f, 20f, 18f, 40f, 0f), white, style = stroke(6f)) }
+                1 -> { drawCircle(white, 7 * k, o(35f, 44f)); drawCircle(white, 7 * k, o(65f, 44f)); drawOval(white, o(41f, 59f), androidx.compose.ui.geometry.Size(18 * k, 14 * k)) }
+                2 -> { drawPath(curve(27f, 44f, 8f, -10f, 16f, 0f), white, style = stroke(6f)); drawPath(curve(57f, 44f, 8f, -10f, 16f, 0f), white, style = stroke(6f)); drawPath(curve(32f, 62f, 18f, 14f, 36f, 0f, true), white) }
+                3 -> { drawCircle(white, 6 * k, o(35f, 42f)); drawLine(white, o(58f, 42f), o(72f, 42f), 6 * k, androidx.compose.ui.graphics.StrokeCap.Round); drawPath(curve(34f, 64f, 16f, 10f, 32f, -2f), white, style = stroke(6f)) }
+                4 -> {
+                    drawRoundRect(white, o(24f, 36f), androidx.compose.ui.geometry.Size(22 * k, 14 * k), androidx.compose.ui.geometry.CornerRadius(7 * k)); drawRoundRect(white, o(54f, 36f), androidx.compose.ui.geometry.Size(22 * k, 14 * k), androidx.compose.ui.geometry.CornerRadius(7 * k))
+                    drawLine(white, o(46f, 43f), o(54f, 43f), 4 * k); drawLine(white, o(36f, 66f), o(64f, 66f), 6 * k, androidx.compose.ui.graphics.StrokeCap.Round)
+                }
+                else -> {
+                    drawCircle(white, 6 * k, o(35f, 44f)); drawCircle(white, 6 * k, o(65f, 44f)); drawCircle(white.copy(alpha = 0.45f), 5 * k, o(24f, 58f)); drawCircle(white.copy(alpha = 0.45f), 5 * k, o(76f, 58f))
+                    drawPath(curve(40f, 62f, 10f, 8f, 20f, 0f), white, style = stroke(5f))
+                }
             }
         }
     }
@@ -210,4 +223,11 @@ fun WideButton(text: String, icon: androidx.compose.ui.graphics.vector.ImageVect
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(text, modifier, style = MaterialTheme.typography.titleMedium, color = Nimbus.Text)
+}
+
+/** The signed-in profile's face (same colour and expression as on the desktop app). */
+@Composable
+fun ProfileAvatar(size: Dp, modifier: Modifier = Modifier) {
+    val s = app().session.state.collectAsState().value
+    Avatar(s.profileName ?: "", s.pref("pColor", "0").toIntOrNull() ?: 0, s.pref("pFace", "0").toIntOrNull() ?: 0, s.profileAvatar, size, modifier)
 }

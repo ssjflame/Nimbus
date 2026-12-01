@@ -61,6 +61,8 @@ class PlayerActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
 
+        // phones play in landscape; tablets and unfolded foldables may also be held upright
+        if (resources.configuration.smallestScreenWidthDp >= 600) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         engine = ExoEngine(this, api.client)
         val root = FrameLayout(this).apply { setBackgroundColor(0xFF000000.toInt()) }
         videoView = engine.createView(this)
@@ -94,6 +96,16 @@ class PlayerActivity : ComponentActivity() {
                         override fun setSpeed(v: Float) { ui.speed = v; engine.setSpeed(v) }
                         override fun setFill(v: Boolean) { ui.fill = v; engine.setZoom(v) }
                         override fun setQuality(q: Quality) { changeQuality(q) }
+                        override fun playEpisode(path: String) {
+                            if (path == videoPath) return
+                            saveProgress()
+                            val all = app.titles[titleId]?.episodes?.mapNotNull { it.videoPath } ?: emptyList()
+                            queue = ArrayList(all.drop(all.indexOf(path) + 1)); start(path)
+                        }
+                        override fun downloadEpisode(e: Episode) {
+                            val t = app.titles[titleId] ?: return
+                            e.videoPath?.let { app.downloads.start(it, t.id, t.title, "S${e.season} E${e.episode} · ${e.title}", api.abs(t.wide)) }
+                        }
                         override fun brightness(delta: Float): Float {
                             val lp = window.attributes
                             val cur = if (lp.screenBrightness < 0) 0.5f else lp.screenBrightness
@@ -138,6 +150,36 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private var volumeLevel = -1f
+
+    /** Remote / keyboard. With the controls hidden: left/right seek, OK or Play/Pause toggles, up/down show the controls.
+     *  Back closes a panel first, then hides the controls, then leaves. With controls showing, the D-pad moves focus. */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (!this::engine.isInitialized) return super.dispatchKeyEvent(event)
+        val down = event.action == android.view.KeyEvent.ACTION_DOWN
+        when (event.keyCode) {
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, android.view.KeyEvent.KEYCODE_SPACE -> { if (down && event.repeatCount == 0) { if (engine.isPlaying) engine.pause() else engine.play() }; return true }
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> { if (down) engine.play(); return true }
+            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (down) engine.pause(); return true }
+            android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down) seekSeconds(streamBase + engine.positionMs / 1000.0 + 30); return true }
+            android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) seekSeconds((streamBase + engine.positionMs / 1000.0 - 30).coerceAtLeast(0.0)); return true }
+            android.view.KeyEvent.KEYCODE_BACK, android.view.KeyEvent.KEYCODE_ESCAPE -> {
+                if (ui.sheet.isNotEmpty()) { if (!down) ui.sheet = ""; return true }
+                if (ui.shown && engine.isPlaying && packageManager.hasSystemFeature("android.software.leanback")) { if (!down) ui.shown = false; return true }
+            }
+        }
+        if (!ui.shown && ui.sheet.isEmpty()) {
+            when (event.keyCode) {
+                android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    // held down = scrub faster the longer it's held
+                    if (down) { val step = ui.seekStep * (1 + event.repeatCount / 6).coerceAtMost(6); seekSeconds((streamBase + engine.positionMs / 1000.0 + if (event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT) -step else step).coerceAtLeast(0.0)); tick() }
+                    return true
+                }
+                android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (down && event.repeatCount == 0) { if (engine.isPlaying) engine.pause() else engine.play(); ui.shown = true }; return true }
+                android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) ui.shown = true; return true }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     private fun tick() {
         val app = application as NimbusApp
@@ -193,6 +235,8 @@ class PlayerActivity : ComponentActivity() {
         val api = app.api ?: return
         videoPath = path; ended = false; intro = null; credits = null; convert = 0; streamBase = 0.0; knownDuration = 0.0; skippedIntro = false
         ui.quality = Quality.Original; ui.local = app.downloads.localFile(path) != null
+        ui.currentPath = path; ui.episodes = app.titles[titleId]?.episodes?.filter { it.videoPath != null } ?: emptyList()
+        ui.art = { api.abs(it) }; ui.downloaded = { p -> p != null && app.downloads.localFile(p) != null }
         app.titles[titleId]?.let { t -> ui.title = t.title; ui.subtitle = t.episodes.firstOrNull { it.videoPath == path }?.let { e -> "S${e.season} E${e.episode}  ${e.title}" } ?: "" }
         val saved = app.sync?.get("progress/$path").obj()
         val t = saved?.get("t").dbl() ?: 0.0
