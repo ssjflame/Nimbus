@@ -109,7 +109,14 @@ def search(config, query, kind):
     if not base or not key:
         raise ValueError("Connect Prowlarr before searching.")
     # A basic title search works on indexers that do not implement movie/TV ID lookups.
-    results = _get(base, key, "/search", {"query": query, "type": "search", "categories": _categories[kind]})
+    params = {"query": query, "type": "search", "categories": _categories[kind]}
+    results = _get(base, key, "/search", params)
+    # Some indexers miss exact TMDB titles with a subtitle separator or leading article.
+    if results == []:
+        simpler = " ".join(re.sub(r"[:–—]", " ", query).split())
+        simpler = re.sub(r"^the\s+", "", simpler, flags=re.I)
+        if simpler and simpler != query:
+            results = _get(base, key, "/search", dict(params, query=simpler))
     if not isinstance(results, list):
         raise ProwlarrError("Prowlarr returned an unexpected search response.")
     rows = [_result(row) for row in results if isinstance(row, dict)]
