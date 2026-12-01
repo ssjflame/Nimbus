@@ -3248,6 +3248,10 @@ function openPlayer(t, ep, from) {
   on("play", () => { setPlayIcon(); wake(); creditsResume(); });
   on("pause", () => { setPlayIcon(); saveProgress(); wake(); creditsPause(); });
   on("timeupdate", onTime);
+  // timeupdate can be as slow as 250 ms+ (and much slower in background tabs): tick the skip / credits rule on our own
+  // 250 ms clock too, so the buttons land on the marker rather than up to a second after it
+  clearInterval(P.markTick);
+  P.markTick = setInterval(() => { if (P.video !== v) return clearInterval(P.markTick); if (!v.paused) onTime(); }, 250);
   on("progress", drawBuffer);
   on("volumechange", () => {
     el.querySelector('[data-a="mute"]').innerHTML = v.muted || v.volume === 0 ? I.mute : I.vol;
@@ -4048,7 +4052,7 @@ function applySubPref() {
   const tr = [...P.video.textTracks].find((t) => want && t.label === want) || null;
   setSubTrack(tr);
 }
-function clearTimers() { clearInterval(P.saveTimer); clearTimeout(P.idleTimer); clearTimeout(P.nextTimer); clearTimeout(P.markPoll); }
+function clearTimers() { clearInterval(P.saveTimer); clearTimeout(P.idleTimer); clearTimeout(P.nextTimer); clearTimeout(P.markPoll); clearInterval(P.markTick); }
 function closePlayer() {
   if (P.pushed) { P.pushed = false; history.back(); return; }
   history.replaceState(null, "", "#/");
@@ -4096,13 +4100,14 @@ async function loadMarkers(path, tries = 0) {
   } catch { j = null; failed = true; }
   if (P.path !== path) return;
   if (j && !j.error) { P.markers = j; if (!j.pending) MARK_CACHE.set(path, j); }
-  // keep asking while the server is still detecting (every 5 s), and retry a few network hiccups —
+  // keep asking while the server is still detecting (every 2 s while playing — the intro is often found within
+  // seconds and published before the credits), and retry a few network hiccups —
   // a single failed request used to mean no Skip Intro for the whole episode
   const again = j?.pending || (failed && tries < 6);
   if (again) P.markPoll = setTimeout(function poll() {
     if (P.path !== path) return;
     if (P.video && !P.video.paused) loadMarkers(path, failed ? tries + 1 : 0); else P.markPoll = setTimeout(poll, 5000);
-  }, 5000);
+  }, failed ? 5000 : 2000);
 }
 function curMarks() {
   const m = P.markers || {};
@@ -4112,13 +4117,16 @@ function curMarks() {
   const credits = m.credits && isFinite(+m.credits.start) ? m.credits : null;
   return { intro, recap, credits };
 }
+const MARKER_LEAD = 0.5;
 function updateSkip(v, el) {
   const mk = curMarks(), ct = v.currentTime, btn = el.querySelector(".pl-skip");
   if (!mk.credits && !P.markRefetched && v.duration > 0 && ct / v.duration > 0.8 && P.path) { P.markRefetched = true; loadMarkers(P.path); }
   if (!btn) return;
   let skip = null;
-  if (mk.recap && ct >= (+mk.recap.start || 0) && ct < +mk.recap.end - 0.8) skip = { label: "Skip Recap", to: +mk.recap.end };
-  else if (mk.intro && ct >= (+mk.intro.start || 0) && ct < +mk.intro.end - 0.8) skip = { label: "Skip Intro", to: +mk.intro.end };
+  // MARKER_LEAD: show the button a beat before the marker so it is on screen when the intro actually starts
+  // (same rule as the Mac app and API_NOTES.md "Skip Intro / Next Episode timing")
+  if (mk.recap && ct >= (+mk.recap.start || 0) - MARKER_LEAD && ct < +mk.recap.end - 0.8) skip = { label: "Skip Recap", to: +mk.recap.end };
+  else if (mk.intro && ct >= (+mk.intro.start || 0) - MARKER_LEAD && ct < +mk.intro.end - 0.8) skip = { label: "Skip Intro", to: +mk.intro.end };
   P.skipTo = skip ? skip.to : null;
   if (!skip) { btn.classList.remove("show", "dim"); P.skipShownAt = 0; return; }
   if (!btn.classList.contains("show")) { P.skipShownAt = performance.now(); btn.classList.remove("dim"); }
@@ -4141,7 +4149,7 @@ function creditsStart(v) {
 }
 function updateCredits(v, el) {
   const cs = creditsStart(v);
-  if (v.currentTime < cs - 0.5) {
+  if (v.currentTime < cs - MARKER_LEAD) {
     if (P.creditsState && !P.countingDown) hideCredits();
     P.creditsDismissed = false;
     return;

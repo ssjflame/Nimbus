@@ -36,7 +36,9 @@ CREDITS_MIN = 10.0
 START_WIN, END_WIN = 600.0, 360.0           # seconds analysed at the start / end of a local episode
 START_WIN_REMOTE, END_WIN_REMOTE = 300.0, 240.0   # Google Drive & co: read less
 MAX_PAIR_PARTNERS = 4
-VERSION = 2                  # bump to invalidate cached results
+QUICK_WIN = 210.0            # first pass for the episode on screen: just the opening minutes, answer in seconds
+FP_LAG = 0.2                 # the band envelopes (3 Hz low-pass) trail the audio by about this much
+VERSION = 3                  # bump to invalidate cached results
 
 _NICE = shutil.which("nice")
 
@@ -116,6 +118,23 @@ def band_energies(ffmpeg, path, start, dur, timeout=600):
     return frames
 
 
+def audio_start_offset(ffprobe, path, timeout=30):
+    """Seconds the first audio stream starts after the file does (delayed audio tracks); 0.0 when unknown."""
+    if not ffprobe:
+        return 0.0
+    try:
+        r = subprocess.run([ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries",
+                            "stream=start_time:format=start_time", "-print_format", "json", str(path)],
+                           capture_output=True, text=True, timeout=timeout)
+        raw = json.loads(r.stdout or "{}")
+        a = float(((raw.get("streams") or [{}])[0]).get("start_time") or 0.0)
+        f = float((raw.get("format") or {}).get("start_time") or 0.0)
+        off = a - f
+        return off if 0.0 < off < 30.0 else 0.0
+    except Exception:
+        return 0.0
+
+
 def hashes_from_energies(frames):
     """16-bit hash per frame; -1 marks near-silent frames (they never match)."""
     if not frames:
@@ -166,8 +185,16 @@ def longest_common(ha, hb, min_len, max_len, max_ham=3, max_gap=6):
         j0, j1 = max(0, -s), min(len(hb), len(ha) - s)
         run_start = last_hit = None
         for j in range(j0, j1):
-            a, b = ha[j + s], hb[j]
-            hit = a >= 0 and b >= 0 and _popcount(a ^ b) <= max_ham
+            b = hb[j]
+            # two files rarely line up on the same 1/8 s grid: let each frame match its neighbour on either side too,
+            # or a fractional offset breaks the run into pieces and the intro "starts" seconds late
+            hit = False
+            if b >= 0:
+                for d in (0, -1, 1):
+                    i = j + s + d
+                    if 0 <= i < len(ha) and ha[i] >= 0 and _popcount(ha[i] ^ b) <= max_ham:
+                        hit = True
+                        break
             if hit:
                 if run_start is None or j - last_hit > max_gap:
                     run_start = j
@@ -183,6 +210,30 @@ def longest_common(ha, hb, min_len, max_len, max_ham=3, max_gap=6):
     if ln > max_len:           # longer than any intro: keep the first max_len (the intro is at the start of it)
         return (best[1], best[1] + max_len - 1, best[3], best[3] + max_len - 1)
     return best[1:]
+
+
+def extend_back(ha, hb, m, max_frames=4 * FPS, max_ham=5, max_miss=3):
+    """A shared stretch that fades in (or opens quietly) only starts matching strictly a beat late: walk its start
+    back while the two files still roughly agree. -> m with an earlier a_start / b_start (never later)."""
+    if not m:
+        return m
+    a0, a1, b0, b1 = m
+    k = best = miss = 0
+    while k < max_frames and a0 - k - 1 >= 0 and b0 - k - 1 >= 0:
+        a, b = ha[a0 - k - 1], hb[b0 - k - 1]
+        if a >= 0 and b >= 0 and _popcount(a ^ b) <= max_ham:
+            best, miss = k + 1, 0
+        else:
+            miss += 1
+            if miss > max_miss:
+                break
+        k += 1
+    # ... and over the near-silent frames right before it (the quiet first notes of a fade-in never hash)
+    q = 0
+    while q < 6 and a0 - best - 1 >= 0 and b0 - best - 1 >= 0 and (ha[a0 - best - 1] < 0 or hb[b0 - best - 1] < 0):
+        best += 1
+        q += 1
+    return (a0 - best, a1, b0 - best, b1)
 
 
 # ---------------------------------------------------------------- black frames (credits heuristic)
@@ -270,6 +321,7 @@ class Detector:
         self.paused = False
         self._mem = {}
         self._thread = None
+        self.changed = threading.Condition()   # notified whenever a result is stored or a job ends (long-polls wait on it)
 
     # -------- cache
     @staticmethod
@@ -304,6 +356,24 @@ class Detector:
             json.dump(result, fh)
         os.replace(tmp, os.path.join(self.dir, k + ".json"))
         self._mem[k] = result
+        with self.changed:
+            self.changed.notify_all()
+
+    def wait_change(self, timeout):
+        """Block until some result is stored or a job finishes (or the timeout passes)."""
+        with self.changed:
+            self.changed.wait(timeout)
+
+    def _store_intro_early(self, e, intro):
+        """The intro is known but the credits aren't yet: publish it now so Skip Intro can show straight away."""
+        cur = self.cached(e["path"])
+        if cur is not None and not cur.get("partial"):
+            return
+        if cur is not None and cur.get("intro") and not intro:
+            return
+        self.store(e["path"], {"intro": intro, "recap": None, "credits": None, "source": "fingerprint" if intro else "none",
+                               "sources": {"intro": "fingerprint"} if intro else {}, "peers": 0, "partial": True,
+                               "at": int(time.time())})
 
     def _fp(self, path, which, start, dur):
         """Cached hash list for a window ('s' start / 'e' end)."""
@@ -319,7 +389,9 @@ class Detector:
         except Exception:
             pass
         frames = band_energies(self.ffmpeg, path, start, dur)
-        d = {"start": start, "hashes": hashes_from_energies(frames)}
+        # without a seek the output starts at the first audio sample, which a delayed audio track puts after 0
+        t0 = start if start > 0 else audio_start_offset(self.ffprobe, path)
+        d = {"start": t0 - FP_LAG, "hashes": hashes_from_energies(frames)}
         os.makedirs(self.fpdir, exist_ok=True)
         with open(f, "w", encoding="utf-8") as fh:
             json.dump(d, fh)
@@ -413,6 +485,8 @@ class Detector:
                     for e in job["episodes"]:
                         if e["id"] not in still:
                             self.pending_files.discard(e["id"])
+                with self.changed:
+                    self.changed.notify_all()
 
     def process(self, job):
         eps = job["episodes"]
@@ -420,39 +494,54 @@ class Detector:
             for e in eps:
                 self._finish_single(e, False)
             return
-        # fingerprints for every episode of the season (cached per file)
-        prints = {}
-        for e in eps:
-            if not self.ffmpeg or not e.get("duration"):
-                continue
-            self._wait_if_busy(job)
-            remote = e.get("remote")
-            sw = min(START_WIN_REMOTE if remote else START_WIN, e["duration"] * 0.45)
-            ew = min(END_WIN_REMOTE if remote else END_WIN, e["duration"] * 0.35)
+        usable = [e for e in eps if self.ffmpeg and e.get("duration")]
+        # Pass 0 (not for background precompute): the episode on screen is first in the job. Fingerprint only the
+        # opening minutes of it and its neighbour, so Skip Intro is known seconds after pressing play; the full
+        # windows and the credits follow below.
+        if not job.get("background") and len(usable) >= 2:
             try:
-                s = self._fp(e["path"], "s", 0.0, sw)
-                en = self._fp(e["path"], "e", max(0.0, e["duration"] - ew), ew)
-                prints[e["id"]] = (s, en)
+                first = usable[0]
+                cur = self.cached(first["path"])
+                if cur is None:
+                    qa = self._fp(first["path"], "q", 0.0, min(QUICK_WIN, first["duration"] * 0.45))
+                    for other in usable[1:3]:
+                        qb = self._fp(other["path"], "q", 0.0, min(QUICK_WIN, other["duration"] * 0.45))
+                        m = extend_back(qa["hashes"], qb["hashes"],
+                                        longest_common(qa["hashes"], qb["hashes"], INTRO_MIN * FPS, INTRO_MAX * FPS))
+                        # only trust it when the shared stretch ends well inside both windows (not cut off by them)
+                        if m and m[1] < len(qa["hashes"]) - 3 * FPS and m[3] < len(qb["hashes"]) - 3 * FPS:
+                            self._store_intro_early(first, {"start": round(max(0.0, qa["start"] + m[0] / FPS), 2),
+                                                            "end": round(qa["start"] + (m[1] + 1) / FPS, 2)})
+                            if self.cached(other["path"]) is None:
+                                self._store_intro_early(other, {"start": round(max(0.0, qb["start"] + m[2] / FPS), 2),
+                                                                "end": round(qb["start"] + (m[3] + 1) / FPS, 2)})
+                            break
+            except Exception:
+                pass
+        # Pass 1: the start of every episode -> intros (published at once), pass 2: the ends -> credits.
+        starts, ends = {}, {}
+        for e in usable:
+            self._wait_if_busy(job)
+            sw = min(START_WIN_REMOTE if e.get("remote") else START_WIN, e["duration"] * 0.45)
+            try:
+                starts[e["id"]] = self._fp(e["path"], "s", 0.0, sw)
             except Exception:
                 continue
-        ids = [e["id"] for e in eps if e["id"] in prints]
+        ids = [e["id"] for e in eps if e["id"] in starts]
         cand_intro = {i: [] for i in ids}
         cand_credits = {i: [] for i in ids}
-        for x, a in enumerate(ids):
-            partners = [ids[(x + d) % len(ids)] for d in range(1, min(len(ids), MAX_PAIR_PARTNERS + 1))]
-            for b in partners:
-                if b == a:
-                    continue
-                sa, ea = prints[a]
-                sb, eb = prints[b]
-                m = longest_common(sa["hashes"], sb["hashes"], INTRO_MIN * FPS, INTRO_MAX * FPS)
-                if m:
-                    cand_intro[a].append((sa["start"] + m[0] / FPS, sa["start"] + (m[1] + 1) / FPS))
-                    cand_intro[b].append((sb["start"] + m[2] / FPS, sb["start"] + (m[3] + 1) / FPS))
-                m = longest_common(ea["hashes"], eb["hashes"], CREDITS_MIN * FPS, 10 ** 6)
-                if m:
-                    cand_credits[a].append(ea["start"] + m[0] / FPS)
-                    cand_credits[b].append(eb["start"] + m[2] / FPS)
+
+        def pairs():
+            for x, a in enumerate(ids):
+                for b in [ids[(x + d) % len(ids)] for d in range(1, min(len(ids), MAX_PAIR_PARTNERS + 1))]:
+                    if b != a:
+                        yield a, b
+        for a, b in pairs():
+            sa, sb = starts[a], starts[b]
+            m = extend_back(sa["hashes"], sb["hashes"], longest_common(sa["hashes"], sb["hashes"], INTRO_MIN * FPS, INTRO_MAX * FPS))
+            if m:
+                cand_intro[a].append((sa["start"] + m[0] / FPS, sa["start"] + (m[1] + 1) / FPS))
+                cand_intro[b].append((sb["start"] + m[2] / FPS, sb["start"] + (m[3] + 1) / FPS))
         intros_found = {i: _consensus_interval(cand_intro.get(i, [])) for i in ids}
         # Second chance for episodes where no pair matched (cold open longer than the window partner, quieter mix,
         # a remastered intro...): look for any found intro's audio inside this episode with looser thresholds.
@@ -460,9 +549,9 @@ class Detector:
         for i in ids:
             if intros_found.get(i) or not refs:
                 continue
-            sa = prints[i][0]
+            sa = starts[i]
             for j, iv in sorted(refs, key=lambda r: abs(ids.index(r[0]) - ids.index(i)))[:6]:
-                sb = prints[j][0]
+                sb = starts[j]
                 b0 = int(round((iv["start"] - sb["start"]) * FPS))
                 b1 = int(round((iv["end"] - sb["start"]) * FPS))
                 seg = sb["hashes"][max(0, b0):max(0, b1)]
@@ -477,6 +566,31 @@ class Detector:
                         intros_found[i] = {"start": round(max(0.0, a_start), 2), "end": round(max(0.0, a_start) + ln, 2),
                                            "verified": "neighbour"}
                         break
+        for i in ids:
+            iv = intros_found.get(i)
+            if iv:
+                iv["start"] = round(max(0.0, iv["start"]), 2)
+        for e in eps:      # intros are final now: publish them before the (slower) credits pass
+            if e["id"] in starts:
+                iv = intros_found.get(e["id"])
+                self._store_intro_early(e, {"start": iv["start"], "end": iv["end"]} if iv else None)
+        for e in usable:
+            if e["id"] not in starts:
+                continue
+            self._wait_if_busy(job)
+            ew = min(END_WIN_REMOTE if e.get("remote") else END_WIN, e["duration"] * 0.35)
+            try:
+                ends[e["id"]] = self._fp(e["path"], "e", max(0.0, e["duration"] - ew), ew)
+            except Exception:
+                continue
+        for a, b in pairs():
+            if a not in ends or b not in ends:
+                continue
+            ea, eb = ends[a], ends[b]
+            m = longest_common(ea["hashes"], eb["hashes"], CREDITS_MIN * FPS, 10 ** 6)
+            if m:
+                cand_credits[a].append(ea["start"] + m[0] / FPS)
+                cand_credits[b].append(eb["start"] + m[2] / FPS)
         for e in eps:
             res = self.cached(e["path"]) or {}
             if res.get("source") == "chapters":
@@ -484,6 +598,8 @@ class Detector:
             intro = intros_found.get(e["id"])
             if intro and intro.get("verified"):
                 intro = {"start": intro["start"], "end": intro["end"]}
+            if not intro and res.get("partial") and res.get("intro"):
+                intro = res["intro"]          # found by the quick first pass; keep it
             cstart = _consensus_point(cand_credits.get(e["id"], []))
             sources = {}
             credits = None
