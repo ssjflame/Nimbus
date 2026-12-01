@@ -164,7 +164,7 @@
       document.getElementById("acct")?.remove();
       document.body.classList.add("acct-open");
       const root = h(`<div id="acct" class="acct" role="dialog" aria-modal="true" aria-label="Welcome to Nimbus">
-        <div class="acct-bg" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="acct-bg" aria-hidden="true"><div class="acct-wall">${Array.from({ length: 55 }, (_, i) => `<b style="--h:${(i * 47) % 360};--d:${(i * 13) % 9}"></b>`).join("")}</div><i></i><i></i><i></i></div>
         <header class="acct-top">${WORDMARK}${opts.closable ? `<button type="button" class="acct-x" aria-label="Close">${ICON.x}</button>` : ""}</header>
         <main class="acct-stage"></main>
         <footer class="acct-foot">Your server is your account. Nothing leaves your own devices.</footer></div>`);
@@ -183,6 +183,7 @@
       const go = (name, data, isBack) => {
         if (current && !isBack) history.push(current);
         current = { name, data };
+        root.classList.toggle("on-welcome", name === "welcome");
         const el = STEPS[name](data || {});
         el.classList.add("acct-step", isBack ? "from-left" : "from-right");
         const old = stage.firstElementChild;
@@ -217,15 +218,13 @@
       const STEPS = {
         welcome: () => {
           const el = h(`<section class="acct-welcome">
-            <p class="acct-kicker">Welcome</p>
-            <h1>Your films and shows,<br>on every screen you own.</h1>
-            <p class="acct-lede">Nimbus streams from a server that belongs to you. Pick how this device fits in.</p>
+            <img class="acct-hero-mark" src="/nimbus-wordmark.svg" alt="Nimbus" draggable="false">
+            <p class="acct-lede">Your films and shows, on every screen you own.</p>
             <div class="acct-choices">
-              <button type="button" class="acct-choice" data-go="server"><span class="acct-ic">${ICON.server}</span>
-                <b>Set up this device as a server</b><span>Your library lives here. Watch on it, and stream to your other devices.</span><i>${ICON.arrow}</i></button>
-              <button type="button" class="acct-choice" data-go="connect"><span class="acct-ic">${ICON.link}</span>
-                <b>Connect to a server</b><span>Already have Nimbus running somewhere? Pair this device with a code.</span><i>${ICON.arrow}</i></button>
-            </div></section>`);
+              <button type="button" class="acct-primary acct-cta" data-go="server">Set up this device as a server</button>
+              <button type="button" class="acct-ghost acct-cta" data-go="connect">Connect to a server</button>
+            </div>
+            <p class="acct-fine">New here? Set up a server. Already have one? Connect with a code.</p></section>`);
           el.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => go(b.dataset.go)));
           return el;
         },
@@ -440,15 +439,19 @@
   }
 
   /* ------------------------------------------------------------ SERVER pill beside/under the logo */
-  function paintPill() {
+  let kidsOn = false;
+  function paintPill(profile) {
+    if (profile !== undefined) kidsOn = !!(profile && profile.kids);
     const on = !!(ENABLED && AUTH && AUTH.local && AUTH.setup);
     document.body.classList.toggle("is-server", on);
+    document.body.classList.toggle("is-kids", kidsOn);
     document.body.classList.toggle("acct-member", !!(ENABLED && AUTH && AUTH.user && !perm(AUTH.user, "canAddToServer")));
     const logo = document.getElementById("navLogo");
     if (!logo) return;
-    let p = logo.querySelector(".srv-pill");
-    if (on && !p) { p = h(`<span class="srv-pill" title="This device is the server"><i></i>Server</span>`); logo.append(p); }
-    if (!on && p) p.remove();
+    let box = logo.querySelector(".nav-pills");
+    if (!on && !kidsOn) { box?.remove(); return; }
+    if (!box) { box = h(`<span class="nav-pills"></span>`); logo.append(box); }
+    box.innerHTML = (on ? `<span class="srv-pill" title="This device is the server"><i></i>Server</span>` : "") + (kidsOn ? `<span class="srv-pill kids-pill" title="Kids profile">Kids</span>` : "");
   }
 
   /* ------------------------------------------------------------ dialogs */
@@ -593,7 +596,8 @@
   const rank = (r) => RANK[r] || 0;
   const ROLE_HINT = { coowner: "Everything you can do, except change you", admin: "Can add films and shows to the server", member: "Watches, downloads for offline and requests titles" };
   const rolesBelow = (r) => ["coowner", "admin", "member"].filter((x) => rank(x) < rank(r));
-  const perm = (p, k) => (p && p.permissions && typeof p.permissions[k] === "boolean" ? p.permissions[k]
+  const permsOf = (p) => (p && (p.perms || p.permissions)) || null;
+  const perm = (p, k) => (permsOf(p) && typeof permsOf(p)[k] === "boolean" ? permsOf(p)[k]
     : k === "canAddToServer" ? rank(p && p.role) >= 2 : rank(p && p.role) >= 3);
   // Other modules (parental controls, activity, requests) fill the [data-acct-mount] slots when this fires.
   const announce = (root, me, users) => document.dispatchEvent(new CustomEvent("nimbus:account-rendered", { detail: { root, me, users: users || null } }));
@@ -678,12 +682,12 @@
           <div class="acct-row-extra acct-mount" data-acct-mount="user" data-user-id="${esc(p.id)}"></div></div>`);
         row.querySelector("select")?.addEventListener("change", async (e) => {
           const r = await api("PATCH", "/api/users/" + encodeURIComponent(p.id), { role: e.target.value });
-          if (r.ok) { p.role = e.target.value; const sub = row.querySelector(".acct-row > div > span"); if (sub && !(p.pending || p.invited)) sub.textContent = roleName[p.role]; if (!(p.permissions && "canAddToServer" in p.permissions)) row.querySelector("[data-perm]").checked = rank(p.role) >= 2; say(`${p.name} is now ${/^[aeiou]/.test(roleName[p.role].toLowerCase()) ? "an" : "a"} ${roleName[p.role].toLowerCase()}`); }
+          if (r.ok) { p.role = e.target.value; const sub = row.querySelector(".acct-row > div > span"); if (sub && !(p.pending || p.invited)) sub.textContent = roleName[p.role]; { const fresh = r.j.user || r.j; if (fresh && (fresh.perms || fresh.permissions)) p.perms = fresh.perms || fresh.permissions; else p.perms = null; row.querySelector("[data-perm]").checked = perm(p, "canAddToServer"); } say(`${p.name} is now ${/^[aeiou]/.test(roleName[p.role].toLowerCase()) ? "an" : "a"} ${roleName[p.role].toLowerCase()}`); }
           else { e.target.value = p.role; say(errText(r, "Couldn't change the role.")); }
         });
         row.querySelector("[data-perm]")?.addEventListener("change", async (e) => {
-          const r = await api("PATCH", "/api/users/" + encodeURIComponent(p.id), { permissions: { canAddToServer: e.target.checked } });
-          if (r.ok) { p.permissions = Object.assign({}, p.permissions, { canAddToServer: e.target.checked }); say(e.target.checked ? `${p.name} can add to the server` : `${p.name} can no longer add to the server`); }
+          const r = await api("PATCH", "/api/users/" + encodeURIComponent(p.id), { perms: { canAddToServer: e.target.checked } });
+          if (r.ok) { p.perms = Object.assign({}, permsOf(p), { canAddToServer: e.target.checked }); say(e.target.checked ? `${p.name} can add to the server` : `${p.name} can no longer add to the server`); }
           else { e.target.checked = !e.target.checked; say(errText(r, "Couldn't change that.")); }
         });
         row.querySelector("button")?.addEventListener("click", () => confirmTyped({
@@ -715,7 +719,7 @@
   }
 
   window.NimbusAccount = {
-    gate, load, mountSettings, renderPage, claimLink, nudgeCard, createAccount,
+    gate, load, mountSettings, renderPage, claimLink, nudgeCard, createAccount, paint: (p) => paintPill(p || null),
     enabled: () => ENABLED, state: () => AUTH,
     isMember: () => !!(ENABLED && AUTH && AUTH.user && !perm(AUTH.user, "canAddToServer")),   // "can't add to the server"
     rank, can: (k) => !!(ENABLED && AUTH && AUTH.user && perm(AUTH.user, k)),
