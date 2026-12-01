@@ -109,6 +109,7 @@ fn state_json(shared: &Shared, inner: &Inner) -> Value {
         "alsoServe": inner.also_serve,
         "serverKind": inner.server.as_ref().map(|s| s.kind.name()).unwrap_or("none"),
         "missing": RUST_MISSING,
+        "debug": std::env::var("NIMBUS_DESKTOP_DEBUG").map(|v| v == "1").unwrap_or(false),
     })
 }
 

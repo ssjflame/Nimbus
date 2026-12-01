@@ -90,7 +90,7 @@ jobs:
           mkdir -p shots
           run_once () {   # $1 = label, $2 = server kind to force ("" = automatic)
             D="$RUNNER_TEMP/nimbus-$1"; rm -rf "$D"; mkdir -p "$D"
-            NIMBUS_DATA_DIR="$D" NIMBUS_DESKTOP_SERVER="$2" dbus-run-session -- "$BIN" > "$D/app.out" 2>&1 &
+            NIMBUS_DATA_DIR="$D" NIMBUS_DESKTOP_SERVER="$2" NIMBUS_DESKTOP_DEBUG=1 dbus-run-session -- "$BIN" > "$D/app.out" 2>&1 &
             APP=$!
             PORT=""
             for i in $(seq 1 90); do
@@ -233,6 +233,7 @@ jobs:
           $d = Join-Path $env:RUNNER_TEMP "nimbus-data"
           New-Item -ItemType Directory -Force $d | Out-Null
           $env:NIMBUS_DATA_DIR = $d
+          $env:NIMBUS_DESKTOP_DEBUG = "1"
           $app = Start-Process -FilePath "portable\Nimbus\Nimbus.exe" -PassThru
           $port = $null
           foreach ($i in 1..60) {
