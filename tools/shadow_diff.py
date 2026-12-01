@@ -15,6 +15,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+SHADOW_ENV_ONLY = ("/api/backups",)
 SECRET_HINTS = ("key", "token", "secret", "password", "pass", "cookie", "auth", "session", "cert", "hash", "salt")
 
 
@@ -174,7 +175,7 @@ def main():
               "/api/handoff/devices", "/api/handoff/settings", "/api/handoff/me", "/api/presence", "/api/media-info",
               "/api/encode/caps", "/api/encode/queue", "/api/stream/settings", "/api/subs/config", "/api/tidy/status",
               "/api/remote/status", "/api/p2p/status", "/api/awake/settings", "/api/avatars", "/api/backups"]
-    same = 0
+    same = skipped = 0
     total_py = total_rs = 0.0
     for path in paths:
         label = path.split("&p=")[0].split("?p=")[0][:58]
@@ -190,6 +191,16 @@ def main():
         if unported:
             line += "  UNPORTED"
         print(line)
+        # The running Python app is an older release than this checkout: a page it doesn't have yet can't be compared.
+        if py and cp == 404 and cr == 200:
+            skipped += 1
+            print("    python app is older (no such page there): not compared")
+            continue
+        # The Rust copy only gets the small JSON state files, not the backup zips, so this can't match here.
+        if label in SHADOW_ENV_ONLY:
+            skipped += 1
+            print("    not comparable in the shadow copy (state files only)")
+            continue
         if py and cr == cp and shape(vr) == shape(vp) and titles(vr) == titles(vp):
             same += 1
             continue
@@ -257,7 +268,8 @@ def main():
             continue
         print("    type python %s rust %s; %s" % (hp.get("Content-Type"), hr.get("Content-Type"), why))
     if py:
-        print("identical (status, shape, titles): %d/%d" % (same, len(paths) + len(raw_checks)))
+        print("identical (status, shape, titles): %d/%d  (%d not comparable: older Python app / shadow copy)"
+              % (same, len(paths) + len(raw_checks) - skipped, skipped))
         print("total time: rust %.0fms, python %.0fms" % (total_rs, total_py))
 
 
