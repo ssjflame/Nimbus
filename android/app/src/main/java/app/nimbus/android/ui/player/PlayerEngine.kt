@@ -32,8 +32,23 @@ interface PlayerEngine {
     /** The device can't decode the file as it is. Return true if you handled it (e.g. asked the server to convert). */
     var onUnsupported: (() -> Boolean)?
     var onPlayingChanged: ((Boolean) -> Unit)?
+    var onTracksChanged: (() -> Unit)?
+    val isBuffering: Boolean
+    /** Tracks inside the file. `kind` is TRACK_AUDIO or TRACK_TEXT. */
+    fun tracks(kind: Int): List<TrackOption>
+    /** `id` from tracks(); null turns that kind off (subtitles off). */
+    fun selectTrack(kind: Int, id: String?)
+    /** `scale` 1 = the engine's normal size; `bottom` = gap under the text as a fraction of the view; `box` = dark box behind. */
+    fun setSubtitleStyle(scale: Float, bottom: Float, box: Boolean)
+    fun setSpeed(speed: Float)
+    /** 0 = fit (bars), 1 = zoom to fill. */
+    fun setZoom(fill: Boolean)
     fun release()
 }
+
+data class TrackOption(val id: String, val label: String, val selected: Boolean)
+const val TRACK_AUDIO = 1
+const val TRACK_TEXT = 3
 
 @OptIn(UnstableApi::class)
 class ExoEngine(context: Context, http: OkHttpClient) : PlayerEngine {
@@ -46,11 +61,14 @@ class ExoEngine(context: Context, http: OkHttpClient) : PlayerEngine {
     override var onError: ((String) -> Unit)? = null
     override var onUnsupported: (() -> Boolean)? = null
     override var onPlayingChanged: ((Boolean) -> Unit)? = null
+    override var onTracksChanged: (() -> Unit)? = null
+    private var view: PlayerView? = null
 
     init {
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) onEnded?.invoke() }
             override fun onIsPlayingChanged(isPlaying: Boolean) { onPlayingChanged?.invoke(isPlaying) }
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { onTracksChanged?.invoke() }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 val format = error.errorCode in 3000..4999      // container / decoder problems, not the network
                 if (format && onUnsupported?.invoke() == true) return
@@ -61,11 +79,50 @@ class ExoEngine(context: Context, http: OkHttpClient) : PlayerEngine {
 
     override fun createView(context: Context): View = PlayerView(context).apply {
         player = this@ExoEngine.player
-        setShowSubtitleButton(true)
-        setShowNextButton(false); setShowPreviousButton(false)
+        useController = false          // Nimbus draws its own controls (PlayerUi.kt)
         keepScreenOn = true
-        controllerAutoShow = true
+        view = this
     }
+
+    override val isBuffering get() = player.playbackState == Player.STATE_BUFFERING
+
+    override fun tracks(kind: Int): List<TrackOption> {
+        val out = ArrayList<TrackOption>()
+        player.currentTracks.groups.forEachIndexed { gi, g ->
+            if (g.type != kind) return@forEachIndexed
+            for (i in 0 until g.length) {
+                if (!g.isTrackSupported(i)) continue
+                val f = g.getTrackFormat(i)
+                val lang = f.language?.takeIf { it != "und" }?.let { try { java.util.Locale.forLanguageTag(it).displayLanguage.ifBlank { it } } catch (e: Exception) { it } }
+                val extra = if (kind == TRACK_AUDIO) when (f.channelCount) { 1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> null } else null
+                val label = listOfNotNull(lang, f.label?.takeIf { it != lang }, extra).joinToString(" · ").ifBlank { (if (kind == TRACK_AUDIO) "Audio " else "Subtitles ") + (out.size + 1) }
+                out += TrackOption("$gi:$i", label, g.isTrackSelected(i))
+            }
+        }
+        return out
+    }
+
+    override fun selectTrack(kind: Int, id: String?) {
+        val b = player.trackSelectionParameters.buildUpon()
+        if (id == null) b.setTrackTypeDisabled(kind, true)
+        else {
+            val parts = id.split(":").mapNotNull { it.toIntOrNull() }
+            val g = player.currentTracks.groups.getOrNull(parts.getOrNull(0) ?: -1) ?: return
+            b.setTrackTypeDisabled(kind, false).setOverrideForType(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, parts.getOrNull(1) ?: 0))
+        }
+        player.trackSelectionParameters = b.build()
+    }
+
+    override fun setSubtitleStyle(scale: Float, bottom: Float, box: Boolean) {
+        view?.subtitleView?.apply {
+            setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
+            setBottomPaddingFraction(bottom)
+            setStyle(androidx.media3.ui.CaptionStyleCompat(0xFFFFFFFF.toInt(), if (box) 0xB3000000.toInt() else 0, 0, androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE, 0xFF000000.toInt(), null))
+        }
+    }
+
+    override fun setSpeed(speed: Float) { player.setPlaybackSpeed(speed) }
+    override fun setZoom(fill: Boolean) { view?.resizeMode = if (fill) androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT }
 
     override fun load(url: String, startMs: Long) {
         player.setMediaItem(MediaItem.fromUri(url), if (startMs > 0) startMs else C.TIME_UNSET)

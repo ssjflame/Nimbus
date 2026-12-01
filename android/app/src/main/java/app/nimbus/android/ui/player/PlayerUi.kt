@@ -1,0 +1,288 @@
+package app.nimbus.android.ui.player
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.outlined.AspectRatio
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Subtitles
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.nimbus.android.ui.theme.Nimbus
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+
+/** Everything the controls show. The activity owns the engine and writes here; the overlay only reads. */
+class PlayerUiState {
+    var title by mutableStateOf("")
+    var subtitle by mutableStateOf("")
+    var position by mutableStateOf(0.0)
+    var duration by mutableStateOf(0.0)
+    var playing by mutableStateOf(false)
+    var buffering by mutableStateOf(false)
+    var hasNext by mutableStateOf(false)
+    var local by mutableStateOf(false)
+    var skipLabel by mutableStateOf<String?>(null)
+    var skipAction: (() -> Unit)? = null
+    var audio by mutableStateOf<List<TrackOption>>(emptyList())
+    var subtitles by mutableStateOf<List<TrackOption>>(emptyList())
+    var subSize by mutableStateOf("m")
+    var subPos by mutableStateOf("normal")
+    var speed by mutableStateOf(1f)
+    var fill by mutableStateOf(false)
+    var quality by mutableStateOf(Quality.Original)
+    var seekStep by mutableStateOf(10)
+    var gestures by mutableStateOf(true)
+    var tabletopTop by mutableStateOf(0)      // px: on a half-folded phone the video ends here and controls go below
+}
+
+interface PlayerActions {
+    fun back()
+    fun toggle()
+    fun seekBy(seconds: Int)
+    fun seekTo(seconds: Double)
+    fun skip()
+    fun next()
+    fun pickAudio(id: String)
+    fun pickSubtitle(id: String?)
+    fun setSubSize(v: String)
+    fun setSubPos(v: String)
+    fun setSpeed(v: Float)
+    fun setFill(v: Boolean)
+    fun setQuality(q: Quality)
+    fun brightness(delta: Float): Float
+    fun volume(delta: Float): Float
+}
+
+internal fun clock(s: Double): String {
+    val t = s.toLong().coerceAtLeast(0)
+    return if (t >= 3600) "%d:%02d:%02d".format(t / 3600, t % 3600 / 60, t % 60) else "%d:%02d".format(t / 60, t % 60)
+}
+
+@Composable
+private fun RoundIcon(icon: ImageVector, label: String, big: Boolean = false, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    val focused by src.collectIsFocusedAsState()
+    Box(
+        Modifier.size(if (big) 72.dp else 52.dp).clip(CircleShape).background(if (focused) Color.White else if (big) Color(0x33FFFFFF) else Color.Transparent)
+            .clickable(interactionSource = src, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, tint = if (focused) Color(0xFF0F1218) else Color.White, modifier = Modifier.size(if (big) 44.dp else 30.dp)) }
+}
+
+@Composable
+private fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    val focused by src.collectIsFocusedAsState()
+    Row(
+        Modifier.clip(RoundedCornerShape(10.dp)).background(if (focused) Color.White else Color.Transparent).clickable(interactionSource = src, indication = null, onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val c = if (focused) Color(0xFF0F1218) else Color.White
+        Icon(icon, null, tint = c, modifier = Modifier.size(22.dp)); Spacer(Modifier.width(6.dp)); Text(label, color = c, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun SheetRow(text: String, selected: Boolean, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    val focused by src.collectIsFocusedAsState()
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (focused) Color(0x33FFFFFF) else Color.Transparent).clickable(interactionSource = src, indication = null, onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), color = if (selected) Color.White else Nimbus.Dim, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (selected) Icon(Icons.Filled.Check, null, tint = Nimbus.Sky, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun Segments(options: List<Pair<String, String>>, value: String, onPick: (String) -> Unit) {
+    Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        options.forEach { (id, label) ->
+            val sel = id == value
+            Text(label, color = if (sel) Color(0xFF0F1218) else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) Color.White else Color(0x1FFFFFFF)).clickable { onPick(id) }.padding(horizontal = 12.dp, vertical = 7.dp))
+        }
+    }
+}
+
+/**
+ * Nimbus player controls, drawn over whichever engine is playing.
+ * Touch: tap shows/hides, double-tap a side skips, drag sideways scrubs, drag up/down on the left = brightness, right = volume.
+ * Remote / keyboard: every control is focusable (white when focused).
+ */
+@Composable
+fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
+    var shown by remember { mutableStateOf(true) }
+    var sheet by remember { mutableStateOf("") }          // "", "subs", "audio", "more"
+    var scrub by remember { mutableStateOf<Double?>(null) }
+    var hud by remember { mutableStateOf<String?>(null) }
+    var poke by remember { mutableStateOf(0) }
+    val density = LocalDensity.current
+    LaunchedEffect(shown, poke, ui.playing, sheet) { if (shown && ui.playing && sheet.isEmpty()) { delay(3500); shown = false } }
+    LaunchedEffect(hud) { if (hud != null && scrub == null) { delay(700); hud = null } }
+
+    Box(Modifier.fillMaxSize()) {
+        // gestures live under the controls
+        Box(Modifier.fillMaxSize()
+            .pointerInput(ui.seekStep) {
+                detectTapGestures(
+                    onTap = { if (sheet.isNotEmpty()) sheet = "" else shown = !shown; poke++ },
+                    onDoubleTap = { o ->
+                        val third = size.width / 3f
+                        when { o.x < third -> { act.seekBy(-ui.seekStep); hud = "−${ui.seekStep}s" }; o.x > third * 2 -> { act.seekBy(ui.seekStep); hud = "+${ui.seekStep}s" }; else -> act.toggle() }
+                    },
+                )
+            }
+            .pointerInput(ui.gestures, ui.duration) {
+                if (!ui.gestures) return@pointerInput
+                var mode = 0; var startX = 0f; var from = 0.0
+                detectDragGestures(
+                    onDragStart = { o -> mode = 0; startX = o.x; from = ui.position },
+                    onDragEnd = { if (mode == 1) scrub?.let { act.seekTo(it) }; scrub = null; mode = 0 },
+                    onDragCancel = { scrub = null; mode = 0 },
+                ) { change, drag ->
+                    if (mode == 0) mode = if (abs(drag.x) > abs(drag.y)) 1 else if (startX < size.width / 2f) 2 else 3
+                    when (mode) {
+                        1 -> if (ui.duration > 0) { val to = ((scrub ?: from) + drag.x / size.width * minOf(ui.duration, 600.0)).coerceIn(0.0, ui.duration); scrub = to; hud = clock(to) + "  /  " + clock(ui.duration) }
+                        2 -> hud = "Brightness ${(act.brightness(-drag.y / size.height * 1.2f) * 100).toInt()}%"
+                        3 -> hud = "Volume ${(act.volume(-drag.y / size.height * 1.2f) * 100).toInt()}%"
+                    }
+                    change.consume()
+                }
+            })
+
+        if (ui.buffering) CircularProgressIndicator(Modifier.align(Alignment.Center).size(46.dp), color = Color.White, strokeWidth = 3.dp)
+        hud?.let { Text(it, Modifier.align(Alignment.TopCenter).systemBarsPadding().padding(top = 70.dp).background(Color(0xB3000000), RoundedCornerShape(50)).padding(horizontal = 16.dp, vertical = 8.dp), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+
+        // Skip intro / Next episode: always visible when offered, sits above the seek bar
+        ui.skipLabel?.let { label ->
+            val src = remember { MutableInteractionSource() }
+            Text(label, Modifier.align(Alignment.BottomEnd).systemBarsPadding().padding(end = 24.dp, bottom = if (shown) 124.dp else 40.dp).clip(RoundedCornerShape(10.dp)).background(Color.White)
+                .clickable(interactionSource = src, indication = null) { act.skip() }.padding(horizontal = 20.dp, vertical = 12.dp), color = Color(0xFF0F1218), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        }
+
+        AnimatedVisibility(shown, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
+            val top = with(density) { ui.tabletopTop.toDp() }
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xB3000000), 0.25f to Color.Transparent, 0.6f to Color.Transparent, 1f to Color(0xCC000000)))) {
+                Row(Modifier.align(Alignment.TopStart).fillMaxWidth().systemBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RoundIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back") { act.back() }
+                    Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                        Text(ui.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (ui.subtitle.isNotBlank()) Text(ui.subtitle, color = Nimbus.Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (ui.local) Text("Downloaded", color = Nimbus.Dim, fontSize = 12.sp, modifier = Modifier.padding(end = 12.dp))
+                }
+                // on a half-folded phone the centre buttons move to the lower half, under the picture
+                Row(Modifier.align(if (ui.tabletopTop > 0) Alignment.TopCenter else Alignment.Center).padding(top = if (ui.tabletopTop > 0) top + 24.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RoundIcon(Icons.Filled.Replay10, "Back ${ui.seekStep} seconds") { act.seekBy(-ui.seekStep); poke++ }
+                    RoundIcon(if (ui.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (ui.playing) "Pause" else "Play", big = true) { act.toggle(); poke++ }
+                    RoundIcon(Icons.Filled.Forward10, "Forward ${ui.seekStep} seconds") { act.seekBy(ui.seekStep); poke++ }
+                }
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().systemBarsPadding().padding(horizontal = 18.dp, vertical = 6.dp)) {
+                    val pos = scrub ?: ui.position
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(clock(pos), color = Color.White, fontSize = 12.sp)
+                        Slider(
+                            value = if (ui.duration > 0) (pos / ui.duration).toFloat().coerceIn(0f, 1f) else 0f,
+                            onValueChange = { v -> scrub = v * ui.duration; poke++ }, onValueChangeFinished = { scrub?.let { act.seekTo(it) }; scrub = null },
+                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Nimbus.Sky, inactiveTrackColor = Color(0x55FFFFFF)),
+                        )
+                        Text(clock(ui.duration), color = Nimbus.Dim, fontSize = 12.sp)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        BarButton(Icons.Outlined.Subtitles, "Subtitles") { sheet = "subs" }
+                        BarButton(Icons.Outlined.GraphicEq, "Audio") { sheet = "audio" }
+                        BarButton(Icons.Outlined.Settings, if (ui.quality == Quality.Original) "Quality" else ui.quality.label) { sheet = "more" }
+                        BarButton(Icons.Outlined.AspectRatio, if (ui.fill) "Fill" else "Fit") { act.setFill(!ui.fill); poke++ }
+                        if (ui.hasNext) BarButton(Icons.Filled.SkipNext, "Next") { act.next() }
+                    }
+                }
+            }
+        }
+
+        // sheets slide over the right edge (landscape-friendly) and never cover the whole picture
+        if (sheet.isNotEmpty()) Box(Modifier.fillMaxSize().background(Color(0x66000000)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { sheet = "" }) {
+            Column(
+                Modifier.align(Alignment.CenterEnd).fillMaxHeight().widthIn(max = 360.dp).fillMaxWidth(0.86f).background(Color(0xF2151920)).systemBarsPadding()
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }.verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
+            ) {
+                @Composable fun head(t: String) = Text(t.uppercase(), Modifier.padding(start = 14.dp, top = 10.dp, bottom = 6.dp), color = Nimbus.Faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                when (sheet) {
+                    "subs" -> {
+                        head("Subtitles")
+                        SheetRow("Off", ui.subtitles.none { it.selected }) { act.pickSubtitle(null) }
+                        ui.subtitles.forEach { t -> SheetRow(t.label, t.selected) { act.pickSubtitle(t.id) } }
+                        if (ui.subtitles.isEmpty()) Text("This file has no subtitle tracks.", Modifier.padding(14.dp), color = Nimbus.Dim, fontSize = 13.sp)
+                        head("Size"); Segments(listOf("s" to "Small", "m" to "Medium", "l" to "Large", "xl" to "XL"), ui.subSize) { act.setSubSize(it) }
+                        head("Position"); Segments(listOf("low" to "Low", "normal" to "Normal", "high" to "High"), ui.subPos) { act.setSubPos(it) }
+                    }
+                    "audio" -> {
+                        head("Audio")
+                        ui.audio.forEach { t -> SheetRow(t.label, t.selected) { act.pickAudio(t.id) } }
+                        if (ui.audio.isEmpty()) Text("One audio track.", Modifier.padding(14.dp), color = Nimbus.Dim, fontSize = 13.sp)
+                    }
+                    else -> {
+                        head("Quality")
+                        if (ui.local) Text("Playing the copy on this device.", Modifier.padding(14.dp), color = Nimbus.Dim, fontSize = 13.sp)
+                        else listOf(Quality.Original, Quality.P1080, Quality.P720, Quality.P480, Quality.DataSaver).forEach { q -> SheetRow(if (q == Quality.Original) "Original (best)" else q.label, ui.quality == q) { act.setQuality(q); sheet = "" } }
+                        head("Speed"); Segments(listOf("0.75" to "0.75×", "1.0" to "1×", "1.25" to "1.25×", "1.5" to "1.5×", "2.0" to "2×"), ui.speed.toString()) { act.setSpeed(it.toFloat()) }
+                    }
+                }
+            }
+        }
+    }
+}
