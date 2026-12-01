@@ -54,7 +54,11 @@ final class PlayerModel: ObservableObject {
     @Published var subtitleTracks: [MediaTrack] = []
 
     /// Menu order: your subtitle language first (full → SDH → forced), Nimbus downloads, then the rest A–Z.
-    var subtitleGroups: TrackGroups { TrackOrdering.subtitles(subtitleTracks, preferred: [audioPrefs.subLang]) }
+    /// Your subtitle language first, then the original language (the first audio preference / the audio playing).
+    var subtitleGroups: TrackGroups {
+        let playing = audioTracks.first(where: \.selected)?.lang ?? ""
+        return TrackOrdering.subtitles(subtitleTracks, preferred: [audioPrefs.subLang] + audioPrefs.langs.prefix(1) + [playing])
+    }
     /// Menu order: your preferred / original audio languages first, then the rest A–Z.
     var audioGroups: TrackGroups { TrackOrdering.audio(audioTracks, preferred: audioPrefs.langs) }
 
@@ -80,13 +84,16 @@ final class PlayerModel: ObservableObject {
     // UI
     @Published var controlsVisible = true { didSet { if controlsVisible != oldValue { updateSubtitlePosition() } } }
     @Published var subtitleMode: SubtitleMode = .current
-    /// Subtitles tab "Position" slider: % of the picture height above the default (0–20), global.
-    @Published var subtitleRaise: Double = min(max(UserDefaults.standard.double(forKey: PlayerModel.subtitleRaiseKey), 0),
+    /// Subtitles tab "Position" slider: % of the picture height above (+) or below (−) the default (−10…20), global.
+    @Published var subtitleRaise: Double = min(max(UserDefaults.standard.double(forKey: PlayerModel.subtitleRaiseKey),
+                                                   SubtitlePlacement.minUserRaisePercent),
                                                SubtitlePlacement.maxUserRaisePercent)
     static let subtitleRaiseKey = "playerSubtitleRaise"
     @Published var showDebugHUD = false
     @Published var debugLines: [String] = []
-    @Published var showTrackMenu = false
+    @Published var showTrackMenu = false { didSet { if !showTrackMenu && subFinder != .closed { subFinder = .closed } } }
+    /// Subtitles tab → "Download subtitles…" (OpenSubtitles / SubDL through the Nimbus server).
+    @Published var subFinder: SubFinderState = .closed
     @Published var isFullScreen = false
     @Published var markers = Markers()
     @Published var nextCountdown: Double?        // seconds left before auto-playing the next episode
@@ -440,7 +447,7 @@ final class PlayerModel: ObservableObject {
         }
         let track = subtitleTracks.first(where: { $0.id == id })
         if let track {
-            mpv?.setAsync("sub-ass-override", SubtitlePlacement.assOverride(mode: subtitleMode, codec: track.codec, title: track.title))
+            applyTrackStyle(track)
         }
         mpv?.selectTrack("sid", id: id)
         if remember { UserDefaults.standard.set(true, forKey: "subtitlesOn") }
@@ -476,12 +483,35 @@ final class PlayerModel: ObservableObject {
         SubtitleMode.current = mode
         for (k, v) in subtitleStyle.mpvProperties(mode: mode) where k != "sub-margin-y" { mpv?.set(k, v) }
         if let t = subtitleTracks.first(where: \.selected) {
-            mpv?.setAsync("sub-ass-override", SubtitlePlacement.assOverride(mode: mode, codec: t.codec, title: t.title))
+            applyTrackStyle(t)
         }
         mpv?.set("sub-margin-y", String(subMargin))
     }
 
-    /// Distance of the dialogue from the bottom of the picture (mpv `sub-margin-y`). `sub-pos` stays at 100.
+    /// Per-track styling options (override level, video data, picture-subtitle position) for the track in use.
+    private func applyTrackStyle(_ t: MediaTrack) {
+        for (k, v) in SubtitlePlacement.trackOptions(mode: subtitleMode, codec: t.codec, title: t.title,
+                                                     bitmapSubPos: targetBitmapSubPos()) {
+            mpv?.setAsync(k, v)
+        }
+    }
+
+    /// `sub-pos` for picture subtitles (PGS/VobSub) — they ignore `sub-margin-y`.
+    private func targetBitmapSubPos() -> Double {
+        let size = window?.contentLayoutRect.size ?? CGSize(width: 1280, height: 800)
+        return SubtitlePlacement.bitmapSubPos(windowWidth: Double(size.width), windowHeight: Double(size.height),
+                                              videoAspect: ViewMode.effectiveAspect(videoAspect, mode: viewMode,
+                                                                                    windowAspect: Double(size.width / max(size.height, 1))),
+                                              controlsVisible: controlsVisible, userRaisePercent: subtitleRaise)
+    }
+
+    private func updateBitmapSubPos() {
+        guard let t = subtitleTracks.first(where: \.selected), SubtitlePlacement.isBitmap(codec: t.codec) else { return }
+        mpv?.set("sub-pos", String(format: "%.1f", targetBitmapSubPos()))
+    }
+
+    /// Distance of the dialogue from the bottom of the picture (mpv `sub-margin-y`). `sub-pos` stays at 100
+    /// (except for picture subtitles, see `targetBitmapSubPos`).
     private func targetSubMargin() -> Int {
         let size = window?.contentLayoutRect.size ?? CGSize(width: 1280, height: 800)
         return SubtitlePlacement.marginY(windowWidth: Double(size.width), windowHeight: Double(size.height),
@@ -494,13 +524,14 @@ final class PlayerModel: ObservableObject {
 
     /// Position slider: moves the subtitles straight away (no glide, so dragging previews live) and remembers it.
     func setSubtitleRaise(_ percent: Double) {
-        let v = min(max(percent.rounded(), 0), SubtitlePlacement.maxUserRaisePercent)
+        let v = min(max(percent.rounded(), SubtitlePlacement.minUserRaisePercent), SubtitlePlacement.maxUserRaisePercent)
         guard v != subtitleRaise else { return }
         subtitleRaise = v
         UserDefaults.standard.set(v, forKey: Self.subtitleRaiseKey)
         subMarginTimer?.invalidate(); subMarginTimer = nil
         subMargin = targetSubMargin()
         mpv?.set("sub-margin-y", String(subMargin))
+        updateBitmapSubPos()
         poke()
     }
 
@@ -523,6 +554,7 @@ final class PlayerModel: ObservableObject {
 
     /// Glides the subtitles up when the control bar appears and back down when it hides (~0.2 s).
     private func updateSubtitlePosition() {
+        updateBitmapSubPos()
         let target = targetSubMargin()
         guard target != subMargin else { return }
         subMarginTimer?.invalidate()
@@ -563,7 +595,8 @@ final class PlayerModel: ObservableObject {
 
     private func refreshDebug() {
         let names = ["sub-pos", "sub-margin-y", "sub-ass-override", "sub-scale", "sub-scale-by-window", "sub-use-margins",
-                     "sub-font-size", "osd-dimensions/w", "osd-dimensions/h", "osd-dimensions/mt", "osd-dimensions/mb",
+                     "sub-font-size", "sub-ass-use-video-data", "sub-ass-force-margins", "video-crop", "osd-dimensions/w",
+                     "osd-dimensions/h", "osd-dimensions/mt", "osd-dimensions/mb", "osd-dimensions/ml", "osd-dimensions/mr",
                      "video-params/w", "video-params/h", "video-params/aspect", "current-tracks/sub/codec",
                      "current-tracks/sub/title", "current-tracks/sub/lang", "sid", "sub-delay", "mpv-version"]
         mpv?.readStrings(names) { [weak self] v in
@@ -577,6 +610,9 @@ final class PlayerModel: ObservableObject {
             if let geo = self.videoView?.geometryDescription { lines.append(geo) }
             if let mt = Double(v["osd-dimensions/mt"] ?? ""), let mb = Double(v["osd-dimensions/mb"] ?? "") {
                 lines.append(String(format: "bars top/bottom: %.0f / %.0f px %@", mt, mb, abs(mt - mb) <= 1 ? "(centred)" : "(UNEVEN)"))
+            }
+            if let ml = Double(v["osd-dimensions/ml"] ?? ""), let mr = Double(v["osd-dimensions/mr"] ?? "") {
+                lines.append(String(format: "bars left/right: %.0f / %.0f px %@", ml, mr, abs(ml - mr) <= 1 ? "(centred)" : "(UNEVEN)"))
             }
             lines.append("source: \(self.sourceKind.rawValue)  id: \(self.item.id)")
             lines.append("load: " + (self.loadTimings.isEmpty ? "–" : self.loadTimings.map { String(format: "%@ %.2fs", $0.0, $0.1) }.joined(separator: " · ")) + (self.loading ? "  (still loading)" : ""))
@@ -769,11 +805,20 @@ final class PlayerModel: ObservableObject {
         }
     }
 
+    /// Subtitle files Nimbus keeps next to the video (downloads), already added to mpv for this item (by URL path).
+    private var addedExternalSubs: Set<String> = []
+
     private func addExternalSubtitles() {
-        for sub in item.subtitles {
-            externalSubOffsets[sub.label] = sub.offset
-            // "auto" = add without switching it on; we pick below
-            mpv?.command(["sub-add", sub.url.absoluteString, "auto", sub.label, sub.lang])
+        addedExternalSubs = []
+        for sub in item.subtitles { addExternalSub(sub, select: false) }
+        // The page's copy of the list can be stale (a subtitle downloaded since it loaded): ask the server too.
+        if let baseURL, let url = URL(string: "api/subs/list?video=\(HTTP.queryEscape(item.path))", relativeTo: baseURL) {
+            let path = item.path
+            Task { [weak self] in
+                guard let json = await HTTP.getJSON(url) else { return }
+                guard let self, self.item.path == path else { return }
+                for sub in SubFinderAPI.files(json["subtitles"], baseURL: baseURL) { self.addExternalSub(sub, select: false) }
+            }
         }
         if UserDefaults.standard.bool(forKey: "subtitlesOn") {
             Task { @MainActor [weak self] in
@@ -782,6 +827,106 @@ final class PlayerModel: ObservableObject {
                 if let english = TrackOrdering.subtitles(self.subtitleTracks, preferred: [self.audioPrefs.subLang]).top.first ?? self.subtitleTracks.first {
                     self.selectSubtitle(english.id)
                 }
+            }
+        }
+    }
+
+    /// Adds one Nimbus subtitle file to mpv once ("auto" = without switching it on, "select" = switch to it).
+    private func addExternalSub(_ sub: SubtitleFile, select: Bool) {
+        let key = sub.url.path
+        externalSubOffsets[sub.label] = sub.offset
+        guard !addedExternalSubs.contains(key) else { return }
+        addedExternalSubs.insert(key)
+        mpv?.command(["sub-add", sub.url.absoluteString, select ? "select" : "auto", sub.label, sub.lang])
+        if select {
+            UserDefaults.standard.set(true, forKey: "subtitlesOn")
+            mpv?.set("sub-delay", double: sub.offset)
+        }
+    }
+
+    // MARK: download subtitles (Subtitles tab → Download subtitles…)
+
+    /// Searches OpenSubtitles / SubDL (whichever keys are set in Settings) for this film or episode.
+    /// Built-in tracks are never touched; the download is saved next to the video so it's there next time too.
+    func openSubtitleFinder() {
+        guard let baseURL, let url = URL(string: "api/subs/search?video=\(HTTP.queryEscape(item.path))", relativeTo: baseURL) else {
+            subFinder = .failed("The Nimbus server isn't running."); return
+        }
+        let path = item.path
+        subFinder = .searching
+        Task { [weak self] in
+            let (json, status) = await SubFinderAPI.request(url)
+            guard let self, self.item.path == path, self.subFinder == .searching else { return }
+            self.subFinder = SubFinderAPI.searchState(json, status: status)
+        }
+    }
+
+    func closeSubtitleFinder() { subFinder = .closed }
+
+    func downloadSubtitle(_ result: SubSearchResult) {
+        guard let baseURL, let url = URL(string: "api/subs/download", relativeTo: baseURL) else { return }
+        let path = item.path
+        let previous = subFinder
+        subFinder = .downloading(result)
+        Task { [weak self] in
+            let body: [String: Any] = ["video": path, "id": result.id, "lang": result.lang, "hashMatch": result.hashMatch]
+            let (json, status) = await SubFinderAPI.request(url, body: body)
+            guard let self, self.item.path == path else { return }
+            guard status == 200, let json, json["ok"] as? Bool == true else {
+                let msg = (json?["error"] as? String) ?? "That download didn't work — try another one."
+                if case .results(let list, _) = previous { self.subFinder = .results(list, note: "⚠️ " + msg) }
+                else { self.subFinder = .failed(msg) }
+                return
+            }
+            let saved = (json["saved"] as? String) ?? ""
+            for p in (json["removed"] as? [String]) ?? [] { self.removeExternalSub(serverPath: p) }
+            let files = SubFinderAPI.files(json["subtitles"], baseURL: baseURL)
+            let mine = files.first { !saved.isEmpty && $0.url.path.hasSuffix("/" + (saved.split(separator: "/").last.map(String.init) ?? "\u{0}")) } ?? files.last
+            for f in files where f.url.path != mine?.url.path { self.addExternalSub(f, select: false) }
+            if let mine {
+                self.addExternalSub(mine, select: true)
+                self.showOSD("\(mine.label) subtitles added")
+                if !result.hashMatch, !saved.isEmpty { self.followAutosync(serverPath: saved, label: mine.label) }
+            }
+            self.subFinder = .closed
+        }
+    }
+
+    /// One-per-video mode replaces earlier downloads on the server: drop them from mpv too.
+    private func removeExternalSub(serverPath: String) {
+        let name = serverPath.split(separator: "/").last.map(String.init) ?? serverPath
+        let escaped = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+        guard let key = addedExternalSubs.first(where: { $0.hasSuffix("/" + name) || $0.hasSuffix("/" + escaped) }) else { return }
+        addedExternalSubs.remove(key)
+        mpv?.readTracks { [weak self] list in
+            guard let self else { return }
+            for t in list where t["type"] == "sub" && t["external"] == "yes" {
+                if let file = t["external-filename"], file.hasSuffix(name) || file.hasSuffix(escaped), let id = t["id"] {
+                    self.mpv?.command(["sub-remove", id])
+                }
+            }
+        }
+    }
+
+    /// The server lines a new download up with the speech in the background; apply its timing when it's done.
+    private func followAutosync(serverPath: String, label: String) {
+        guard let baseURL, let url = URL(string: "api/subs/syncstatus?path=\(HTTP.queryEscape(serverPath))", relativeTo: baseURL) else { return }
+        let itemPath = item.path
+        Task { [weak self] in
+            for _ in 0..<60 {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard let self, !self.closed, self.item.path == itemPath else { return }
+                guard let st = await HTTP.getJSON(url) else { continue }
+                let state = st["state"] as? String ?? ""
+                if state == "running" { continue }
+                if state == "done", let off = (st["offset"] as? NSNumber)?.doubleValue {
+                    self.externalSubOffsets[label] = off
+                    if self.subtitleTracks.first(where: \.selected).map({ ($0.title ?? $0.label) == label }) == true {
+                        self.mpv?.set("sub-delay", double: off)
+                    }
+                    if abs(off) >= 0.05 { self.showOSD(String(format: "Subtitles synced to the audio (%+.1fs)", off)) }
+                }
+                return
             }
         }
     }
@@ -846,7 +991,7 @@ final class PlayerModel: ObservableObject {
         // mpv may pick a track by itself (slang=en): give it the right styling override too.
         let selectedSub = subs.first(where: \.selected)
         if selectedSub?.id != lastStyledSubId, let t = selectedSub {
-            mpv?.setAsync("sub-ass-override", SubtitlePlacement.assOverride(mode: subtitleMode, codec: t.codec, title: t.title))
+            applyTrackStyle(t)
         }
         lastStyledSubId = selectedSub?.id
     }

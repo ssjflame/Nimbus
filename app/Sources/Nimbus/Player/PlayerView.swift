@@ -383,7 +383,7 @@ private struct TrackMenu: View {
         VStack(alignment: .leading, spacing: 0) {
             tabBar
             Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
-            if tab == .subtitles && model.subtitleTracks.count > 12 { searchField }
+            if tab == .subtitles && !model.subFinder.isOpen && model.subtitleTracks.count > 12 { searchField }
             list
             Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
             footer
@@ -414,10 +414,14 @@ private struct TrackMenu: View {
         .onKeyPress(.leftArrow) { switchTab(-1); return .handled }
         .onKeyPress(.rightArrow) { switchTab(1); return .handled }
         .onKeyPress(.return) { activateCursor(); return .handled }
-        .onKeyPress(.escape) { close(); return .handled }
+        .onKeyPress(.escape) {
+            if model.subFinder.isOpen { model.closeSubtitleFinder(); cursor = nil } else { close() }
+            return .handled
+        }
     }
 
     private func close() {
+        model.closeSubtitleFinder()
         withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showTrackMenu = false }
     }
 
@@ -484,18 +488,30 @@ private struct TrackMenu: View {
         case fold(count: Int, open: Bool)
         case note(String)
         case view(ViewMode)
+        case find                       // "Download subtitles…"
+        case back                       // finder: back to the track list
+        case result(SubSearchResult)    // finder: one online subtitle
     }
 
     private var rows: [Row] {
         switch tab {
         case .subtitles:
+            switch model.subFinder {
+            case .closed: break
+            case .searching: return [.back, .note("Searching OpenSubtitles & SubDL…")]
+            case .failed(let msg): return [.back, .note(msg)]
+            case .downloading(let r): return [.back, .note("Downloading \(r.language) · \(r.release.isEmpty ? r.provider : r.release)…")]
+            case .results(let list, let note):
+                let head: [Row] = [.back] + (note.map { [Row.note($0)] } ?? [])
+                return head + list.map { Row.result($0) }
+            }
             if !model.tracksLoaded { return [.off, .note("Loading…")] }
-            if model.subtitleTracks.isEmpty { return [.off, .note("No subtitles in this file")] }
+            if model.subtitleTracks.isEmpty { return [.off, .note("No subtitles in this file"), .find] }
             if !query.isEmpty {
                 let hits = TrackOrdering.filter(model.subtitleTracks, query: query)
                 return [.off] + (hits.isEmpty ? [.note("No matches")] : hits.map { .track($0) })
             }
-            return [.off] + grouped(model.subtitleGroups, open: showOtherSubs)
+            return [.off] + grouped(model.subtitleGroups, open: showOtherSubs) + [.find]
         case .audio:
             if model.audioTracks.isEmpty { return [.note("Loading…")] }
             return grouped(model.audioGroups, open: showOtherAudio)
@@ -536,6 +552,10 @@ private struct TrackMenu: View {
                 if tab == .audio { showOtherAudio.toggle() } else { showOtherSubs.toggle() }
             }
         case .view(let m): withAnimation(.easeOut(duration: 0.15)) { model.applyViewMode(m, announce: true) }
+        case .find: withAnimation(.easeOut(duration: 0.15)) { cursor = nil; model.openSubtitleFinder() }
+        case .back: withAnimation(.easeOut(duration: 0.15)) { cursor = nil; model.closeSubtitleFinder() }
+        case .result(let r):
+            if case .results = model.subFinder { model.downloadSubtitle(r) }
         case .note: break
         }
     }
@@ -609,6 +629,16 @@ private struct TrackMenu: View {
         case .view(let m):
             PanelRow(title: m.label, detail: m.detail, selected: m == model.viewMode, highlighted: highlighted,
                      accent: model.accent) { activate(row) }
+        case .find:
+            PanelRow(title: "Download subtitles…", detail: "OpenSubtitles & SubDL · built-in tracks stay", selected: false,
+                     highlighted: highlighted, accent: model.accent, leading: "arrow.down.circle", dimmed: true) { activate(row) }
+        case .back:
+            PanelRow(title: "Back to subtitles", detail: nil, selected: false, highlighted: highlighted,
+                     accent: model.accent, leading: "chevron.left", dimmed: true) { activate(row) }
+        case .result(let r):
+            PanelRow(title: r.release.isEmpty ? r.language : "\(r.language) · \(r.release)", detail: r.detail,
+                     selected: false, highlighted: highlighted, accent: model.accent,
+                     leading: r.hashMatch || r.synced ? "checkmark.seal" : "arrow.down.to.line", dimmed: false) { activate(row) }
         }
     }
 
@@ -655,7 +685,7 @@ private struct SubtitleFooter: View {
                 Text("Position").font(.system(size: 13, weight: .semibold)).padding(.trailing, 4)
                 Text("Lower").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(0.6))
                 Slider(value: Binding(get: { model.subtitleRaise }, set: { model.setSubtitleRaise($0) }),
-                       in: 0...SubtitlePlacement.maxUserRaisePercent, step: 1)
+                       in: SubtitlePlacement.minUserRaisePercent...SubtitlePlacement.maxUserRaisePercent, step: 1)
                     .tint(model.accent)
                     .controlSize(.small)
                 Text("Higher").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(0.6))
@@ -667,7 +697,9 @@ private struct SubtitleFooter: View {
                 .disabled(model.subtitleRaise == 0)
                 .help("Default height")
             }
-            .help(String(format: "Subtitles %.0f %% of the picture above the default", model.subtitleRaise))
+            .help(model.subtitleRaise == 0 ? "Subtitles at the default height"
+                  : String(format: "Subtitles %.0f %% of the picture %@ the default", abs(model.subtitleRaise),
+                           model.subtitleRaise > 0 ? "above" : "below"))
             if model.subtitleTracks.contains(where: \.selected) {
                 HStack(spacing: 6) {
                     Text("Timing").font(.system(size: 13, weight: .semibold)).padding(.trailing, 4)

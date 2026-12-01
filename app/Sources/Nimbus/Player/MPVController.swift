@@ -217,7 +217,7 @@ final class MPVController: @unchecked Sendable {
     func readTracks(_ completion: @escaping ([[String: String]]) -> Void) {
         queue.async { [weak self] in
             guard let self, self.isAlive else { return }
-            let keys = ["type", "id", "title", "lang", "codec", "selected", "external", "ff-index", "demux-channel-count", "forced", "hearing-impaired"]
+            let keys = ["type", "id", "title", "lang", "codec", "selected", "external", "ff-index", "demux-channel-count", "forced", "hearing-impaired", "external-filename"]
             let count = Int(self.getString("track-list/count") ?? "0") ?? 0
             var out: [[String: String]] = []
             for i in 0..<min(count, 256) {
