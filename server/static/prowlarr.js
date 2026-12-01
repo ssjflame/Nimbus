@@ -49,13 +49,10 @@ window.NimbusProwlarr = (() => {
       <button class="md-close" type="button" data-x aria-label="Close">${I.x}</button>
       <h2 id="prow-title">Search Prowlarr</h2>
       <p class="rv-sub">${esc(title.title)}${title.year ? ` · ${esc(title.year)}` : ""}</p>
-      <button class="small-btn ghost prow-connect" type="button">Connection settings</button>
-      <form class="prow-connection" autocomplete="off" hidden>
-        <label class="field"><span>Prowlarr URL</span><input name="url" type="url" placeholder="http://localhost:9696" required></label>
-        <label class="field"><span>API key from Prowlarr → Settings → General</span><input name="key" type="password" autocomplete="new-password"></label>
-        <div class="prow-buttons"><button class="btn btn-accent" type="submit">Test &amp; save</button><button class="small-btn ghost" type="button" data-clear hidden>Disconnect</button></div>
-        <p class="set-sub" data-connection-status role="status"></p>
-      </form>
+      <div class="prow-setup" hidden>
+        <p class="set-sub">Connect Prowlarr in Settings to search your indexers.</p>
+        <a class="btn btn-accent" href="#/settings?section=prowlarr">Open Settings</a>
+      </div>
       <form class="prow-query" hidden>
         <label class="field prow-query-title"><span>Search title</span><input name="query" maxlength="210" required></label>
         ${isShow ? `${number("season", "Season")}${number("episode", "Episode")}` : ""}
@@ -87,10 +84,7 @@ window.NimbusProwlarr = (() => {
       <button type="button" class="small-btn ghost prow-more" hidden>Show more results</button>
     </section></div>`);
     const close = wrap.querySelector("[data-x]");
-    const connection = wrap.querySelector(".prow-connection");
-    const connect = wrap.querySelector(".prow-connect");
-    const clear = connection.querySelector("[data-clear]");
-    const connectionStatus = connection.querySelector("[data-connection-status]");
+    const setup = wrap.querySelector(".prow-setup");
     const query = wrap.querySelector(".prow-query");
     const filters = wrap.querySelector(".prow-filters");
     const status = wrap.querySelector(".prow-status");
@@ -186,44 +180,6 @@ window.NimbusProwlarr = (() => {
       }
     }
 
-    function setConnection(config) {
-      connection.elements.url.value = config.url || "http://localhost:9696";
-      connection.elements.key.value = "";
-      connection.elements.key.placeholder = config.configured ? "Saved · leave blank to keep it" : "";
-      clear.hidden = !config.configured;
-      connect.hidden = !config.configured;
-      connection.hidden = config.configured;
-      query.hidden = filters.hidden = !config.configured;
-      if (!config.configured) {
-        pending?.abort();
-        list.replaceChildren();
-        status.textContent = "";
-        more.hidden = true;
-        searched = false;
-      }
-    }
-
-    async function changeConnection(payload) {
-      const submit = connection.querySelector("[type=submit]");
-      submit.disabled = clear.disabled = true;
-      connectionStatus.textContent = payload.clear ? "Disconnecting…" : "Testing connection…";
-      try {
-        const config = await api("/api/prowlarr/config", payload);
-        if (attempted.signal.aborted) return;
-        setConnection(config);
-        connectionStatus.textContent = "";
-        if (config.configured) { searchField.focus(); search(); }
-        else connection.elements.url.focus();
-      } catch (error) {
-        connectionStatus.textContent = error.message;
-      } finally {
-        submit.disabled = clear.disabled = false;
-      }
-    }
-
-    connect.onclick = () => { connection.hidden = !connection.hidden; if (!connection.hidden) connection.elements.url.focus(); };
-    clear.onclick = () => changeConnection({ clear: true });
-    connection.onsubmit = (event) => { event.preventDefault(); changeConnection(Object.fromEntries(new FormData(connection))); };
     query.onsubmit = (event) => { event.preventDefault(); search(); };
     filters.oninput = () => { limit = 50; render(); };
     filters.onreset = () => requestAnimationFrame(() => { limit = 50; render(); });
@@ -235,14 +191,91 @@ window.NimbusProwlarr = (() => {
     const tmdb = title.tmdbId && !canonical ? catalogDetails(title.type, title.tmdbId) : Promise.resolve(canonical);
     request("config", null, attempted.signal).then(async (config) => {
       if (attempted.signal.aborted) return;
-      setConnection(config);
+      if (!config.configured) {
+        setup.hidden = false;
+        setup.querySelector("a").focus();
+        return;
+      }
       const details = await Promise.race([tmdb, new Promise((resolve) => setTimeout(resolve, 1200))]);
       if (attempted.signal.aborted || !wrap.isConnected) return;
       if (!edited && details?.title) searchField.value = details.title;
-      if (config.configured && !pending) { searchField.focus(); search(); }
-      if (!config.configured) connection.elements.url.focus();
+      query.hidden = filters.hidden = false;
+      searchField.focus();
+      search();
     }).catch((error) => { if (!attempted.signal.aborted) status.textContent = error.message; });
   }
 
-  return { open };
+  function onHost() {
+    return ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  }
+
+  function mountSettings(after, jump) {
+    if (!onHost()) return;
+    const card = h(`<section class="set-card prow-settings" id="prowlarrSettings">
+      <h3>Prowlarr <span class="set-opt">optional</span></h3>
+      <p class="set-sub">Search your indexers from a movie or show’s ⋯ menu. Find your API key in Prowlarr → Settings → General.</p>
+      <form class="fa-form" autocomplete="off">
+        <div class="field"><label for="prowlarrUrl">Server URL</label>
+          <input id="prowlarrUrl" name="url" type="url" placeholder="http://localhost:9696" required>
+        </div>
+        <div class="field"><label for="prowlarrKey">API key <span class="chip-ok" data-saved hidden>saved</span></label>
+          <input id="prowlarrKey" name="key" type="password" autocomplete="new-password">
+        </div>
+        <div class="fa-btns">
+          <button class="btn btn-accent" type="submit" disabled>Test &amp; save</button>
+          <button class="small-btn ghost" type="button" data-clear hidden>Disconnect</button>
+        </div>
+      </form>
+      <p class="set-sub prow-connection-status" role="status"></p>
+    </section>`);
+    after.after(card);
+    const form = card.querySelector("form");
+    const url = form.elements.url;
+    const key = form.elements.key;
+    const submit = form.querySelector("[type=submit]");
+    const clear = form.querySelector("[data-clear]");
+    const saved = form.querySelector("[data-saved]");
+    const status = card.querySelector("[role=status]");
+
+    function apply(config) {
+      url.value = config.url || "http://localhost:9696";
+      key.value = "";
+      key.placeholder = config.configured ? "Saved — paste a new key to replace it" : "Prowlarr API key";
+      clear.hidden = saved.hidden = !config.configured;
+    }
+
+    function message(text, isError = false) {
+      status.textContent = text;
+      status.classList.toggle("err-text", isError);
+    }
+
+    async function save(payload) {
+      submit.disabled = clear.disabled = true;
+      message(payload.clear ? "Disconnecting…" : "Testing connection…");
+      try {
+        const config = await api("/api/prowlarr/config", payload);
+        apply(config);
+        message(config.configured ? "Connected. Search is available from any movie or show." : "Prowlarr disconnected.");
+        if (!config.configured) url.focus();
+      } catch (error) {
+        message(error.message, true);
+      } finally {
+        submit.disabled = clear.disabled = false;
+      }
+    }
+
+    form.onsubmit = (event) => { event.preventDefault(); save(Object.fromEntries(new FormData(form))); };
+    clear.onclick = () => save({ clear: true });
+    request("config").then(apply).catch((error) => {
+      apply({});
+      message(error.message, true);
+    }).finally(() => { submit.disabled = false; });
+    if (jump) requestAnimationFrame(() => {
+      if (!card.isConnected) return;
+      card.scrollIntoView({ block: "start" });
+      url.focus({ preventScroll: true });
+    });
+  }
+
+  return { open, onHost, mountSettings };
 })();
