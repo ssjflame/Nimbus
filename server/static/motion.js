@@ -84,6 +84,32 @@ window.NimbusMotion = (() => {
   }
   if (document.body) manners(); else document.addEventListener("DOMContentLoaded", manners);
 
+  // 4) Corner notices never sit on top of a primary button or the field you're typing in: try bottom-right (home),
+  //    then top-right, then bottom-left, and take the first corner that's clear.
+  const CORNER = ".sec-toast, .acct-nudge", BLOCKERS = ".acct-primary, .btn-accent, .btn-white, button[type=submit], .small-btn.accent";
+  function corners() {
+    const notes = [...document.querySelectorAll(CORNER)].filter((n) => n.getClientRects().length);
+    if (!notes.length) return;
+    const ae = document.activeElement;
+    const obstacles = [...document.querySelectorAll(BLOCKERS)].concat(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) ? [ae] : [])
+      .filter((o) => !o.closest(CORNER) && !o.closest("#player, .hero, .track")).map((o) => o.getBoundingClientRect()).filter((r) => r.width && r.bottom > 0 && r.top < innerHeight);
+    for (const n of notes) {
+      const { width: w, height: hh } = n.getBoundingClientRect(), m = 22, navH = (document.getElementById("nav")?.offsetHeight || 64) + 12;
+      const spots = [["", innerWidth - m - w, innerHeight - m - hh], ["m-up", innerWidth - m - w, navH], ["m-left", m, innerHeight - m - hh]];
+      const clear = ([, x, y]) => !obstacles.some((r) => r.left < x + w + 8 && r.right > x - 8 && r.top < y + hh + 8 && r.bottom > y - 8);
+      const pick = (spots.find(clear) || spots[0])[0];
+      n.classList.toggle("m-up", pick === "m-up"); n.classList.toggle("m-left", pick === "m-left");
+    }
+  }
+  let cq = 0;
+  const cornersSoon = () => { if (!cq) cq = requestAnimationFrame(() => { cq = 0; corners(); }); };
+  function watchCorners() {
+    new MutationObserver((muts) => { if (muts.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && n.matches(CORNER)))) cornersSoon(); }).observe(document.body, { childList: true });
+    addEventListener("scroll", cornersSoon, { passive: true }); addEventListener("resize", cornersSoon); addEventListener("hashchange", () => setTimeout(cornersSoon, 400));
+    document.addEventListener("focusin", cornersSoon);
+  }
+  if (document.body) watchCorners(); else document.addEventListener("DOMContentLoaded", watchCorners);
+
   const LABEL = { full: "Full", subtle: "Subtle", off: "Off" };
   const HINT = { full: "Pages, windows and rows glide into place.", subtle: "Gentle fades only — nothing slides or grows.", off: "No animation. Everything is simply there." };
   function mountSettings(body) {

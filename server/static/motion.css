@@ -12,27 +12,25 @@ html[data-motion="subtle"] { --m-rise: 0px; --m-pop: 1; }
 @keyframes mSheen { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 
 /* ---- pages: fade + slight rise on every route change */
-#app.page-in { animation: mAppear var(--m-base) var(--m-ease) both; }
-.fade-in { animation: mFade var(--m-base) ease both; }
+#app.page-in { animation: mAppear var(--m-base) var(--m-ease) backwards; }
+.fade-in { animation: mFade var(--m-base) ease backwards; }
 
 /* ---- first paint of a page: rows, grid tiles and settings cards arrive one after another (never on in-place rebuilds:
    #app.m-first is only there for the first moments after a route change — motion.js) */
 html[data-motion="full"] #app.m-first .rows > .row,
-html[data-motion="full"] #app.m-first .manage .set-card,
-html[data-motion="full"] #app.m-first .manage .tab-body > section,
-html[data-motion="full"] #app.m-first .acct-sections > section,
+html[data-motion="full"] #app.m-first .manage .set-group,
 html[data-motion="full"] #app.m-first .grid > *,
 html[data-motion="full"] #app.m-first .rq-sec,
 html[data-motion="full"] #app.m-first .rt-grid > * { animation: mAppear var(--m-slow) var(--m-ease) backwards; animation-delay: calc(min(var(--m-i, 0), 12) * 28ms); }
-#app.m-first :is(.rows > .row, .set-card, .tab-body > section, .acct-sections > section, .grid > *, .rq-sec, .rt-grid > *):nth-child(1) { --m-i: 0; }
-#app.m-first :is(.rows > .row, .set-card, .tab-body > section, .acct-sections > section, .grid > *, .rq-sec, .rt-grid > *):nth-child(2) { --m-i: 1; }
-#app.m-first :is(.rows > .row, .set-card, .tab-body > section, .acct-sections > section, .grid > *, .rq-sec, .rt-grid > *):nth-child(3) { --m-i: 2; }
-#app.m-first :is(.rows > .row, .set-card, .tab-body > section, .acct-sections > section, .grid > *, .rq-sec, .rt-grid > *):nth-child(4) { --m-i: 3; }
-#app.m-first :is(.rows > .row, .set-card, .tab-body > section, .acct-sections > section, .grid > *, .rq-sec, .rt-grid > *):nth-child(5) { --m-i: 4; }
-#app.m-first :is(.rows > .row, .set-card, .tab-body > section, .acct-sections > section, .grid > *, .rq-sec, .rt-grid > *):nth-child(6) { --m-i: 5; }
-#app.m-first :is(.rows > .row, .set-card, .tab-body > section, .acct-sections > section, .grid > *, .rq-sec, .rt-grid > *):nth-child(7) { --m-i: 6; }
-#app.m-first :is(.rows > .row, .set-card, .tab-body > section, .acct-sections > section, .grid > *, .rq-sec, .rt-grid > *):nth-child(8) { --m-i: 7; }
-#app.m-first :is(.rows > .row, .set-card, .tab-body > section, .acct-sections > section, .grid > *, .rq-sec, .rt-grid > *):nth-child(n+9) { --m-i: 8; }
+#app.m-first :is(.rows > .row, .set-group, .grid > *, .rq-sec, .rt-grid > *):nth-child(1) { --m-i: 0; }
+#app.m-first :is(.rows > .row, .set-group, .grid > *, .rq-sec, .rt-grid > *):nth-child(2) { --m-i: 1; }
+#app.m-first :is(.rows > .row, .set-group, .grid > *, .rq-sec, .rt-grid > *):nth-child(3) { --m-i: 2; }
+#app.m-first :is(.rows > .row, .set-group, .grid > *, .rq-sec, .rt-grid > *):nth-child(4) { --m-i: 3; }
+#app.m-first :is(.rows > .row, .set-group, .grid > *, .rq-sec, .rt-grid > *):nth-child(5) { --m-i: 4; }
+#app.m-first :is(.rows > .row, .set-group, .grid > *, .rq-sec, .rt-grid > *):nth-child(6) { --m-i: 5; }
+#app.m-first :is(.rows > .row, .set-group, .grid > *, .rq-sec, .rt-grid > *):nth-child(7) { --m-i: 6; }
+#app.m-first :is(.rows > .row, .set-group, .grid > *, .rq-sec, .rt-grid > *):nth-child(8) { --m-i: 7; }
+#app.m-first :is(.rows > .row, .set-group, .grid > *, .rq-sec, .rt-grid > *):nth-child(n+9) { --m-i: 8; }
 
 /* ---- title window: grows out of the card you pressed (motion.js sets --mo-x / --mo-y), scrim fades */
 .modal-wrap { transition: background var(--m-slow) ease; }
@@ -42,16 +40,16 @@ html[data-motion="full"] #app.m-first .rt-grid > * { animation: mAppear var(--m-
 html[data-motion="subtle"] .modal { transform: none; }
 
 /* ---- sheets and dialogs: scrim fades, the box rises into place */
-:is(.acct-dlg-wrap, .avp-ov, .enc-wrap, .ls-dialog-wrap, .pc-scrim, .rq-sheet, .sec-sheet, .ap-wrap, .kb-overlay, .ld-wrap, .vpn-wrap, .lk-wrap) { animation: mFade var(--m-fast) ease both; }
-:is(.acct-dlg-wrap, .avp-ov, .enc-wrap, .ls-dialog-wrap, .pc-scrim, .rq-sheet, .sec-sheet, .ap-wrap, .kb-overlay, .ld-wrap, .vpn-wrap, .lk-wrap) > :not(script):not(style) { animation: mSheet var(--m-base) var(--m-ease) both; }
+:is(.acct-dlg-wrap, .avp-ov, .enc-wrap, .ls-dialog-wrap, .pc-scrim, .rq-sheet, .sec-sheet, .ap-wrap, .kb-overlay, .ld-wrap, .vpn-wrap, .lk-wrap) { animation: mFade var(--m-fast) ease backwards; }
+:is(.acct-dlg-wrap, .avp-ov, .enc-wrap, .ls-dialog-wrap, .pc-scrim, .rq-sheet, .sec-sheet, .ap-wrap, .kb-overlay, .ld-wrap, .vpn-wrap, .lk-wrap) > :not(script):not(style) { animation: mSheet var(--m-base) var(--m-ease) backwards; }
 /* side panels in the player slide in from their edge */
-.pl-eps { animation: mSlideR var(--m-base) var(--m-ease) both; }
-.pl-menu.open { animation: mSheet var(--m-fast) var(--m-ease) both; transform-origin: 100% 100%; }
+.pl-eps { animation: mSlideR var(--m-base) var(--m-ease) backwards; }
+.pl-menu.open { animation: mSheet var(--m-fast) var(--m-ease) backwards; transform-origin: 100% 100%; }
 
 /* ---- the hero's place is held while its pick loads (no jump when it lands); it then fades in */
 .hero-ph .hero-frame { cursor: default; background: linear-gradient(100deg, var(--surface) 30%, var(--surface-2) 50%, var(--surface) 70%); background-size: 300% 100%; animation: mSheen 1.6s linear infinite; opacity: .55; }
 .hero.hero-ph::before { display: none; }
-.hero.hero-arrive { animation: mFade var(--m-slow) ease both; }
+.hero.hero-arrive { animation: mFade var(--m-slow) ease backwards; }
 
 /* ---- toast: slides up, slides away */
 .toast { transition: transform var(--m-base) var(--m-ease), opacity var(--m-base) ease; }
@@ -86,3 +84,10 @@ html[data-motion="off"] .rem-working::before { animation-duration: .8s !importan
 .m-set .m-seg button[aria-checked="true"] { background: var(--text); color: var(--bg); }
 .m-set .m-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .m-set .m-hint { color: var(--text-faint); font-size: 13px; flex-basis: 100%; margin: 0; }
+
+/* ---- corner notices keep out of the way: they step to another corner instead of covering a primary button or the
+   box you're typing in (motion.js picks the corner) */
+:is(.sec-toast, .acct-nudge).m-up { bottom: auto; top: calc(var(--nav-h, 64px) + 12px); }
+:is(.sec-toast, .acct-nudge).m-left { right: auto; left: 22px; }
+.sec-toast { animation: mAppear var(--m-base) var(--m-ease) backwards; }
+.sec-toast.leaving { opacity: 0; transform: translateY(8px); transition: opacity var(--m-base) ease, transform var(--m-base) ease; }

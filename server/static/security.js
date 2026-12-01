@@ -162,6 +162,13 @@ window.NimbusSecurity = (() => {
       catch (e) { t.querySelector("span").textContent = e.message; }
     };
     document.body.append(t);
+    // Goes away on its own (the sign-in stays under Settings → Sign-in security, still marked new); waits while you're on it.
+    let left = 20;
+    const tick = setInterval(() => {
+      if (!t.isConnected) return clearInterval(tick);
+      if (t.matches(":hover") || t.contains(document.activeElement)) return;
+      if (--left <= 0) { clearInterval(tick); t.classList.add("leaving"); setTimeout(() => t.remove(), 260); }
+    }, 1000);
   }
   function watch() {
     if (timer) return;

@@ -116,7 +116,9 @@
     .dev-card .dev-row { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0 4px; cursor: pointer; }
     .dev-card .dev-row input { margin-top: 3px; accent-color: var(--accent, #5ab8ff); }
     .dev-card .dev-row small { display: block; color: var(--muted, #9aa3ad); font-size: 12.5px; margin-top: 2px; }
-    .dev-card .dev-actions, .dev-card .dev-connect { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+    .dev-card .dev-actions, .dev-card .dev-connect { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; min-width: 0; }
+    .dev-card .dev-connect button, .dev-card .dev-actions button { flex: 0 0 auto; max-width: 100%; white-space: nowrap; }
+    .dev-card { overflow-wrap: anywhere; }
     .dev-card .dev-connect input { flex: 1 1 220px; min-width: 0; height: 38px; padding: 0 12px; border-radius: var(--r-md, 8px);
       border: 1px solid var(--border, rgba(255,255,255,.14)); background: var(--bg, #0f1115); color: var(--text, #fff); font: inherit; }
     .dev-card .dev-connect input:focus { outline: 2px solid var(--accent, #5ab8ff); outline-offset: 1px; }
