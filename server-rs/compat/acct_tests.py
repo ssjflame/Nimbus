@@ -196,7 +196,10 @@ def main():
         mum_tok = j["token"]
         s, j, _ = R("POST", "/api/auth/invite/accept", {"code": mum_code, "password": "mums password"})
         ok("invite is single use", s == 403)
-        s, j, _ = R("POST", "/api/users", {"name": "Sis", "role": "admin"}, token=phone_tok)
+        # The Python server has three roles (owner / admin / member) and granular grants; "Sis" is a member with every
+        # grant there (what the old "admin" became). The Rust port still runs the older model until it is ported.
+        PY = not os.environ.get("NIMBUS_SERVER_BIN")
+        s, j, _ = R("POST", "/api/users", {"name": "Sis", "role": "member", "perms": {"canAddToServer": True}} if PY else {"name": "Sis", "role": "admin"}, token=phone_tok)
         sis_id, sis_code = j["user"]["id"], j["invite"]["code"]
         s, j, _ = R("POST", "/api/users/%s/invite" % sis_id, token=phone_tok)
         ok("re-issue invite gives a new code", s == 200 and j["invite"]["code"] != sis_code, j)
@@ -207,7 +210,7 @@ def main():
         code = R("POST", "/api/users/%s/invite" % sis_id, token=phone_tok)[1]["invite"]["code"]
         s, j, _ = R("POST", "/api/auth/invite/accept", {"code": code, "password": "sis password"})
         sis_tok = j["token"]
-        ok("admin joined", s == 200 and j["user"]["role"] == "admin" and j["user"]["name"] == "Sis")
+        ok("admin joined", s == 200 and j["user"]["role"] == ("member" if PY else "admin") and j["user"]["name"] == "Sis")
         s, j, _ = R("GET", "/api/users", token=mum_tok)
         ok("member can't list users", s == 403)
         s, j, _ = R("POST", "/api/users", {"name": "Friend"}, token=mum_tok)
@@ -243,14 +246,14 @@ def main():
         s, j, _ = R("GET", "/api/prowlarr/config", token=phone_tok)
         ok("signed-in owner can use prowlarr from another device", s == 200, (s, j))
         s, j, _ = R("GET", "/api/prowlarr/config", token=mum_tok)
-        ok("member can't use prowlarr", s == 403)
+        ok("member: prowlarr search is open to everyone signed in (python) / refused (rust)", s == (200 if PY else 403) and (not PY or j.get("canGrab") is False and j.get("url") == ""), (s, j))
         s, j, _ = R("GET", "/api/prowlarr/config", token=phone_tok, headers={"Origin": "http://evil.example"})
         ok("cross-site prowlarr request refused", s == 403)
         print("== ranks and permissions")
         st = R("GET", "/api/auth/state", token=mum_tok)[1]["user"]
-        ok("member defaults: no add/delete/manage", st["perms"] == {"canAddToServer": False, "canDeleteFromServer": False, "canManageUsers": False} and st["rank"] == 0, st)
+        ok("member defaults: no add/delete/manage", (not any(st["perms"].values()) if PY else st["perms"] == {"canAddToServer": False, "canDeleteFromServer": False, "canManageUsers": False}) and st["rank"] == 0, st)
         st = R("GET", "/api/auth/state", token=sis_tok)[1]["user"]
-        ok("admin defaults: add only", st["perms"] == {"canAddToServer": True, "canDeleteFromServer": False, "canManageUsers": False} and st["rank"] == 1, st)
+        ok("admin defaults: add only", (all(st["perms"][k] for k in ("download", "upload", "editLibrary", "approveRequests", "convert", "canAddToServer")) and not any(st["perms"][k] for k in ("delete", "settings", "users", "canDeleteFromServer", "canManageUsers")) and st["rank"] == 0) if PY else (st["perms"] == {"canAddToServer": True, "canDeleteFromServer": False, "canManageUsers": False} and st["rank"] == 1), st)
         st = L("GET", "/api/auth/state")[1]["user"]
         ok("owner has everything", all(st["perms"].values()) and st["rank"] == 3)
         s, j, _ = R("PATCH", "/api/users/" + mum_id, {"perms": {"canAddToServer": True}}, token=phone_tok)
@@ -262,7 +265,7 @@ def main():
         ok("owner takes canAddToServer from an admin", s == 200 and R("GET", "/api/browse?path=/", token=sis_tok)[0] == 403)
         R("PATCH", "/api/users/" + sis_id, {"perms": {"canAddToServer": True}}, token=phone_tok)
         s, j, _ = R("PATCH", "/api/users/" + mum_id, {"perms": {"canManageUsers": True}}, token=phone_tok)
-        ok("canManageUsers never applies below co-owner", s == 200 and j["user"]["perms"]["canManageUsers"] is False and R("GET", "/api/users", token=mum_tok)[0] == 403, j)
+        ok("canManageUsers never applies below co-owner", (s == 400 if PY else s == 200 and j["user"]["perms"]["canManageUsers"] is False) and R("GET", "/api/users", token=mum_tok)[0] == 403, j)
         s, j, _ = R("PATCH", "/api/users/" + mum_id, {"perms": {"canFly": True}}, token=phone_tok)
         ok("unknown permission -> 400", s == 400)
         s, j, _ = R("POST", "/api/users", {"name": "Co", "role": "coowner"}, token=phone_tok)
@@ -283,7 +286,7 @@ def main():
         s, j, _ = R("PATCH", "/api/users/" + co_id, {"role": "member"}, token=co_tok)
         ok("nobody changes their own rank", s == 403)
         s, j, _ = R("PATCH", "/api/users/" + mum_id, {"role": "admin"}, token=co_tok)
-        ok("co-owner promotes member to admin", s == 200 and j["user"]["role"] == "admin")
+        ok("co-owner promotes member to admin (rust) / an admin can't make another admin (python)", s == 403 if PY else s == 200 and j["user"]["role"] == "admin", (s, j))
         R("PATCH", "/api/users/" + mum_id, {"role": "member"}, token=co_tok)
         s, j, _ = R("DELETE", "/api/users/" + owner_id, token=co_tok)
         ok("co-owner can't remove the owner", s == 403)
@@ -438,7 +441,7 @@ def main():
         s, j, _ = L("GET", "/api/browse?path=/", token=mum_tok)
         ok("a member at this computer can't manage", s == 403)
         s, j, _ = L("GET", "/api/prowlarr/config", token=mum_tok)
-        ok("a member at this computer can't use prowlarr", s == 403)
+        ok("a member at this computer: prowlarr search open (python) / refused (rust)", s == (200 if PY else 403), (s, j))
         s, j, _ = L("POST", "/api/auth/settings", {"requireLocalSignIn": False}, token=owner_tok)
         ok("owner turns it off again", s == 200 and L("GET", "/api/library")[0] == 200)
 

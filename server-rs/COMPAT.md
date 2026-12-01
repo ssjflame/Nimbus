@@ -305,3 +305,9 @@ Rust only (no Python equivalent): `/api/catalog/available-rows`, `/api/p2p/setti
 - **`/api/status` must include `build`** (any non-empty string identifying the binary). The web UI treats a server
   without it as an old server mid-update and covers the page with "Nimbus is restarting its server…". Not ported yet.
 - New Python endpoint `GET /api/selfcheck` (this computer only). Not ported.
+
+## To follow: three roles + granular permissions (Python server, accounts.py `rolesV: 2`)
+The Python server now has owner / admin / member ("coowner" is accepted as the old name of admin) and per-person, per-device grants
+(`download`, `upload`, `editLibrary`, `approveRequests`, `convert`); see `server/API_NOTES.md` "Who may call what" and the contract in
+`compat/acct_tests.py`. `accounts.rs` still implements the four-role model: it must read `rolesV: 2` files (roles + `grants`) before it is
+pointed at a data folder the Python server has migrated. Until then run the accounts suite against the Python server only for the new cases.
