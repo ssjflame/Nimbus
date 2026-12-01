@@ -332,6 +332,11 @@ def bench_cold_catalogue(kind, libs, R):
     p, _ = launch(kind, app, libs["small"])
     t = time.perf_counter(); req(port, "GET", CAT["home rows"]); first = (time.perf_counter() - t) * 1000
     R[kind]["cat_cold_first_answer_ms_100ms_tmdb"] = first
+    try:  # which TMDB calls the first answer waited for (diagnostic; /api/perf on both servers)
+        st, perf = req(port, "GET", "/api/perf")
+        R[kind]["cat_cold_perf"] = perf if st == 200 else None
+    except Exception:
+        R[kind]["cat_cold_perf"] = None
     R[kind]["cat_cold_settled_s_100ms_tmdb"] = settle(port, CAT["home rows"], 120)
     stop(p)
 

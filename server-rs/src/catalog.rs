@@ -548,8 +548,13 @@ impl Catalog {
             }
         }
         let mut found: HashMap<i64, String> = HashMap::new();
-        for kind in ["movie", "tv"] {
-            match self.tc(&format!("/genre/{}/list", kind), &Value::Null, 14.0 * 86400.0) {
+        // both lists at once (a cold start waits for TMDB once, not twice)
+        let answers: Vec<CRes<Value>> = std::thread::scope(|s| {
+            let hs: Vec<_> = ["movie", "tv"].iter().map(|kind| s.spawn(move || self.tc(&format!("/genre/{}/list", kind), &Value::Null, 14.0 * 86400.0))).collect();
+            hs.into_iter().map(|h| h.join().unwrap_or(Err(CErr::Offline))).collect()
+        });
+        for answer in answers {
+            match answer {
                 Ok(d) => {
                     for g in garr(&d, "genres") {
                         if let Some(id) = gi(g, "id") {

@@ -146,10 +146,87 @@ pub fn qs_first(q: &str, key: &str) -> String {
 }
 
 pub fn read_json(path: &Path) -> Value {
+    if let Some(v) = json_cache_get(path) {
+        return v;
+    }
+    let md = std::fs::metadata(path).ok();
     match std::fs::read(path) {
-        Ok(b) => serde_json::from_slice(&b).unwrap_or(Value::Object(Default::default())),
+        Ok(b) => {
+            let v: Value = serde_json::from_slice(&b).unwrap_or(Value::Object(Default::default()));
+            if let Some(m) = md {
+                json_cache_put(path, &m, b.len(), &v);
+            }
+            v
+        }
         Err(_) => Value::Object(Default::default()),
     }
+}
+
+// Parsed JSON files, reused while the file is unchanged: state, profiles, settings and sync files are read on almost
+// every request. A file counts as unchanged only if its inode, size, modification and change times are all the same
+// AND it was last changed more than 2 s ago (so filesystems with coarse timestamps can't hide a quick rewrite).
+// Files over 4 MB are never kept; the whole cache stays under ~24 MB of source text.
+#[derive(PartialEq, Eq, Clone, Copy)]
+struct FileId {
+    ino: u64,
+    len: u64,
+    mtime: i128,
+    ctime: i128,
+}
+
+fn file_id(m: &std::fs::Metadata) -> Option<FileId> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let mtime = m.mtime() as i128 * 1_000_000_000 + m.mtime_nsec() as i128;
+        let ctime = m.ctime() as i128 * 1_000_000_000 + m.ctime_nsec() as i128;
+        let newest = mtime.max(ctime) as f64 / 1e9;
+        if now() - newest < 2.0 {
+            return None;
+        }
+        Some(FileId { ino: m.ino(), len: m.len(), mtime, ctime })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = m;
+        None
+    }
+}
+
+type JsonCache = HashMap<std::path::PathBuf, (FileId, usize, Value)>;
+
+fn json_cache() -> &'static std::sync::Mutex<JsonCache> {
+    static C: std::sync::OnceLock<std::sync::Mutex<JsonCache>> = std::sync::OnceLock::new();
+    C.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+const JSON_CACHE_FILE_MAX: usize = 4 * 1024 * 1024;
+const JSON_CACHE_TOTAL_MAX: usize = 24 * 1024 * 1024;
+
+fn json_cache_get(path: &Path) -> Option<Value> {
+    let m = std::fs::metadata(path).ok()?;
+    let id = file_id(&m)?;
+    let c = json_cache().lock().unwrap_or_else(|e| e.into_inner());
+    match c.get(path) {
+        Some((cid, _, v)) if *cid == id => Some(v.clone()),
+        _ => None,
+    }
+}
+
+fn json_cache_put(path: &Path, m: &std::fs::Metadata, len: usize, v: &Value) {
+    let mut c = json_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let id = match file_id(m) {
+        Some(id) if len <= JSON_CACHE_FILE_MAX && id.len == len as u64 => id,
+        _ => {
+            c.remove(path);
+            return;
+        }
+    };
+    let total: usize = c.iter().filter(|(p, _)| p.as_path() != path).map(|(_, e)| e.1).sum();
+    if total + len > JSON_CACHE_TOTAL_MAX {
+        c.clear();
+    }
+    c.insert(path.to_path_buf(), (id, len, v.clone()));
 }
 
 /// Same shape the Python server writes (indent 2, non-ASCII kept), via a temp file + rename.
@@ -162,6 +239,7 @@ pub fn write_json(path: &Path, v: &Value) -> std::io::Result<()> {
     let tmp = path.with_file_name(name);
     let text = serde_json::to_string_pretty(v).unwrap_or_else(|_| "{}".to_string());
     std::fs::write(&tmp, text)?;
+    json_cache().lock().unwrap_or_else(|e| e.into_inner()).remove(path);
     std::fs::rename(&tmp, path)
 }
 
