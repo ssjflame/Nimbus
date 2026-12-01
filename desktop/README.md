@@ -76,9 +76,20 @@ normal web sign-in; the token stays in the web view's cookie store. Works with n
 - **Self-signed HTTPS servers (port forwarding) cannot be connected to** — neither WebView2 nor WebKitGTK is told
   to pin the certificate yet. Home Wi-Fi and Tailscale addresses work.
 - **The token is in the web view's cookie store, not the OS keyring** (Credential Manager / libsecret).
-- **No Wi-Fi discovery** (`lanServers` is always empty), no QR camera, no sleep guard while playing.
+- **No Wi-Fi discovery** (`lanServers` is always empty), no QR camera, no sleep guard while playing on this computer.
 - **Updates**: the app notices a newer release and opens the download page. Tauri's self-updater needs a signing
   key in the repository secrets; not set up.
 - **If the app is killed (not quit), the Rust server keeps running** until the next start, which stops it. The
   Python server notices by itself. `server-rs` should honour `NIMBUS_PARENT_PID` like the Python server does.
 - Linux: the tray needs an AppIndicator host (GNOME needs the extension); without one, closing the window quits.
+
+## Keep this device awake (`src-tauri/src/awake.rs`)
+
+When this computer shares a library, the server decides whether it should stay awake (`GET /api/awake`, the rule the
+person picks in Settings → Account → "Keep this device awake": never / only for big transfers (default, more than
+30 GB left to send) / while someone is watching or downloading / always). `awake.rs` polls that every 20 seconds and
+holds a system sleep lock: `SetThreadExecutionState` on Windows, a `systemd-inhibit --what=sleep` child on Linux
+(without `systemd-inhibit` Nimbus leaves sleep alone). The display is never kept on. It is wired with one
+`awake::start(..)` call in `main.rs` and shares no state with the rest of the app. The settings UI is the server's own
+page (`server/static/awake.js`), shown when `window.NimbusApp.native` / `.desktop` is set or `window.__TAURI__` exists.
+With the Rust core (`server-rs`) `/api/awake` is not ported yet, so the lock is never held there.

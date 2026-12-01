@@ -1,0 +1,20 @@
+/* "Keep this device awake" (awake.js) */
+.aw { margin-top: 18px; }
+.aw-h { margin: 0 0 10px; font-size: 15px; font-weight: 700; color: var(--text, #fff); }
+.aw-opts { display: grid; gap: 6px; }
+.aw-opt { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border-radius: var(--r-md, 12px); cursor: pointer; transition: background .15s ease; }
+.aw-opt:hover { background: color-mix(in srgb, var(--text, #fff) 6%, transparent); }
+.aw-opt input { margin-top: 3px; accent-color: var(--accent, #6aa8ff); flex: none; }
+.aw-opt b { display: block; font-weight: 600; font-size: 14px; }
+.aw-opt small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.4; color: var(--text-dim, #9aa3b2); }
+.aw-gb { display: block; margin: 10px 0 0 38px; font-size: 13.5px; color: var(--text-dim, #9aa3b2); }
+.aw-gb[hidden] { display: none; }
+.aw-num { width: 72px; margin: 0 6px; padding: 6px 8px; border-radius: var(--r-sm, 8px); border: 1px solid color-mix(in srgb, var(--text, #fff) 18%, transparent); background: transparent; color: var(--text, #fff); font: inherit; text-align: right; }
+.aw-num:focus-visible { outline: 2px solid var(--accent, #6aa8ff); outline-offset: 1px; }
+.aw-status { margin: 14px 0 0; font-size: 13.5px; color: var(--text-dim, #9aa3b2); }
+.aw-status.on { color: var(--text, #fff); }
+.aw-status.on::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: #3ddc84; vertical-align: 1px; }
+.aw-release { margin-top: 10px; }
+.aw-err { margin: 10px 0 0; font-size: 13px; color: #ff8a80; }
+.aw-note { margin: 14px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--text-dim, #9aa3b2); }
+.aw-card:empty { display: none; }

@@ -2,6 +2,7 @@
 //! running beside it, a tray icon, and mpv for playback. Architecture and limits: ../README.md.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod awake;
 mod player;
 mod rules;
 mod server;
@@ -519,6 +520,11 @@ fn main() {
                 None => WebviewUrl::App("index.html".into()),
             };
             app.manage(shared);
+            {
+                // "Keep this device awake": ask this computer's own server every 20 s and hold a system sleep lock (awake.rs)
+                let h = handle.clone();
+                awake::start(move || h.state::<Shared>().inner.lock().ok().and_then(|inner| local_origin(&inner)));
+            }
             let win = WebviewWindowBuilder::new(app, "main", url)
                 .title("Nimbus")
                 .inner_size(1440.0, 900.0)

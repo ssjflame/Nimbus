@@ -1,8 +1,7 @@
 /* "Keep Nimbus available" — only inside the Nimbus Mac app, on the Mac that runs the library.
    - A one-time step after the owner account exists: open at login + keep sharing in the background (on by default,
      one tap to decline).
-   - A card on the Account page: Open at login, Keep sharing when the window is closed, Stay awake while another
-     device is watching, and who is connected right now (GET /api/presence).
+   - A card on the Account page: Open at login, Keep sharing when the window is closed, Keep this device awake (awake.js), and who is connected right now (GET /api/presence).
    The app keeps `window.NimbusApp.alwaysOn` up to date and fires `nimbus:alwayson`. */
 (function () {
   "use strict";
@@ -43,14 +42,12 @@
       <p class="ao-warn" ${approval ? "" : "hidden"}>macOS is waiting for your OK: open <b>System Settings → General → Login Items</b> and allow Nimbus.</p>
       <label class="ao-row"><input type="checkbox" class="ao-keep"${a.keepSharing ? " checked" : ""}>
         <span><b>Keep sharing when the window is closed</b><small>Nimbus stays in the menu bar. Choose Quit Nimbus there to stop sharing.</small></span></label>
-      <label class="ao-row"><input type="checkbox" class="ao-awake"${a.stayAwake ? " checked" : ""}>
-        <span><b>Stay awake while another device is watching</b><small>Only while a stream, download or conversion is running. An idle Mac sleeps as usual.</small></span></label>
-      <p class="ao-note">A Mac that is asleep, shut down or has its lid closed can't share. For a laptop, keep it plugged in with the lid open, or turn on <b>Wake for network access</b> in System Settings → Battery → Options.</p>
+      <div class="ao-awake-slot"></div>
       <h4 class="ao-h">Connected right now</h4>
       <div class="ao-now" aria-live="polite"><p class="ao-none">Checking…</p></div></section>`);
     el.querySelector(".ao-login").onchange = (e) => post({ action: "setLoginItem", on: e.target.checked });
     el.querySelector(".ao-keep").onchange = (e) => post({ action: "setBackgroundMode", keepSharing: e.target.checked });
-    el.querySelector(".ao-awake").onchange = (e) => post({ action: "setBackgroundMode", stayAwake: e.target.checked });
+    if (window.NimbusAwake) window.NimbusAwake.mount(el.querySelector(".ao-awake-slot"));   // "Keep this device awake" (awake.js)
     const now = el.querySelector(".ao-now");
     const refresh = async () => {
       if (!document.body.contains(el)) { clearInterval(pollTimer); pollTimer = null; return; }
@@ -112,7 +109,7 @@
       <h2 id="aoAskT">Keep Nimbus available</h2>
       <p class="ao-ask-sub">Your phone, TV and the people you share with can only reach this library while Nimbus is running on this Mac.</p>
       <label class="ao-row ao-ask-row"><input type="checkbox" class="ao-ask-on" checked>
-        <span><b>Open at login and keep sharing in the background</b><small>Nimbus starts quietly in the menu bar and keeps running when you close the window. It only keeps the Mac awake while someone is watching.</small></span></label>
+        <span><b>Open at login and keep sharing in the background</b><small>Nimbus starts quietly in the menu bar and keeps running when you close the window. By default it only keeps the Mac awake for big downloads to another device; you choose in Settings.</small></span></label>
       <div class="ao-ask-btns">
         <button type="button" class="acct-primary ao-ask-ok">Continue</button>
         <button type="button" class="acct-ghost ao-ask-no">Not now</button>

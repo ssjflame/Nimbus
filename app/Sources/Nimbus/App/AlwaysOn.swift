@@ -7,8 +7,8 @@ enum AlwaysOnKeys {
 }
 
 /// "Keep Nimbus available": open at login, keep sharing with the window closed, and hold the Mac awake only
-/// while another device is actually streaming or downloading. Asks this Mac's own server who is connected
-/// (GET /api/presence) every 20 seconds while that server runs.
+/// when the person's "Keep this device awake" rule says so. Asks this Mac's own server who is connected
+/// (GET /api/presence) and whether to stay awake (GET /api/awake) every 20 seconds while that server runs.
 @MainActor
 final class AlwaysOn: ObservableObject {
     static let shared = AlwaysOn()
@@ -21,15 +21,20 @@ final class AlwaysOn: ObservableObject {
             WebBridge.broadcastAlwaysOn()
         }
     }
-    /// Hold off idle sleep while another device is streaming, downloading or a conversion is running.
+    /// Older builds had a single on/off switch here. The rule now lives on the server ("Keep this device awake":
+    /// never / only big transfers / while someone is watching or downloading / always) so every platform shares it;
+    /// this app only asks GET /api/awake and holds the lock. A saved "off" is carried over once as "never".
     @Published var stayAwake: Bool = UserDefaults.standard.object(forKey: "stayAwakeWhileSharing") as? Bool ?? true {
         didSet {
             guard oldValue != stayAwake else { return }
             UserDefaults.standard.set(stayAwake, forKey: "stayAwakeWhileSharing")
-            updateSleep()
             WebBridge.broadcastAlwaysOn()
         }
     }
+    /// The server's answer: hold a system sleep lock right now?
+    private(set) var awakeHold = false
+    /// e.g. "Staying awake: sending 42 GB to Pixel Fold" (empty when not holding).
+    @Published private(set) var awakeLine = ""
     /// One line for the menu bar, e.g. "Sharing · 2 devices connected".
     @Published private(set) var summary = ""
     @Published private(set) var connected = 0
@@ -114,11 +119,57 @@ final class AlwaysOn: ObservableObject {
         guard let base = AppModel.shared.localBaseURL else { clear(); return }
         polling = true
         let url = base.appendingPathComponent("api/presence")
+        let awakeURL = base.appendingPathComponent("api/awake")
         Task { @MainActor in
+            self.migrateOldSwitch(base)
             let json = await AlwaysOn.fetch(url)
+            let awake = await AlwaysOn.fetch(awakeURL)
             self.polling = false
+            self.applyAwake(awake)
             guard let json else { self.clear(); return }
             self.apply(json)
+        }
+    }
+
+    /// "Let it sleep" in the menu bar: drop the lock until the transfers it was held for are over.
+    func letItSleep() {
+        guard let base = AppModel.shared.localBaseURL else { return }
+        awakeHold = false
+        if !awakeLine.isEmpty { awakeLine = "" }
+        updateSleep()
+        Task { @MainActor in
+            _ = await AlwaysOn.post(base.appendingPathComponent("api/awake/release"), body: [:])
+            self.poll()
+        }
+    }
+
+    private func applyAwake(_ json: [String: Any]?) {
+        let hold = (json?["hold"] as? Bool) ?? false
+        let line = hold ? ((json?["line"] as? String) ?? "Staying awake") : ""
+        awakeHold = hold
+        if awakeLine != line { awakeLine = line }
+    }
+
+    /// One time: someone who had switched the old "stay awake" toggle off keeps that choice as "never".
+    private func migrateOldSwitch(_ base: URL) {
+        let d = UserDefaults.standard
+        guard !d.bool(forKey: "awakeRuleMigrated") else { return }
+        d.set(true, forKey: "awakeRuleMigrated")
+        guard (d.object(forKey: "stayAwakeWhileSharing") as? Bool) == false else { return }
+        Task { _ = await AlwaysOn.post(base.appendingPathComponent("api/awake/settings"), body: ["mode": "never"]) }
+    }
+
+    private static func post(_ url: URL, body: [String: Any]) async -> Bool {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 4
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            return (response as? HTTPURLResponse)?.statusCode == 200
+        } catch {
+            return false
         }
     }
 
@@ -157,12 +208,14 @@ final class AlwaysOn: ObservableObject {
         if watching != 0 { watching = 0 }
         if !summary.isEmpty { summary = "" }
         busy = false
+        awakeHold = false
+        if !awakeLine.isEmpty { awakeLine = "" }
         updateSleep()
     }
 
-    /// System (not display) sleep is held off only while someone is being served. An idle Mac sleeps as usual.
+    /// System (not display) sleep is held off only while the server's rule says so (GET /api/awake).
     private func updateSleep() {
-        let want = busy && stayAwake
+        let want = awakeHold
         if want, activity == nil {
             activity = ProcessInfo.processInfo.beginActivity(
                 options: [.idleSystemSleepDisabled],

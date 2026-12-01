@@ -44,7 +44,10 @@ struct MenuBarView: View {
         Toggle("Connect Google Drive at Launch", isOn: $model.connectDrive)
         Toggle("Open at Login", isOn: $model.launchAtLogin)
         Toggle("Keep Sharing When the Window Is Closed", isOn: $always.keepSharing)
-        Toggle("Stay Awake While Another Device Is Watching", isOn: $always.stayAwake)
+        if !always.awakeLine.isEmpty {
+            Text(always.awakeLine)
+            Button("Let It Sleep") { always.letItSleep() }
+        }
         Divider()
 
         Button("Restart Server") { model.restartServer() }

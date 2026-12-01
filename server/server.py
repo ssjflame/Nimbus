@@ -7875,6 +7875,18 @@ import presence as nimbus_presence  # noqa: E402  (who is connected / streaming 
 nimbus_presence.init(classify=nimbus_remote.classify, peer_ip=nimbus_remote.peer_ip,
                      streams=lambda: transcode.status()["sessions"], remote_settings=nimbus_remote.settings,
                      is_setup=accounts.is_setup)
+import awake as nimbus_awake  # noqa: E402  (should this device stay awake: one rule for every platform)
+
+
+def _awake_media_size(path):
+    if not path.startswith("/media/"):
+        return None
+    f = lib_path(path[len("/media/"):])
+    return f.stat().st_size if inside_lib(f) and f.is_file() else None
+
+
+nimbus_awake.init(load_config=load_config, save_config=save_config, media_size=_awake_media_size,
+                  presence=nimbus_presence, streams=lambda: transcode.status()["sessions"])
 
 
 def _acct_user(uid):
@@ -8218,6 +8230,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(url.path)
         nimbus_presence.note(self, path)   # who is connected / streaming right now (presence.py)
+        nimbus_awake.note(self, path)   # transfers that may keep this device awake (awake.py)
         if linked.route(self, url, path):   # /linked/<server>/..., /api/link/..., calls about a video on a linked server
             return
         if nimbus_handoff.route(self, url, path):   # a device's profiles, hand-off codes, profile export (handoff.py)
@@ -8291,6 +8304,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not self.is_local_host():   # other devices: just whether the server's VPN is on
                     st = {k: st[k] for k in ("active", "mode", "name", "canConnect", "platform") if k in st}
                 return self.send_json(st)
+            if path == "/api/awake":   # should this device stay awake right now (this computer only; awake.py)
+                if not self.is_this_computer():
+                    return self.send_error_json(403, "Sleep is decided on the device running Nimbus.")
+                return self.send_json(nimbus_awake.state())
             if path == "/api/presence":   # who is connected / watching right now (owner, co-owner or this computer)
                 if not self.can_admin():
                     return self.send_error_json(403, "Only the owner can see who is connected.")
@@ -8694,6 +8711,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         path = url.path
         nimbus_presence.note(self, path)
+        nimbus_awake.note(self, path, "POST")
         if linked.route(self, url, path):
             return
         if nimbus_handoff.route(self, url, path):
@@ -8722,6 +8740,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if path == "/api/remote/test":
                     return self.send_json(nimbus_remote.test_reachable())
                 return self.send_error_json(404, "Unknown remote endpoint")
+            if path in ("/api/awake/settings", "/api/awake/release"):   # keep-awake rule (this computer only)
+                if not self.is_this_computer() or n > 4096:
+                    self.close_connection = True
+                    return self.send_error_json(403, "Sleep is decided on the device running Nimbus.")
+                body = self.read_body_json() if n else {}
+                if path.endswith("/release"):
+                    return self.send_json(nimbus_awake.release())
+                if not self.can_admin():
+                    return self.send_error_json(403, "Only the owner can change when this device stays awake.")
+                try:
+                    return self.send_json(nimbus_awake.set_settings(body))
+                except ValueError as e:
+                    return self.send_error_json(400, str(e))
             if path.startswith("/api/vpn/"):   # VPN guard: check / switch on before a download, settings (vpnguard.py)
                 if not self.can_use_prowlarr() or n > 4096:
                     self.close_connection = True
