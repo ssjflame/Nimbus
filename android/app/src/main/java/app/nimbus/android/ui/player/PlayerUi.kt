@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -161,11 +162,11 @@ private fun SheetRow(text: String, selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun Segments(options: List<Pair<String, String>>, value: String, onPick: (String) -> Unit) {
-    Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         options.forEach { (id, label) ->
             val sel = id == value
             Text(label, color = if (sel) Color(0xFF0F1218) else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) Color.White else Color(0x1FFFFFFF)).clickable { onPick(id) }.padding(horizontal = 12.dp, vertical = 7.dp))
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) Color.White else Color(0x1FFFFFFF)).clickable { onPick(id) }.padding(horizontal = 11.dp, vertical = 7.dp), maxLines = 1)
         }
     }
 }
@@ -219,13 +220,6 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
         if (ui.buffering) CircularProgressIndicator(Modifier.align(Alignment.Center).size(46.dp), color = Color.White, strokeWidth = 3.dp)
         hud?.let { Text(it, Modifier.align(Alignment.TopCenter).systemBarsPadding().padding(top = 70.dp).background(Color(0xB3000000), RoundedCornerShape(50)).padding(horizontal = 16.dp, vertical = 8.dp), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp) }
 
-        // Skip intro / Next episode: always visible when offered, sits above the seek bar
-        ui.skipLabel?.let { label ->
-            val src = remember { MutableInteractionSource() }
-            Text(label, Modifier.align(Alignment.BottomEnd).systemBarsPadding().padding(end = 24.dp, bottom = if (shown) 124.dp else 40.dp).clip(RoundedCornerShape(10.dp)).background(Color.White)
-                .clickable(interactionSource = src, indication = null) { act.skip() }.padding(horizontal = 20.dp, vertical = 12.dp), color = Color(0xFF0F1218), fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        }
-
         AnimatedVisibility(shown, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             val top = with(density) { ui.tabletopTop.toDp() }
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xB3000000), 0.25f to Color.Transparent, 0.6f to Color.Transparent, 1f to Color(0xCC000000)))) {
@@ -265,6 +259,13 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                     }
                 }
             }
+        }
+
+        // Skip intro / Next episode: always visible when offered, sits above the seek bar
+        if (sheet.isEmpty()) ui.skipLabel?.let { label ->
+            val src = remember { MutableInteractionSource() }
+            Text(label, Modifier.align(Alignment.BottomEnd).systemBarsPadding().padding(end = 24.dp, bottom = if (shown) 108.dp else 36.dp).clip(RoundedCornerShape(10.dp)).background(Color.White)
+                .clickable(interactionSource = src, indication = null) { act.skip() }.padding(horizontal = 20.dp, vertical = 12.dp), color = Color(0xFF0F1218), fontWeight = FontWeight.Bold, fontSize = 15.sp)
         }
 
         // sheets slide over the right edge (landscape-friendly) and never cover the whole picture

@@ -57,3 +57,11 @@ Scaffold (edge-to-edge), TopBar (transparent to solid), BottomBar A/B, NavRail, 
 2. Is the avatar style right (flat friendly characters)? More or different characters?
 3. Home mix: grid block after Continue Watching, then rows. Right balance?
 4. TV: Android TV / Google TV / Fire TV come from this app; Samsung/LG would be a separate web app later.
+
+## v2 decisions (Albert, after the v1 sheets) — the app follows these; real renders live on the `ci/android-screenshots` branch
+- Avatars: the same faces as the desktop/web app (`AV_COLORS` × `AV_FACES` in server/static/app.js: white eyes and mouth on a gradient tile). Library avatars from `/api/avatars` and uploaded photos replace the drawing. The v1 character set is dropped.
+- Home: hero → centred strip of outlined chips (Shows / Films / On my server) under the hero's buttons → Continue Watching → Recently Added grid → rows and grid blocks. The top bar holds only the wordmark and the profile. Every row and grid block except Top 10 has "View more" on the title's baseline; it opens the full grid.
+- Bottom bar: A (icons + labels) is the default, with no separator line (it fades in over the content). B (floating, icons only) stays as Appearance → Bottom bar.
+- Player: landscape on phones; tablets and unfolded foldables may rotate. Subtitles / Audio / Quality open as a narrow right-side panel (280dp). Episodes opens a 320dp right-side panel: season dropdown, then thumbnail, title, "E3 · 23 min", two-line synopsis, download icon; the current episode is highlighted.
+- Wide film details: backdrop (320dp), title, meta, Play + Download side by side, synopsis, Collection (Previous / Next), a two-column credits block (Directed by / Cast / Genres / Language), then the More like this grid.
+- Remote / keyboard in the player: left/right seek (faster while held), OK or Play/Pause toggles, up/down show the controls, Back closes a panel, then hides the controls, then leaves.

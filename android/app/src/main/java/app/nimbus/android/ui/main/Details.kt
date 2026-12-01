@@ -96,7 +96,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     val cast = remember(extra) { extra?.get("castNames").arr().mapNotNull { it.str() }?.take(4) ?: emptyList() }
 
     Column(Modifier.fillMaxSize().background(Nimbus.Bg).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-        Box(Modifier.fillMaxWidth().aspectRatio(if (layout.compact) 16f / 10.5f else 16f / 7f)) {
+        Box(Modifier.fillMaxWidth().then(if (layout.compact) Modifier.aspectRatio(16f / 10.5f) else Modifier.height(if (layout.tv) 230.dp else 320.dp))) {
             AsyncImage(model = api?.abs(t.backdrop ?: t0.backdrop ?: t.wide), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x66000000), 0.35f to Color.Transparent, 1f to Nimbus.Bg)))
             IconButton(onClick = onBack, modifier = Modifier.statusBarsPadding().padding(8.dp).size(40.dp).background(Color(0x80000000), CircleShape)) {
