@@ -31,6 +31,7 @@ import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.nimbus.android.data.ApiException
 import app.nimbus.android.data.Row as MediaRow
 import app.nimbus.android.data.Title
@@ -54,7 +56,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
 }
 
 /** Sizes that change with the window: phone / cover screen, unfolded foldable or small tablet, big tablet / TV. */
-data class Layout(val compact: Boolean, val expanded: Boolean, val gutter: Dp, val card: Dp, val gridMin: Dp)
+data class Layout(val compact: Boolean, val expanded: Boolean, val gutter: Dp, val card: Dp, val gridMin: Dp, val columns: Int = 0)
 
 /** Everything the browse screens share, loaded once per profile and kept while the app is open. */
 class BrowseData {
@@ -73,6 +75,7 @@ fun MainShell(size: WindowSizeClass) {
         WindowWidthSizeClass.Medium -> Layout(false, false, 24.dp, 208.dp, 180.dp)
         else -> Layout(false, true, 32.dp, 248.dp, 210.dp)
     }
+    .let { l -> val chosen = app.session.state.collectAsState().value.gridColumns; l.copy(columns = if (chosen > 0) chosen else if (l.compact) 3 else 0) }
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     val data = remember(app.session.current.profileId) { BrowseData() }
@@ -107,27 +110,13 @@ fun MainShell(size: WindowSizeClass) {
         else Scaffold(
             containerColor = Nimbus.Bg,
             bottomBar = {
-                NavigationBar(containerColor = Nimbus.Surface) {
-                    Tab.entries.forEach { t ->
-                        NavigationBarItem(
-                            selected = tab == t, onClick = { tab = t }, icon = { Icon(t.icon, t.label) }, label = { Text(t.label, maxLines = 1) },
-                            colors = NavigationBarItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = Nimbus.Blue, unselectedIconColor = Nimbus.Dim, unselectedTextColor = Nimbus.Dim),
-                        )
-                    }
-                }
+                NimbusBottomBar(tab) { tab = it }
             },
         ) { pad -> content(Modifier.background(Nimbus.Bg).padding(bottom = pad.calculateBottomPadding())) }
     } else {
         // unfolded foldable / tablet / TV: side rail; on wide windows details open beside the list
         Row(Modifier.fillMaxSize().background(Nimbus.Bg)) {
-            NavigationRail(containerColor = Nimbus.Surface, header = { Spacer(Modifier.height(8.dp)); Wordmark(18); Spacer(Modifier.height(12.dp)) }) {
-                Tab.entries.forEach { t ->
-                    NavigationRailItem(
-                        selected = tab == t, onClick = { tab = t; if (!layout.expanded) openId = null }, icon = { Icon(t.icon, t.label) }, label = { Text(t.label) },
-                        colors = NavigationRailItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = Nimbus.Blue, unselectedIconColor = Nimbus.Dim, unselectedTextColor = Nimbus.Dim),
-                    )
-                }
-            }
+            NimbusRail(tab) { tab = it; if (!layout.expanded) openId = null }
             if (detail != null && !layout.expanded) DetailScreen(detail, data, layout) { openId = null }
             else {
                 content(Modifier.weight(1f))
@@ -138,4 +127,37 @@ fun MainShell(size: WindowSizeClass) {
             }
         }
     }
+}
+
+
+/** The phone's bottom bar. Kept on its own so the design can be swapped without touching the screens. */
+@Composable
+fun NimbusBottomBar(tab: Tab, onTab: (Tab) -> Unit) {
+    NavigationBar(containerColor = Nimbus.Surface) {
+        Tab.entries.forEach { t ->
+            NavigationBarItem(
+                selected = tab == t, onClick = { onTab(t) }, icon = { Icon(t.icon, t.label) }, label = { Text(t.label, maxLines = 1) },
+                colors = NavigationBarItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = Nimbus.Blue, unselectedIconColor = Nimbus.Dim, unselectedTextColor = Nimbus.Dim),
+            )
+        }
+    }
+}
+
+/** The side rail for unfolded foldables, tablets and TV. */
+@Composable
+fun NimbusRail(tab: Tab, onTab: (Tab) -> Unit) {
+    NavigationRail(containerColor = Nimbus.Surface, header = { Spacer(Modifier.height(8.dp)); Wordmark(18); KidsBubble(); Spacer(Modifier.height(12.dp)) }) {
+        Tab.entries.forEach { t ->
+            NavigationRailItem(
+                selected = tab == t, onClick = { onTab(t) }, icon = { Icon(t.icon, t.label) }, label = { Text(t.label) },
+                colors = NavigationRailItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = Nimbus.Blue, unselectedIconColor = Nimbus.Dim, unselectedTextColor = Nimbus.Dim),
+            )
+        }
+    }
+}
+
+/** Kids profiles look the same as everyone's; only this small bubble next to the wordmark says so. */
+@Composable
+fun KidsBubble(modifier: Modifier = Modifier) {
+    if (app().session.current.profileKids) Text("kids", modifier.background(Nimbus.SurfaceHigh, androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp), color = Nimbus.Sky, fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
 }
