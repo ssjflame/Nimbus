@@ -15,7 +15,7 @@ window.NimbusLinked = (() => {
   const size = (b) => (b == null ? "" : b >= 1e12 ? (b / 1e12).toFixed(1) + " TB" : b >= 1e9 ? (b / 1e9).toFixed(b >= 1e10 ? 0 : 1) + " GB" : Math.max(1, Math.round(b / 1e6)) + " MB");
   const counts = (d) => [d.films ? `${d.films} film${d.films === 1 ? "" : "s"}` : "", d.shows ? `${d.shows} show${d.shows === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ") || "Nothing shared yet";
   const VIA = { lan: ["ok", "Same Wi-Fi"], tailscale: ["ok", "Tailscale"], internet: ["ok", "Internet"], offline: ["off", "Offline"] };
-  const reload = async () => { try { if (typeof loadLibrary === "function") { await loadLibrary(); if (typeof route === "function" && !/^#\/(settings|manage)/.test(location.hash)) route(true); } } catch {} };
+  const reload = async () => { try { if (typeof loadLibrary === "function") { await loadLibrary(); if (typeof route === "function" && !/^#\/(settings|manage|account)/.test(location.hash)) route(true); } } catch {} };
 
   const DIAGRAM = `<svg class="lk-diagram" viewBox="0 0 260 70" aria-hidden="true">
     <rect x="4" y="14" width="62" height="40" rx="8"/><rect x="194" y="14" width="62" height="40" rx="8"/>
@@ -61,14 +61,15 @@ window.NimbusLinked = (() => {
       q(".lk-me").innerHTML = `<div class="lk-dev lk-this"><span class="lk-dot ok"></span><div class="lk-dev-main"><b>${esc(j.me.name)}</b> <em>This device</em>
         <span class="lk-dev-sub">${esc(counts(j.me))}${j.me.free != null ? ` · ${size(j.me.free)} free` : ""}</span></div></div>`;
       q(".lk-requests").innerHTML = j.requests.map((p) => `<div class="lk-dev lk-req" data-id="${esc(p.id)}"><span class="lk-dot wait"></span>
-        <div class="lk-dev-main"><b>${esc(p.name)}</b> wants to link with this device<span class="lk-dev-sub">You'll each see the other's films and shows. You can unlink at any time.</span></div>
+        <div class="lk-dev-main"><b>${esc(p.name)}</b> wants to link with this device<span class="lk-dev-sub">You'll each see the other's films and shows. You can unlink at any time.</span>
+          ${p.check ? `<span class="lk-check" title="Both devices work this number out from the link itself. If they differ, something on the network is getting in between: decline.">Check that ${esc(p.name)} shows <b>${esc(p.check)}</b> too</span>` : ""}</div>
         <div class="lk-dev-btns"><button class="btn btn-accent" data-approve>Approve</button><button class="small-btn ghost" data-decline>Decline</button></div></div>`).join("");
       q(".lk-devices").innerHTML = j.peers.map((p) => {
         const pend = p.status !== "active";
         const [dot, via] = pend ? ["wait", "Waiting for approval on that device"] : VIA[p.via] || VIA.offline;
         return `<div class="lk-dev" data-id="${esc(p.id)}"><span class="lk-dot ${dot}"></span>
           <div class="lk-dev-main"><b>${esc(p.name)}</b> <em>${via}</em>
-            <span class="lk-dev-sub">${pend ? "Open Nimbus there and press Approve." : esc(counts(p)) + (p.free != null ? ` · ${size(p.free)} free` : "")}</span>
+            <span class="lk-dev-sub">${pend ? `Open Nimbus there and press Approve.${p.check ? ` It should show the number <b>${esc(p.check)}</b>.` : ""}` : esc(counts(p)) + (p.free != null ? ` · ${size(p.free)} free` : "")}</span>
             ${pend ? "" : `<form class="lk-grant" data-grantform><label>People on ${esc(p.name)} who may save new downloads to this device</label>
               <div class="lk-join-row"><input name="users" value="${esc((p.grants.users || []).join(", "))}" placeholder="Nobody. Type their Nimbus names, separated by commas" spellcheck="false"><button class="small-btn ghost" type="submit">Save</button></div>
               <span class="lk-dev-sub">Everyone on ${esc(p.name)} can watch and download what you share. Nobody there can delete or change your files.</span></form>`}</div>
@@ -206,7 +207,7 @@ window.NimbusLinked = (() => {
   }
   function handle(a, t, btn) {
     if (a === "hidelinked") {
-      api("hide", { id: t.id }).then(async () => { if (typeof closeModal === "function") closeModal(); say("Hidden from your library. Restore it in Settings → Linked devices."); await reload(); }).catch((e) => say(e.message));
+      api("hide", { id: t.id }).then(async () => { if (typeof closeModal === "function") closeModal(); say("Hidden from your library. Restore it from your Account page."); await reload(); }).catch((e) => say(e.message));
       return true;
     }
     if (a !== "playfrom") return false;
@@ -267,5 +268,33 @@ window.NimbusLinked = (() => {
       (pop.querySelector(".on") || pop.querySelector("button"))?.focus();
     });
   }
-  return { mountSettings, menuItem, decorateModal, handle, chooseTarget };
+  /* ------------------------------------------------------------ "Hidden from my library" on the Account page.
+     Everyone can hide linked titles from their own view; this is where they get them back (members can't open Settings). */
+  async function mountAccount(root) {
+    if (!root || !root.isConnected) return;
+    let v;
+    try { v = await api("hidden"); } catch { return; }
+    root.querySelector(".lk-acct")?.remove();
+    if (!v || !v.mine || !v.mine.length) return;
+    const card = el(`<section class="set-card acct-set lk-acct"><h3>Hidden from my library</h3>
+      <p class="hint">Titles from linked devices you've hidden. Nothing was deleted, and the other device isn't told.</p>
+      <ul class="lk-list">${v.mine.map((x) => `<li><span>${esc(x.title)}${x.device ? ` <em>${esc(x.device)}</em>` : ""}</span><button type="button" class="small-btn ghost" data-restore='${esc(JSON.stringify(x.peer ? { peer: x.peer } : { id: x.id }))}'>Restore</button></li>`).join("")}</ul>
+      ${v.mine.length > 1 ? `<button type="button" class="small-btn ghost" data-restoreall>Restore everything</button>` : ""}</section>`);
+    card.addEventListener("click", async (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      b.disabled = true;
+      try {
+        await api("unhide", b.dataset.restoreall !== undefined ? { all: true } : JSON.parse(b.dataset.restore));
+        say(b.dataset.restoreall !== undefined ? "Everything is back." : "Back in your library.");
+        await reload();
+      } catch (err) { say(err.message || "Couldn't restore that."); }
+      mountAccount(root);
+    });
+    const first = root.querySelector("section.set-card");
+    if (first) first.after(card); else root.append(card);
+  }
+  document.addEventListener("nimbus:account-rendered", (e) => mountAccount(e.detail && e.detail.root));
+
+  return { mountSettings, menuItem, decorateModal, handle, chooseTarget, mountAccount };
 })();

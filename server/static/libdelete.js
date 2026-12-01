@@ -20,6 +20,8 @@ window.NimbusLibDelete = (() => {
     return SIZES;
   }
   const titleOf = (id) => LIB.find((t) => t.id === id);
+  /* Only files on THIS device can be deleted here: titles that live on a linked device are never selectable. */
+  const mine = (t) => !!t && !!t.available && !t.linked && !t.linkedSource && !String(t.id || "").startsWith("linked:");
   function totals() {
     let titles = 0, eps = 0, bytes = 0, known = true;
     sel.forEach((v, id) => {
@@ -134,8 +136,8 @@ window.NimbusLibDelete = (() => {
     const decorate = () => rows().forEach((el) => {
       const t = titleOf(el.dataset.id);
       if (!t || el.querySelector(".ld-check")) return;
-      el.classList.toggle("ld-na", !t.available);
-      if (!t.available) return;
+      el.classList.toggle("ld-na", !mine(t));
+      if (!mine(t)) { if (t.linked || t.linkedSource) el.title = "On a linked device — it can only be deleted there"; return; }
       el.prepend(h(`<span class="ld-check" role="checkbox" tabindex="0" aria-checked="false" aria-label="Select ${esc(t.title)}">${CHECK}</span>`));
       const s = SIZES[t.id];
       const sub = el.querySelector(".li-sub");
@@ -155,7 +157,7 @@ window.NimbusLibDelete = (() => {
       const el = e.target.closest(".lib-item[data-id]"); if (!el || !list.contains(el)) return;
       if (e.target.closest(".ld-pick")) return;
       e.preventDefault(); e.stopPropagation();
-      const t = titleOf(el.dataset.id); if (!t || !t.available) return;
+      const t = titleOf(el.dataset.id); if (!mine(t)) return;
       const want = titleState(t.id) !== "on";
       const all = rows().filter((r) => !r.classList.contains("ld-na"));
       if (e.shiftKey && last && all.includes(last)) {
@@ -173,7 +175,7 @@ window.NimbusLibDelete = (() => {
     const enter = async () => {
       on = true; sel.clear(); last = null; body.classList.add("ld-selecting"); btn.textContent = "Selecting…"; btn.classList.add("accent");
       list.addEventListener("click", onClick, true); list.addEventListener("keydown", onKey);
-      showBar({ paint, exit, selectAll: () => { rows().forEach((r) => { const t = titleOf(r.dataset.id); if (t && t.available) sel.set(t.id, true); }); paint(); },
+      showBar({ paint, exit, selectAll: () => { rows().forEach((r) => { const t = titleOf(r.dataset.id); if (mine(t)) sel.set(t.id, true); }); paint(); },
         done: async () => { exit(true); sizesAt = 0; await refresh(); } });
       await loadSizes(); if (on) { decorate(); paint(); }
     };
@@ -193,7 +195,7 @@ window.NimbusLibDelete = (() => {
       tiles().forEach((tile) => {
         const t = titleOf(idOf(tile));
         if (!tile.querySelector(".ld-tick")) tile.append(h(`<span class="ld-tick" aria-hidden="true">${CHECK}</span>`));
-        tile.classList.toggle("ld-na", !(t && t.available));
+        tile.classList.toggle("ld-na", !mine(t));
         tile.classList.toggle("ld-on", !!t && titleState(t.id) !== "off");
       });
       paintBar();
@@ -203,7 +205,7 @@ window.NimbusLibDelete = (() => {
       if (!on) return;
       const tile = e.target.closest(".tile"); if (!tile || !body.contains(tile)) return;
       e.preventDefault(); e.stopPropagation();
-      const t = titleOf(idOf(tile)); if (!t || !t.available) return;
+      const t = titleOf(idOf(tile)); if (!mine(t)) return;
       const want = titleState(t.id) === "off";
       const all = tiles().filter((x) => !x.classList.contains("ld-na"));
       if (e.shiftKey && last && all.includes(last)) {
@@ -223,7 +225,7 @@ window.NimbusLibDelete = (() => {
       if (typeof hidePreview === "function") hidePreview(true);
       on = true; sel.clear(); last = null; body.classList.add("ld-selecting", "ld-grid"); btn.textContent = "Selecting…"; btn.classList.add("accent");
       body.addEventListener("click", onClick, true);
-      showBar({ paint, exit, selectAll: () => { tiles().forEach((x) => { const t = titleOf(idOf(x)); if (t && t.available) sel.set(t.id, true); }); paint(); },
+      showBar({ paint, exit, selectAll: () => { tiles().forEach((x) => { const t = titleOf(idOf(x)); if (mine(t)) sel.set(t.id, true); }); paint(); },
         done: async () => { exit(true); sizesAt = 0; await loadLibrary(); refill(); } });
       paint(); mo.observe(body, { childList: true, subtree: true });
       await loadSizes(); if (on) paintBar();
