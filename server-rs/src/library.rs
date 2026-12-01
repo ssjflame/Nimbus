@@ -472,8 +472,10 @@ impl Inner {
     fn do_scan(&self, root_cache: &mut RootCache) -> Value {
         let movies = self.root.join("movies");
         let shows = self.root.join("shows");
-        let _ = std::fs::create_dir_all(&movies);
-        let _ = std::fs::create_dir_all(&shows);
+        if !crate::util::readonly() {
+            let _ = std::fs::create_dir_all(&movies);
+            let _ = std::fs::create_dir_all(&shows);
+        }
         let mut sc = self.new_scan();
         let roots = sc.roots.clone();
         let mut titles: Vec<Value> = vec![];

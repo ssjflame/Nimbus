@@ -137,9 +137,34 @@ build_rust() {
   ( cd server-rs && cargo build --message-format=short 2>&1 && cargo test 2>&1 ) > "$LOGS/rust.log"
   rc=$?; echo "exit=$rc head=$(git rev-parse --short HEAD) at=$(date '+%H:%M:%S')" > "$LOGS/rust.result"
   status "server-rs: exit $rc (build folder $(target_gb) GB, $(free_gb) GB free)"
+  [ $rc = 0 ] && shadow_run
 }
 # VPN facts for the download guard (read-only; changes nothing on this Mac). Written once when the loop starts and
 # again whenever a new word is put in .buildlogs/vpn.request. Values that could be secrets are never printed.
+# Read-only shadow run: the freshly built Rust server on a temp copy of the app's small JSON state files, compared
+# with the running Python server. NIMBUS_READONLY=1 refuses every non-GET request, never creates folders in the
+# library and starts no p2p / port mapping / mDNS / backups. The temp copy is deleted afterwards.
+shadow_run() {
+  bin="$ROOT/server-rs/target/debug/nimbus-server"; [ -x "$bin" ] || return
+  src="$HOME/Library/Application Support/Nimbus"; [ -d "$src" ] || { echo "no app data folder" > "$LOGS/rust_shadow.txt"; return; }
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/nimbus-shadow.XXXXXX") || return
+  ( cd "$src" && find . -maxdepth 3 -type f -name '*.json' -size -20M ! -path './.*' | while IFS= read -r f; do
+      mkdir -p "$tmp/$(dirname "$f")" && cp "$f" "$tmp/$f"; done )
+  pyport=$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("port",""))' "$src/run.json" 2>/dev/null)
+  curl -fsS -m 3 "http://127.0.0.1:$pyport/api/status" 2>/dev/null | grep -q '"version"' || pyport=""
+  port=$((18100 + RANDOM % 800))
+  rm -f "$tmp/run.json"
+  NIMBUS_READONLY=1 NIMBUS_P2P=0 NIMBUS_DATA_DIR="$tmp" NIMBUS_CONFIG="$tmp/config.json" NIMBUS_STATIC="$ROOT/server/static" PORT=$port \
+    "$bin" > "$LOGS/rust_shadow_server.log" 2>&1 &
+  spid=$!
+  for _ in $(seq 1 40); do curl -fsS -m 2 "http://127.0.0.1:$port/api/status" >/dev/null 2>&1 && break; sleep 0.5; done
+  { echo "head $(git rev-parse --short HEAD)"; /usr/bin/python3 tools/shadow_diff.py "$port" "$pyport" 2>&1; } > "$LOGS/rust_shadow.txt"
+  kill "$spid" 2>/dev/null; sleep 1; kill -9 "$spid" 2>/dev/null; wait "$spid" 2>/dev/null
+  rm -rf "$tmp"
+  status "shadow run: $(tail -2 "$LOGS/rust_shadow.txt" | tr '\n' ' ')"
+}
+shadow_check() { [ -f "$LOGS/shadow.request" ] && { rm -f "$LOGS/shadow.request"; shadow_run; }; }
+
 vpn_diag() {
   { echo "time: $(date)"; echo "macOS: $(sw_vers -productVersion 2>/dev/null)"
     echo "=== scutil --nc list"; scutil --nc list 2>&1
@@ -193,5 +218,6 @@ while true; do
   fi
   tour_check
   vpn_check
+  shadow_check
   sleep 20
 done
