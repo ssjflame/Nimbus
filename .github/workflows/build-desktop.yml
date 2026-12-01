@@ -82,7 +82,7 @@ jobs:
         run: |
           set -x
           sudo apt-get install -y -q ./out/Nimbus-linux.deb
-          BIN=$(dpkg -c out/Nimbus-linux.deb | awk '{print $6}' | grep '^\./usr/bin/' | grep -v '/$' | head -1 | sed 's/^\.//')
+          BIN=$(dpkg -L nimbus | grep '^/usr/bin/.' | head -1)
           echo "binary: $BIN"; test -x "$BIN"
           Xvfb :99 -screen 0 1440x900x24 >/dev/null 2>&1 &
           sleep 2
@@ -254,14 +254,39 @@ jobs:
           } else {
             Write-Host "::warning::no local server in this build (client mode only) — the window opened"
           }
+          Start-Sleep -Seconds 10
+          New-Item -ItemType Directory -Force shots | Out-Null
+          try {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("shots\desktop_windows.png")
+          } catch { Write-Host "no screenshot: $_" }
+          Copy-Item "$d\desktop-state.json" shots\state_windows.json -ErrorAction SilentlyContinue
           Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
           Get-Process nimbus-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+      - name: Publish the screenshot to the ci/desktop-screenshots-windows branch
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          ls shots/*.png >/dev/null 2>&1 || exit 0
+          tmp=$(mktemp -d); cp shots/* "$tmp"/; cd "$tmp"
+          git init -q -b ci/desktop-screenshots-windows .
+          echo "From build-desktop.yml at ${GITHUB_SHA}: the Windows runner's screen with the app open." > README.md
+          git add -A && git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Windows screenshot for ${GITHUB_SHA}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci/desktop-screenshots-windows
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: nimbus-windows
-          path: out/
+          path: |
+            out/
+            shots/
           if-no-files-found: ignore
 
       - name: Attach to the release
