@@ -45,3 +45,7 @@
 /api/backup*	features
 /api/library/delete	features
 /api/library/sizes	features
+/api/stream	play
+/api/subs/syncstatus	subs
+/api/subs/offset	subs
+/api/subs/delete	subs

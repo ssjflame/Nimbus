@@ -115,6 +115,7 @@ pub fn dispatch(c: &Ctx) -> Option<Resp> {
         .or_else(|| crate::prowlarr::endpoints(c))
         .or_else(|| crate::remote::endpoints(c))
         .or_else(|| crate::state::endpoints(c))
+        .or_else(|| crate::subs::endpoints(c))
         .or_else(|| crate::sync::endpoints(c))
         .or_else(|| crate::titlerequests::route(c.app, c.req, c.a))
         .or_else(|| crate::transcode::endpoints(c))

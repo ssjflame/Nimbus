@@ -633,6 +633,11 @@ impl Library {
         }
     }
 
+    /// The library id of a file inside one of the folders ("" when outside).
+    pub fn rel_of(&self, p: &Path) -> String {
+        self.inner.new_scan().rel(p)
+    }
+
     /// Subtitle files kept next to a video (what /api/subs/list answers).
     pub fn subtitles_list(&self, rel: &str) -> Vec<Value> {
         let Some(p) = self.video(rel) else { return vec![] };
