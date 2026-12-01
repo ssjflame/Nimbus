@@ -259,6 +259,15 @@ impl Tmdb {
         serde_json::json!({"calls": t.0, "avgMs": (t.1 / std::cmp::max(1, t.0) as f64).round() as i64, "recent": recent})
     }
 
+    /// where a call's answer is cached on disk
+    pub fn cache_path(&self, path: &str, params: &[(String, Value)]) -> PathBuf {
+        self.cache_file(&cache_key(path, params, &self.lang))
+    }
+
+    pub fn lang(&self) -> &str {
+        &self.lang
+    }
+
     pub fn mem_len(&self) -> usize {
         self.mem.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
