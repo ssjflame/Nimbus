@@ -1410,11 +1410,6 @@ pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], workers: usize, f: &(dyn Fn
     out.into_inner().unwrap_or_else(|e| e.into_inner()).into_iter().flatten().collect()
 }
 
-/// An unexpected failure, worded like the Python server's (plain text + the technical line as "details").
-fn server_error(details: &str) -> Resp {
-    Resp::json(&json!({"error": "Something went wrong on the server. Try again; if it keeps happening, copy the details below.", "details": details}), 500)
-}
-
 fn all_digits(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
 }
@@ -1602,7 +1597,10 @@ pub fn route(cat: &Arc<Catalog>, req: &Req, library: &dyn Fn() -> Value, host_ad
                 return Some(Resp::error(400, "Which title?"));
             }
             match cat.catalog_details(&or("type", "movie"), &q("id")) {
-                Err(CErr::NotFound) => return Some(server_error("HTTPError: HTTP Error 404: Not Found")),
+                Err(CErr::NotFound) => {
+                    let what = if details::catalog_kind(&or("type", "movie")).ok() == Some("show") { "show" } else { "film" };
+                    return Some(Resp::error(404, &format!("TMDB doesn't have that {}.", what)));
+                }
                 other => other,
             }
         }
