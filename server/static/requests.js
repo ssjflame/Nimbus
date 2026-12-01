@@ -33,7 +33,7 @@
       method, cache: "no-store", headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
     let j = {};
     try { j = await r.json(); } catch {}
-    if (!r.ok) throw new Error(j.error || "That didn't work. Try again.");
+    if (!r.ok) { const e = new Error(j.error || "That didn't work. Try again."); e.status = r.status; throw e; }
     return j;
   }
 
@@ -74,6 +74,7 @@
   }
 
   /* ---------------------------------------------------------------- buttons inside app.js markup */
+  const NOPE = new Set();   // titles the server refused for this profile (parental limits): "movie:603"
   const canAsk = (t) => !!(t && !t.available && t.tmdbId && ST.loaded && !(typeof isUnreleased === "function" && isUnreleased(t)));
   function btnInner(t) {
     const r = mineFor(t);
@@ -85,12 +86,13 @@
   /** the big button in the title window where Play would be (people who can't add files themselves) */
   function modalBtn(t) {
     if (!canAsk(t) || ST.canApprove) return `<span class="na-pill" data-rqslot="${esc(t.id)}">Not in library</span>`;
+    if (NOPE.has(keyOf(t))) return `<span class="na-pill rq-nope" data-rqslot="${esc(t.id)}" title="This profile's parental controls don't allow it">Not available for this profile</span>`;
     const r = mineFor(t);
     return `<button class="btn ${r && r.status !== "declined" ? "btn-grey rq-on" : "btn-white"} md-play rq-btn" type="button" data-rq="${esc(t.id)}" data-rqs="${r ? r.status : ""}">${btnInner(t)}</button>`;
   }
   /** round button on the hover card */
   function pvBtn(t) {
-    if (!canAsk(t) || ST.canApprove) return "";
+    if (!canAsk(t) || ST.canApprove || NOPE.has(keyOf(t))) return "";
     const r = mineFor(t);
     const tip = !r ? "Request this" : r.status === "pending" ? "Requested" : r.status === "approved" ? "Approved · on its way" : "Declined · ask again";
     return `<button class="round-btn rq-round${r && r.status !== "declined" ? " on" : ""}" type="button" data-rq="${esc(t.id)}" title="${tip}">${!r || r.status === "declined" ? ICON.ask : r.status === "pending" ? ICON.clock : I.check}</button>`;
@@ -104,7 +106,7 @@
     $$(".rq-round[data-rq]").forEach((b) => {
       const t = getAny(b.dataset.rq); if (!t) return;
       const fresh = pvBtn(t);
-      if (fresh) { const n = h(fresh); if (n.outerHTML !== b.outerHTML) b.replaceWith(n); }
+      if (fresh) { const n = h(fresh); if (n.outerHTML !== b.outerHTML) b.replaceWith(n); } else b.remove();
     });
     $$(".rq-banner").forEach((b) => { const t = getAny(b.dataset.rq); const host = b.parentElement; b.remove(); if (t && host) banner(t, host); });
   }
@@ -213,6 +215,9 @@
         await refresh();
         if ((location.hash || "").startsWith("#/requests")) rerender();
       } catch (err) {
+        if (err.status === 403 && /this profile/i.test(err.message)) {   // parental limits: say so once, then show it on the button
+          NOPE.add(keyOf(t)); closeSheet(); flash("Not available for this profile"); syncButtons(); return;
+        }
         msg.textContent = err.message; msg.classList.add("err"); busy(false);
       }
     });

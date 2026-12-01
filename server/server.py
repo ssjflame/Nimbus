@@ -7904,7 +7904,10 @@ def _request_details(kind, tid):
 
 titlerequests.init(DATA, scan=lambda: scan_library(), details=_request_details, profiles=lambda: load_profiles(),
                    legacy_manage=lambda h: h._can_manage_legacy(),
-                   can_add=lambda user: accounts.has_perm(user, "canAddToServer"))
+                   can_add=lambda user: accounts.has_perm(user, "canAddToServer"),
+                   # parental limits apply to what can be asked for; every request lands in the activity log
+                   allowed=lambda h, kind, tid, det: nimbus_parental.ref_allowed(h, kind=kind, tmdb=tid, url=urllib.parse.urlparse(h.path)),
+                   note=lambda h, pid, key, title, detail: nimbus_parental.note(h, "request", tid=key, title=title, detail=detail, profile=pid or None))
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
