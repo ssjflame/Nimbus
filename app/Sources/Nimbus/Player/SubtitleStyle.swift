@@ -156,6 +156,8 @@ enum SubtitlePlacement {
     static let maxUserRaisePercent = 20.0
     /// …and down to 10 % lower (for tracks that sit too high; text never goes below ~1.4 % of the window).
     static let minUserRaisePercent = -10.0
+    /// Lowest `sub-pos` we ever send (0 would be the top of the screen).
+    static let minSubPos = 65.0
 
     /// `sub-margin-y` in mpv scaled units.
     /// - raisePercent: the web player's "Position" slider. Only small nudges (≤ 5 % of the picture) are honoured —
@@ -243,11 +245,15 @@ enum SubtitlePlacement {
     static func bitmapSubPos(windowWidth w: Double, windowHeight h: Double, videoAspect: Double?,
                              controlsVisible: Bool, controlBar: Double = controlBarPoints, userRaisePercent: Double) -> Double {
         var pos = 100 - min(max(userRaisePercent, minUserRaisePercent), maxUserRaisePercent)
-        if controlsVisible, w > 0, h > 0 {
+        // Only hop over the control bar once the window and picture are a believable size: before the first
+        // video-params / mid fullscreen transition the picture can read as a few points tall, which turned the
+        // hop into "100 % of the picture" and threw subtitles to the TOP of the screen.
+        if controlsVisible, w >= 200, h >= 150 {
             let video = videoRect(windowWidth: w, windowHeight: h, videoAspect: videoAspect)
-            if video.height > 0 { pos -= max(0, controlBar - video.bottomBar) / video.height * 100 }
+            if video.height >= 120 { pos -= min(max(0, controlBar - video.bottomBar) / video.height * 100, 15) }
         }
-        return min(max(pos, 0), 150)
+        // Never further up than ~35 % of the picture (slider max 20 + bar hop max 15), never below 110.
+        return min(max(pos, minSubPos), 110)
     }
 }
 
@@ -283,6 +289,7 @@ struct ASSHeader: Equatable {
         }
         var y = resY ?? 0
         if y <= 0 { y = (resX ?? 0) > 0 ? (resX! == 1280 ? 1024 : resX! * 3 / 4) : 288 }
+        if !y.isFinite || y < 100 || y > 10_000 { y = 288 }   // garbage header → libass default, never a huge margin
         return ASSHeader(playResY: y, dialogueStyles: styles)
     }
 
@@ -296,7 +303,7 @@ struct ASSHeader: Equatable {
     /// `sub-ass-style-overrides` value: each dialogue style's MarginV set to `fraction` of the picture height
     /// (6.5 % = Nimbus default; the slider's "lower" half reduces it). Alignment, colours, fonts untouched.
     func styleOverrides(fraction: Double) -> String {
-        let mv = Int((playResY * min(max(fraction, 0.005), 0.45)).rounded())
+        let mv = Int((playResY * min(max(fraction, 0.005), 0.15)).rounded())   // ≤ 15 % of the picture
         return dialogueStyles.map { "\($0).MarginV=\(mv)" }.joined(separator: ",")
     }
 }
