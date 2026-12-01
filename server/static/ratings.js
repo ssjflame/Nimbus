@@ -107,7 +107,7 @@
     const list = toRate();
     if (!list.length) return null;
     const sec = h(`<section class="rr-row" aria-label="Rate what you've finished">
-      <div class="rr-head"><h2 class="row-title">Rate what you've finished</h2><span class="rr-count"></span></div>
+      <div class="rr-head"><h2 class="row-title">Rate what you've finished<a class="row-more" href="#/browse?local=rate-finished">View more <span>›</span></a></h2><span class="rr-count"></span></div>
       <div class="rr-slider"><button class="slider-btn left" aria-label="Previous">${I.left}</button>
         <div class="rr-track"></div><button class="slider-btn right" aria-label="Next">${I.right}</button></div></section>`);
     const track = sec.querySelector(".rr-track"), count = sec.querySelector(".rr-count");
@@ -124,6 +124,11 @@
       arrows();
     };
     list.forEach((t) => track.append(rateTile(t, gone)));
+    // "View more": the same rate cards as a grid (the shared grid page from app.js)
+    if (typeof LOCAL_GRIDS !== "undefined") LOCAL_GRIDS.set("rate-finished", {
+      title: "Rate what you've finished", gridClass: "rr-grid",
+      items: () => toRate(), tile: (t) => rateTile(t, () => {}),
+    });
     count.textContent = `${list.length} to rate`;
     const page = (dir) => track.scrollBy({ left: dir * Math.max(200, track.clientWidth * 0.85), behavior: "smooth" });
     L.onclick = () => page(-1); R.onclick = () => page(1);

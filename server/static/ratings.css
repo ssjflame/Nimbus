@@ -59,3 +59,8 @@
   .rr-tile { width: clamp(210px, 42vw, 300px); }
   .rg-n { min-width: 30px; height: 30px; font-size: 18px; }
 }
+
+/* "View more" grid of rate cards */
+.grid.rr-grid .rr-tile { width: auto; }
+.grid.rr-grid .rr-tile.rr-out { width: auto !important; margin: 0; }
+.rr-head .row-title .row-more { margin-left: 12px; }

@@ -159,7 +159,8 @@
   };
   function listRow(l, kind, { reorder = false, empty = "" } = {}) {
     const items = titlesOf(l, kind);
-    let row = items.length ? rowEl(l.title, items.map((x) => x.t), { key: "list-" + l.id, mark: true }) : null;
+    let row = items.length ? rowEl(l.title, items.map((x) => x.t), { key: "list-" + l.id, mark: true,
+      decorate: (tile, t, i) => { if (items[i]) tile.dataset.key = items[i].key; } }) : null;
     if (!row) {
       if (!empty) return null;
       row = h(`<section class="row ls-empty-row" data-row="list-${esc(l.id)}"><div class="row-head"><h2 class="row-title">${esc(l.title)}</h2></div>
@@ -197,7 +198,6 @@
       const row = listRow(l, kind);
       if (!row) return null;
       row.classList.add("ls-home-row");
-      row.querySelector(".row-title").insertAdjacentHTML("beforeend", `<a class="row-more" href="#/mylist">View more <span>›</span></a>`);
       if (kind) row.dataset.kind = kind;
       return row;
     }).filter(Boolean);

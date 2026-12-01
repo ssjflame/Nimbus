@@ -1254,11 +1254,17 @@ function pruneRowResize() { const now = Date.now(); for (const [f, r] of ROW_RES
 function rowOnResize(track, fn) { pruneRowResize(); ROW_RESIZE.set(fn, { track, seen: track.isConnected, at: Date.now() }); }
 addEventListener("resize", () => { pruneRowResize(); for (const [f, r] of ROW_RESIZE) if (r.track.isConnected) f(); });
 const cwTitle = () => (PROFILE && PROFILE.name ? `Continue Watching for ${PROFILE.name}` : "Continue Watching");
+/* "View more" for rows built in the page (Continue Watching, lists, Available, genres, "Known for"…): the row registers
+   how to draw its grid here, and #/browse?local=<id> draws it with the same page as the server rows' "View more". */
+const LOCAL_GRIDS = new Map();
+const localGridId = (k) => String(k).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "row";
+function openLocalGrid(id, spec) { LOCAL_GRIDS.set(id, spec); location.hash = `#/browse?local=${encodeURIComponent(id)}`; }
 function rowEl(title, items, opts = {}) {
   if (!items.length) return null;
   const row = h(`
     <section class="row${opts.numbered ? " top10-row" : ""}" ${opts.key ? `data-row="${opts.key}"` : ""}>
-      <div class="row-head"><h2 class="row-title">${esc(title)}${opts.more ? `<a class="row-more" href="#/browse?row=${encodeURIComponent(opts.more)}">View more <span>›</span></a>` : ""}</h2><div class="dots"></div></div>
+      <div class="row-head"><h2 class="row-title">${esc(title)}${opts.more ? `<a class="row-more" href="#/browse?row=${encodeURIComponent(opts.more)}">View more <span>›</span></a>`
+        : !opts.numbered && opts.noMore !== true ? `<a class="row-more" href="#/browse?local=${encodeURIComponent(localGridId(opts.key || title))}">View more <span>›</span></a>` : ""}</h2><div class="dots"></div></div>
       <div class="slider">
         <button class="slider-btn left hidden" aria-label="Previous">${I.left}</button>
         <div class="track"></div>
@@ -1269,8 +1275,15 @@ function rowEl(title, items, opts = {}) {
   const all = [...items];                   // the row's real titles (grows as more pages load)
   const tileOpts = opts.tileOpts || ((it, i) => opts.numbered ? { top10: true, rank: i + 1, rankOf: title }
     : { progress: it.progress, label: it.label, cw: opts.key === "continue", rec: it.recommended ? (it.reason || "Recommended for you") : null });
-  const makeTile = (it, i) => { const el = tileEl(it.t || it, tileOpts(it, i)); el._i = i; return el; };
+  const makeTile = (it, i) => { const el = tileEl(it.t || it, tileOpts(it, i)); el._i = i; opts.decorate?.(el, it, i); return el; };
   all.forEach((it, i) => track.append(makeTile(it, i)));
+  // "View more" opens this row as a grid: the row's real titles (never loop copies), same cards, then any pages left
+  if (!opts.more && !opts.numbered && opts.noMore !== true) LOCAL_GRIDS.set(localGridId(opts.key || title), {
+    title, filters: true,
+    items: () => (opts.gridItems ? opts.gridItems() : all),
+    tile: (it, i) => { const el = tileEl(it.t || it, { ...tileOpts(it, i), mark: opts.mark }); opts.decorate?.(el, it, i); return el; },
+    loadMore: opts.loadMore && !opts.gridItems ? { fn: opts.loadMore, from: () => (LP.done ? null : LP.page + 1) } : null,
+  });
   const L = row.querySelector(".left"), R = row.querySelector(".right"), dots = row.querySelector(".dots");
   let offset = 0;
   /* Looping rows (opts.loop): once every page is in (opts.loadMore fetches more while you scroll) the row becomes an
@@ -1958,7 +1971,58 @@ function franchiseRow(page) {
   return el;
 }
 /** "View more" page for one catalogue row: infinite grid with light filters */
+function renderLocalGrid(app, id) {
+  const spec = LOCAL_GRIDS.get(id);
+  if (!spec) { location.replace("#/"); return; }   // reloaded on a grid whose row no longer exists in memory
+  const wrap = h(`<div class="rows page-top fade-in local-grid">
+    <div class="browse-top"><button class="round-btn back-btn" title="Back">${I.left}</button><h1 class="page-title">${esc(spec.title)}</h1></div></div>`);
+  wrap.querySelector(".back-btn").onclick = () => (history.length > 1 ? history.back() : (location.hash = "#/"));
+  const body = h(`<div class="page-body"></div>`);
+  const f = spec.filters ? getFilter("local:" + id) : null;
+  const fill = () => {
+    body.innerHTML = "";
+    const g = h(`<div class="grid${spec.gridClass ? " " + spec.gridClass : ""}"></div>`);
+    body.append(g);
+    const seen = new Set();
+    let i = 0;
+    const add = (list) => list.forEach((it) => {
+      const t = resolve(it.t || it);
+      if (!t || seen.has(t.id)) return;
+      seen.add(t.id);
+      if (f && !matchLocal(t, f, null)) { i++; return; }
+      g.append(spec.tile(it, i++));
+    });
+    add(spec.items());
+    const lm = spec.loadMore, start = lm && lm.from();
+    const empty = () => { if (!g.children.length) body.append(h(`<div class="empty-filter"><p>${f ? "Nothing here matches those filters." : "Nothing here yet."}</p></div>`)); };
+    if (!start) return empty();
+    const foot = h(`<div class="inf-foot"><div class="spinner"></div></div>`);
+    body.append(foot);
+    let page = start, busy = false, done = false;
+    const load = async () => {
+      if (busy || done || !foot.isConnected) return;
+      busy = true;
+      let r = null;
+      try { r = await lm.fn(page); } catch { r = null; }
+      busy = false;
+      if (!foot.isConnected) return;
+      if (!r) { foot.innerHTML = `<button class="pill-btn">Couldn't load more — tap to retry</button>`; foot.querySelector("button").onclick = load; return; }
+      add(r.items || []); page++;
+      if (r.end || !(r.items || []).length && page > start + 3) { done = true; io.disconnect(); foot.innerHTML = g.children.length ? `<p class="inf-end">That's everything 🎬</p>` : ""; empty(); return; }
+      foot.innerHTML = "";
+      requestAnimationFrame(() => { if (foot.getBoundingClientRect().top < innerHeight + 1400) load(); });
+    };
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) load(); }, { rootMargin: "0px 0px 1400px 0px" });
+    io.observe(foot);
+    load();
+  };
+  if (f) wrap.append(filterBar("local:" + id, { sort: false, franchise: false }, fill));
+  wrap.append(body);
+  app.append(wrap);
+  fill();
+}
 function renderRowPage(app, params) {
+  if (params.get("local")) return renderLocalGrid(app, params.get("local"));
   const key = params.get("row") || "";
   const known = Object.values(CAT_ROWS).flat().find((r) => r.key === key);
   const wrap = h(`<div class="rows page-top fade-in">
@@ -2343,7 +2407,7 @@ function renderBrowse(app, kind) {
     (window.NimbusLists?.homeRows(kind) || []).forEach(add);
     const homeKeys = (STATE.lists || []).filter((l) => l.showOnHome).flatMap((l) => l.items.map((x) => x.key));
     if (homeKeys.length) resolveIds(homeKeys).then((n) => { if (n && my === token && document.body.contains(body)) refreshListRow(); });
-    add(rowEl("Your Downloads", [...avail].sort((a, b) => b.added - a.added).slice(0, 30), { mark: true, loop: true }));
+    add(rowEl("Your Downloads", [...avail].sort((a, b) => b.added - a.added).slice(0, 30), { mark: true, loop: true, gridItems: () => [...avail].sort((a, b) => b.added - a.added) }));
     if (!ONLINE) { genreRows(avail, body); return; }
     const sk = skeletonRows(3);
     body.append(sk);
@@ -2442,7 +2506,7 @@ function availableRows(body, page, kind, mode, alive) {
   const note = h(`<p class="avail-note">${mode === "rec" ? "Your titles, topped up with recommendations" : "Only titles in your library"} · <button class="link-btn" data-a="avail-all">Show everything</button></p>`);
   note.querySelector("button").onclick = () => { setAvailMode("all"); renderedHash = null; route(true); };
   body.append(note);
-  add(rowEl("Recently Added", [...avail].sort((a, b) => b.added - a.added).slice(0, 30), { mark: true, loop: true }));
+  add(rowEl("Recently Added", [...avail].sort((a, b) => b.added - a.added).slice(0, 30), { mark: true, loop: true, gridItems: () => [...avail].sort((a, b) => b.added - a.added) }));
   if (!ONLINE) { genreRows(avail, body); return; }
   const sk = skeletonRows(3);
   body.append(sk);
@@ -2502,7 +2566,7 @@ function renderNew(app) {
     if (filterActive(f) || f.avail === "have") return filteredGrid(body, f, {});
     const add = (r) => r && body.append(r);
     const avail = AVAIL();
-    add(rowEl("New in Your Downloads", [...avail].sort((a, b) => b.added - a.added).slice(0, 20), { mark: true }));
+    add(rowEl("New in Your Downloads", [...avail].sort((a, b) => b.added - a.added).slice(0, 20), { mark: true, gridItems: () => [...avail].sort((a, b) => b.added - a.added) }));
     if (!ONLINE) { if (!avail.length) body.append(h(`<div class="empty-filter"><p>Nothing downloaded yet.</p></div>`)); return; }
     const sk = skeletonRows(2); body.append(sk);
     loadCatalog("home").then((rows) => {
@@ -4395,7 +4459,11 @@ document.addEventListener("keydown", (e) => {
     wake();
     return;
   }
-  if (e.key === "Escape") closeModal();
+  if (e.key === "Escape") {
+    if (!$("#modalWrap").classList.contains("open") && !e.defaultPrevented && location.hash.startsWith("#/browse?")
+      && !document.querySelector(".review-wrap, .sheet.open, .menu.open")) { $(".browse-top .back-btn")?.click(); return; }
+    closeModal();
+  }
 });
 
 /* ---------------------------------------------------------------- nav + search */
