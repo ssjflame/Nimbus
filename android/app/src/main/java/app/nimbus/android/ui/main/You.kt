@@ -55,7 +55,7 @@ import kotlinx.serialization.json.put
 
 /** One line in a settings group: icon, title, optional detail on the right, chevron. */
 @Composable
-private fun Item(icon: ImageVector, title: String, detail: String? = null, danger: Boolean = false, onClick: () -> Unit) {
+internal fun Item(icon: ImageVector, title: String, detail: String? = null, danger: Boolean = false, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = if (danger) Nimbus.Red else Nimbus.Dim, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(16.dp))
@@ -66,17 +66,17 @@ private fun Item(icon: ImageVector, title: String, detail: String? = null, dange
 }
 
 @Composable
-private fun Group(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun Group(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     if (title != null) Text(title.uppercase(), Modifier.padding(start = 20.dp, top = 22.dp, bottom = 8.dp), color = Nimbus.Faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
     else Spacer(Modifier.height(18.dp))
     Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Nimbus.Surface), content = content)
 }
 
 @Composable
-private fun Hairline() = Box(Modifier.padding(start = 54.dp).fillMaxWidth().height(1.dp).background(Nimbus.Line))
+internal fun Hairline() = Box(Modifier.padding(start = 54.dp).fillMaxWidth().height(1.dp).background(Nimbus.Line))
 
 @Composable
-private fun SubPage(title: String, onBack: () -> Unit, scroll: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+internal fun SubPage(title: String, onBack: () -> Unit, scroll: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -89,7 +89,7 @@ private fun SubPage(title: String, onBack: () -> Unit, scroll: Boolean = true, c
 
 /** A row of choices where exactly one is on (accent, columns, bar style…). */
 @Composable
-private fun Choice(title: String, options: List<Pair<String, String>>, value: String, hint: String? = null, onPick: (String) -> Unit) {
+internal fun Choice(title: String, options: List<Pair<String, String>>, value: String, hint: String? = null, onPick: (String) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(title, color = Nimbus.Text, fontSize = 15.sp)
         if (hint != null) Text(hint, color = Nimbus.Faint, fontSize = 12.sp)
@@ -105,7 +105,7 @@ private fun Choice(title: String, options: List<Pair<String, String>>, value: St
 }
 
 @Composable
-private fun Toggle(title: String, hint: String?, on: Boolean, onChange: (Boolean) -> Unit) {
+internal fun Toggle(title: String, hint: String?, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { onChange(!on) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Text(title, color = Nimbus.Text, fontSize = 15.sp); if (hint != null) Text(hint, color = Nimbus.Faint, fontSize = 12.sp) }
         Switch(checked = on, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = Nimbus.Blue, checkedThumbColor = Color.White, uncheckedTrackColor = Nimbus.SurfaceHigh, uncheckedBorderColor = Color.Transparent, uncheckedThumbColor = Nimbus.Dim))
@@ -126,10 +126,11 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
         "appearance" -> AppearancePage(back)
         "advanced" -> AdvancedPage(back)
         "account" -> AccountPage(back)
+        "profile" -> ProfileEditPage(back)
         else -> Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) {
             val ratings = remember(data.version) { app.sync?.keys("rating/")?.size ?: 0 }
             Column(Modifier.fillMaxWidth().padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                ProfileAvatar(84.dp)
+                ProfileAvatar(84.dp, Modifier.clip(RoundedCornerShape(20.dp)).clickable { page = "profile" })
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(s.profileName ?: "You", style = MaterialTheme.typography.titleLarge, color = Nimbus.Text)
@@ -137,8 +138,12 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                 }
                 Text(listOfNotNull(s.userName, s.serverName).joinToString("  ·  "), color = Nimbus.Faint, fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
-                Text("Switch profile", color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).clickable { app.session.update { it.copy(profileId = null, profileName = null, profileAvatar = null) } }.padding(horizontal = 16.dp, vertical = 8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Switch profile", color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).clickable { app.session.update { it.copy(profileId = null, profileName = null, profileAvatar = null) } }.padding(horizontal = 16.dp, vertical = 8.dp))
+                    Text("Edit profile", color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).clickable { page = "profile" }.padding(horizontal = 16.dp, vertical = 8.dp))
+                }
             }
             Group {
                 Item(Icons.Outlined.StarBorder, "My ratings", if (ratings > 0) "$ratings" else null) { page = "ratings" }

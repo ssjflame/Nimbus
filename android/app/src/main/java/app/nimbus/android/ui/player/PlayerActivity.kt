@@ -48,6 +48,8 @@ class PlayerActivity : ComponentActivity() {
     private var knownDuration = 0.0
     private var streamRetries = 0
     private var loadJob: kotlinx.coroutines.Job? = null
+    private var sideSubs: List<SideSub> = emptyList()
+    private var subsChosen = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -208,6 +210,18 @@ class PlayerActivity : ComponentActivity() {
     private fun refreshTracks() {
         ui.audio = engine.tracks(TRACK_AUDIO)
         ui.subtitles = engine.tracks(TRACK_TEXT)
+        // "Subtitles on by default" (Settings → Advanced): once per film, turn on the track in the phone's language (else English, else the first), or turn them off
+        if (!subsChosen && ui.subtitles.isNotEmpty()) {
+            subsChosen = true
+            val on = (application as NimbusApp).session.current.flag("subsOn", true)
+            if (!on) engine.selectTrack(TRACK_TEXT, null)
+            else if (ui.subtitles.none { it.selected }) {
+                val mine = java.util.Locale.getDefault().displayLanguage
+                val pick = ui.subtitles.firstOrNull { mine.isNotBlank() && it.label.startsWith(mine, ignoreCase = true) } ?: ui.subtitles.firstOrNull { it.label.startsWith("English", ignoreCase = true) } ?: ui.subtitles.first()
+                engine.selectTrack(TRACK_TEXT, pick.id)
+            }
+            ui.subtitles = engine.tracks(TRACK_TEXT)
+        }
     }
 
     /** Subtitle size that suits the screen (phone, unfolded, tablet, TV) times the user's Size; position from the user's Position. */
@@ -238,7 +252,7 @@ class PlayerActivity : ComponentActivity() {
                 if (videoPath != path) return@launch
                 hlsSession = r.session
                 r.duration?.takeIf { it > 0 }?.let { knownDuration = it }
-                engine.load(if (r.direct) api.mediaUrl(path, app.session.current.token) else r.url, (at * 1000).toLong())
+                engine.load(if (r.direct) api.mediaUrl(path, app.session.current.token) else r.url, (at * 1000).toLong(), sideSubs)
                 if (announce) streamRetries = 0
             } catch (e: Exception) {
                 if (videoPath == path) { ui.qualityId = before; if (announce) Toast.makeText(this@PlayerActivity, e.message ?: "Couldn't change the quality", Toast.LENGTH_LONG).show() }
@@ -264,17 +278,22 @@ class PlayerActivity : ComponentActivity() {
         val startMs = if (t > 30 && (d <= 0 || t < d * 0.95)) (t * 1000).toLong() else 0L
         val local = app.downloads.localFile(path)
         // "Streaming quality" in Settings: Original, or let the server shrink the film as it streams (always, or only on mobile data)
-        val wanted = app.session.current.pref("quality", "original").let { q -> if (q != "original" && app.session.current.flag("qualityMobileOnly", true) && app.onUnmetered) "original" else q }
-        if (local != null) engine.load(android.net.Uri.fromFile(local).toString(), startMs)
-        else if (wanted == "original") engine.load(api.mediaUrl(path, app.session.current.token), startMs)
-        else {
-            ui.qualityId = wanted; ui.switching = true
+        val wanted = if (app.awayFromHome) app.session.current.pref("quality", "original") else "original"
+        sideSubs = emptyList(); subsChosen = false; ui.switching = false
+        if (local != null) {
+            sideSubs = app.downloads.localSubs(path).map { (f, label, lang) -> SideSub(android.net.Uri.fromFile(f).toString(), label, lang) }
+            engine.load(android.net.Uri.fromFile(local).toString(), startMs, sideSubs)
+        } else {
+            ui.switching = true
+            if (wanted != "original") ui.qualityId = wanted
             loadJob = lifecycleScope.launch {
-                val r = try { api.streamStart(path, wanted, startMs / 1000.0, clientId()) } catch (e: Exception) { null }
+                // subtitle files next to the video have to be known before loading; don't hold playback up for a slow answer
+                sideSubs = kotlinx.coroutines.withTimeoutOrNull(1500) { try { api.subtitleFiles(path) } catch (e: Exception) { emptyList() } }?.map { (u, label, lang) -> SideSub(u, label, lang) } ?: emptyList()
+                val r = if (wanted == "original") null else try { api.streamStart(path, wanted, startMs / 1000.0, clientId()) } catch (e: Exception) { null }
                 if (videoPath != path) return@launch
                 ui.switching = false
-                if (r == null || r.direct) { ui.qualityId = "original"; engine.load(api.mediaUrl(path, app.session.current.token), startMs) }
-                else { hlsSession = r.session; ui.qualityId = r.quality; r.duration?.takeIf { it > 0 }?.let { knownDuration = it }; engine.load(r.url, startMs) }
+                if (r == null || r.direct) { ui.qualityId = "original"; engine.load(api.mediaUrl(path, app.session.current.token), startMs, sideSubs) }
+                else { hlsSession = r.session; ui.qualityId = r.quality; r.duration?.takeIf { it > 0 }?.let { knownDuration = it }; engine.load(r.url, startMs, sideSubs) }
             }
         }
         if (local == null) lifecycleScope.launch {

@@ -18,9 +18,12 @@ import okhttp3.OkHttpClient
  * The seam between the app and whatever decodes video. Today it's Media3 ExoPlayer; an mpv (libmpv) engine can
  * implement the same interface later for full ASS styling and TrueHD, without touching the screens.
  */
+/** A subtitle file that lives next to the video (on the server, or saved with a download). WebVTT. */
+data class SideSub(val url: String, val label: String, val lang: String?)
+
 interface PlayerEngine {
     fun createView(context: Context): View
-    fun load(url: String, startMs: Long)
+    fun load(url: String, startMs: Long, subs: List<SideSub> = emptyList())
     fun seekTo(ms: Long)
     fun play()
     fun pause()
@@ -124,8 +127,12 @@ class ExoEngine(context: Context, http: OkHttpClient) : PlayerEngine {
     override fun setSpeed(speed: Float) { player.setPlaybackSpeed(speed) }
     override fun setZoom(fill: Boolean) { view?.resizeMode = if (fill) androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT }
 
-    override fun load(url: String, startMs: Long) {
-        player.setMediaItem(MediaItem.fromUri(url), if (startMs > 0) startMs else C.TIME_UNSET)
+    override fun load(url: String, startMs: Long, subs: List<SideSub>) {
+        val item = MediaItem.Builder().setUri(url).setSubtitleConfigurations(subs.map {
+            MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(it.url)).setMimeType(androidx.media3.common.MimeTypes.TEXT_VTT)
+                .setLanguage(it.lang).setLabel(it.label).build()
+        }).build()
+        player.setMediaItem(item, if (startMs > 0) startMs else C.TIME_UNSET)
         player.prepare()
         player.playWhenReady = true
     }

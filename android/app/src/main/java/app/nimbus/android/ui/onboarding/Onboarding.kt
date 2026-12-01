@@ -84,6 +84,7 @@ import app.nimbus.android.ui.ErrorText
 import app.nimbus.android.ui.Loading
 import app.nimbus.android.ui.PrimaryButton
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import app.nimbus.android.ui.Avatar
@@ -141,9 +142,9 @@ private suspend fun tryServers(app: NimbusApp, urls: List<String>, fingerprint: 
 }
 
 @Composable
-fun Onboarding(pendingLink: PairLink?, onLinkUsed: () -> Unit) {
+fun Onboarding(pendingLink: PairLink?, onLinkUsed: () -> Unit, startAt: Int = 0) {
     val app = app()
-    var step by rememberSaveable { mutableStateOf(Step.Welcome) }
+    var step by rememberSaveable { mutableStateOf(Step.values()[startAt.coerceIn(0, 2)]) }      // startAt: screenshots open straight on Connect / Sign in
     var address by rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -161,9 +162,10 @@ fun Onboarding(pendingLink: PairLink?, onLinkUsed: () -> Unit) {
 
     if (step == Step.Welcome) { WelcomeScreen(onConnect = { step = Step.Connect }); return }
     Backdrop {
-        Box(Modifier.fillMaxSize().systemBarsPadding().imePadding(), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+            val tall = maxHeight > 700.dp
             Column(
-                Modifier.widthIn(max = 460.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 24.dp),
+                Modifier.widthIn(max = 420.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(top = if (tall) 20.dp else 8.dp, bottom = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 when (step) {
@@ -236,13 +238,15 @@ fun WelcomeScreen(onConnect: () -> Unit) {
 
 @Composable
 private fun Header(title: String, sub: String, onBack: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Nimbus.Text) }
+    Box(Modifier.fillMaxWidth().height(48.dp)) {
+        IconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart).offset(x = (-12).dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Nimbus.Text) }
+        Wordmark(20, Modifier.align(Alignment.Center))
     }
-    Text(title, style = MaterialTheme.typography.headlineMedium, color = Nimbus.Text, textAlign = TextAlign.Center)
+    Spacer(Modifier.height(28.dp))
+    Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Nimbus.Text, textAlign = TextAlign.Center)
     Spacer(Modifier.height(8.dp))
-    Text(sub, color = Nimbus.Dim, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
-    Spacer(Modifier.height(26.dp))
+    Text(sub, color = Nimbus.Dim, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium, lineHeight = 20.sp)
+    Spacer(Modifier.height(28.dp))
 }
 
 /** Six big boxes backed by one hidden text field: paste works, the keyboard stays numeric, boxes fill as you type. */
@@ -257,15 +261,19 @@ fun CodeBoxes(code: String, onCode: (String) -> Unit, onDone: () -> Unit) {
         keyboardActions = KeyboardActions(onDone = { onDone() }),
         textStyle = TextStyle(color = Color.Transparent), cursorBrush = SolidColor(Color.Transparent),
         decorationBox = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                for (i in 0 until 6) {
-                    if (i == 3) Spacer(Modifier.width(6.dp))
-                    val active = i == code.length.coerceAtMost(5)
-                    Box(
-                        Modifier.size(width = 46.dp, height = 58.dp).clip(RoundedCornerShape(14.dp)).background(Nimbus.Surface)
-                            .border(if (active) 2.dp else 1.dp, if (active) Nimbus.Blue else Nimbus.Line, RoundedCornerShape(14.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) { Text(code.getOrNull(i)?.toString() ?: "", color = Nimbus.Text, fontSize = 26.sp, fontWeight = FontWeight.Bold) }
+            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val gap = 8.dp
+                val w = ((maxWidth - gap * 5 - 10.dp) / 6).coerceIn(34.dp, 50.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+                    for (i in 0 until 6) {
+                        if (i == 3) Spacer(Modifier.width(2.dp))
+                        val active = i == code.length.coerceAtMost(5)
+                        Box(
+                            Modifier.size(width = w, height = w * 1.24f).clip(RoundedCornerShape(12.dp)).background(Nimbus.Surface)
+                                .border(if (active) 2.dp else 1.dp, if (active) Nimbus.Blue else Nimbus.Line, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) { Text(code.getOrNull(i)?.toString() ?: "", color = Nimbus.Text, fontSize = (w.value * 0.52f).sp, fontWeight = FontWeight.Bold) }
+                    }
                 }
             }
         },
@@ -425,10 +433,38 @@ fun ProfilePicker() {
 
     var avatars by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     LaunchedEffect(Unit) { avatars = app.api?.avatars()?.toMap() ?: emptyMap() }
-    WhoIsWatching(profiles, error, { p -> avatarUrl(app, avatars, p) }, onPick = { p ->
+    var pinFor by remember { mutableStateOf<Profile?>(null) }      // leaving a PIN-locked (kids) profile needs its PIN
+    var pinError by remember { mutableStateOf<String?>(null) }
+    var pinBusy by remember { mutableStateOf(false) }
+
+    fun enter(p: Profile) {
         app.session.update { it.copy(profileId = p.id, profileName = p.name, profileKids = p.kids, profileAvatar = avatarUrl(app, avatars, p), prefs = it.prefs + ("pColor" to p.color.toString()) + ("pFace" to p.face.toString())) }
         app.syncNow()
-    }, onRetry = { scope.launch { load() } }, onSignOut = { scope.launch { app.api?.logout(); app.session.signOut() } })
+    }
+    /** The server locks this device to a limited profile; picking another one asks for that profile's PIN first. */
+    fun pick(p: Profile, pin: String? = null) {
+        pinBusy = true
+        scope.launch {
+            try {
+                app.api?.parentalEnter(p.id, pin)
+                pinFor = null; pinError = null; enter(p)
+            } catch (e: ApiException) {
+                when (e.code) {
+                    403, 429 -> { pinError = if (pinFor != null || e.code == 429) e.message else null; pinFor = p }
+                    401 -> app.session.signOut()
+                    else -> if (e.code == 404 || e.code < 0) { pinFor = null; enter(p) } else error = e.message     // older server / offline: nothing to unlock
+                }
+            } finally { pinBusy = false }
+        }
+    }
+    WhoIsWatching(profiles, error, { p -> avatarUrl(app, avatars, p) }, onPick = { p -> if (!pinBusy) pick(p) },
+        onRetry = { scope.launch { load() } }, onSignOut = { scope.launch { app.api?.logout(); app.session.signOut() } })
+    pinFor?.let { p ->
+        app.nimbus.android.ui.main.PinDialog(
+            "Enter the PIN", "This device is locked to a profile with a PIN. Enter it to switch to ${p.name}.", pinError, pinBusy,
+            onSubmit = { pick(p, it) }, onCancel = { pinFor = null; pinError = null },
+        )
+    }
 }
 
 private fun avatarUrl(app: NimbusApp, library: Map<String, String>, p: Profile): String? = app.api?.avatarUrl(p.avatar)

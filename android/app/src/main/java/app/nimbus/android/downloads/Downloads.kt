@@ -86,6 +86,22 @@ class DownloadStore(private val ctx: Context) {
 
     @Synchronized fun update(videoPath: String, f: (Download) -> Download) = save(items.value.map { if (it.videoPath == videoPath) f(it) else it })
 
+    /** Subtitles saved with a download: (file, label, language). Lets an offline film keep its subtitles. */
+    fun localSubs(videoPath: String): List<Triple<File, String, String?>> = try {
+        val d = get(videoPath)
+        val idx = d?.let { File(it.file + ".subs.json") }
+        if (idx == null || !idx.exists()) emptyList() else Json.parseToJsonElement(idx.readText()).arr().mapNotNull { e ->
+            val o = e.obj() ?: return@mapNotNull null
+            val f = File(o.s("file") ?: return@mapNotNull null)
+            if (f.exists()) Triple(f, o.s("label") ?: "Subtitles", o.s("lang")) else null
+        }
+    } catch (e: Exception) { emptyList() }
+
+    private fun sidecars(file: String): List<File> = try {
+        val f = File(file)
+        f.parentFile?.listFiles { x -> x.name.startsWith(f.name + ".") }?.toList() ?: emptyList()
+    } catch (e: Exception) { emptyList() }
+
     fun usedBytes(): Long = items.value.sumOf { it.bytes }
     fun freeBytes(): Long = try { dir.usableSpace } catch (e: Exception) { 0L }
 
@@ -100,16 +116,19 @@ class DownloadStore(private val ctx: Context) {
             "dl:$videoPath", ExistingWorkPolicy.KEEP,
             OneTimeWorkRequestBuilder<DownloadWorker>()
                 .setInputData(workDataOf("videoPath" to videoPath))
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                // "Download on Wi-Fi only" (Settings → Advanced): wait for an unmetered connection instead of using mobile data
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(if (wifiOnly()) NetworkType.UNMETERED else NetworkType.CONNECTED).build())
                 .build(),
         )
     }
+
+    private fun wifiOnly(): Boolean = try { (ctx.applicationContext as NimbusApp).session.current.flag("wifiOnly", true) } catch (e: Exception) { false }
 
     /** Removes the local copies only. */
     @Synchronized fun delete(paths: Collection<String>) {
         paths.forEach { p ->
             WorkManager.getInstance(ctx).cancelUniqueWork("dl:$p")
-            get(p)?.let { try { File(it.file).delete() } catch (e: Exception) { } }
+            get(p)?.let { try { sidecars(it.file).forEach { s -> s.delete() }; File(it.file).delete() } catch (e: Exception) { } }
         }
         save(items.value.filter { it.videoPath !in paths })
     }
@@ -162,10 +181,30 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 val h = have
                 store.update(videoPath) { it.copy(bytes = h, total = if (total > 0) total else h, done = total <= 0 || h >= total, error = null) }
             }
+            saveSubtitles(app, videoPath, file)
             Result.success()
         } catch (e: Exception) {
             if (runAttemptCount > 30) { store.update(videoPath) { it.copy(error = "Download stopped. Tap to try again") }; Result.failure() } else Result.retry()
         }
+    }
+
+    /** Subtitle files that sit next to the video on the server come along, so the offline copy has them too. Best effort. */
+    private suspend fun saveSubtitles(app: NimbusApp, videoPath: String, video: File) {
+        try {
+            val api = app.api ?: return
+            val saved = api.subtitleFiles(videoPath).take(12).mapIndexedNotNull { i, (url, label, lang) ->
+                val out = File(video.path + ".$i.vtt")
+                api.client.newCall(Request.Builder().url(url).build()).execute().use { res ->
+                    val bytes = res.body?.bytes()
+                    if (!res.isSuccessful || bytes == null || bytes.size > 5_000_000) return@mapIndexedNotNull null
+                    out.writeBytes(bytes)
+                }
+                Triple(out, label, lang)
+            }
+            File(video.path + ".subs.json").writeText(buildJsonArray {
+                saved.forEach { (f, label, lang) -> add(buildJsonObject { put("file", f.path); put("label", label); lang?.let { put("lang", it) } }) }
+            }.toString())
+        } catch (e: Exception) { }
     }
 
     private fun info(title: String, pct: Int): ForegroundInfo {

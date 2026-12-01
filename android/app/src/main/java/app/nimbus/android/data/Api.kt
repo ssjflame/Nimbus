@@ -233,6 +233,12 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
         else -> null
     }
 
+    /** Subtitle files saved next to a video on the server: (absolute WebVTT url, label, language). */
+    suspend fun subtitleFiles(videoPath: String): List<Triple<String, String, String?>> = get("/api/subs/list?video=${enc(videoPath)}")["subtitles"].arr().mapNotNull {
+        val o = it.obj() ?: return@mapNotNull null
+        Triple(abs(o.s("url")) ?: return@mapNotNull null, o.s("label") ?: o.s("lang") ?: "Subtitles", o.s("lang"))
+    }
+
     /** Direct-play url for ExoPlayer; `?t=` because some players can't send headers on every range request. */
     fun mediaUrl(videoPath: String, token: String?): String =
         baseUrl + "/media/" + videoPath.split('/').joinToString("/") { enc(it) } + (if (token != null) "?t=${enc(token)}" else "")

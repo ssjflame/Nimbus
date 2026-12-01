@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -69,7 +70,7 @@ fun Wordmark(size: Int = 34, modifier: Modifier = Modifier) {
 @Composable
 fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
     Button(
-        onClick = onClick, enabled = enabled && !busy, modifier = modifier.height(50.dp),
+        onClick = onClick, enabled = enabled && !busy, modifier = modifier.widthIn(max = 360.dp).height(50.dp),
         shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0F1218), disabledContainerColor = Color(0x33FFFFFF)),
     ) {
         if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = Nimbus.Blue, strokeWidth = 2.5.dp)
@@ -80,7 +81,7 @@ fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean 
 @Composable
 fun QuietButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     OutlinedButton(
-        onClick = onClick, modifier = modifier.height(50.dp), shape = RoundedCornerShape(12.dp),
+        onClick = onClick, modifier = modifier.widthIn(max = 360.dp).height(50.dp), shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, Nimbus.Line), colors = ButtonDefaults.outlinedButtonColors(contentColor = Nimbus.Text),
     ) { Text(text, style = MaterialTheme.typography.labelLarge) }
 }

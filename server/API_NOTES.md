@@ -1004,3 +1004,6 @@ plus top-level `qbt_password` (redacted in backups). Unset mode = `require` when
 `ConnectivityManager.getNetworkCapabilities(activeNetwork).hasTransport(TRANSPORT_VPN)`; if false show the same choice
 (Open VPN settings → `Settings.ACTION_VPN_SETTINGS` / Download anyway once). For .torrent grabs and anything forwarded
 to a server (incl. linked servers), call that server's `/api/vpn/ensure {kind:"grab"}` first and handle the 409.
+## People in search
+`GET /api/catalog/search?q=…&people=1` adds `people: [{id, name, photo, department, knownFor}]` (people who match, from the same
+cached TMDB search; `id` works with `/api/catalog/person?id=`). Without `people=1` the answer is unchanged. Offline / no key: no `people` key.
