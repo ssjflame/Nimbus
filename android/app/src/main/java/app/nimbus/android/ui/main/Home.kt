@@ -140,7 +140,10 @@ internal fun MoreGrid(p: PagedRow, layout: Layout, open: (Title) -> Unit) {
         val info = p.grid.layoutInfo; val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
         last >= p.items.size - 1 - 2 * info.visibleItemsInfo.size.coerceAtLeast(layout.gridCols() * 3)
     } }
-    LaunchedEffect(p, near, p.loading, p.failed) { if (near && !p.loading && !p.failed && api != null) p.more(api) }
+    // one collector for the page's life: a key that changes while loading would cancel the request it started
+    LaunchedEffect(p, api) {
+        if (api != null) snapshotFlow { near && !p.loading && !p.failed && !p.done }.collect { go -> if (go) p.more(api) }
+    }
     TitleGrid(p.items, layout, state = p.grid, open = open, footer = if (p.done && !p.failed) null else ({
         Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
             if (p.failed) Text("Couldn't load more · Try again", color = Nimbus.Dim, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(50)).clickable { if (api != null) scope.launch { p.more(api) } }.padding(horizontal = 14.dp, vertical = 8.dp))
