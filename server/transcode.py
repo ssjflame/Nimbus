@@ -6,6 +6,8 @@ player can seek anywhere: asking for a segment that isn't there restarts ffmpeg 
 
   POST /api/stream/start   {video, quality, audio, channels, subs: {burn: idx}, start, kbps, client}
   GET  /api/stream/<id>/master.m3u8 | video.m3u8 | seg-<n>.ts
+  Auto (adaptive): the master lists a ladder; each step has v-<name>.m3u8 and s-<name>-<n>.ts and is converted
+  only while a player is asking for it (all steps cut at the same 4 s boundaries, so players switch cleanly).
   POST /api/stream/stop    {session}
   GET  /api/stream/qualities?video=   GET|POST /api/stream/settings
 
@@ -42,12 +44,15 @@ IDLE_DROP = 600         # seconds without a request -> forget the session and de
 AHEAD = 40              # segments ffmpeg may run ahead of the viewer before it is paused (~2.5 min)
 BEHIND = 15             # segments kept behind the viewer
 WAIT = 40               # seconds a segment request waits for ffmpeg
+GRACE = 8               # adaptive: seconds a step nobody asks for any more keeps converting
+AUTO_STEPS = ["480p", "720p", "1080p", "2160p"]
 
 _ctx = {}
 _lock = threading.RLock()
 _sessions = {}
 _caps = {}
 _hdr_mem = {}
+_canvas_mem = {}
 _checks = []            # fn(handler, video_rel) -> None or an error string (parental controls hook)
 _started = [False]
 
@@ -153,6 +158,26 @@ def _is_hdr(f):
     return hdr
 
 
+def _sub_canvas(f, idx):
+    """(width, height) the picture-subtitle stream idx was drawn for, or (0, 0) when the file doesn't say."""
+    key = (str(f), idx)
+    if key in _canvas_mem:
+        return _canvas_mem[key]
+    wh = (0, 0)
+    fp = _ctx.get("ffprobe")
+    if fp:
+        try:
+            r = subprocess.run([fp, "-v", "error", "-select_streams", "s:%d" % idx, "-show_entries", "stream=width,height",
+                                "-of", "csv=p=0", str(f)], capture_output=True, text=True, timeout=120)
+            m = re.match(r"\s*(\d+),(\d+)", r.stdout)
+            if m:
+                wh = (int(m.group(1)), int(m.group(2)))
+        except Exception:
+            pass
+    _canvas_mem[key] = wh
+    return wh
+
+
 def _even(n):
     n = int(round(n))
     return n - (n % 2)
@@ -216,7 +241,8 @@ class Busy(Exception):
 
 
 class Session(object):
-    def __init__(self, sid, f, video_rel, quality, opts, probe, owner, client):
+    def __init__(self, sid, f, video_rel, quality, opts, probe, owner, client, group=None):
+        self.group = group          # adaptive: the Ladder this step belongs to
         self.id = sid
         self.f = f
         self.rel = video_rel
@@ -228,8 +254,9 @@ class Session(object):
         self.owner = owner
         self.client = client
         self.count = max(1, int(math.ceil(self.duration / SEG))) if self.duration > 0 else 1
-        self.dir = _root() / sid
+        self.dir = (_root() / sid / quality) if group is not None else (_root() / sid)
         self.dir.mkdir(parents=True, exist_ok=True)
+        self.seg_prefix = ("s-%s-" % quality) if group is not None else "seg-"
         self.proc = None
         self.run_start = 0          # first segment of the current ffmpeg run
         self.want = 0               # last segment the viewer asked for
@@ -249,6 +276,8 @@ class Session(object):
         self.vb = vb
         self.ch = 6 if (opts.get("channels") == 6 and self._src_channels() >= 6) else 2
         self.ab = 384 if self.ch == 6 else ab
+        if group is not None:       # the same sound on every step, so a switch is never heard
+            self.ab = 384 if self.ch == 6 else 128
         self.fps = float(v.get("fps") or 0) or 24.0
 
     def _src_channels(self):
@@ -288,6 +317,22 @@ class Session(object):
         chain.append("format=yuv420p")
         return ",".join(chain)
 
+    def _image_graph(self, burn, start):
+        """Filter graph that draws picture subtitles (PGS / VobSub / DVB) onto the finished SDR frame.
+        The video is shrunk and tone-mapped FIRST, so the subtitle keeps its own colours; the subtitle canvas is
+        fitted to the frame's width and sits on its bottom edge (a 1920x1080 canvas over a 1920x800 scope film
+        would otherwise put the text in the missing black bars)."""
+        v = self.probe.get("video") or {}
+        sw, sh = int(v.get("width") or 0), int(v.get("height") or 0)
+        cw, ch = _sub_canvas(self.f, burn)
+        if cw <= 0 or ch <= 0 or (cw, ch) == (sw, sh):
+            tw, th = self.w, self.h
+        else:
+            tw, th = self.w, max(2, _even(self.w * ch / float(cw)))
+        return ("[0:v:0]%s[v0];[0:s:%d]scale=%d:%d:flags=bilinear[sb];"
+                "[v0][sb]overlay=x=(W-w)/2:y=H-h:eof_action=pass:format=auto,format=yuv420p[v]"
+                % (self._vf(start), burn, tw, th))
+
     def command(self, n):
         ff = _ctx["ffmpeg"]
         start = n * SEG
@@ -302,18 +347,18 @@ class Session(object):
         cmd = [ff, "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
         if enc == "h264_videotoolbox":        # on a Mac, let the video chip decode too (4K HEVC is heavy in software)
             cmd += ["-hwaccel", "videotoolbox"]
-        if start > 0:
-            cmd += ["-ss", "%.3f" % start]
+        # always seek, even to 0: that makes every run (and every step of an adaptive ladder) count time the same way
+        cmd += ["-ss", "%.3f" % start]
         cmd += ["-i", str(self.f)]
         if image_burn:
-            cmd += ["-filter_complex", "[0:v:0][0:s:%d]overlay[b];[b]%s[v]" % (burn, self._vf(start)), "-map", "[v]"]
+            cmd += ["-filter_complex", self._image_graph(burn, start), "-map", "[v]"]
         else:
             cmd += ["-map", "0:v:0", "-vf", self._vf(start)]
         if au:
             cmd += ["-map", "0:a:%d" % ai]
         gop = max(1, int(round(self.fps * SEG)))
         cmd += ["-c:v", enc, "-b:v", "%dk" % self.vb, "-maxrate", "%dk" % int(self.vb * 1.25),
-                "-bufsize", "%dk" % (self.vb * 2), "-profile:v", "high",
+                "-bufsize", "%dk" % (self.vb * 2), "-profile:v", "high", "-bf", "0",       # no B-frames: nothing is shifted at the start, so steps line up exactly
                 "-force_key_frames", "expr:gte(t,n_forced*%g)" % SEG, "-g", str(gop * 2)]
         if enc == "libx264":
             cmd += ["-preset", "veryfast", "-sc_threshold", "0", "-threads", "0"]
@@ -324,7 +369,8 @@ class Session(object):
         cmd += ["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
                 "-max_muxing_queue_size", "2048", "-muxdelay", "0", "-muxpreload", "0",
                 "-output_ts_offset", "%.3f" % start,
-                "-f", "hls", "-hls_time", "%g" % SEG, "-hls_list_size", "0", "-hls_segment_type", "mpegts",
+                "-f", "hls", "-hls_time", "%g" % (SEG - 0.5),      # cut at every forced keyframe even if the film starts a few frames late
+ "-hls_list_size", "0", "-hls_segment_type", "mpegts",
                 "-hls_flags", "temp_file+independent_segments", "-start_number", str(n),
                 "-hls_segment_filename", str(self.dir / "seg-%d.ts"), str(self.dir / ("run-%d.m3u8" % n))]
         return cmd
@@ -353,7 +399,7 @@ class Session(object):
 
     def start_at(self, n):
         self.stop_proc()
-        _make_room(self)
+        _make_room(self.group or self)
         _ensure_watchdog()
         for t in self.dir.glob("*.tmp"):
             try:
@@ -458,7 +504,7 @@ class Session(object):
         for i in range(self.count):
             d = SEG if i < self.count - 1 else max(0.1, self.duration - SEG * (self.count - 1))
             out.append("#EXTINF:%.3f," % d)
-            out.append("seg-%d.ts%s" % (i, q))
+            out.append("%s%d.ts%s" % (self.seg_prefix, i, q))
         out.append("#EXT-X-ENDLIST")
         return "\n".join(out) + "\n"
 
@@ -487,11 +533,143 @@ class Session(object):
                             "url": "/api/subtrack?v=%s&i=%d" % (urllib.parse.quote(self.rel), int(sb.get("index") or 0))})
         return out
 
+    def tracks(self):
+        """What the viewer can change while converting: sound tracks, and picture subtitles to draw into the picture."""
+        au = self.probe.get("audio") or []
+        ai = self.opts.get("audio")
+        if not (isinstance(ai, int) and 0 <= ai < len(au)):
+            ai = 0
+        audio = []
+        for i, a in enumerate(au):
+            lang = a.get("lang") or "und"
+            chn = int(a.get("channels") or 2)
+            label = (lang.upper() if lang != "und" else "Unknown") + " · " + ("5.1" if chn == 6 else "7.1" if chn == 8
+                                                                              else "Stereo" if chn == 2 else "%d ch" % chn)
+            title = a.get("title") or ""
+            if title and len(title) < 30:
+                label += " · " + title
+            audio.append({"index": i, "lang": lang, "label": label, "channels": chn, "selected": i == ai})
+        burn = (self.opts.get("subs") or {}).get("burn") if isinstance(self.opts.get("subs"), dict) else None
+        pics = []
+        for i, sb in enumerate(self.probe.get("subs") or []):
+            if not sb.get("text"):
+                lang = sb.get("lang") or "und"
+                pics.append({"index": i, "lang": lang, "forced": bool(sb.get("forced")),
+                             "label": (lang.upper() if lang != "und" else "Unknown") + (" (Forced)" if sb.get("forced") else "")
+                             + " · picture", "selected": burn == i})
+        return {"audioTracks": audio, "pictureSubtitles": pics,
+                "burn": burn if isinstance(burn, int) else None}
+
     def public(self):
         return {"session": self.id, "url": "/api/stream/%s/master.m3u8" % self.id, "quality": self.quality,
                 "label": LABELS.get(self.quality, self.quality), "width": self.w, "height": self.h,
                 "kbps": self.vb + self.ab, "duration": self.duration, "segment": SEG, "direct": False,
                 "channels": self.ch, "encoder": self._encoder(), "video": self.rel}
+
+
+class Ladder(object):
+    """Auto: one viewer, several steps of the same film. Only the step a player is asking for is converted;
+    a step nobody asks for any more is stopped after GRACE seconds. Counts as one conversion."""
+
+    def __init__(self, sid, f, video_rel, names, first, opts, probe, owner, client):
+        self.id = sid
+        self.rel = video_rel
+        self.owner = owner
+        self.client = client
+        self.quality = "auto"
+        self.created = time.time()
+        self.last = time.time()
+        self.dir = _root() / sid
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.steps = {}
+        for name in names:
+            self.steps[name] = Session(sid, f, video_rel, name, opts, probe, owner, client, group=self)
+        self.names = list(names)
+        self.first = first if first in self.steps else self.names[0]
+        self.current = self.first
+        self.seen = {}
+
+    # the reaper and the concurrency cap treat this like one Session
+    def running(self):
+        return any(s.running() for s in self.steps.values())
+
+    def stop_proc(self):
+        for s in self.steps.values():
+            s.stop_proc()
+
+    def _throttle(self):
+        now = time.time()
+        for name, s in self.steps.items():
+            if s.running():
+                if name != self.current and now - self.seen.get(name, 0) > GRACE:
+                    s.stop_proc()
+                else:
+                    s._throttle()
+
+    def _trim(self):
+        for s in self.steps.values():
+            s._trim()
+
+    def close(self):
+        self.stop_proc()
+        shutil.rmtree(str(self.dir), ignore_errors=True)
+
+    def start_at(self, n):
+        self.steps[self.first].want = n
+        self.steps[self.first].start_at(n)
+        self.seen[self.first] = time.time()
+
+    def segment(self, name, n):
+        s = self.steps.get(name)
+        if s is None:
+            raise ValueError("Unknown stream file")
+        now = time.time()
+        self.last = now
+        self.seen[name] = now
+        self.current = name
+        out = s.segment(n)
+        self.last = time.time()
+        for other, o in self.steps.items():        # the step the player left: let it finish its thought, then stop
+            if other != name and o.running() and time.time() - self.seen.get(other, 0) > GRACE:
+                o.stop_proc()
+        return out
+
+    def master(self, query=""):
+        q = ("?" + query) if query else ""
+        out = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-INDEPENDENT-SEGMENTS"]
+        order = [self.first] + [n for n in self.names if n != self.first]      # players start on the first one listed
+        for name in order:
+            s = self.steps[name]
+            codecs = "avc1.640028,mp4a.40.2" if (s.probe.get("audio") or []) else "avc1.640028"
+            out.append("#EXT-X-STREAM-INF:BANDWIDTH=%d,AVERAGE-BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS=\"%s\""
+                       % (int((s.vb * 1.25 + s.ab) * 1000), int((s.vb + s.ab) * 1000), s.w, s.h, codecs))
+            out.append("v-%s.m3u8%s" % (name, q))
+        return "\n".join(out) + "\n"
+
+    def text_subs(self):
+        return self.steps[self.first].text_subs()
+
+    def tracks(self):
+        return self.steps[self.first].tracks()
+
+    def public(self):
+        f = self.steps[self.first]
+        return {"session": self.id, "url": "/api/stream/%s/master.m3u8" % self.id, "quality": "auto", "label": "Auto",
+                "adaptive": True, "current": self.current, "width": f.w, "height": f.h, "kbps": f.vb + f.ab,
+                "duration": f.duration, "segment": SEG, "direct": False, "channels": f.ch, "encoder": f._encoder(),
+                "video": self.rel,
+                "renditions": [{"id": n, "label": LABELS.get(n, n), "width": self.steps[n].w, "height": self.steps[n].h,
+                                "kbps": self.steps[n].vb + self.steps[n].ab,
+                                "url": "/api/stream/%s/v-%s.m3u8" % (self.id, n)} for n in self.names]}
+
+
+def auto_steps(eff):
+    """Ladder steps that make sense for a source of this (effective) height, smallest first."""
+    out = []
+    for name in AUTO_STEPS:
+        if name == "480p" or not eff or LADDER[name][0] <= eff * 1.12:
+            out.append(name)
+    return out
 
 
 _WATCHDOG = (
@@ -540,7 +718,7 @@ def _temp_bytes():
     total = 0
     root = _root(create=False)
     if root.exists():
-        for p in root.glob("*/seg-*.ts"):
+        for p in list(root.glob("*/seg-*.ts")) + list(root.glob("*/*/seg-*.ts")):
             try:
                 total += p.stat().st_size
             except OSError:
@@ -617,7 +795,12 @@ def start(body, owner="", kind="private", handler=None):
     eff = max(src_h, int(src_w * 9 / 16)) if src_w else src_h
     kbps = body.get("kbps")
     kbps = float(kbps) if isinstance(kbps, (int, float)) and kbps > 0 else None
-    q = resolve_quality(body.get("quality"), eff, kind, kbps)
+    asked = body.get("quality") or "default"
+    if asked == "default":
+        s0 = settings()
+        asked = s0["lanDefault"] if kind in ("loopback", "private") else s0["remoteDefault"]
+    adaptive = asked == "auto" and body.get("adaptive") is not False and bool(caps()["ffmpeg"])
+    q = resolve_quality(asked, eff, kind, kbps)
     client = str(body.get("client") or "")[:80]
     if client:                                    # one stream per player: switching quality replaces the old one
         for s in list(_sessions.values()):
@@ -637,12 +820,22 @@ def start(body, owner="", kind="private", handler=None):
             "channels": 6 if body.get("channels") == 6 else 2,
             "subs": body.get("subs") if isinstance(body.get("subs"), dict) else None}
     sid = secrets.token_urlsafe(18)
-    s = Session(sid, f, video_rel, q, opts, probe, owner, client)
+    if adaptive:
+        names = auto_steps(eff)
+        first = q if q in names else ("480p" if q == "saver" else names[-1])
+        if not kbps and "720p" in names:
+            first = "720p"                    # speed unknown: start in the middle and let the player move
+        s = Ladder(sid, f, video_rel, names, first, opts, probe, owner, client)
+        count = s.steps[first].count
+    else:
+        s = Session(sid, f, video_rel, q, opts, probe, owner, client)
+        count = s.count
     with _lock:
         _sessions[sid] = s
-    n = min(s.count - 1, int(start_at // SEG))
+    n = min(count - 1, int(start_at // SEG))
     try:
-        s.want = n
+        if not adaptive:
+            s.want = n
         s.start_at(n)                              # warm up so the first segment is ready sooner
     except Busy:
         with _lock:
@@ -652,6 +845,7 @@ def start(body, owner="", kind="private", handler=None):
     out = s.public()
     out["start"] = start_at
     out["subtitles"] = s.text_subs()        # the converted stream carries no subtitle tracks: add these (WebVTT) beside it
+    out.update(s.tracks())                  # sound tracks / picture subtitles: change one by starting again at the position
     return out
 
 
@@ -681,10 +875,22 @@ def serve(handler, sid, name, query=""):
     if not s:
         raise KeyError("That stream has ended. Press play again.")
     s.last = time.time()
+    if handler is not None:
+        check_video(handler, s.rel)     # limits can change while a film plays
     keep = ""
     m = re.search(r"(?:^|&)(t=[^&]+)", query or "")
     if m:
         keep = m.group(1)
+    if isinstance(s, Ladder):
+        if name == "master.m3u8":
+            return s.master(keep).encode("utf-8"), "application/vnd.apple.mpegurl"
+        m = re.fullmatch(r"v-([0-9a-z]{2,6})\.m3u8", name)
+        if m and m.group(1) in s.steps:
+            return s.steps[m.group(1)].playlist(keep).encode("utf-8"), "application/vnd.apple.mpegurl"
+        m = re.fullmatch(r"s-([0-9a-z]{2,6})-(\d{1,7})\.ts", name)
+        if not m:
+            raise ValueError("Unknown stream file")
+        return s.segment(m.group(1), int(m.group(2))), "video/mp2t"
     if name == "master.m3u8":
         return s.master(keep).encode("utf-8"), "application/vnd.apple.mpegurl"
     if name == "video.m3u8":
