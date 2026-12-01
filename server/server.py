@@ -7608,6 +7608,8 @@ import encode as nimbus_encode
 import recs as nimbus_recs
 import sync as nimbus_sync
 import remote as nimbus_remote
+import parental as nimbus_parental   # parental controls: rating limits, allow/block lists, profile PINs
+import activity as nimbus_activity   # who watched / downloaded / added / requested what
 
 
 def _encode_title_of(vid):
@@ -7805,6 +7807,31 @@ except Exception as _e:
     print("  Account security extras unavailable:", _e)
 
 
+def _acct_user(uid):
+    try:
+        return accounts.get_user(uid)
+    except Exception:
+        return None
+
+
+def _acct_check_pw(uid, pw):
+    u = _acct_user(uid)
+    try:
+        return bool(u and u.get("pw") and accounts._verify_pw(str(pw), u["pw"]))
+    except Exception:
+        return False
+
+
+nimbus_parental.init(DATA)
+nimbus_activity.init(DATA)
+nimbus_parental.wire(
+    meta_cached=lambda kind, tid: meta_cached(kind, tid), fetch_meta=lambda kind, tid: fetch_meta(kind, tid),
+    titles=lambda: scan_library()["titles"], lib_cert=lambda t: (library_meta(t).get("ageRating") or {}).get("cert"),
+    load_profiles=load_profiles, legacy_manage=lambda h: h.can_manage(), user_by_id=_acct_user,
+    users=lambda: [{"id": u["id"], "name": u["name"], "role": u["role"]} for u in accounts.list_users()], verify_password=_acct_check_pw,
+    activity=nimbus_activity, online=lambda: net_online() and bool(clean_key(load_config().get("tmdb_api_key", ""))))
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = BRAND.title() + "/1.0"
     protocol_version = "HTTP/1.1"
@@ -7838,6 +7865,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     # ---- responses
     def send_json(self, obj, code=200):
         obj = accounts.filter_json(self, obj)   # per-user / per-profile filters (parental controls), when registered
+        obj = nimbus_parental.filter_json(self, obj)   # no-op unless this account / profile has parental limits (fails closed)
         body = json.dumps(obj, separators=(",", ":")).encode("utf-8")
         gz = len(body) > 1400 and accepts_gzip(self.headers.get("Accept-Encoding"))
         if gz:   # catalogue rows are ~0.4 MB of JSON: gzip makes them ~10x smaller (matters over Wi-Fi / Tailscale)
@@ -8046,6 +8074,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if accounts.gate(self):   # accounts API, or "sign in first" once an owner exists
+            return
+        if nimbus_parental.handle(self):   # parental API, locked-profile rules, titles this profile may not open
             return
         url = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(url.path)
@@ -8476,6 +8506,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         if accounts.gate(self):
             return
+        if nimbus_parental.handle(self):
+            return
         url = urllib.parse.urlparse(self.path)
         path = url.path
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
@@ -8665,7 +8697,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if body.get("action") == "delete" and not owner and not self.can_manage():
                     # public visitors (Tailscale Funnel) can make and use profiles, but never wipe someone's progress
                     return self.send_error_json(403, "Profiles can only be deleted on the computer running " + BRAND)
-                return self.send_json(profile_action(body, owner))
+                res_ = profile_action(body, owner)
+                if body.get("action") == "delete":
+                    nimbus_parental.forget_profile(body.get("id"))
+                return self.send_json(res_)
             if path == "/api/state":
                 if n > 2_000_000:
                     raise ValueError("Too big")
