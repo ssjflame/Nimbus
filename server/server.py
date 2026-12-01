@@ -54,6 +54,7 @@ import accounts  # noqa: E402  (users, device tokens, pairing; gates every reque
 import episodes as episodes_mod  # noqa: E402
 import libdelete  # noqa: E402
 import transcode  # noqa: E402
+import titlerequests  # noqa: E402  ("Request" a title the server doesn't have yet)
 
 BRAND = "Nimbus"  # <- rename the site here (and BRAND at the top of static/app.js)
 APP_VERSION = 12  # bump with static/app.js APP_VERSION so the page can spot an outdated server
@@ -1045,6 +1046,10 @@ def scan_library():
         _main_scan.update(at=time.time(), val=val, secs=time.time() - t0)
     try:
         schedule_marker_precompute(val["titles"])
+    except Exception:
+        pass
+    try:
+        titlerequests.on_scan(val["titles"])   # requested titles that have arrived become "available"
     except Exception:
         pass
     return copy.deepcopy(val)
@@ -7838,6 +7843,21 @@ _TOKEN_IN_URL = re.compile(r"([?&])t=[^&\s\"']+")
 
 # POST routes that change server settings (not the library): owner / co-owner only once accounts are set up
 ADMIN_POSTS = ("/api/folders", "/api/tidy/config", "/api/subs/config", "/api/fanart/config", "/api/config")
+def _request_details(kind, tid):
+    """Title, year and poster for a requested title, from the TMDB cache (None when TMDB can't be reached)."""
+    try:
+        d = tmdb_cached("/%s/%d" % ("tv" if kind == "show" else "movie", int(tid)), ttl=7 * 86400)
+    except Exception:
+        return None
+    if not isinstance(d, dict) or not d.get("id"):
+        return None
+    date = d.get("release_date") or d.get("first_air_date") or ""
+    return {"title": d.get("title") or d.get("name") or "", "year": int(date[:4]) if date[:4].isdigit() else None,
+            "poster": img(d.get("poster_path"), "w342"), "adult": bool(d.get("adult"))}
+
+
+titlerequests.init(DATA, scan=lambda: scan_library(), details=_request_details, profiles=lambda: load_profiles(),
+                   legacy_manage=lambda h: h._can_manage_legacy())
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -8097,6 +8117,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except ValueError as e:
                 return self.send_error_json(400, str(e))
         self.send_error_json(404, "Unknown endpoint")
+    def do_DELETE(self):   # only the accounts API and title requests use DELETE / PATCH
+        if not accounts.gate(self):
+            url = urllib.parse.urlparse(self.path)
+            if titlerequests.handles(url.path):
+                return self.title_requests(url)
+            self.send_error_json(404, "Unknown endpoint")
+
+    def title_requests(self, url):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 8192:
+            self.close_connection = True
+            return self.send_error_json(413, "Too much data.")
+        code, out = titlerequests.route(self, self.command, url.path, qs_get(url, "p"), self.read_body_json)
+        return self.send_json(out, code)
 
     do_PATCH = do_DELETE
 
@@ -8116,6 +8150,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not self.can_manage():
                     return self.send_error_json(403, "Only the host can do that")
                 return self.send_json(libdelete.sizes(sys.modules[__name__]))
+            if titlerequests.handles(path):
+                return self.title_requests(url)
             if path == "/api/folders":
                 fl = folder_list()
                 if not self.can_manage():
@@ -8547,6 +8583,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         try:
             n = int(self.headers.get("Content-Length") or 0)
+            if titlerequests.handles(path):
+                return self.title_requests(url)
             if path.startswith("/api/remote/"):   # remote access settings: only ever from this computer itself
                 if not self.is_this_computer() or not self.can_admin() or n > 4096:
                     self.close_connection = True
