@@ -154,6 +154,69 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
             }
             return Ok(Resp::json(&lib, 200));
         }
+        if path == "/api/library/sizes" {
+            // per-title / per-episode file sizes for Library -> Select
+            if !can_manage {
+                return Ok(Resp::error(403, "Only the host can do that"));
+            }
+            let lib = app.lib.scan();
+            let mut out = serde_json::Map::new();
+            let size = |rel: Option<&str>| rel.and_then(|r| app.lib.resolve(r)).and_then(|f| f.metadata().ok()).map(|m| m.len()).unwrap_or(0);
+            for t in lib["titles"].as_array().cloned().unwrap_or_default() {
+                if !truthy(t.get("available")) {
+                    continue;
+                }
+                let id = match t["id"].as_str() {
+                    Some(i) => i.to_string(),
+                    None => continue,
+                };
+                if t["type"] == "show" {
+                    let mut per = serde_json::Map::new();
+                    let mut total = 0u64;
+                    for e in t["episodes"].as_array().cloned().unwrap_or_default() {
+                        if let Some(vp) = e["videoPath"].as_str() {
+                            let n = size(Some(vp));
+                            total += n;
+                            per.insert(vp.to_string(), json!(n));
+                        }
+                    }
+                    out.insert(id, json!({"bytes": total, "files": per, "remote": false}));
+                } else {
+                    out.insert(id, json!({"bytes": size(t["videoPath"].as_str()), "files": null, "remote": false}));
+                }
+            }
+            return Ok(Resp::json(&json!({ "titles": out }), 200));
+        }
+        if path == "/api/browse" {
+            // folder picker for server settings: this computer before accounts exist, then owner / co-owner only
+            let settings_ok = if a.active { accounts::rank(a.user.as_ref()) >= 2 } else { legacy_local(req) };
+            if !settings_ok {
+                return Ok(Resp::error(403, &format!("Only on the computer running {}", BRAND)));
+            }
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+            let want = qs_first(&req.query, "path");
+            let cur = if want.trim().is_empty() { PathBuf::from(&home) } else { expand_home(want.trim()) };
+            let mut dirs: Vec<Value> = vec![];
+            if let Ok(rd) = std::fs::read_dir(&cur) {
+                let mut names: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+                names.sort();
+                for d in names {
+                    let n = d.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+                    if !n.starts_with('.') {
+                        dirs.push(json!({"name": n, "path": d.to_string_lossy()}));
+                    }
+                }
+            }
+            return Ok(Resp::json(&json!({"path": cur.to_string_lossy(), "parent": cur.parent().map(|p| p.to_string_lossy().into_owned()),
+                                         "dirs": dirs, "shortcuts": [{"name": "Home", "path": home, "icon": "home"}]}), 200));
+        }
+        if path == "/api/prowlarr/config" {
+            if !app.accounts.can_use_prowlarr(a, req, legacy_local(req)) {
+                return Ok(Resp::error(403, "Prowlarr is available on the computer running Nimbus."));
+            }
+            let cfg = load_config(&app.config);
+            return Ok(Resp::json(&json!({"url": cfg.get("prowlarr_url").and_then(|v| v.as_str()).unwrap_or(""), "configured": truthy(cfg.get("prowlarr_api_key"))}), 200));
+        }
         if let Some(rel) = path.strip_prefix("/media/") {
             return Ok(match app.lib.resolve(rel) {
                 Some(f) if f.is_file() => {

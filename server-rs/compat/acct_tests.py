@@ -10,6 +10,13 @@ def ok(name, cond, extra=""):
     if cond: PASS += 1; print("  PASS", name)
     else: FAIL += 1; print("  FAIL", name, extra)
 
+class Headers(dict):
+    """Response headers, looked up without caring about case (HTTP header names are case-insensitive)."""
+    def __init__(self, pairs): super().__init__((k.lower(), v) for k, v in pairs)
+    def get(self, k, d=None): return super().get(k.lower(), d)
+    def __getitem__(self, k): return super().__getitem__(k.lower())
+    def __contains__(self, k): return super().__contains__(k.lower())
+
 REMOTE = {"Host": "192.168.1.50:%d" % SP}   # loopback peer but a LAN Host header -> treated as another device
 
 def req(method, path, body=None, token=None, headers=None, raw=False, cookie=None):
@@ -24,10 +31,11 @@ def req(method, path, body=None, token=None, headers=None, raw=False, cookie=Non
     if cookie: hd["Cookie"] = cookie
     h.request(method, path, body=data, headers=hd)
     r = h.getresponse(); b = r.read(); h.close()
-    if raw: return r.status, b, dict(r.getheaders())
+    hdrs = Headers(r.getheaders())
+    if raw: return r.status, b, hdrs
     try: j = json.loads(b or b"null")
     except Exception: j = {"_raw": b[:200]}
-    return r.status, j, dict(r.getheaders())
+    return r.status, j, hdrs
 
 def L(method, path, body=None, **k): return req(method, path, body, **k)                       # this computer
 def R(method, path, body=None, token=None, **k):                                                # another device

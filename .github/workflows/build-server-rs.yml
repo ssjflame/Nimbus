@@ -27,7 +27,7 @@ jobs:
         with:
           workspaces: server-rs
       - name: Build
-        run: cargo build --release 2>&1 | tee build.log
+        run: cargo build --release
       - name: Unit tests
         run: cargo test --release
       - name: Clippy (report only)
@@ -38,6 +38,7 @@ jobs:
           python-version: "3.11"
       - name: Compatibility tests (the Python server's own HTTP tests, run against the Rust binary)
         run: |
+          set -o pipefail
           pip install --quiet opencv-python-headless numpy
           cd compat
           NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 acct_tests.py 2>&1 | tee ../compat.log

@@ -33,7 +33,14 @@ def make_app(name, mock_port, subs_base=None, extra_cfg=None, fresh=True):
     if fresh and app.exists(): shutil.rmtree(app)
     if not app.exists():
         shutil.copytree(SERVER_DIR, app, ignore=shutil.ignore_patterns("data", "__pycache__", "config.json", "library"))
-    (ENV / "library").mkdir(parents=True, exist_ok=True)
+    film = ENV / "library" / "movies" / "Test Film (2020)"
+    film.mkdir(parents=True, exist_ok=True)
+    if not (film / "Test Film (2020).mkv").exists():   # any bytes will do: these tests only stream ranges of it
+        (film / "Test Film (2020).mkv").write_bytes(os.urandom(4096))
+    show = ENV / "library" / "shows" / "Test Show" / "Season 1"
+    show.mkdir(parents=True, exist_ok=True)
+    if not (show / "Test.Show.S01E01.Pilot.720p.mkv").exists():
+        (show / "Test.Show.S01E01.Pilot.720p.mkv").write_bytes(os.urandom(2048))
     mb = f"http://127.0.0.1:{mock_port}"
     cfg = {"tmdb_api_key": "qa-key", "sub_langs": "en"}
     cfg.update(extra_cfg or {})

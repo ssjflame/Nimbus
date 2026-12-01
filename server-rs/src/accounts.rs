@@ -667,6 +667,22 @@ impl Accounts {
         }
     }
 
+    /// Prowlarr search / grab. Before setup: this computer only. After: also any signed-in user with canAddToServer.
+    pub fn can_use_prowlarr(&self, a: &Auth, req: &Req, legacy: bool) -> bool {
+        if !a.active {
+            return legacy;
+        }
+        if !a.admin() {
+            return false;
+        }
+        if a.local || a.loopback {
+            return legacy;
+        }
+        let origin = req.header("origin").to_lowercase();
+        let host = req.header("host").to_lowercase();
+        origin.is_empty() || origin == format!("http://{}", host) || origin == format!("https://{}", host)
+    }
+
     pub fn profile_owner(&self, a: &Auth) -> Option<String> {
         if a.active {
             a.uid().map(|s| s.to_string())
