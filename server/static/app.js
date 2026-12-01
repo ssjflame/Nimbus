@@ -5759,6 +5759,7 @@ function manageSettings(body) {
   const fa = body.querySelector("#fanartCfg"), faChip = body.querySelector(".fa-chip"), faMsg = body.querySelector(".fa-msg");
   window.NimbusProwlarr?.mountSettings(fa.closest(".set-card"), MANAGE_PARAMS.get("section") === "prowlarr");
   window.NimbusRemote?.mountSettings(body.querySelector(".set-card:last-of-type"));
+  window.NimbusSecurity?.mountSettings(body);   // two-factor, sessions, recent sign-ins (security.js)
   const faState = (j) => {
     faChip.innerHTML = j.fanart ? `<span class="chip-ok">● fanart.tv on</span>` : `<span class="chip-na">off</span>`;
     fa.querySelectorAll(".fa-k").forEach((s) => { s.innerHTML = j[s.dataset.k] ? `<span class="chip-ok">saved</span>` : ""; });

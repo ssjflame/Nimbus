@@ -158,6 +158,9 @@ def server_info():
     fp = _fingerprint()
     if fp:
         info["fingerprint"] = fp
+    urls = _candidates()
+    if urls:
+        info["urls"] = urls
     return info
 
 
@@ -175,6 +178,43 @@ def _remote():
         return remote
     except Exception:
         return None
+
+
+_tl = threading.local()    # .h = the request being answered on this thread (for the security hooks)
+
+
+def _security():
+    try:
+        import security   # optional module: two-factor sign-in, new-device notices, where sessions connect from
+        return security
+    except Exception:
+        return None
+
+
+def _sec(name, *args):
+    """Best-effort call into security.py; a problem there never breaks sign-in bookkeeping."""
+    fn = getattr(_security(), name, None)
+    if callable(fn):
+        try:
+            return fn(*args)
+        except AuthError:
+            raise
+        except Exception:
+            pass
+    return None
+
+
+def _candidates():
+    """Ordered addresses apps should try (home network, direct, Tailscale): remote.candidates()."""
+    r = _remote()
+    fn = getattr(r, "candidates", None) if r else None
+    if callable(fn):
+        try:
+            return [{"kind": str(u["kind"]), "url": str(u["url"]), "tls": bool(u.get("tls"))}
+                    for u in fn(getattr(_tl, "h", None)) if re.match(r"https?://", str(u.get("url", "")))]
+        except Exception:
+            pass
+    return []
 
 
 def _fingerprint():
@@ -365,12 +405,15 @@ def _new_device(d, user, name, platform):
     while len(mine) >= MAX_DEVICES_PER_USER:
         d["devices"].remove(mine.pop(0))
     d["devices"].append(dev)
+    _sec("on_new_device", getattr(_tl, "h", None), user, dev)
     return token, dev
 
 
 def _public_device(dev, current=None):
-    return {"id": dev["id"], "name": dev["name"], "platform": dev["platform"], "created": dev.get("created"),
-            "lastSeen": dev.get("lastSeen"), "current": bool(current and current["id"] == dev["id"])}
+    out = {"id": dev["id"], "name": dev["name"], "platform": dev["platform"], "created": dev.get("created"),
+           "lastSeen": dev.get("lastSeen"), "current": bool(current and current["id"] == dev["id"])}
+    out.update(_sec("device_extra", dev) or {})   # lastIp + via (lan | tailscale | internet | local)
+    return out
 
 
 # ---------------------------------------------------------------- rate limiting
@@ -460,6 +503,7 @@ def identify(h, url=None):
                                 _save()
                             except Exception:
                                 pass
+                        _sec("on_seen", h, dev)
                         return Auth(active=True, local=False, user=user, device=dev, loopback=loop)
                     break
         if loop and not d["settings"].get("requireLocalSignIn"):
@@ -552,7 +596,7 @@ def _drain(h):
 
 
 # ---------------------------------------------------------------- the gate
-_OPEN_API = ("/api/status",)
+_OPEN_API = ("/api/status", "/api/ping")
 
 
 def _exempt(path, method):
@@ -566,12 +610,17 @@ def gate(h):
     """Call first in every do_*(). Returns True when the request has been fully answered here."""
     url = urllib.parse.urlparse(h.path)
     path = urllib.parse.unquote(url.path)
+    _tl.h = h
     try:
         h.auth = identify(h, url)
     except Exception:
         h.auth = Auth()
     a = h.auth
     try:
+        sec = _security()
+        if sec is not None and sec.handles(path):   # two-factor + sign-in notices (security.py)
+            sec.route(h, a, url, path)
+            return True
         if path.startswith("/api/auth/") or path.startswith("/api/pair/") or path == "/api/users" or \
                 path.startswith("/api/users/") or path == "/api/devices" or path.startswith("/api/devices/"):
             _route(h, a, url, path)
@@ -606,6 +655,7 @@ def gate(h):
         out = {"error": e.msg}
         if e.retry:
             out["retryAfter"] = e.retry
+        out.update(getattr(e, "extra", None) or {})   # e.g. twoFactor: "required"
         try:
             _send(h, out, e.code, hd)
         except (BrokenPipeError, ConnectionResetError):
@@ -853,6 +903,14 @@ def _route(h, a, url, path):
             if name:
                 _fail("user", name.casefold())
             raise AuthError(401, "Wrong name or password.")
+        sec = _security()
+        if sec is not None:   # two-factor code, when this account (or the owner's policy) asks for one
+            try:
+                sec.second_factor(h, user, body)
+            except AuthError:
+                raise
+            except Exception:
+                raise AuthError(500, "Two-factor sign-in couldn't be checked. Try again.")
         _clear("user", name.casefold())
         with _lock:
             d = _load()

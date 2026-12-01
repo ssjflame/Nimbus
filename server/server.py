@@ -7391,6 +7391,11 @@ def _drop_profile(pid):
 
 accounts.init(DATA, brand=BRAND, version=APP_VERSION, port=lambda: _SERVING_PORT[0], load_profiles=load_profiles,
               save_profiles=save_profiles, profile_lock=STATE_LOCK, drop_profile=_drop_profile)
+try:   # two-factor sign-in, new-device notices, session origins (security.py; accounts.py calls into it)
+    import security as nimbus_security
+    nimbus_security.init(DATA, BRAND)
+except Exception as _e:
+    print("  Account security extras unavailable:", _e)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -7682,6 +7687,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                                           qs_get(url, "year"), int(indexer) if indexer else None))
                 except prowlarr.ProwlarrError as e:
                     return self.send_error_json(502, str(e))
+            if path == "/api/ping":   # reachability probe for apps choosing between LAN / direct / Tailscale: the id only
+                return self.send_json({"id": accounts.server_info().get("id", "")})
             if path == "/api/remote/status":   # remote access: addresses, HTTPS fingerprint, router rule (host only)
                 if not self.can_manage():
                     return self.send_error_json(403, "Remote access is set up on the computer running Nimbus.")
@@ -8041,6 +8048,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json(nimbus_remote.restart_tls())
                 if path == "/api/remote/publicip":
                     return self.send_json(nimbus_remote.lookup_public_ip())
+                if path == "/api/remote/automap":   # "Try again": ask the router for the port forward now
+                    return self.send_json(nimbus_remote.retry_port_mapping())
                 if path == "/api/remote/test":
                     return self.send_json(nimbus_remote.test_reachable())
                 return self.send_error_json(404, "Unknown remote endpoint")
