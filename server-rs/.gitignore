@@ -1,3 +1,4 @@
 /target
 /compat/env
 __pycache__/
+/compat/linked/env
