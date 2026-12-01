@@ -217,8 +217,8 @@
         <div class="th-pv-side"><span class="th-pv-title">Preview</span><span class="th-pv-sub">Buttons, chips and progress use your colour</span>
           <div class="th-pv-btns"><span class="th-pv-btn">▶ Play</span><span class="th-pv-chip on">Series</span><span class="th-pv-chip">Films</span></div></div>
       </div>
-      <details class="th-adv"${t.overrides && Object.keys(t.overrides).length ? " open" : ""}>
-        <summary><span class="th-caret">▸</span> Advanced</summary>
+      <details class="th-adv disc"${t.overrides && Object.keys(t.overrides).length ? " open" : ""}>
+        <summary><span class="disc-chev" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 5.5l6.5 6.5L9 18.5"/></svg></span>Advanced</summary>
         <div class="th-adv-body">
           <div class="th-ovs">${ovRow("accent", "Accent", "--accent")}${ovRow("bg", "Background tint", "--bg")}${ovRow("surface", "Panels & cards", "--surface")}${ovRow("text", "Text", "--text")}</div>
           <div class="th-field"><span class="th-label">Home background</span>
@@ -281,7 +281,7 @@
     if (!body || body.querySelector(".th-section")) return;
     const sec = document.createElement("section");
     sec.className = "th-section";
-    sec.innerHTML = `<h3 style="margin:40px 0 6px">Appearance</h3><p class="sub" style="margin-bottom:16px">Pick a colour and the whole app follows — backgrounds, buttons, chips, progress bars and the glow around the banner. Saved to this profile.</p>`;
+    sec.innerHTML = `<h3 style="margin:40px 0 6px">Appearance</h3><p class="sub" style="margin-bottom:16px">Pick a colour — the whole app follows. Saved to this profile.</p>`;
     sec.append(build());
     body.append(sec);
   }
