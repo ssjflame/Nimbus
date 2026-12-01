@@ -4,14 +4,14 @@
 @keyframes avpFade { from { opacity: 0; } }
 @keyframes avpRise { from { opacity: 0; transform: translateY(14px) scale(.985); } }
 .avp { width: min(920px, 100%); max-height: min(780px, 100%); display: flex; flex-direction: column; background: var(--bg-elev, var(--surface)); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-xl, 22px); box-shadow: 0 30px 80px rgba(0,0,0,.55); overflow: hidden; animation: avpRise .28s cubic-bezier(.2,.9,.3,1.1); }
-.avp-head { display: flex; align-items: center; gap: 12px; padding: 20px 22px 12px; }
+.avp-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 20px 22px 12px; }
 .avp-head h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -.01em; white-space: nowrap; }
 .avp-search { flex: 1; min-width: 0; height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; outline: none; }
 .avp-search:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .25); }
 .avp-up { white-space: nowrap; }
 .avp-x { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--surface-2); color: var(--text); font-size: 14px; cursor: pointer; }
 .avp-x:hover { background: var(--border); }
-.avp-tabs { display: flex; gap: 8px; padding: 4px 22px 14px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--border); }
+.avp-tabs { flex: none; display: flex; gap: 8px; padding: 4px 22px 14px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--border); }
 .avp-tabs::-webkit-scrollbar { display: none; }
 .avp-tabs[hidden] { display: none; }
 .avp-tab { flex: none; height: 34px; padding: 0 15px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--text-soft, var(--text-dim)); font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
