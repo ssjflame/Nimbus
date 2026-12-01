@@ -158,10 +158,8 @@ pub fn can_approve(app: &App, req: &Req, a: &Auth) -> bool {
     if !a.active {
         return crate::features::legacy_manage(app, req);
     }
-    match &a.user {
-        Some(u) => crate::accounts::has_perm(Some(u), "canAddToServer"),
-        None => false,
-    }
+    // like Python: the account's approveRequests permission on this device (owner / admin, or granted to a member)
+    a.user.is_some() && a.can("approveRequests")
 }
 
 /// (key, display name) for the requester.
@@ -589,6 +587,33 @@ fn decide(app: &App, req: &Req, a: &Auth, pid: &str, rid: &str, body: &Value) ->
     Ok(json!({"request": public(&r, &who_key, true)}))
 }
 
+/// Approver, one click: approve the request and send its attached release on (Python titlerequests.download).
+/// A magnet link goes back to the approver's own device; a .torrent link needs this server's torrent hand-off,
+/// which the Rust server doesn't do yet (501, like a Python server with no torrent app set up).
+fn download(app: &App, req: &Req, a: &Auth, pid: &str, rid: &str, _body: &Value) -> Result<Value, RequestError> {
+    if !can_approve(app, req, a) {
+        return fail(403, "Only people who can approve requests can do that.");
+    }
+    if a.active && !a.can("download") {
+        return fail(403, "You can approve requests, but not send downloads to this server.");
+    }
+    let rel = {
+        let mut s = store();
+        let i = find_idx(load(&mut s), rid)?;
+        load(&mut s)["requests"][i].get("release").cloned().unwrap_or(Value::Null)
+    };
+    let magnet = rel.get("magnet").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let dl = rel.get("dl").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if magnet.is_empty() && dl.is_empty() {
+        return fail(409, "This request has no release attached. Use Find with Prowlarr.");
+    }
+    if magnet.is_empty() {
+        return fail(501, "Downloads aren't available on this server.");
+    }
+    let dec = decide(app, req, a, pid, rid, &json!({"status": "approved"}))?;
+    Ok(json!({"magnet": magnet, "request": dec["request"]}))
+}
+
 /// Requester takes their own ask back (the request goes when nobody wants it any more); approvers can remove it.
 fn withdraw(app: &App, req: &Req, a: &Auth, pid: &str, rid: &str) -> Result<Value, RequestError> {
     let approver = can_approve(app, req, a);
@@ -713,6 +738,9 @@ pub fn route(app: &App, req: &Req, a: &Auth) -> Option<Resp> {
             }
             if rest == "settings" {
                 return set_settings(app, req, a, &body);
+            }
+            if let Some(rid) = rest.strip_suffix("/download") {
+                return download(app, req, a, &pid, rid.trim_matches('/'), &body);
             }
             if body.get("withdraw") == Some(&Value::Bool(true)) {
                 // for clients that can't send DELETE
