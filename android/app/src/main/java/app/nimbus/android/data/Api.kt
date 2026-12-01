@@ -206,9 +206,15 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
     suspend fun syncPush(profile: String, body: JsonObject): JsonObject = post("/api/sync?p=${enc(profile)}", body)
 
     // ---- on-the-fly conversion (Quality menu)
-    suspend fun qualities(videoPath: String): List<QualityOption> = get("/api/stream/qualities?video=${enc(videoPath)}")["options"].arr().mapNotNull {
-        val o = it.obj() ?: return@mapNotNull null
-        QualityOption(o.s("id") ?: return@mapNotNull null, o.s("label") ?: "", o.s("detail") ?: "", o["direct"].bool())
+    suspend fun qualities(videoPath: String): List<QualityOption> = qualityInfo(videoPath).second
+
+    /** The source's height in pixels (0 = unknown) and the steps the server can convert to. */
+    suspend fun qualityInfo(videoPath: String): Pair<Int, List<QualityOption>> {
+        val r = get("/api/stream/qualities?video=${enc(videoPath)}")
+        return (r["height"].int() ?: 0) to r["options"].arr().mapNotNull {
+            val o = it.obj() ?: return@mapNotNull null
+            QualityOption(o.s("id") ?: return@mapNotNull null, o.s("label") ?: "", o.s("detail") ?: "", o["direct"].bool())
+        }
     }
 
     /** `client`: a stable id for this player, so switching quality replaces the old stream instead of adding one. */

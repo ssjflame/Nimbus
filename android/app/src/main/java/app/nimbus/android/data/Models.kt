@@ -33,6 +33,8 @@ data class Title(
     val card: String?, val logo: String?, val rating: Double?, val ageRating: String?,
     val available: Boolean, val videoPath: String?, val runtime: Int?, val released: Boolean,
     val recommended: Boolean, val reason: String?, val episodes: List<Episode>,
+    /** The same film on several devices / in several qualities (server `versions`); empty or one = nothing to choose. */
+    val versions: List<VideoVersion> = emptyList(),
 ) {
     val isShow get() = type == "show"
     val wide: String? get() = card ?: backdrop ?: poster
@@ -69,6 +71,11 @@ data class Title(
                         thumb = eo.s("thumb") ?: eo.s("still"), videoPath = eo.s("videoPath"), runtime = eo["runtime"].int(),
                     )
                 },
+                versions = o["versions"].arr().mapNotNull { v ->
+                    val vo = v.obj() ?: return@mapNotNull null
+                    val path = vo.s("videoPath") ?: vo.s("video") ?: return@mapNotNull null
+                    VideoVersion(vo.s("label") ?: vo.s("quality") ?: vo.s("name") ?: path, path, vo["online"]?.bool() ?: true)
+                },
             )
         }
     }
@@ -84,6 +91,9 @@ data class AuthResult(val token: String, val userName: String, val role: String,
 
 /** `twoFactor`: "required" (send the 6-digit code with the password) or "setup-required" (the owner demands two-factor first). */
 class ApiException(val code: Int, message: String, val twoFactor: String? = null, val restricted: Boolean = false) : Exception(message)
+
+/** One copy of a film: `label` like "4K · Living-room NAS". */
+data class VideoVersion(val label: String, val videoPath: String, val online: Boolean)
 
 data class QualityOption(val id: String, val label: String, val detail: String, val direct: Boolean)
 

@@ -810,7 +810,7 @@ Keys (one value each):
 |---|---|
 | `progress/<video path>` | `{t, d, at, title, done?, watched?, dismissed?, completedAt?}` (same as `/api/state`) |
 | `rating/<title key>` | `1..10` |
-| `pref/<name>` | any JSON (theme, recs settings, `rateSkip`, …) |
+| `pref/<name>` | any JSON (theme, recs settings, `rateSkip`, `quality/<title key>` remembered quality, …) |
 | `list/<list id>` | `{title, subtitle, showOnHome, prioList?, noRecs?, order}` — `order` sorts lists; `mylist` is always first and can't be deleted |
 | `item/<list id>/<title key>` | `{added, prio?, pos}` — `pos` (a number) orders titles inside the list; omit it to add at the front |
 | `like/<title key>`, `play/<title key>` | legacy likes / play counters |
@@ -981,6 +981,14 @@ Auth is the normal gate (header, cookie or `?t=`); a `?t=` on a playlist request
   (no direct-play ticket for a blocked title) → 403 `{error, restricted: true}`. A linked stream id home doesn't know
   (home restarted) answers 403 for restricted viewers: call `start` again. Converted streams always go through home;
   direct-play tickets (`lt=`) cover the original file only.
+- **Remembered quality (per profile, per title).** Players keep "Remember for this show/film" as the synced state pref
+  `pref/quality/<title key>` (`prefs["quality/<title key>"]` in `/api/state`) = a quality id above (`original`, `auto`, `1080p`, …).
+  `<title key>` is the library title id (the same key ratings and lists use; for a show it covers every episode). On start a
+  player uses it before its own default (Settings "Streaming quality" / `default`); when the id isn't offered for this file
+  (no 4K source) fall back to the nearest lower step, or Original. Changing quality while it's on updates it; turning it off
+  deletes the key. Android writes it today; the Mac and web players (playerq) read and write the same key.
+  The Quality control shows the current mode everywhere: "4K" / "1080p" (Original, from the qualities `height`),
+  "Auto · 720p" (the step on screen), "1080p (converting)" (a fixed step); the resolution badge opens the same menu.
 - `POST /api/stream/stop` `{session}`.
 - `GET /api/stream/settings` → `{lanDefault, remoteDefault, maxConcurrent, hardware, maxTempMB, caps}`; `POST` (host / manage) saves any of them.
 - `GET /api/stream/status` (manage) → sessions, temp size.
