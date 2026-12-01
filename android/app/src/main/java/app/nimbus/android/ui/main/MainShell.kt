@@ -1,5 +1,6 @@
 package app.nimbus.android.ui.main
 
+import app.nimbus.android.ui.handoff.ApprovalHost
 import androidx.compose.ui.graphics.graphicsLayer
 import app.nimbus.android.ui.Appear
 import app.nimbus.android.ui.GrowFrom
@@ -160,6 +161,7 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
                     else -> SettingsScreen(data, layout, open)
                 }
             }
+            ApprovalHost()
             if (data.offline && tab != Tab.Downloads) OfflineBanner(session.serverName, Modifier.align(androidx.compose.ui.Alignment.TopCenter), retry)
         }
     }

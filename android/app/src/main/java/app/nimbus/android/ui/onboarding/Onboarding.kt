@@ -1,5 +1,11 @@
 package app.nimbus.android.ui.onboarding
 
+import app.nimbus.android.data.Enter
+import app.nimbus.android.data.enterProfile
+import app.nimbus.android.data.setProfilePin
+import app.nimbus.android.ui.handoff.BringProfile
+import app.nimbus.android.ui.pin.PasswordDialog
+import app.nimbus.android.ui.pin.SetPinDialog
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.core.LinearEasing
@@ -529,15 +535,19 @@ fun ProfilePicker() {
     val scope = rememberCoroutineScope()
     var profiles by remember { mutableStateOf<List<Profile>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var empty by remember { mutableStateOf(false) }
+    var doorFor by remember { mutableStateOf<Profile?>(null) }     // this profile has its own PIN: needed to open it here
+    var doorError by remember { mutableStateOf<String?>(null) }
+    var setupFor by remember { mutableStateOf<Profile?>(null) }    // an owner / admin profile that must get a PIN first
+    var setupPin by remember { mutableStateOf<String?>(null) }
+    var setupError by remember { mutableStateOf<String?>(null) }
 
     suspend fun load() {
         try {
             val api = app.api ?: return
-            var list = api.profiles()
-            if (list.isEmpty()) {    // a brand-new account: make its first profile
-                api.createProfile(app.session.current.userName?.ifBlank { null } ?: "Me")
-                list = api.profiles()
-            }
+            val list = api.profiles()
+            // no profile on this device yet: bring one from another device or server, or start fresh (never created silently)
+            empty = list.isEmpty()
             profiles = list; error = null
         } catch (e: ApiException) {
             if (e.code == 401) app.session.signOut() else error = e.message
@@ -556,10 +566,18 @@ fun ProfilePicker() {
         app.syncNow()
     }
     /** The server locks this device to a limited profile; picking another one asks for that profile's PIN first. */
-    fun pick(p: Profile, pin: String? = null) {
+    fun pick(p: Profile, pin: String? = null, door: String? = null) {
         pinBusy = true
         scope.launch {
             try {
+                // first the profile's own door (its PIN, if it has one), then the device lock of a limited profile
+                when (val r = app.api?.enterProfile(p.id, door)) {
+                    is Enter.NeedsPin -> { doorError = r.message; doorFor = p; return@launch }
+                    is Enter.NeedsSetup -> { doorFor = null; setupFor = p; setupPin = null; setupError = null; return@launch }
+                    is Enter.SignedOut -> { app.session.signOut(); return@launch }
+                    is Enter.Failed -> { doorFor = null; error = r.message; return@launch }
+                    else -> { doorFor = null; doorError = null }
+                }
                 app.api?.parentalEnter(p.id, pin)
                 pinFor = null; pinError = null; enter(p)
             } catch (e: ApiException) {
@@ -571,8 +589,31 @@ fun ProfilePicker() {
             } finally { pinBusy = false }
         }
     }
+    if (empty) {
+        BringProfile(first = true, onDone = { scope.launch { load() } }, onClose = { scope.launch { app.api?.logout(); app.session.signOut() } })
+        return
+    }
     WhoIsWatching(profiles, error, { p -> avatarUrl(app, avatars, p) }, onPick = { p -> if (!pinBusy) pick(p) },
         onRetry = { scope.launch { load() } }, onSignOut = { scope.launch { app.api?.logout(); app.session.signOut() } })
+    doorFor?.let { p ->
+        PinDialog(
+            "Enter the PIN", "${p.name} is protected by a PIN.", doorError, pinBusy,
+            onSubmit = { pick(p, door = it) }, onCancel = { doorFor = null; doorError = null },
+        )
+    }
+    setupFor?.let { p ->
+        val chosen = setupPin
+        if (chosen == null) SetPinDialog(p.name, "Owner and admin profiles need a PIN on devices that aren't marked as personal.", pinBusy, setupError,
+            onSet = { setupPin = it; setupError = null }, onCancel = { setupFor = null })
+        else PasswordDialog("Confirm it's you", "Enter your account password to set this PIN.", "Set PIN", false, pinBusy, setupError,
+            onSubmit = { pw ->
+                pinBusy = true
+                scope.launch {
+                    try { app.api?.setProfilePin(p.id, chosen, password = pw); setupFor = null; setupPin = null; pinBusy = false; pick(p, door = chosen) }
+                    catch (e: Exception) { setupError = e.message; pinBusy = false }
+                }
+            }, onCancel = { setupFor = null; setupPin = null })
+    }
     pinFor?.let { p ->
         PinDialog(
             "Enter the PIN", "This device is locked to a profile with a PIN. Enter it to switch to ${p.name}.", pinError, pinBusy,
