@@ -268,7 +268,9 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
         // Skip intro / Next episode: always visible when offered, sits above the seek bar
         if (sheet.isEmpty()) ui.skipLabel?.let { label ->
             val src = remember { MutableInteractionSource() }
-            Text(label, Modifier.align(Alignment.BottomEnd).systemBarsPadding().padding(end = 24.dp, bottom = if (shown) 108.dp else 36.dp).clip(RoundedCornerShape(10.dp)).background(Color.White)
+            // glides down when the controls fade away instead of jumping
+            val lift by androidx.compose.animation.core.animateDpAsState(if (shown) 108.dp else 36.dp, androidx.compose.animation.core.tween(220), label = "skip")
+            Text(label, Modifier.align(Alignment.BottomEnd).systemBarsPadding().padding(end = 24.dp, bottom = lift).clip(RoundedCornerShape(10.dp)).background(Color.White)
                 .clickable(interactionSource = src, indication = null) { act.skip() }.padding(horizontal = 20.dp, vertical = 12.dp), color = Color(0xFF0F1218), fontWeight = FontWeight.Bold, fontSize = 15.sp)
         }
 
