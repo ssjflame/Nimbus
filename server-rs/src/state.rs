@@ -106,6 +106,9 @@ pub fn profile_action(data: &Path, body: &Value, owner: Option<&str>) -> Result<
                 pid = format!("p{}", &s[s.len().saturating_sub(9)..]);
             }
             let mut p = json!({"id": pid, "name": name, "color": color, "face": face, "kids": kids});
+            if truthy(body.get("avatar")) {
+                p["avatar"] = json!(crate::avatars::clean_ref(body.get("avatar"), "")?);
+            }
             if let Some(o) = owner {
                 p["owner"] = json!(o);
             }
@@ -121,6 +124,10 @@ pub fn profile_action(data: &Path, body: &Value, owner: Option<&str>) -> Result<
                     p["color"] = json!(color);
                     p["face"] = json!(face);
                     p["kids"] = json!(kids);
+                    if body.get("avatar").is_some() {
+                        let current = p.get("avatar").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        p["avatar"] = json!(crate::avatars::clean_ref(body.get("avatar"), &current)?);
+                    }
                 }
             }
         }
@@ -140,6 +147,12 @@ pub fn profile_action(data: &Path, body: &Value, owner: Option<&str>) -> Result<
     let mut all = others;
     all.extend(profiles.iter().cloned());
     save_profiles(data, &all);
+    crate::avatars::sweep(data, &all);
+    if action == "delete" {
+        if let Some(id) = body.get("id").and_then(|v| v.as_str()) {
+            crate::parental::forget_profile(id);
+        }
+    }
     Ok(json!({"ok": true, "profiles": profiles}))
 }
 

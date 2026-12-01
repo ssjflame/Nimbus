@@ -1,0 +1,738 @@
+//! Title requests: anyone signed in can ask for a film or show the server doesn't have yet.
+//! Port of server/titlerequests.py - same DATA/requests.json, same answers.
+#![allow(dead_code)]
+use crate::accounts::Auth;
+use crate::http::{Req, Resp};
+use crate::util::*;
+use crate::App;
+use regex::Regex;
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+const STATUSES: [&str; 4] = ["pending", "approved", "declined", "available"];
+const DEFAULT_LIMIT: i64 = 10;
+const MAX_LIMIT: i64 = 100;
+const MAX_REQUESTS: usize = 2000;
+const NEWS_DAYS: f64 = 14.0;
+
+struct RequestError {
+    code: u16,
+    msg: String,
+}
+
+fn fail<T>(code: u16, msg: &str) -> Result<T, RequestError> {
+    Err(RequestError { code, msg: msg.to_string() })
+}
+
+/// Title, year and poster for a requested title ({"title", "year", "poster"}), from the TMDB cache. The catalogue
+/// module registers this; without it the page's own title / year / poster are used (as when TMDB can't be reached).
+pub type DetailsFn = fn(&App, &str, i64) -> Option<Value>;
+static DETAILS: OnceLock<DetailsFn> = OnceLock::new();
+
+pub fn set_details(f: DetailsFn) {
+    let _ = DETAILS.set(f);
+}
+
+struct Store {
+    file: Option<PathBuf>,
+    mtime: Option<std::time::SystemTime>,
+    data: Option<Value>,
+}
+
+fn store() -> MutexGuard<'static, Store> {
+    static S: OnceLock<Mutex<Store>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(Store { file: None, mtime: None, data: None })).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn init(data_dir: &std::path::Path) {
+    let mut s = store();
+    s.file = Some(data_dir.join("requests.json"));
+    s.mtime = None;
+    s.data = None;
+}
+
+fn blank() -> Value {
+    json!({"requests": [], "settings": {"limit": DEFAULT_LIMIT}, "seq": 0})
+}
+
+fn mtime_of(s: &Store) -> Option<std::time::SystemTime> {
+    s.file.as_ref().and_then(|f| std::fs::metadata(f).ok()).and_then(|m| m.modified().ok())
+}
+
+fn load(s: &mut Store) -> &mut Value {
+    let m = mtime_of(s);
+    if s.data.is_none() || s.mtime != m {
+        let mut d = blank();
+        if let (Some(_), Some(f)) = (m, &s.file) {
+            if let Some(raw) = std::fs::read(f).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
+                if raw.is_object() {
+                    let reqs: Vec<Value> = raw.get("requests").and_then(|r| r.as_array()).cloned().unwrap_or_default().into_iter().filter(|r| r.is_object() && truthy(r.get("id"))).collect();
+                    d["requests"] = json!(reqs);
+                    if let Some(st) = raw.get("settings").and_then(|x| x.as_object()) {
+                        for (k, v) in st {
+                            d["settings"][k.as_str()] = v.clone();
+                        }
+                    }
+                    d["seq"] = json!(raw.get("seq").and_then(|x| x.as_i64()).unwrap_or(0));
+                }
+            }
+        }
+        s.mtime = m;
+        s.data = Some(d);
+    }
+    s.data.as_mut().expect("data")
+}
+
+fn num(v: Option<&Value>) -> f64 {
+    v.and_then(|x| x.as_f64()).unwrap_or(0.0)
+}
+
+fn status_of(r: &Value) -> &str {
+    r.get("status").and_then(|s| s.as_str()).unwrap_or("")
+}
+
+fn save(s: &mut Store) {
+    let file = match &s.file {
+        Some(f) => f.clone(),
+        None => return,
+    };
+    if let Some(d) = s.data.as_mut() {
+        let total = d["requests"].as_array().map(|a| a.len()).unwrap_or(0);
+        if total > MAX_REQUESTS {
+            let mut closed: Vec<(f64, String)> = d["requests"]
+                .as_array()
+                .map(|a| a.iter().filter(|r| matches!(status_of(r), "declined" | "available")).map(|r| (num(r.get("updated")), py_str(r.get("id")))).collect())
+                .unwrap_or_default();
+            closed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            let drop: HashSet<String> = closed.into_iter().take(total - MAX_REQUESTS).map(|x| x.1).collect();
+            if let Some(a) = d["requests"].as_array_mut() {
+                a.retain(|r| !drop.contains(&py_str(r.get("id"))));
+            }
+        }
+        let mut name = file.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+        name.push_str(".tmp");
+        let tmp = file.with_file_name(name);
+        if let Some(p) = file.parent() {
+            let _ = std::fs::create_dir_all(p);
+        }
+        if std::fs::write(&tmp, serde_json::to_string(&*d).unwrap_or_else(|_| "{}".into())).is_ok() {
+            let _ = std::fs::rename(&tmp, &file);
+        }
+    }
+    s.mtime = mtime_of(s);
+}
+
+fn limit_of(d: &Value) -> i64 {
+    match d["settings"].get("limit") {
+        Some(Value::Number(n)) => {
+            let v = n.as_i64().or_else(|| n.as_f64().map(|f| f.trunc() as i64)).unwrap_or(0);
+            (if v == 0 { DEFAULT_LIMIT } else { v }).clamp(1, MAX_LIMIT)
+        }
+        Some(Value::String(s)) if !s.is_empty() => s.trim().parse::<i64>().map(|v| v.clamp(1, MAX_LIMIT)).unwrap_or(DEFAULT_LIMIT),
+        _ => DEFAULT_LIMIT,
+    }
+}
+
+// ---------------------------------------------------------------- who is asking
+/// May this request approve / decline (i.e. add things to the server)?
+pub fn can_approve(req: &Req, a: &Auth) -> bool {
+    if !a.active {
+        return crate::accounts::Accounts::is_loopback(req);
+    }
+    match &a.user {
+        Some(u) => crate::accounts::has_perm(Some(u), "canAddToServer"),
+        None => false,
+    }
+}
+
+/// (key, display name) for the requester.
+fn who(app: &App, a: &Auth, pid: &str) -> Result<(String, String), RequestError> {
+    if a.active {
+        return match &a.user {
+            None => fail(401, "Sign in first."),
+            Some(u) => Ok((format!("u:{}", u.id), if u.name.is_empty() { "Someone".to_string() } else { u.name.clone() })),
+        };
+    }
+    let prof = crate::state::load_profiles(&app.data).into_iter().find(|p| !pid.is_empty() && p.get("id").and_then(|i| i.as_str()) == Some(pid));
+    match prof {
+        None => fail(400, "Pick a profile first."),
+        Some(p) => {
+            let name = if truthy(p.get("name")) { py_str(p.get("name")) } else { "Someone".to_string() };
+            Ok((format!("p:{}", py_str(p.get("id"))), name))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- library matching
+type Owned = HashMap<(String, i64), BTreeSet<i64>>;
+
+fn int_strict(v: Option<&Value>) -> Option<i64> {
+    match v {
+        Some(Value::Number(n)) if n.is_i64() || n.is_u64() => n.as_i64(),
+        _ => None,
+    }
+}
+
+fn int_loose(v: Option<&Value>) -> Option<i64> {
+    match v {
+        Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|f| f.trunc() as i64)),
+        Some(Value::String(s)) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+/// {(kind, tmdbId): seasons you have (empty for films)} for everything playable in the library.
+fn owned(titles: &[Value]) -> Owned {
+    let mut out: Owned = HashMap::new();
+    for t in titles {
+        if !truthy(t.get("tmdbId")) || t.get("available") == Some(&Value::Bool(false)) {
+            continue;
+        }
+        let kind = if t.get("type").and_then(|x| x.as_str()) == Some("show") { "show" } else { "movie" };
+        if kind == "show" && !(truthy(t.get("episodes")) || truthy(t.get("seasons"))) {
+            continue;
+        }
+        let tid = match int_loose(t.get("tmdbId")) {
+            Some(n) => n,
+            None => continue,
+        };
+        let seasons = out.entry((kind.to_string(), tid)).or_default();
+        if kind == "show" {
+            if truthy(t.get("seasons")) {
+                for s in t.get("seasons").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                    if let Some(n) = int_strict(Some(&s)) {
+                        seasons.insert(n);
+                    }
+                }
+            } else {
+                for e in t.get("episodes").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                    if let Some(n) = int_strict(e.get("season")) {
+                        seasons.insert(n);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn seasons_list(r: &Value) -> Option<Vec<i64>> {
+    r.get("seasons").and_then(|s| s.as_array()).map(|a| a.iter().filter_map(|x| x.as_i64()).collect())
+}
+
+fn fulfilled(r: &Value, own: &Owned) -> bool {
+    let key = (py_str(r.get("kind")), r.get("tmdbId").and_then(|x| x.as_i64()).unwrap_or(0));
+    let have = match own.get(&key) {
+        Some(h) => h,
+        None => return false,
+    };
+    match seasons_list(r) {
+        None => true,
+        Some(want) => want.is_empty() || want.iter().all(|s| have.contains(s)),
+    }
+}
+
+fn now_ms() -> i64 {
+    (now() * 1000.0) as i64
+}
+
+/// Library scan hook: flip open requests to "available" when their title (and wanted seasons) are in the library.
+pub fn on_scan(titles: &[Value]) -> usize {
+    let mut s = store();
+    let d = load(&mut s);
+    let any_open = d["requests"].as_array().map(|a| a.iter().any(|r| matches!(status_of(r), "pending" | "approved"))).unwrap_or(false);
+    if !any_open {
+        return 0;
+    }
+    let own = owned(titles);
+    let t = now_ms();
+    let mut n = 0;
+    if let Some(a) = d["requests"].as_array_mut() {
+        for r in a.iter_mut() {
+            if matches!(status_of(r), "pending" | "approved") && fulfilled(r, &own) {
+                r["status"] = json!("available");
+                r["updated"] = json!(t);
+                r["availableAt"] = json!(t);
+                r["seen"] = json!([]);
+                n += 1;
+            }
+        }
+    }
+    if n > 0 {
+        save(&mut s);
+    }
+    n
+}
+
+fn library_titles(app: &App) -> Vec<Value> {
+    app.lib.scan()["titles"].as_array().cloned().unwrap_or_default()
+}
+
+fn reconcile(app: &App) {
+    let open = {
+        let mut s = store();
+        load(&mut s)["requests"].as_array().map(|a| a.iter().any(|r| matches!(status_of(r), "pending" | "approved"))).unwrap_or(false)
+    };
+    if open {
+        on_scan(&library_titles(app));
+    }
+}
+
+// ---------------------------------------------------------------- views
+fn by_list(r: &Value) -> Vec<Value> {
+    r.get("by").and_then(|b| b.as_array()).cloned().unwrap_or_default()
+}
+
+fn asked_by(r: &Value, who: &str) -> bool {
+    by_list(r).iter().any(|b| b.get("who").and_then(|w| w.as_str()) == Some(who))
+}
+
+fn public(r: &Value, who: &str, approver: bool) -> Value {
+    let by_all = by_list(r);
+    let mine = asked_by(r, who);
+    let by: Vec<Value> = by_all
+        .iter()
+        .filter(|b| approver || b.get("who").and_then(|w| w.as_str()) == Some(who))
+        .map(|b| json!({"name": b.get("name"), "note": b.get("note").cloned().unwrap_or(json!("")), "t": b.get("t"), "me": b.get("who").and_then(|w| w.as_str()) == Some(who)}))
+        .collect();
+    let tid = r.get("tmdbId").and_then(|x| x.as_i64()).unwrap_or(0);
+    let kind = py_str(r.get("kind"));
+    let status = status_of(r).to_string();
+    let wanted = by_all.len() as i64;
+    let others = wanted - if mine { 1 } else { 0 };
+    let mut out = json!({"id": r.get("id"), "key": format!("tmdb:{}:{}", kind, tid), "tmdbId": r.get("tmdbId"), "kind": kind,
+        "title": r.get("title").cloned().unwrap_or(json!("")), "year": r.get("year"), "poster": r.get("poster"), "seasons": r.get("seasons"),
+        "status": status, "created": r.get("created"), "updated": r.get("updated"), "mine": mine,
+        "by": by, "wanted": wanted, "others": others});
+    if truthy(r.get("reason")) {
+        out["reason"] = r["reason"].clone();
+    }
+    if approver && truthy(r.get("decidedBy")) {
+        out["decidedBy"] = r["decidedBy"].clone();
+    }
+    if status == "available" && mine {
+        let at = if truthy(r.get("availableAt")) { num(r.get("availableAt")) } else { num(r.get("updated")) };
+        out["availableAt"] = if truthy(r.get("availableAt")) { r["availableAt"].clone() } else if truthy(r.get("updated")) { r["updated"].clone() } else { json!(0) };
+        out["fresh"] = json!((now() * 1000.0 - at) < NEWS_DAYS * 86400.0 * 1000.0);
+        let seen = r.get("seen").and_then(|x| x.as_array()).map(|a| a.iter().any(|w| w.as_str() == Some(who))).unwrap_or(false);
+        out["unseen"] = json!(!seen);
+    }
+    out
+}
+
+fn listing(app: &App, req: &Req, a: &Auth, pid: &str) -> Result<Value, RequestError> {
+    reconcile(app);
+    let approver = can_approve(req, a);
+    let who_key = match who(app, a, pid) {
+        Ok((w, _)) => w,
+        Err(e) => {
+            if !approver {
+                return Err(e);
+            }
+            String::new()
+        }
+    };
+    let mut s = store();
+    let d = load(&mut s);
+    let all: Vec<Value> = d["requests"].as_array().cloned().unwrap_or_default();
+    let mut rows: Vec<&Value> = all.iter().filter(|r| approver || asked_by(r, &who_key)).collect();
+    rows.sort_by(|x, y| num(y.get("updated")).partial_cmp(&num(x.get("updated"))).unwrap_or(std::cmp::Ordering::Equal));
+    let out: Vec<Value> = rows.iter().map(|r| public(r, &who_key, approver)).collect();
+    let mine_open = all.iter().filter(|r| status_of(r) == "pending" && asked_by(r, &who_key)).count();
+    let pending = if approver { out.iter().filter(|r| r["status"] == json!("pending")).count() } else { 0 };
+    Ok(json!({"requests": out, "canApprove": approver, "limit": limit_of(d), "open": mine_open, "pending": pending}))
+}
+
+// ---------------------------------------------------------------- actions
+fn seasons_arg(v: Option<&Value>) -> Result<Option<Vec<i64>>, RequestError> {
+    match v {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(s)) if s.is_empty() || s == "all" => return Ok(None),
+        Some(Value::Array(a)) if a.is_empty() => return Ok(None),
+        _ => {}
+    }
+    let list = match v.and_then(|x| x.as_array()) {
+        Some(a) if a.len() <= 100 => a,
+        _ => return fail(400, "Pick the seasons you want."),
+    };
+    let set: BTreeSet<i64> = list.iter().filter_map(|x| int_strict(Some(x))).filter(|n| (0..=999).contains(n)).collect();
+    if set.is_empty() {
+        return fail(400, "Pick the seasons you want.");
+    }
+    Ok(Some(set.into_iter().collect()))
+}
+
+fn text(v: Option<&Value>, n: usize) -> String {
+    static CTRL: OnceLock<Regex> = OnceLock::new();
+    static WS: OnceLock<Regex> = OnceLock::new();
+    let raw = if truthy(v) { py_str(v) } else { String::new() };
+    let a = CTRL.get_or_init(|| Regex::new(r"[\x00-\x1f\x7f]+").expect("regex")).replace_all(&raw, "").into_owned();
+    let b = WS.get_or_init(|| Regex::new(r"\s+").expect("regex")).replace_all(&a, " ").trim().to_string();
+    truncate_chars(&b, n)
+}
+
+/// None means "everything"; asking for everything wins.
+fn merge_seasons(a: Option<Vec<i64>>, b: Option<Vec<i64>>) -> Option<Vec<i64>> {
+    match (a, b) {
+        (Some(x), Some(y)) => {
+            let set: BTreeSet<i64> = x.into_iter().chain(y).collect();
+            Some(set.into_iter().collect())
+        }
+        _ => None,
+    }
+}
+
+fn find_idx(d: &Value, rid: &str) -> Result<usize, RequestError> {
+    match d["requests"].as_array().and_then(|a| a.iter().position(|x| x.get("id").and_then(|i| i.as_str()) == Some(rid))) {
+        Some(i) => Ok(i),
+        None => fail(404, "That request is gone."),
+    }
+}
+
+fn create(app: &App, req: &Req, a: &Auth, pid: &str, body: &Value) -> Result<Value, RequestError> {
+    static POSTER: OnceLock<Regex> = OnceLock::new();
+    if !body.is_object() {
+        return fail(400, "Expected a request.");
+    }
+    let kraw = if truthy(body.get("kind")) { body.get("kind") } else { body.get("type") };
+    let kind = match kraw.and_then(|k| k.as_str()) {
+        Some("show") | Some("tv") => "show",
+        Some("movie") => "movie",
+        _ => return fail(400, "That title can't be requested."),
+    };
+    let tid = match int_strict(body.get("tmdbId")) {
+        Some(n) if n > 0 && n < 1_000_000_000 => n,
+        _ => return fail(400, "That title can't be requested."),
+    };
+    let seasons = if kind == "show" { seasons_arg(body.get("seasons"))? } else { None };
+    let note = text(body.get("note"), 280);
+    let (who_key, name) = who(app, a, pid)?;
+    let approver = can_approve(req, a);
+
+    let det: Option<Value> = DETAILS.get().and_then(|f| f(app, kind, tid));
+    let det_title = det.as_ref().and_then(|d| d.get("title")).filter(|t| truthy(Some(*t)));
+    let title = text(det_title.or_else(|| body.get("title")), 200);
+    if title.is_empty() {
+        return fail(400, "That title can't be requested right now.");
+    }
+    let det_year = det.as_ref().and_then(|d| d.get("year")).filter(|y| truthy(Some(*y)));
+    let year = int_strict(det_year.or_else(|| body.get("year"))).filter(|y| (1870..=2200).contains(y));
+    let mut poster: Option<String> = det.as_ref().and_then(|d| d.get("poster")).filter(|p| truthy(Some(*p))).map(|p| py_str(Some(p)));
+    if poster.is_none() {
+        if let Some(p) = body.get("poster").and_then(|p| p.as_str()) {
+            let re = POSTER.get_or_init(|| Regex::new(r#"^(https://image\.tmdb\.org/|/)[^\s"'<>]*$"#).expect("regex"));
+            if p.chars().count() < 400 && re.is_match(p) && !p.ends_with('\n') {
+                poster = Some(p.to_string());
+            }
+        }
+    }
+    let own = owned(&library_titles(app));
+    if fulfilled(&json!({"kind": kind, "tmdbId": tid, "seasons": seasons}), &own) {
+        return fail(409, "That's already in the library.");
+    }
+
+    let t = now_ms();
+    let mut s = store();
+    let found = {
+        let d = load(&mut s);
+        d["requests"].as_array().and_then(|arr| arr.iter().position(|x| x.get("kind").and_then(|k| k.as_str()) == Some(kind) && x.get("tmdbId").and_then(|i| i.as_i64()) == Some(tid) && status_of(x) != "available"))
+    };
+    if let Some(i) = found {
+        let (mine, status) = {
+            let r = &load(&mut s)["requests"][i];
+            (asked_by(r, &who_key), status_of(r).to_string())
+        };
+        if mine && (status == "pending" || status == "approved") {
+            let mut changed = false;
+            {
+                let r = &mut load(&mut s)["requests"][i];
+                if let Some(by) = r["by"].as_array_mut() {
+                    if let Some(me) = by.iter_mut().find(|b| b.get("who").and_then(|w| w.as_str()) == Some(who_key.as_str())) {
+                        if !note.is_empty() && me.get("note").and_then(|n| n.as_str()) != Some(note.as_str()) {
+                            me["note"] = json!(note);
+                            changed = true;
+                        }
+                    }
+                }
+                if kind == "show" {
+                    let before = seasons_list(r);
+                    let merged = merge_seasons(before.clone(), seasons.clone());
+                    if merged != before {
+                        r["seasons"] = json!(merged);
+                        changed = true;
+                    }
+                }
+                if changed {
+                    r["updated"] = json!(t);
+                }
+            }
+            if changed {
+                save(&mut s);
+            }
+            let r = load(&mut s)["requests"][i].clone();
+            return Ok(json!({"request": public(&r, &who_key, approver), "merged": true}));
+        }
+    }
+    if !approver {
+        let d = load(&mut s);
+        let mine_open = d["requests"].as_array().map(|arr| arr.iter().filter(|x| status_of(x) == "pending" && asked_by(x, &who_key)).count()).unwrap_or(0) as i64;
+        if mine_open >= limit_of(d) {
+            return Err(RequestError { code: 429, msg: format!("You already have {} requests waiting. Wait for one to be answered first.", mine_open) });
+        }
+    }
+    let entry = json!({"who": who_key, "name": name, "note": note, "t": t});
+    if let Some(i) = found {
+        // someone else already asked (or it was declined before): join it
+        {
+            let r = &mut load(&mut s)["requests"][i];
+            let mut by: Vec<Value> = by_list(r).into_iter().filter(|b| b.get("who").and_then(|w| w.as_str()) != Some(who_key.as_str())).collect();
+            by.push(entry);
+            r["by"] = json!(by);
+            if kind == "show" {
+                let merged = merge_seasons(seasons_list(r), seasons.clone());
+                r["seasons"] = json!(merged);
+            }
+            if status_of(r) == "declined" {
+                let prev = r.get("reason").cloned().unwrap_or(json!(""));
+                if let Some(m) = r.as_object_mut() {
+                    m.remove("reason");
+                }
+                r["status"] = json!("pending");
+                r["prevReason"] = prev;
+                r["decidedBy"] = Value::Null;
+            }
+            r["updated"] = json!(t);
+        }
+        save(&mut s);
+        let r = load(&mut s)["requests"][i].clone();
+        return Ok(json!({"request": public(&r, &who_key, approver), "merged": true}));
+    }
+    let r = {
+        let d = load(&mut s);
+        let seq = d.get("seq").and_then(|x| x.as_i64()).unwrap_or(0) + 1;
+        d["seq"] = json!(seq);
+        let r = json!({"id": format!("r{}", seq), "kind": kind, "tmdbId": tid, "title": title, "year": year, "poster": poster,
+                       "seasons": seasons, "status": "pending", "by": [entry], "created": t, "updated": t});
+        if let Some(arr) = d["requests"].as_array_mut() {
+            arr.push(r.clone());
+        }
+        r
+    };
+    save(&mut s);
+    Ok(json!({"request": public(&r, &who_key, approver), "merged": false}))
+}
+
+/// Approver: {status: approved|declined|available|pending, reason}.
+fn decide(app: &App, req: &Req, a: &Auth, pid: &str, rid: &str, body: &Value) -> Result<Value, RequestError> {
+    if !can_approve(req, a) {
+        return fail(403, "Only people who can add to the server can answer requests.");
+    }
+    let status = match body.get("status").and_then(|s| s.as_str()) {
+        Some(s) if STATUSES.contains(&s) => s.to_string(),
+        _ => return fail(400, "Unknown status."),
+    };
+    let reason = text(body.get("reason"), 280);
+    let (who_key, name) = who(app, a, pid).unwrap_or_else(|_| (String::new(), "Host".to_string()));
+    let t = now_ms();
+    let mut s = store();
+    let i = find_idx(load(&mut s), rid)?;
+    {
+        let r = &mut load(&mut s)["requests"][i];
+        r["status"] = json!(status);
+        r["updated"] = json!(t);
+        r["decidedBy"] = json!(name);
+        if status == "declined" {
+            r["reason"] = json!(reason);
+        } else if let Some(m) = r.as_object_mut() {
+            m.remove("reason");
+        }
+        if status == "available" {
+            r["availableAt"] = json!(t);
+            r["seen"] = json!([]);
+        }
+    }
+    save(&mut s);
+    let r = load(&mut s)["requests"][i].clone();
+    Ok(json!({"request": public(&r, &who_key, true)}))
+}
+
+/// Requester takes their own ask back (the request goes when nobody wants it any more); approvers can remove it.
+fn withdraw(app: &App, req: &Req, a: &Auth, pid: &str, rid: &str) -> Result<Value, RequestError> {
+    let approver = can_approve(req, a);
+    let who_key = match who(app, a, pid) {
+        Ok((w, _)) => w,
+        Err(e) => {
+            if !approver {
+                return Err(e);
+            }
+            String::new()
+        }
+    };
+    let mut s = store();
+    let i = find_idx(load(&mut s), rid)?;
+    let empty = {
+        let r = &mut load(&mut s)["requests"][i];
+        let by = by_list(r);
+        let mine = asked_by(r, &who_key);
+        if mine && (by.len() > 1 || !approver) {
+            let rest: Vec<Value> = by.into_iter().filter(|b| b.get("who").and_then(|w| w.as_str()) != Some(who_key.as_str())).collect();
+            r["by"] = json!(rest);
+        } else if approver {
+            r["by"] = json!([]);
+        } else {
+            return fail(403, "That isn't your request.");
+        }
+        let empty = by_list(r).is_empty();
+        if !empty {
+            r["updated"] = json!(now_ms());
+        }
+        empty
+    };
+    if empty {
+        if let Some(arr) = load(&mut s)["requests"].as_array_mut() {
+            arr.remove(i);
+        }
+    }
+    save(&mut s);
+    Ok(json!({"ok": true}))
+}
+
+fn seen(app: &App, a: &Auth, pid: &str, body: &Value) -> Result<Value, RequestError> {
+    let ids: HashSet<String> = match body.get("ids").and_then(|i| i.as_array()) {
+        Some(list) => list.iter().take(500).map(|i| py_str(Some(i))).collect(),
+        None => return fail(400, "Expected ids."),
+    };
+    let (who_key, _) = who(app, a, pid)?;
+    let mut s = store();
+    let mut n = 0;
+    if let Some(arr) = load(&mut s)["requests"].as_array_mut() {
+        for r in arr.iter_mut() {
+            if ids.contains(&py_str(r.get("id"))) && status_of(r) == "available" && asked_by(r, &who_key) {
+                if !r.get("seen").map(|x| x.is_array()).unwrap_or(false) {
+                    r["seen"] = json!([]);
+                }
+                if let Some(list) = r["seen"].as_array_mut() {
+                    if !list.iter().any(|w| w.as_str() == Some(who_key.as_str())) {
+                        list.push(json!(who_key));
+                        n += 1;
+                    }
+                }
+            }
+        }
+    }
+    if n > 0 {
+        save(&mut s);
+    }
+    Ok(json!({"ok": true, "seen": n}))
+}
+
+fn set_settings(req: &Req, a: &Auth, body: &Value) -> Result<Value, RequestError> {
+    if !can_approve(req, a) {
+        return fail(403, "Only people who can add to the server can change this.");
+    }
+    let v = match int_strict(body.get("limit")) {
+        Some(n) if (1..=MAX_LIMIT).contains(&n) => n,
+        _ => return Err(RequestError { code: 400, msg: format!("Pick a limit between 1 and {}.", MAX_LIMIT) }),
+    };
+    let mut s = store();
+    load(&mut s)["settings"]["limit"] = json!(v);
+    save(&mut s);
+    Ok(json!({ "limit": v }))
+}
+
+// ---------------------------------------------------------------- HTTP
+pub fn handles(path: &str) -> bool {
+    path == "/api/requests" || path.starts_with("/api/requests/")
+}
+
+/// GET lists; POST creates / answers; PATCH = approve / decline; DELETE = withdraw.
+pub fn route(app: &App, req: &Req, a: &Auth) -> Option<Resp> {
+    if !handles(&req.path) {
+        return None;
+    }
+    if req.body.len() > 8192 {
+        return Some(Resp::error(413, "Too much data."));
+    }
+    let pid = qs_first(&req.query, "p");
+    let method = req.method.as_str();
+    let rest = req.path["/api/requests".len()..].trim_matches('/').to_string();
+    let res: Result<Value, RequestError> = (|| {
+        if method == "GET" || method == "HEAD" {
+            if !rest.is_empty() {
+                return fail(404, "Unknown endpoint");
+            }
+            return listing(app, req, a, &pid);
+        }
+        let body: Value = if method == "DELETE" || req.body.is_empty() {
+            json!({})
+        } else {
+            match serde_json::from_slice::<Value>(&req.body) {
+                Ok(v) => v,
+                Err(_) => return fail(400, "Expected JSON."),
+            }
+        };
+        if method == "POST" {
+            if rest.is_empty() {
+                return create(app, req, a, &pid, &body);
+            }
+            if rest == "seen" {
+                return seen(app, a, &pid, &body);
+            }
+            if rest == "settings" {
+                return set_settings(req, a, &body);
+            }
+            if body.get("withdraw") == Some(&Value::Bool(true)) {
+                // for clients that can't send DELETE
+                return withdraw(app, req, a, &pid, &rest);
+            }
+            return decide(app, req, a, &pid, &rest, &body);
+        }
+        if method == "PATCH" && !rest.is_empty() {
+            return decide(app, req, a, &pid, &rest, &body);
+        }
+        if method == "DELETE" && !rest.is_empty() {
+            return withdraw(app, req, a, &pid, &rest);
+        }
+        fail(404, "Unknown endpoint")
+    })();
+    Some(match res {
+        Ok(v) => Resp::json(&v, 200),
+        Err(e) => Resp::json(&json!({ "error": e.msg }), e.code),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seasons_and_text() {
+        assert!(seasons_arg(None).ok().flatten().is_none());
+        assert!(seasons_arg(Some(&json!("all"))).ok().flatten().is_none());
+        assert_eq!(seasons_arg(Some(&json!([3, 1, 1, true, 2.5, 1000]))).ok().flatten(), Some(vec![1, 3]));
+        assert!(seasons_arg(Some(&json!(["x"]))).is_err());
+        assert!(seasons_arg(Some(&json!(5))).is_err());
+        assert_eq!(text(Some(&json!("  a\tb\n  c \u{7f} ")), 10), "ab c");
+        assert_eq!(merge_seasons(Some(vec![1, 2]), Some(vec![2, 5])), Some(vec![1, 2, 5]));
+        assert_eq!(merge_seasons(None, Some(vec![2])), None);
+    }
+
+    #[test]
+    fn owned_and_fulfilled() {
+        let titles = vec![
+            json!({"type": "movie", "tmdbId": 603, "available": true}),
+            json!({"type": "movie", "tmdbId": 604, "available": false}),
+            json!({"type": "show", "tmdbId": "1399", "episodes": [{"season": 1}, {"season": 2}]}),
+            json!({"type": "show", "tmdbId": 5, "episodes": []}),
+        ];
+        let own = owned(&titles);
+        assert!(fulfilled(&json!({"kind": "movie", "tmdbId": 603, "seasons": null}), &own));
+        assert!(!fulfilled(&json!({"kind": "movie", "tmdbId": 604}), &own));
+        assert!(fulfilled(&json!({"kind": "show", "tmdbId": 1399, "seasons": [1, 2]}), &own));
+        assert!(!fulfilled(&json!({"kind": "show", "tmdbId": 1399, "seasons": [1, 3]}), &own));
+        assert!(fulfilled(&json!({"kind": "show", "tmdbId": 1399, "seasons": null}), &own));
+        assert!(!fulfilled(&json!({"kind": "show", "tmdbId": 5}), &own));
+    }
+}

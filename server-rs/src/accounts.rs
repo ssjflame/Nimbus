@@ -1413,6 +1413,32 @@ impl Accounts {
     }
 }
 
+/// Small read-only helpers for the other modules (parental controls, requests, activity).
+impl Accounts {
+    pub fn user_by_id(&self, uid: &str) -> Option<User> {
+        if uid.is_empty() {
+            return None;
+        }
+        let mut g = self.lock();
+        self.load(&mut g).users.iter().find(|u| u.id == uid).cloned()
+    }
+
+    /// [{"id", "name", "role"}] for every account.
+    pub fn users_brief(&self) -> Vec<Value> {
+        let mut g = self.lock();
+        self.load(&mut g).users.iter().map(|u| json!({"id": u.id, "name": u.name, "role": u.role})).collect()
+    }
+
+    pub fn verify_password(&self, uid: &str, pw: Option<&Value>) -> bool {
+        let rec = match self.user_by_id(uid) {
+            Some(u) => u.pw,
+            None => None,
+        };
+        let text = pw.map(|v| Value::String(py_str(Some(v))));
+        rec.is_some() && verify_pw(text.as_ref(), rec.as_ref())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

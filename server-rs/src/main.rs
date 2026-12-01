@@ -4,17 +4,23 @@
 //!   NIMBUS_DATA_DIR (default ./data), NIMBUS_CONFIG (default ./config.json, or <data>/config.json when the data dir
 //!   is set), NIMBUS_LIBRARY or --library (default ./library), NIMBUS_STATIC (default ./static), PORT (default 8080).
 mod accounts;
+mod activity;
+mod avatars;
 mod catalog;
+mod episodes;
+mod features;
 mod http;
 mod library;
 mod media;
 mod tmdb;
 mod p2p;
+mod parental;
 mod qr;
 mod routes;
 mod security;
 mod state;
 mod sync;
+mod titlerequests;
 mod util;
 
 use accounts::{Accounts, Auth, Gate};
@@ -206,10 +212,16 @@ fn handle_sync(app: &App, req: &Req) -> Resp {
         Gate::Done(r) => return r,
         Gate::Pass(a) => a,
     };
-    match route(app, req, &a) {
-        Ok(r) => r,
-        Err(e) => Resp::error(400, &e),
-    }
+    // parental controls, title requests, avatars... (features.rs): may answer here, and scrubs the final answer
+    let (ctx, early) = features::before(app, req, &a);
+    let resp = match early {
+        Some(r) => r,
+        None => match route(app, req, &a) {
+            Ok(r) => r,
+            Err(e) => Resp::error(400, &e),
+        },
+    };
+    features::after(app, &ctx, resp)
 }
 
 fn parse_range(header: &str, size: u64) -> Result<Option<(u64, u64)>, ()> {
@@ -391,6 +403,7 @@ async fn main() {
 
     security::init(&data, BRAND);
     let app = Arc::new(App { cat: catalog::Catalog::new(data.clone(), config.clone()), accounts: Accounts::new(&data, BRAND, APP_VERSION, port), lib: library::Library::new(lib.clone(), data.clone(), config.clone()), data: data.clone(), config: config.clone(), static_dir: static_dir.clone() });
+    features::init(&data, &static_dir);
     println!("{} (Rust port, experimental) on http://{}:{}", BRAND, host, port);
     println!("  data:    {}", data.display());
     println!("  library: {}", lib.display());
