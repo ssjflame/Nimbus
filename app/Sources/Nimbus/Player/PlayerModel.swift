@@ -189,6 +189,10 @@ final class PlayerModel: ObservableObject {
         mediaInfoAudio = [:]
         hdrLabel = nil
         externalSubOffsets = [:]
+        styledTrack = nil
+        assHeader = nil
+        if lastSubPos != 100 { lastSubPos = 100; mpv?.set("sub-pos", "100") }
+        if !lastStyleOverrides.isEmpty { lastStyleOverrides = ""; mpv?.set("sub-ass-style-overrides", "") }
         encodedCrop = nil
         currentFile = nil
         barsTask?.cancel(); barsTask = nil
@@ -482,36 +486,84 @@ final class PlayerModel: ObservableObject {
         subtitleMode = mode
         SubtitleMode.current = mode
         for (k, v) in subtitleStyle.mpvProperties(mode: mode) where k != "sub-margin-y" { mpv?.set(k, v) }
+        lastSubPos = 100; lastStyleOverrides = ""; styledTrack = nil   // mpvProperties reset both
         if let t = subtitleTracks.first(where: \.selected) {
             applyTrackStyle(t)
         }
         mpv?.set("sub-margin-y", String(subMargin))
     }
 
-    /// Per-track styling options (override level, video data, picture-subtitle position) for the track in use.
+    /// Per-track styling options (override level, video data, height) for the track in use.
     private func applyTrackStyle(_ t: MediaTrack) {
+        let sameTrack = styledTrack?.id == t.id
+        styledTrack = t
         for (k, v) in SubtitlePlacement.trackOptions(mode: subtitleMode, codec: t.codec, title: t.title,
-                                                     bitmapSubPos: targetBitmapSubPos()) {
+                                                     cropActive: encodedCrop != nil && viewMode != .original) {
             mpv?.setAsync(k, v)
         }
+        if !sameTrack { assHeader = nil }
+        if subtitleMode == .original, SubtitlePlacement.isASS(codec: t.codec), !SubtitlePlacement.isTypesetTitle(t.title) {
+            // File's own: keep the track's look, put its dialogue at Nimbus height. Needs the script header.
+            let id = t.id
+            mpv?.readStrings(["sid", "sub-ass-extradata"]) { [weak self] v in
+                // Only trust the header once mpv has actually switched to this track.
+                guard let self, self.styledTrack?.id == id, v["sid"] == String(id) else { return }
+                self.assHeader = ASSHeader.parse(v["sub-ass-extradata"] ?? "")
+                self.applyASSStyleOverrides()
+                self.updateSubPos()
+            }
+        } else {
+            applyASSStyleOverrides()
+        }
+        updateSubPos()
     }
 
-    /// `sub-pos` for picture subtitles (PGS/VobSub) — they ignore `sub-margin-y`.
-    private func targetBitmapSubPos() -> Double {
+    /// The track the styling options were last applied for, and its parsed ASS header (File's own mode only).
+    private var styledTrack: MediaTrack?
+    private var assHeader: ASSHeader?
+    private var lastStyleOverrides = ""
+    private var styleOverrideTimer: Timer?
+
+    /// File's own mode: MarginV of the dialogue styles = Nimbus default height, minus the slider's "lower" half.
+    /// (Changing `sub-ass-style-overrides` makes mpv rebuild the track, so it's only re-sent when the value changes.)
+    private func applyASSStyleOverrides() {
+        var value = ""
+        if subtitleMode == .original, let h = assHeader, !h.dialogueStyles.isEmpty {
+            value = h.styleOverrides(fraction: SubtitlePlacement.baseFraction + min(subtitleRaise, 0) / 100)
+        }
+        guard value != lastStyleOverrides else { return }
+        lastStyleOverrides = value
+        mpv?.setAsync("sub-ass-style-overrides", value)
+    }
+
+    /// `sub-pos` for the track in use: picture subtitles and File's-own ASS dialogue move with it (live, no
+    /// rebuild); everything else is placed with `sub-margin-y` and keeps 100.
+    private func targetSubPos() -> Double {
+        guard let t = styledTrack else { return 100 }
         let size = window?.contentLayoutRect.size ?? CGSize(width: 1280, height: 800)
-        return SubtitlePlacement.bitmapSubPos(windowWidth: Double(size.width), windowHeight: Double(size.height),
-                                              videoAspect: ViewMode.effectiveAspect(videoAspect, mode: viewMode,
-                                                                                    windowAspect: Double(size.width / max(size.height, 1))),
-                                              controlsVisible: controlsVisible, userRaisePercent: subtitleRaise)
+        let w = Double(size.width), h = Double(size.height)
+        let aspect = ViewMode.effectiveAspect(videoAspect, mode: viewMode, windowAspect: w / max(h, 1))
+        if SubtitlePlacement.isBitmap(codec: t.codec) {
+            return SubtitlePlacement.bitmapSubPos(windowWidth: w, windowHeight: h, videoAspect: aspect,
+                                                  controlsVisible: controlsVisible, userRaisePercent: subtitleRaise)
+        }
+        if subtitleMode == .original, SubtitlePlacement.isASS(codec: t.codec), !SubtitlePlacement.isTypesetTitle(t.title) {
+            return SubtitlePlacement.assSubPos(windowWidth: w, windowHeight: h, videoAspect: aspect,
+                                               controlsVisible: controlsVisible, userRaisePercent: subtitleRaise)
+        }
+        return 100
     }
 
-    private func updateBitmapSubPos() {
-        guard let t = subtitleTracks.first(where: \.selected), SubtitlePlacement.isBitmap(codec: t.codec) else { return }
-        mpv?.set("sub-pos", String(format: "%.1f", targetBitmapSubPos()))
+    private var lastSubPos: Double = 100
+    private func updateSubPos() {
+        let v = (targetSubPos() * 10).rounded() / 10
+        guard v != lastSubPos else { return }
+        lastSubPos = v
+        mpv?.set("sub-pos", String(format: "%.1f", v))
     }
 
     /// Distance of the dialogue from the bottom of the picture (mpv `sub-margin-y`). `sub-pos` stays at 100
-    /// (except for picture subtitles, see `targetBitmapSubPos`).
+    /// (except picture subtitles and File's-own ASS dialogue, see `targetSubPos`).
     private func targetSubMargin() -> Int {
         let size = window?.contentLayoutRect.size ?? CGSize(width: 1280, height: 800)
         return SubtitlePlacement.marginY(windowWidth: Double(size.width), windowHeight: Double(size.height),
@@ -531,7 +583,12 @@ final class PlayerModel: ObservableObject {
         subMarginTimer?.invalidate(); subMarginTimer = nil
         subMargin = targetSubMargin()
         mpv?.set("sub-margin-y", String(subMargin))
-        updateBitmapSubPos()
+        updateSubPos()
+        // File's own ASS: the "lower" half changes MarginV (a track rebuild) — only once the slider settles.
+        styleOverrideTimer?.invalidate()
+        styleOverrideTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.applyASSStyleOverrides() }
+        }
         poke()
     }
 
@@ -554,7 +611,7 @@ final class PlayerModel: ObservableObject {
 
     /// Glides the subtitles up when the control bar appears and back down when it hides (~0.2 s).
     private func updateSubtitlePosition() {
-        updateBitmapSubPos()
+        updateSubPos()
         let target = targetSubMargin()
         guard target != subMargin else { return }
         subMarginTimer?.invalidate()
@@ -595,7 +652,7 @@ final class PlayerModel: ObservableObject {
 
     private func refreshDebug() {
         let names = ["sub-pos", "sub-margin-y", "sub-ass-override", "sub-scale", "sub-scale-by-window", "sub-use-margins",
-                     "sub-font-size", "sub-ass-use-video-data", "sub-ass-force-margins", "video-crop", "osd-dimensions/w",
+                     "sub-font-size", "sub-ass-use-video-data", "sub-ass-style-overrides", "video-crop", "osd-dimensions/w",
                      "osd-dimensions/h", "osd-dimensions/mt", "osd-dimensions/mb", "osd-dimensions/ml", "osd-dimensions/mr",
                      "video-params/w", "video-params/h", "video-params/aspect", "current-tracks/sub/codec",
                      "current-tracks/sub/title", "current-tracks/sub/lang", "sid", "sub-delay", "mpv-version"]
@@ -1090,6 +1147,7 @@ final class PlayerModel: ObservableObject {
             mpv?.set("video-crop", "")
             if encodedCrop != nil { videoAspect = nil; refreshVideoAspect() }
         }
+        if let t = styledTrack { applyTrackStyle(t) }    // video data on/off follows the crop (centring)
     }
 
     func showOSD(_ text: String) {
