@@ -90,6 +90,29 @@ def main():
         s, j = L("POST", "/api/requests/%s?p=%s" % (rid, p0), {"status": "approved"})
         ok("approve via POST too", s == 200 and j["request"]["status"] == "approved")
 
+        print("== attached release + one-click download")
+        MAG = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Film"
+        s, j = R("POST", "/api/requests?p=" + p1, {"tmdbId": 701, "kind": "movie",
+                                                   "release": {"title": "Film.2020.1080p", "size": 123, "seeders": 9, "indexer": "Idx", "magnet": MAG}})
+        rel_id = j["request"]["id"]
+        ok("requester attaches a release; sees title but not the magnet", s == 200 and j["request"].get("release", {}).get("title") == "Film.2020.1080p" and "magnet" not in j["request"]["release"], j)
+        s, j = L("GET", "/api/requests?p=" + p0)
+        r = [x for x in j["requests"] if x["id"] == rel_id][0]
+        ok("approver sees magnet + who attached it", r.get("release", {}).get("magnet") == MAG and r["release"]["hasFile"] is False and r["release"]["by"] == "Sis", r)
+        s, j = R("POST", "/api/requests?p=" + p1, {"tmdbId": 702, "kind": "movie", "release": {"title": "x", "magnet": "javascript:alert(1)"}})
+        ok("a release with no valid magnet / grab is dropped", s == 200 and "release" not in j["request"], j)
+        s, j = R("POST", "/api/requests/%s/download?p=%s" % (rel_id, p1), {})
+        ok("visitor can't download a request", s == 403, (s, j))
+        s, j = L("POST", "/api/requests/%s/download?p=%s" % (rel_id, p0), {})
+        ok("approver: one click approves and returns the magnet", s == 200 and j.get("magnet") == MAG and j["request"]["status"] == "approved" and j.get("ok") is True, (s, j))
+        s, j = L("POST", "/api/requests/r999999/download?p=" + p0, {})
+        ok("download: unknown id -> 404", s == 404, (s, j))
+        s, j = L("GET", "/api/requests?p=" + p0)
+        r702 = [x for x in j["requests"] if x["tmdbId"] == 702][0]["id"]
+        s, j = L("POST", "/api/requests/%s/download?p=%s" % (r702, p0), {})
+        ok("download: no release attached -> 409", s == 409, (s, j))
+        L("PATCH", "/api/requests/%s?p=%s" % (r702, p0), {"status": "approved"})   # nothing pending left for the limit tests
+
         print("== shows + seasons")
         s, j = R("POST", "/api/requests?p=" + p1, {"tmdbId": 77, "kind": "show", "seasons": [2, 1, 2]})
         ok("show with seasons", s == 200 and j["request"]["seasons"] == [1, 2] and j["request"]["kind"] == "show", j)
