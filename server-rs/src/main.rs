@@ -11,6 +11,7 @@ mod media;
 mod tmdb;
 mod p2p;
 mod qr;
+mod routes;
 mod security;
 mod state;
 mod sync;
@@ -119,6 +120,12 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
     let can_manage = app.accounts.can_manage(a, legacy_local(req));
     let owner = app.accounts.profile_owner(a);
     let p = qs_first(&req.query, "p");
+    let _ = (&owner, &p);
+
+    // every module's endpoints (routes.rs): new endpoints go there, not here
+    if let Some(r) = routes::dispatch(&routes::Ctx::new(app, req, a)) {
+        return Ok(r);
+    }
 
     if m == "GET" {
         if path == "/api/ping" {
@@ -134,79 +141,6 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
                 out["configPath"] = json!(app.config.to_string_lossy());
             }
             return Ok(Resp::json(&out, 200));
-        }
-        if path == "/api/profiles" {
-            let profiles: Vec<Value> = state::load_profiles(&app.data).into_iter().filter(|p| owner.is_none() || p.get("owner").and_then(|v| v.as_str()) == owner.as_deref()).collect();
-            return Ok(Resp::json(&json!({ "profiles": profiles }), 200));
-        }
-        if path == "/api/state" {
-            return Ok(Resp::json(&state::get_state(&app.data, &p), 200));
-        }
-        if path == "/api/lists" {
-            return Ok(Resp::json(&json!({"lists": state::get_state(&app.data, &p)["lists"]}), 200));
-        }
-        if path == "/api/p2p/status" {
-            if !can_manage {
-                return Ok(Resp::error(403, "Only the owner can see this."));
-            }
-            return Ok(Resp::json(&p2p::status(p2p_enabled(&app.config)), 200));
-        }
-        if path == "/api/sync" {
-            // other devices: what changed since my cursor?
-            let lim = qs_first(&req.query, "limit");
-            let lim: i64 = if lim.is_empty() { 0 } else { lim.trim().parse().map_err(|_| "limit must be a number".to_string())? };
-            return Ok(Resp::json(&sync::sync_pull(&app.data, &p, &qs_first(&req.query, "since"), lim)?, 200));
-        }
-        if path == "/api/library" {
-            let mut lib = app.lib.scan();
-            lib["artPending"] = json!(0);
-            lib["ratingPending"] = json!(0);
-            lib["canManage"] = json!(can_manage);
-            lib["version"] = json!(APP_VERSION);
-            lib["online"] = json!(true);
-            if !can_manage {
-                // visitors get folder names, never paths on this computer
-                let slim: Vec<Value> = lib["folders"].as_array().cloned().unwrap_or_default().iter()
-                    .map(|f| json!({"id": f["id"], "name": f["name"], "status": f["status"], "main": f["main"], "remote": f["remote"]})).collect();
-                lib["folders"] = json!(slim);
-            } else {
-                lib["reviewCount"] = json!(0);
-                lib["reviewFiles"] = json!(0);
-            }
-            return Ok(Resp::json(&lib, 200));
-        }
-        if path == "/api/library/sizes" {
-            // per-title / per-episode file sizes for Library -> Select
-            if !can_manage {
-                return Ok(Resp::error(403, "Only the host can do that"));
-            }
-            let lib = app.lib.scan();
-            let mut out = serde_json::Map::new();
-            let size = |rel: Option<&str>| rel.and_then(|r| app.lib.resolve(r)).and_then(|f| f.metadata().ok()).map(|m| m.len()).unwrap_or(0);
-            for t in lib["titles"].as_array().cloned().unwrap_or_default() {
-                if !truthy(t.get("available")) {
-                    continue;
-                }
-                let id = match t["id"].as_str() {
-                    Some(i) => i.to_string(),
-                    None => continue,
-                };
-                if t["type"] == "show" {
-                    let mut per = serde_json::Map::new();
-                    let mut total = 0u64;
-                    for e in t["episodes"].as_array().cloned().unwrap_or_default() {
-                        if let Some(vp) = e["videoPath"].as_str() {
-                            let n = size(Some(vp));
-                            total += n;
-                            per.insert(vp.to_string(), json!(n));
-                        }
-                    }
-                    out.insert(id, json!({"bytes": total, "files": per, "remote": false}));
-                } else {
-                    out.insert(id, json!({"bytes": size(t["videoPath"].as_str()), "files": null, "remote": false}));
-                }
-            }
-            return Ok(Resp::json(&json!({ "titles": out }), 200));
         }
         if path == "/api/browse" {
             // folder picker for server settings: this computer before accounts exist, then owner / co-owner only
@@ -238,61 +172,6 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
             let cfg = load_config(&app.config);
             return Ok(Resp::json(&json!({"url": cfg.get("prowlarr_url").and_then(|v| v.as_str()).unwrap_or(""), "configured": truthy(cfg.get("prowlarr_api_key"))}), 200));
         }
-        if path == "/api/thumb" {
-            let w = qs_first(&req.query, "w");
-            let width = if !w.is_empty() && w.chars().all(|c| c.is_ascii_digit()) { w.parse().unwrap_or(640) } else { 640 };
-            return Ok(match app.lib.make_thumb(&qs_first(&req.query, "v"), width) {
-                Some(f) => Resp::file(f, true),
-                None => Resp::error(404, "No thumbnail"),
-            });
-        }
-        if path == "/api/subs/list" {
-            // subtitle files kept next to a video (the native player's fresh copy)
-            return Ok(Resp::json(&json!({"subtitles": app.lib.subtitles_list(&qs_first(&req.query, "video"))}), 200));
-        }
-        if path == "/api/subtrack" {
-            let v = qs_first(&req.query, "v");
-            let i = qs_first(&req.query, "i");
-            let idx: i64 = if i.is_empty() { 0 } else { i.trim().parse().map_err(|_| "Unknown video".to_string())? };
-            return Ok(match app.lib.extract_sub(&v, idx) {
-                Ok(f) => {
-                    let raw = std::fs::read(&f).map_err(|e| e.to_string())?;
-                    match app.lib.sub_scale(&format!("embedded/{}#{}", v, idx)) {
-                        Some(sc) => Resp::bytes(media::scale_text(&String::from_utf8_lossy(&raw), sc).into_bytes(), "text/vtt; charset=utf-8"),
-                        None => Resp::bytes(raw, "text/vtt; charset=utf-8"),
-                    }
-                }
-                Err(e) => Resp::error(404, &e),
-            });
-        }
-        if let Some(rel) = path.strip_prefix("/media/") {
-            return Ok(match app.lib.resolve(rel) {
-                Some(f) if f.is_file() => {
-                    let cache = library::is_video_ext(&f);
-                    Resp::file(f, cache)
-                }
-                _ => Resp::error(404, "Not found"),
-            });
-        }
-        if let Some(rel) = path.strip_prefix("/subs/") {
-            return Ok(match app.lib.resolve(rel) {
-                Some(f) if f.is_file() => {
-                    let raw = std::fs::read(&f).map_err(|e| e.to_string())?;
-                    let mut text = String::from_utf8_lossy(&raw).into_owned();
-                    if let Some(sc) = app.lib.sub_scale(rel.trim_start_matches('/')) {
-                        text = media::scale_text(&text, sc);   // frame-rate fix from auto-sync (the offset is applied by the player)
-                    }
-                    if f.extension().map(|e| e.to_string_lossy().to_lowercase()) == Some("srt".to_string()) {
-                        text = library::srt_to_vtt(&text);
-                    }
-                    Resp::bytes(text.into_bytes(), "text/vtt; charset=utf-8")
-                }
-                _ => Resp::error(404, "Not found"),
-            });
-        }
-        if let Some(r) = catalog::route(&app.cat, req, &|| app.lib.scan(), can_manage && legacy_local(req)) {
-            return Ok(r);
-        }
         if path.starts_with("/api/") {
             return Ok(Resp::error(404, "Unknown endpoint - not ported to the Rust server yet (see server-rs/COMPAT.md)"));
         }
@@ -314,58 +193,6 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
     }
 
     if m == "POST" {
-        if path == "/api/profiles" {
-            let body = body_json(req, 10_000)?;
-            if body.get("action").and_then(|v| v.as_str()) == Some("delete") && owner.is_none() && !can_manage {
-                return Ok(Resp::error(403, &format!("Profiles can only be deleted on the computer running {}", BRAND)));
-            }
-            return Ok(Resp::json(&state::profile_action(&app.data, &body, owner.as_deref())?, 200));
-        }
-        if path == "/api/state" {
-            return Ok(Resp::json(&state::patch_state(&app.data, &p, &body_json(req, 2_000_000)?)?, 200));
-        }
-        if path == "/api/lists" {
-            return Ok(Resp::json(&state::list_action(&app.data, &p, &body_json(req, 100_000)?)?, 200));
-        }
-        if path == "/api/p2p/settings" {
-            // {enabled?, relays?}: saved to config.json; takes effect the next time the server starts
-            if !can_manage || req.header("x-nimbus-via") == "p2p" {
-                return Ok(Resp::error(403, "Only the owner can change this, on the server's own network."));
-            }
-            let body = body_json(req, 10_000)?;
-            let mut cfg = load_config(&app.config);
-            if !cfg.is_object() {
-                cfg = json!({});
-            }
-            if !cfg["remote"].is_object() {
-                cfg["remote"] = json!({});
-            }
-            if let Some(b) = body.get("enabled").and_then(|v| v.as_bool()) {
-                cfg["remote"]["p2p"] = json!(b);
-            }
-            if let Some(Value::Array(a)) = body.get("relays") {
-                let mut out: Vec<String> = vec![];
-                for r in a.iter().take(8) {
-                    let r = r.as_str().unwrap_or("").trim().to_string();
-                    if !(r.starts_with("https://") || r.starts_with("http://")) || r.len() > 200 {
-                        return Err("Relay addresses look like https://relay.example.com".into());
-                    }
-                    out.push(r);
-                }
-                cfg["remote"]["p2pRelays"] = json!(out);
-            }
-            write_json(&app.config, &cfg).map_err(|e| e.to_string())?;
-            let mut out = p2p::status(p2p_enabled(&app.config));
-            out["restartNeeded"] = json!(true);
-            return Ok(Resp::json(&out, 200));
-        }
-        if path == "/api/sync" {
-            // other devices: here is what I changed (maybe offline)
-            if req.body.len() > 4_000_000 {
-                return Err("Too big".into());
-            }
-            return Ok(Resp::json(&sync::sync_push(&app.data, &p, &body_json(req, 4_000_000)?)?, 200));
-        }
         if !can_manage {
             return Ok(Resp::error(403, &format!("Adding and editing titles only works on the computer running {}", BRAND)));
         }

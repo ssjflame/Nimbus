@@ -149,6 +149,82 @@ pub fn extract_sub(ffmpeg: &Path, data: &Path, f: &Path, idx: i64) -> Result<Pat
     Ok(out)
 }
 
+
+// ---- HTTP endpoints (plugged in through routes.rs) ----
+
+pub fn endpoints(c: &crate::routes::Ctx) -> Option<crate::http::Resp> {
+    if !(c.get() && (matches!(c.path, "/api/thumb" | "/api/subs/list" | "/api/subtrack") || c.path.starts_with("/media/") || c.path.starts_with("/subs/"))) {
+        return None;
+    }
+    Some(crate::routes::ok(endpoints_inner(c)))
+}
+
+#[allow(unused_variables, clippy::all)]
+fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> {
+    #[allow(unused_imports)]
+    use crate::util::*;
+    #[allow(unused_imports)]
+    use serde_json::{json, Value};
+    use crate::http::Resp;
+    let (app, req, a, path, can_manage) = (c.app, c.req, c.a, c.path, c.can_manage);
+    let (owner, p) = (c.owner.clone(), c.p.clone());
+    if c.get() {
+        if path == "/api/thumb" {
+            let w = crate::util::qs_first(&req.query, "w");
+            let width = if !w.is_empty() && w.chars().all(|c| c.is_ascii_digit()) { w.parse().unwrap_or(640) } else { 640 };
+            return Ok(match app.lib.make_thumb(&crate::util::qs_first(&req.query, "v"), width) {
+                Some(f) => Resp::file(f, true),
+                None => Resp::error(404, "No thumbnail"),
+            });
+        }
+        if path == "/api/subs/list" {
+            // subtitle files kept next to a video (the native player's fresh copy)
+            return Ok(Resp::json(&json!({"subtitles": app.lib.subtitles_list(&crate::util::qs_first(&req.query, "video"))}), 200));
+        }
+        if path == "/api/subtrack" {
+            let v = crate::util::qs_first(&req.query, "v");
+            let i = crate::util::qs_first(&req.query, "i");
+            let idx: i64 = if i.is_empty() { 0 } else { i.trim().parse().map_err(|_| "Unknown video".to_string())? };
+            return Ok(match app.lib.extract_sub(&v, idx) {
+                Ok(f) => {
+                    let raw = std::fs::read(&f).map_err(|e| e.to_string())?;
+                    match app.lib.sub_scale(&format!("embedded/{}#{}", v, idx)) {
+                        Some(sc) => Resp::bytes(scale_text(&String::from_utf8_lossy(&raw), sc).into_bytes(), "text/vtt; charset=utf-8"),
+                        None => Resp::bytes(raw, "text/vtt; charset=utf-8"),
+                    }
+                }
+                Err(e) => Resp::error(404, &e),
+            });
+        }
+        if let Some(rel) = path.strip_prefix("/media/") {
+            return Ok(match app.lib.resolve(rel) {
+                Some(f) if f.is_file() => {
+                    let cache = crate::library::is_video_ext(&f);
+                    Resp::file(f, cache)
+                }
+                _ => Resp::error(404, "Not found"),
+            });
+        }
+        if let Some(rel) = path.strip_prefix("/subs/") {
+            return Ok(match app.lib.resolve(rel) {
+                Some(f) if f.is_file() => {
+                    let raw = std::fs::read(&f).map_err(|e| e.to_string())?;
+                    let mut text = String::from_utf8_lossy(&raw).into_owned();
+                    if let Some(sc) = app.lib.sub_scale(rel.trim_start_matches('/')) {
+                        text = scale_text(&text, sc);   // frame-rate fix from auto-sync (the offset is applied by the player)
+                    }
+                    if f.extension().map(|e| e.to_string_lossy().to_lowercase()) == Some("srt".to_string()) {
+                        text = crate::library::srt_to_vtt(&text);
+                    }
+                    Resp::bytes(text.into_bytes(), "text/vtt; charset=utf-8")
+                }
+                _ => Resp::error(404, "Not found"),
+            });
+        }
+    }
+    Err("Unknown endpoint".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1057,6 +1057,45 @@ pub fn sync_push(data: &Path, pid: &str, body: &Value) -> Result<Value, String> 
     run(data, pid, Op::Push(body))
 }
 
+
+// ---- HTTP endpoints (plugged in through routes.rs) ----
+
+pub fn endpoints(c: &crate::routes::Ctx) -> Option<crate::http::Resp> {
+    if !(c.path == "/api/sync" && (c.get() || c.post())) {
+        return None;
+    }
+    Some(crate::routes::ok(endpoints_inner(c)))
+}
+
+#[allow(unused_variables, clippy::all)]
+fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> {
+    #[allow(unused_imports)]
+    use crate::util::*;
+    #[allow(unused_imports)]
+    use serde_json::{json, Value};
+    use crate::http::Resp;
+    let (app, req, a, path, can_manage) = (c.app, c.req, c.a, c.path, c.can_manage);
+    let (owner, p) = (c.owner.clone(), c.p.clone());
+    if c.get() {
+        if path == "/api/sync" {
+            // other devices: what changed since my cursor?
+            let lim = qs_first(&req.query, "limit");
+            let lim: i64 = if lim.is_empty() { 0 } else { lim.trim().parse().map_err(|_| "limit must be a number".to_string())? };
+            return Ok(Resp::json(&sync_pull(&app.data, &p, &qs_first(&req.query, "since"), lim)?, 200));
+        }
+    }
+    if c.post() {
+        if path == "/api/sync" {
+            // other devices: here is what I changed (maybe offline)
+            if req.body.len() > 4_000_000 {
+                return Err("Too big".into());
+            }
+            return Ok(Resp::json(&sync_push(&app.data, &p, &crate::body_json(req, 4_000_000)?)?, 200));
+        }
+    }
+    Err("Unknown endpoint".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

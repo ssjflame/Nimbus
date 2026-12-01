@@ -175,3 +175,66 @@ async fn start_inner(data: &Path, relays: Vec<String>, internal_port: u16, allow
     });
     Ok(id)
 }
+
+// ---- HTTP endpoints (plugged in through routes.rs) ----
+
+pub fn endpoints(c: &crate::routes::Ctx) -> Option<crate::http::Resp> {
+    if !((c.get() && c.path == "/api/p2p/status") || (c.post() && c.path == "/api/p2p/settings")) {
+        return None;
+    }
+    Some(crate::routes::ok(endpoints_inner(c)))
+}
+
+#[allow(unused_variables, clippy::all)]
+fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> {
+    #[allow(unused_imports)]
+    use crate::util::*;
+    #[allow(unused_imports)]
+    use serde_json::{json, Value};
+    use crate::http::Resp;
+    let (app, req, a, path, can_manage) = (c.app, c.req, c.a, c.path, c.can_manage);
+    let (owner, p) = (c.owner.clone(), c.p.clone());
+    if c.get() {
+        if path == "/api/p2p/status" {
+            if !can_manage {
+                return Ok(Resp::error(403, "Only the owner can see this."));
+            }
+            return Ok(Resp::json(&status(crate::p2p_enabled(&app.config)), 200));
+        }
+    }
+    if c.post() {
+        if path == "/api/p2p/settings" {
+            // {enabled?, relays?}: saved to config.json; takes effect the next time the server starts
+            if !can_manage || req.header("x-nimbus-via") == "p2p" {
+                return Ok(Resp::error(403, "Only the owner can change this, on the server's own network."));
+            }
+            let body = crate::body_json(req, 10_000)?;
+            let mut cfg = crate::load_config(&app.config);
+            if !cfg.is_object() {
+                cfg = json!({});
+            }
+            if !cfg["remote"].is_object() {
+                cfg["remote"] = json!({});
+            }
+            if let Some(b) = body.get("enabled").and_then(|v| v.as_bool()) {
+                cfg["remote"]["p2p"] = json!(b);
+            }
+            if let Some(Value::Array(a)) = body.get("relays") {
+                let mut out: Vec<String> = vec![];
+                for r in a.iter().take(8) {
+                    let r = r.as_str().unwrap_or("").trim().to_string();
+                    if !(r.starts_with("https://") || r.starts_with("http://")) || r.len() > 200 {
+                        return Err("Relay addresses look like https://relay.example.com".into());
+                    }
+                    out.push(r);
+                }
+                cfg["remote"]["p2pRelays"] = json!(out);
+            }
+            crate::util::write_json(&app.config, &cfg).map_err(|e| e.to_string())?;
+            let mut out = status(crate::p2p_enabled(&app.config));
+            out["restartNeeded"] = json!(true);
+            return Ok(Resp::json(&out, 200));
+        }
+    }
+    Err("Unknown endpoint".into())
+}

@@ -1369,6 +1369,81 @@ pub fn srt_to_vtt(text: &str) -> String {
     format!("WEBVTT\n\n{}", sub(re!(r"(\d{2}:\d{2}:\d{2}),(\d{3})"), text, "$1.$2"))
 }
 
+
+// ---- HTTP endpoints (plugged in through routes.rs) ----
+
+pub fn endpoints(c: &crate::routes::Ctx) -> Option<crate::http::Resp> {
+    if !(c.get() && matches!(c.path, "/api/library" | "/api/library/sizes")) {
+        return None;
+    }
+    Some(crate::routes::ok(endpoints_inner(c)))
+}
+
+#[allow(unused_variables, clippy::all)]
+fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> {
+    #[allow(unused_imports)]
+    use crate::util::*;
+    #[allow(unused_imports)]
+    use serde_json::{json, Value};
+    use crate::http::Resp;
+    let (app, req, a, path, can_manage) = (c.app, c.req, c.a, c.path, c.can_manage);
+    let (owner, p) = (c.owner.clone(), c.p.clone());
+    if c.get() {
+        if path == "/api/library" {
+            let mut lib = app.lib.scan();
+            lib["artPending"] = json!(0);
+            lib["ratingPending"] = json!(0);
+            lib["canManage"] = json!(can_manage);
+            lib["version"] = json!(crate::APP_VERSION);
+            lib["online"] = json!(true);
+            if !can_manage {
+                // visitors get folder names, never paths on this computer
+                let slim: Vec<Value> = lib["folders"].as_array().cloned().unwrap_or_default().iter()
+                    .map(|f| json!({"id": f["id"], "name": f["name"], "status": f["status"], "main": f["main"], "remote": f["remote"]})).collect();
+                lib["folders"] = json!(slim);
+            } else {
+                lib["reviewCount"] = json!(0);
+                lib["reviewFiles"] = json!(0);
+            }
+            return Ok(Resp::json(&lib, 200));
+        }
+        if path == "/api/library/sizes" {
+            // per-title / per-episode file sizes for Library -> Select
+            if !can_manage {
+                return Ok(Resp::error(403, "Only the host can do that"));
+            }
+            let lib = app.lib.scan();
+            let mut out = serde_json::Map::new();
+            let size = |rel: Option<&str>| rel.and_then(|r| app.lib.resolve(r)).and_then(|f| f.metadata().ok()).map(|m| m.len()).unwrap_or(0);
+            for t in lib["titles"].as_array().cloned().unwrap_or_default() {
+                if !truthy(t.get("available")) {
+                    continue;
+                }
+                let id = match t["id"].as_str() {
+                    Some(i) => i.to_string(),
+                    None => continue,
+                };
+                if t["type"] == "show" {
+                    let mut per = serde_json::Map::new();
+                    let mut total = 0u64;
+                    for e in t["episodes"].as_array().cloned().unwrap_or_default() {
+                        if let Some(vp) = e["videoPath"].as_str() {
+                            let n = size(Some(vp));
+                            total += n;
+                            per.insert(vp.to_string(), json!(n));
+                        }
+                    }
+                    out.insert(id, json!({"bytes": total, "files": per, "remote": false}));
+                } else {
+                    out.insert(id, json!({"bytes": size(t["videoPath"].as_str()), "files": null, "remote": false}));
+                }
+            }
+            return Ok(Resp::json(&json!({ "titles": out }), 200));
+        }
+    }
+    Err("Unknown endpoint".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
