@@ -72,7 +72,7 @@
     lastRoot = e.detail && e.detail.root;
     // only people who run the server see this (owner / co-owner, or before accounts exist)
     const me = e.detail && e.detail.me;
-    if (me && me.role && !/^(owner|coowner)$/.test(me.role)) { lastRoot && lastRoot.querySelector("#alwaysOn")?.remove(); return; }
+    if (me && me.role && !/^(owner|admin|coowner)$/.test(me.role)) { lastRoot && lastRoot.querySelector("#alwaysOn")?.remove(); return; }
     mount(lastRoot);
     setTimeout(maybeAsk, 1500);
   });

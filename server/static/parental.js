@@ -354,7 +354,7 @@ window.NimbusParental = (() => {
       try {
         const r = await window.fetch("/api/users", { cache: "no-store" });
         const users = r.ok ? ((await r.json()).users || []) : [];
-        const rank = { owner: 3, coowner: 2, admin: 1, member: 0 };
+        const rank = { owner: 3, coowner: 2, admin: 2, member: 0 };
         let mine = null;
         try { mine = (await (await window.fetch("/api/auth/state", { cache: "no-store" })).json()).user; } catch { /* no accounts */ }
         const below = mine ? users.filter((u) => u.id !== mine.id && (rank[u.role] ?? 0) < (rank[mine.role] ?? 0)) : [];
