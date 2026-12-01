@@ -9,6 +9,55 @@
   const keysOf = (t) => [t.id, typeof catId === "function" ? catId(t) : null].filter(Boolean);
   const has = (l, t) => { const ks = keysOf(t); return l.items.some((x) => ks.includes(x.key)); };
   const anyHas = (t) => lists().some((l) => has(l, t));
+  // Opt-in "Priority lists" (Settings → Lists, off by default): adding to a priority list asks "Is this a priority?";
+  // recs.py then weighs Priority titles strongly and the rest of that list weakly. Off = lists behave as always.
+  const prioOn = () => !!(STATE.prefs && STATE.prefs.priorityLists);
+  const isPrioList = (l) => prioOn() && !!l.prioList;
+  const itemOf = (l, t) => { const ks = keysOf(t); return l.items.find((x) => ks.includes(x.key)); };
+  const recsChanged = () => document.dispatchEvent(new CustomEvent("nimbus:recs-changed"));
+  const STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z"/></svg>';
+  async function setItemPrio(l, key, on) {
+    await api({ action: "prio", id: l.id, key, on });
+    refreshPage(); refreshHome(); recsChanged();
+  }
+
+  // "Is this a priority?" — shown right after adding a title to a priority list. P = priority; Enter / N / Esc = not.
+  let ask = null;
+  function closeAsk() {
+    if (!ask) return;
+    const a = ask; ask = null;
+    document.removeEventListener("keydown", a._key, true);
+    a.classList.remove("in"); setTimeout(() => a.remove(), 160);
+  }
+  function askPrio(l, t, anchorRect) {
+    closeAsk();
+    const key = itemOf(l, t)?.key || t.id;
+    const a = h(`<div class="ls-ask" role="dialog" aria-label="Is this a priority?"><div class="ls-ask-q">${STAR_SVG}<span>Is <b>${esc(t.title || "this")}</b> a priority?</span></div>
+      <small>Priorities count much more for your recommendations.</small>
+      <div class="ls-ask-btns"><button type="button" class="ls-btn" data-v="1">Priority <kbd>P</kbd></button><button type="button" class="ls-btn ghost" data-v="0">Not priority <kbd>N</kbd></button></div></div>`);
+    ask = a;
+    const answer = async (yes) => {
+      closeAsk();
+      if (!yes) return;
+      try { await setItemPrio(l, key, true); toast(`★ Priority in ${l.title}`); } catch (err) { fail(err); }
+    };
+    a.onclick = (e) => { const b = e.target.closest("[data-v]"); if (b) { e.stopPropagation(); answer(b.dataset.v === "1"); } };
+    a._key = (e) => {
+      if (ask !== a) return;
+      const k = e.key.toLowerCase();
+      if (k === "p") { e.preventDefault(); e.stopPropagation(); answer(true); }
+      else if (k === "n" || k === "enter" || k === "escape") { e.preventDefault(); e.stopPropagation(); answer(false); }
+    };
+    document.addEventListener("keydown", a._key, true);
+    document.body.append(a);
+    const r = anchorRect || { left: innerWidth / 2, right: innerWidth / 2, top: innerHeight / 2, bottom: innerHeight / 2, width: 0 };
+    const aw = a.offsetWidth, ah = a.offsetHeight;
+    let x = r.left + (r.width || 0) / 2 - aw / 2, y = r.bottom + 8;
+    if (y + ah > innerHeight - 8) y = Math.max(8, r.top - ah - 8);
+    a.style.left = Math.max(8, Math.min(innerWidth - aw - 8, x)) + "px"; a.style.top = y + "px";
+    requestAnimationFrame(() => a.classList.add("in"));
+    a.querySelector("[data-v='0']").focus({ preventScroll: true });   // Enter = not priority
+  }
 
   async function api(body) {
     if (!PROFILE) throw new Error("No profile");
@@ -62,6 +111,8 @@
             else for (const k of keysOf(t)) if (l.items.some((x) => x.key === k)) await api({ action: "remove", id: l.id, key: k });
             toast(want ? `Added to ${l.title} ✨` : `Removed from ${l.title}`);
             onChange?.(anyHas(t));
+            if (want && isPrioList(l)) { const rr = pop ? pop.getBoundingClientRect() : null; closePicker(); askPrio(l, t, rr); }
+            else if (!want) refreshPage();
           } catch (err) { e.target.checked = !want; fail(err); }
         };
         box.append(row);
@@ -118,7 +169,23 @@
     if (l.subtitle) row.querySelector(".row-title").insertAdjacentHTML("beforeend", `<span class="ls-sub">${esc(l.subtitle)}</span>`);
     const track = row.querySelector(".track");
     if (track) {
-      [...track.children].forEach((tile, i) => { tile.dataset.key = items[i].key; });
+      [...track.children].forEach((tile, i) => {
+        tile.dataset.key = items[i].key;
+        if (!isPrioList(l)) return;
+        const it = l.items.find((x) => x.key === items[i].key);
+        if (!it) return;
+        if (it.prio) tile.classList.add("ls-prio");
+        if (!it.prio && !reorder) return;              // Home rows: just the ★ on priorities
+        const b = h(`<button type="button" class="ls-prio-btn${it.prio ? " on" : ""}" aria-pressed="${!!it.prio}" aria-label="Priority" title="${it.prio ? "Priority — click to unmark" : "Mark as a priority"}">${STAR_SVG}</button>`);
+        if (!reorder) { b.tabIndex = -1; b.disabled = true; }
+        b.addEventListener("pointerdown", (e) => e.stopPropagation(), true);
+        b.onclick = async (e) => {
+          e.preventDefault(); e.stopPropagation();
+          const on = !it.prio;
+          try { await setItemPrio(l, it.key, on); toast(on ? `★ Priority in ${l.title}` : "No longer a priority"); } catch (err) { fail(err); }
+        };
+        (tile.querySelector(".card") || tile).append(b);
+      });
       if (reorder) enableReorder(row, track, l);
     }
     return row;
@@ -276,6 +343,7 @@
         const row = listRow(l, null, { reorder: true, empty: i === 0 ? "Nothing here yet — tap ＋ on anything you want to keep." : "Empty for now — tap ＋ on a title and tick this list." });
         const head = row.querySelector(".row-head");
         head.querySelector(".row-title").insertAdjacentHTML("beforeend", `<span class="ls-count">${l.items.length}</span>` +
+          (isPrioList(l) ? `<span class="ls-home-badge ls-prio-badge" title="Priority list — asks if a title is a priority when you add it">${STAR_SVG}Priority list</span>` : "") +
           (l.showOnHome ? `<span class="ls-home-badge" title="Shown on Home"><svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 9.8V20h13V9.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>On Home</span>` : ""));
         const menuBtn = h(`<button class="ls-menu-btn" type="button" aria-label="List options">⋯</button>`);
         head.append(menuBtn);
@@ -303,6 +371,7 @@
     const m = h(`<div class="ls-menu" role="menu">
       <button data-m="edit">Rename / edit subtitle</button>
       <button data-m="home">${l.showOnHome ? "Hide from Home" : "Show on Home"}</button>
+      ${isPrioList(l) && l.items.some((x) => x.prio) ? `<button data-m="prio">Sort: priority first</button>` : ""}
       ${index > 1 ? `<button data-m="up">Move list up</button>` : ""}
       ${index > 0 && !last ? `<button data-m="down">Move list down</button>` : ""}
       ${l.id !== DEFAULT ? `<button data-m="delete" class="danger">Delete list</button>` : ""}</div>`);
@@ -324,6 +393,7 @@
           await api({ action: "home", id: l.id, on });
           toast(on ? `“${l.title}” now shows on Home` : `“${l.title}” hidden from Home`);
         }
+        if (a === "prio") { await api({ action: "sortPrio", id: l.id }); toast("Priority titles moved to the front"); }
         if (a === "up" || a === "down") {
           const ids = lists().slice(1).map((x) => x.id), i = ids.indexOf(l.id), j = a === "up" ? i - 1 : i + 1;
           if (i < 0 || j < 0 || j >= ids.length) return;
@@ -344,6 +414,8 @@
     const dlg = h(`<div class="ls-dialog-wrap"><form class="ls-dialog"><h3>${l ? "Edit list" : "New list"}</h3>
       <label>Name<input name="title" maxlength="40" required value="${esc(l?.title || "")}" placeholder="e.g. MCU, Watch soon"></label>
       <label>Subtitle <span>(optional)</span><input name="subtitle" maxlength="80" value="${esc(l?.subtitle || "")}" placeholder="e.g. In release order"></label>
+      ${prioOn() ? `<label class="ls-check-row"><input type="checkbox" name="prioList"${l?.prioList ? " checked" : ""}> Priority list <span>— ask if it's a priority when adding</span></label>` : ""}
+      <label class="ls-check-row"><input type="checkbox" name="noRecs"${l?.noRecs ? " checked" : ""}> Exclude from recommendations</label>
       <div class="ls-pop-actions"><button type="button" class="ls-btn ghost">Cancel</button><button type="submit" class="ls-btn">${l ? "Save" : "Create"}</button></div></form></div>`);
     const f = dlg.querySelector("form");
     const close = () => dlg.remove();
@@ -353,8 +425,16 @@
     f.onsubmit = async (e) => {
       e.preventDefault();
       try {
-        if (l) await api({ action: "update", id: l.id, title: f.title.value, subtitle: f.subtitle.value });
-        else await api({ action: "create", title: f.title.value, subtitle: f.subtitle.value });
+        const flags = { noRecs: f.noRecs.checked };
+        if (f.prioList) flags.prioList = f.prioList.checked;
+        const before = l ? JSON.stringify([!!l.prioList, !!l.noRecs]) : "";
+        if (l) await api({ action: "update", id: l.id, title: f.title.value, subtitle: f.subtitle.value, ...flags });
+        else {
+          const j = await api({ action: "create", title: f.title.value, subtitle: f.subtitle.value });
+          if (j.created && (flags.noRecs || flags.prioList)) await api({ action: "update", id: j.created, ...flags });
+        }
+        const nl = l ? byId(l.id) : null;
+        if (!l || before !== JSON.stringify([!!nl?.prioList, !!nl?.noRecs])) recsChanged();
         close(); refill();
       } catch (err) { fail(err); }
     };
@@ -362,5 +442,37 @@
     f.title.focus();
   }
 
-  window.NimbusLists = { picker, closePicker, refreshPage, refreshHome, homeRows, renderPage, syncDefault, lists };
+  // ---------------------------------------------------------------- Settings → Lists
+  function mountSettings(body) {
+    if (!body || body.querySelector(".ls-settings")) return;
+    const sec = h(`<details class="disc ls-settings"><summary><span class="disc-chev" aria-hidden="true">${window.NimbusDisc?.chev || ""}</span><span>Lists</span></summary>
+      <p class="sub">Priority lists and which lists shape your recommendations.</p><div class="ls-set-box"></div></details>`);
+    const box = sec.querySelector(".ls-set-box");
+    const paint = () => {
+      const on = prioOn();
+      box.innerHTML = `<label class="ls-switch"><input type="checkbox" name="priorityLists"${on ? " checked" : ""}><span><b>Priority lists</b>
+          <small>For lists you plan downloads with: adding a title asks “Is this a priority?”. Priorities count a lot for recommendations, the rest of that list only a little.</small></span></label>
+        <div class="ls-set-lists">${lists().map((l) => `<div class="ls-set-row" data-id="${esc(l.id)}"><span class="ls-set-name">${esc(l.title)}</span>
+          ${on ? `<label><input type="checkbox" data-f="prioList"${l.prioList ? " checked" : ""}> Priority list</label>` : ""}
+          <label><input type="checkbox" data-f="recs"${l.noRecs ? "" : " checked"}> Use for recommendations</label></div>`).join("")}</div>`;
+      box.querySelector("[name=priorityLists]").onchange = (e) => {
+        STATE.prefs = { ...(STATE.prefs || {}), priorityLists: e.target.checked };
+        queueState({ prefs: { priorityLists: e.target.checked } });
+        if (typeof flushState === "function") flushState();
+        toast(e.target.checked ? "Priority lists on — tick which lists ask" : "Priority lists off");
+        paint(); refreshPage(); refreshHome(); setTimeout(recsChanged, 300);
+      };
+      box.querySelectorAll(".ls-set-row input").forEach((inp) => inp.onchange = async () => {
+        const id = inp.closest(".ls-set-row").dataset.id;
+        const patch = inp.dataset.f === "prioList" ? { prioList: inp.checked } : { noRecs: !inp.checked };
+        try { await api({ action: "update", id, ...patch }); recsChanged(); refreshPage(); refreshHome(); }
+        catch (err) { inp.checked = !inp.checked; fail(err); }
+      });
+    };
+    paint();
+    const recs = body.querySelector(".rc-section");
+    if (recs && recs.nextSibling) body.insertBefore(sec, recs.nextSibling); else body.append(sec);
+  }
+
+  window.NimbusLists = { picker, closePicker, refreshPage, refreshHome, homeRows, renderPage, syncDefault, lists, mountSettings, askPrio, prioOn };
 })();
