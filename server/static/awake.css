@@ -7,7 +7,7 @@
 .aw-opt input { margin-top: 3px; accent-color: var(--accent, #6aa8ff); flex: none; }
 .aw-opt b { display: block; font-weight: 600; font-size: 14px; }
 .aw-opt small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.4; color: var(--text-dim, #9aa3b2); }
-.aw-gb { display: block; margin: 10px 0 0 38px; font-size: 13.5px; color: var(--text-dim, #9aa3b2); }
+.aw-gb { display: block; margin: 2px 0 8px 38px; font-size: 13.5px; color: var(--text-dim, #9aa3b2); }
 .aw-gb[hidden] { display: none; }
 .aw-num { width: 72px; margin: 0 6px; padding: 6px 8px; border-radius: var(--r-sm, 8px); border: 1px solid color-mix(in srgb, var(--text, #fff) 18%, transparent); background: transparent; color: var(--text, #fff); font: inherit; text-align: right; }
 .aw-num:focus-visible { outline: 2px solid var(--accent, #6aa8ff); outline-offset: 1px; }
@@ -18,3 +18,4 @@
 .aw-err { margin: 10px 0 0; font-size: 13px; color: #ff8a80; }
 .aw-note { margin: 14px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--text-dim, #9aa3b2); }
 .aw-card:empty { display: none; }
+.aw [hidden] { display: none !important; }
