@@ -283,7 +283,7 @@ def handles(path):
 
 
 def _is_owner(a):
-    return bool(a.user) and a.user.get("role") in ("owner", "coowner")
+    return bool(a.user) and a.user.get("role") in ("owner", "admin", "coowner")
 
 
 def _viewer(a):
