@@ -67,3 +67,30 @@ fun Modifier.shimmer(): Modifier = composed {
         drawRect(Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.07f), Color.Transparent), start = Offset(w * (x * 2f - 1f), 0f), end = Offset(w * (x * 2f - 0.4f), size.height)))
     }
 }
+
+/** Where the card the user just tapped sits on screen, so the page it opens can grow out of it. */
+object CardOrigin { var rect: androidx.compose.ui.geometry.Rect? = null }
+
+/**
+ * A details page opening from the card that was tapped: it starts as that card (same place, same width, rounded) and
+ * grows to fill the window while fading in. Without a tapped card (a link inside another page) it rises in like [Appear].
+ */
+@Composable
+fun GrowFrom(key: Any?, content: @Composable () -> Unit) {
+    val still = reduceMotion()
+    val from = remember(key) { CardOrigin.rect.also { CardOrigin.rect = null } }
+    if (from == null || still) { Appear(key, rise = 40f, content = content); return }
+    var shown by remember(key) { mutableStateOf(false) }
+    LaunchedEffect(key) { shown = true }
+    val p by animateFloatAsState(if (shown) 1f else 0f, tween(Motion.Slow, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "grow")
+    Box(Modifier.graphicsLayer {
+        val start = if (size.width > 0f) (from.width / size.width).coerceIn(0.05f, 1f) else 1f
+        val sc = start + (1f - start) * p
+        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+        scaleX = sc; scaleY = sc
+        translationX = from.left * (1f - p); translationY = from.top * (1f - p)
+        alpha = (p * 2.5f).coerceAtMost(1f)
+        clip = p < 1f
+        shape = androidx.compose.foundation.shape.RoundedCornerShape((1f - p) * 28f)
+    }) { content() }
+}

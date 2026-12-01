@@ -77,7 +77,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
         extra = try { api?.details(t.type, id) } catch (e: Exception) { null }
         if (t.isShow && t.episodes.isNotEmpty()) missing = try { api?.missing(t.id) } catch (e: Exception) { null }
         if (requested == null) try {
-            api?.requests()?.firstOrNull { it["tmdbId"].int() == id }?.let { requested = (it.s("status") ?: "pending").replaceFirstChar { c -> c.uppercase() } }
+            api?.requests()?.firstOrNull { it["tmdbId"].int() == id && ((it.s("kind") ?: t.type) == "show") == t.isShow }?.let { requested = (it.s("status") ?: "pending").replaceFirstChar { c -> c.uppercase() } }
         } catch (e: Exception) { }
     }
     val downloads = app.downloads.items.value
@@ -107,7 +107,10 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 else Text(t.title, style = MaterialTheme.typography.headlineMedium, color = Nimbus.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        Column(Modifier.padding(horizontal = layout.gutter)) {
+        // wide windows (unfolded foldable, tablet): details on the left, More like this fills the right side
+        val twoCol = !layout.compact && !layout.tv && similar.isNotEmpty()
+        Row(Modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f).padding(horizontal = layout.gutter)) {
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 t.year?.let { Text("$it", color = Nimbus.Dim, fontSize = 14.sp) }
@@ -251,13 +254,19 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 }
             }
 
-            if (similar.isNotEmpty()) {
+            if (similar.isNotEmpty() && !twoCol) {
                 Spacer(Modifier.height(24.dp))
                 SectionTitle("More like this")
                 Spacer(Modifier.height(10.dp))
             }
         }
-        if (similar.isNotEmpty()) GridBlock(similar, layout, maxRows = if (layout.compact) 4 else 2, open = open)
+        if (twoCol) Column(Modifier.weight(0.78f).padding(top = 10.dp, end = layout.gutter)) {
+            SectionTitle("More like this")
+            Spacer(Modifier.height(10.dp))
+            GridBlock(similar, layout.copy(columns = 3, gutter = 0.dp), maxRows = 4, open = open)
+        }
+        }
+        if (similar.isNotEmpty() && !twoCol) GridBlock(similar, layout, maxRows = if (layout.compact) 4 else 2, open = open)
         Spacer(Modifier.height(32.dp))
     }
 

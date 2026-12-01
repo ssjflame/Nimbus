@@ -41,6 +41,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -98,11 +100,14 @@ fun TitleCard(t: Title, width: Dp, rank: Int? = null, progress: Float? = null, p
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
     val usePoster = poster && t.poster != null
+    val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }     // the details page grows out of this card
     Column((if (fill) Modifier.fillMaxWidth() else Modifier.width(width)).scale(if (focused) 1.06f else 1f)) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(if (usePoster) 2f / 3f else 16f / 9f).clip(RoundedCornerShape(8.dp)).background(Nimbus.SurfaceHigh)
+            Modifier.fillMaxWidth().aspectRatio(if (usePoster) 2f / 3f else 16f / 9f)
+                .onGloballyPositioned { bounds[0] = it.boundsInRoot() }
+                .clip(RoundedCornerShape(8.dp)).background(Nimbus.SurfaceHigh)
                 .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(8.dp))
-                .pressScale(src).clickable(interactionSource = src, indication = null, onClick = onClick),
+                .pressScale(src).clickable(interactionSource = src, indication = null) { CardOrigin.rect = bounds[0]; onClick() },
         ) {
             AsyncImage(model = api?.abs(if (usePoster) t.poster else t.wide), contentDescription = t.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             if (t.card == null && !usePoster) {   // plain backdrop: no title baked in, so write it

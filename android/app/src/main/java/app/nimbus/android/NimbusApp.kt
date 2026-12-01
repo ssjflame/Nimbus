@@ -80,10 +80,20 @@ class NimbusApp : Application(), ImageLoaderFactory {
     val deviceName: String get() = listOf(Build.MANUFACTURER, Build.MODEL).filter { !it.isNullOrBlank() }
         .joinToString(" ").replaceFirstChar { it.uppercase() }.ifBlank { "Android device" }
 
+    /** Debug builds only: the screen tour (`:tour` process) shows every screen with invented data and never touches the real sign-in. */
+    val isTour: Boolean by lazy {
+        val name = try { if (Build.VERSION.SDK_INT >= 28) Application.getProcessName() else File("/proc/self/cmdline").readText().trim('\u0000', ' ') } catch (e: Exception) { "" }
+        name.endsWith(":tour")
+    }
+
     override fun onCreate() {
         super.onCreate()
-        session = SessionStore(this, scope)
-        watchNetwork()
+        session = SessionStore(this, scope, ephemeral = isTour)
+        if (!isTour) watchNetwork()
+        // debug builds: log slow work on the main thread (disk, network) so it gets fixed before it becomes a freeze
+        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) try {
+            android.os.StrictMode.setThreadPolicy(android.os.StrictMode.ThreadPolicy.Builder().detectNetwork().detectCustomSlowCalls().penaltyLog().build())
+        } catch (e: Exception) { }
     }
 
     fun clientFor(baseUrl: String, fingerprint: String?, connectSeconds: Long = 8, token: () -> String?): NimbusApi {

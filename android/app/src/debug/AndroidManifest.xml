@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Debug builds only. Shows any screen with invented data, in its own process with a throw-away session,
+             so screenshots can be taken on a real device without touching the real sign-in:
+             adb shell am start -n app.nimbus.android/app.nimbus.android.debug.TourActivity -es screen home -->
+        <activity
+            android:name=".debug.TourActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
+            android:exported="true"
+            android:label="Nimbus tour"
+            android:launchMode="singleTask"
+            android:process=":tour"
+            android:taskAffinity="app.nimbus.android.tour"
+            android:theme="@style/Theme.Nimbus" />
+    </application>
+</manifest>

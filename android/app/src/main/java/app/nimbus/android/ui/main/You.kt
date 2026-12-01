@@ -205,7 +205,7 @@ private fun RequestsPage(onBack: () -> Unit) {
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(r.s("title") ?: "Title", color = Nimbus.Text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(listOfNotNull(r["year"].int()?.toString(), r.s("by") ?: r.s("userName")).joinToString("  ·  "), color = Nimbus.Faint, fontSize = 12.sp)
+                        Text(listOfNotNull(r["year"].int()?.toString(), r["by"].arr().mapNotNull { it.obj()?.s("name") }.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: r.s("userName")).joinToString("  ·  "), color = Nimbus.Faint, fontSize = 12.sp)
                         r.s("reason")?.let { Text(it, color = Nimbus.Dim, fontSize = 12.sp, maxLines = 2) }
                     }
                     Text(when (status) { "available" -> "Ready"; "approved" -> "Approved"; "declined" -> "Declined"; else -> "Waiting" }, color = colour, fontSize = 12.sp, fontWeight = FontWeight.Bold)
