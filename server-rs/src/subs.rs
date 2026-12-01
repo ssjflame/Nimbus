@@ -233,15 +233,8 @@ fn http_bytes(url: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-fn herr_value(e: HErr) -> String {
-    match e {
-        HErr::Status(code, reason, _) => format!("HTTP Error {}: {}", code, reason),
-        HErr::Other(m) => m,
-    }
-}
-
-fn cfg(c: &crate::routes::Ctx) -> Map<String, Value> {
-    obj(&c.app.config)
+fn cfg(cp: &Path) -> Map<String, Value> {
+    obj(cp)
 }
 fn cfg_str(m: &Map<String, Value>, k: &str) -> String {
     match m.get(k) {
@@ -258,8 +251,8 @@ fn os_base() -> String {
     }
 }
 
-fn os_login(c: &crate::routes::Ctx, force: bool) -> Result<Option<String>, String> {
-    let conf = cfg(c);
+fn os_login(cp: &Path, force: bool) -> Result<Option<String>, String> {
+    let conf = cfg(cp);
     if !crate::util::truthy(conf.get("os_username")) {
         return Ok(None);
     }
@@ -283,11 +276,11 @@ fn os_login(c: &crate::routes::Ctx, force: bool) -> Result<Option<String>, Strin
     Ok(t.token.clone())
 }
 
-fn os_headers(c: &crate::routes::Ctx, auth: bool) -> Result<Vec<(&'static str, String)>, String> {
-    let conf = cfg(c);
+fn os_headers(cp: &Path, auth: bool) -> Result<Vec<(&'static str, String)>, String> {
+    let conf = cfg(cp);
     let mut h = vec![("Api-Key", cfg_str(&conf, "os_api_key"))];
     if auth && crate::util::truthy(conf.get("os_username")) {
-        if let Some(tok) = os_login(c, false)? {
+        if let Some(tok) = os_login(cp, false)? {
             h.push(("Authorization", format!("Bearer {}", tok)));
         }
     }
@@ -435,7 +428,7 @@ fn empty(v: Option<&Value>) -> bool {
     matches!(v, None | Some(Value::Null)) || v == Some(&json!(""))
 }
 
-fn os_search(c: &crate::routes::Ctx, ctx: &Map<String, Value>, langs: &[String]) -> Result<Vec<Map<String, Value>>, String> {
+fn os_search(cp: &Path, ctx: &Map<String, Value>, langs: &[String]) -> Result<Vec<Map<String, Value>>, String> {
     let set: std::collections::BTreeSet<&String> = langs.iter().collect();
     let mut params: Vec<(String, Value)> = vec![("languages".into(), json!(set.into_iter().cloned().collect::<Vec<_>>().join(",")))];
     let g = |k: &str| ctx.get(k).cloned().unwrap_or(Value::Null);
@@ -465,7 +458,7 @@ fn os_search(c: &crate::routes::Ctx, ctx: &Map<String, Value>, langs: &[String])
         }
     }
     let url = format!("{}/subtitles?{}", os_base(), crate::tmdb::urlencode(&params));
-    let r = match http_json(&url, "GET", &os_headers(c, false)?, None) {
+    let r = match http_json(&url, "GET", &os_headers(cp, false)?, None) {
         Ok(r) => r,
         Err(HErr::Status(401 | 403, ..)) => return Err("OpenSubtitles says the API key isn't valid.".into()),
         Err(HErr::Status(code, ..)) => return Err(format!("OpenSubtitles search failed ({}).", code)),
@@ -480,7 +473,7 @@ fn os_search(c: &crate::routes::Ctx, ctx: &Map<String, Value>, langs: &[String])
             _ => continue,
         };
         let lang = a.get("language").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
-        let fd = a.get("feature_details").filter(|v| crate::util::truthy(Some(v))).unwrap_or(&null);
+        let fd = a.get("feature_details").filter(|v| crate::util::truthy(Some(*v))).unwrap_or(&null);
         if episode {
             let sn = fd.get("season_number");
             let en = fd.get("episode_number");
@@ -507,8 +500,8 @@ fn os_search(c: &crate::routes::Ctx, ctx: &Map<String, Value>, langs: &[String])
     Ok(out)
 }
 
-fn subdl_search(c: &crate::routes::Ctx, ctx: &Map<String, Value>, langs: &[String]) -> Result<Vec<Map<String, Value>>, String> {
-    let conf = cfg(c);
+fn subdl_search(cp: &Path, ctx: &Map<String, Value>, langs: &[String]) -> Result<Vec<Map<String, Value>>, String> {
+    let conf = cfg(cp);
     let g = |k: &str| ctx.get(k).cloned().unwrap_or(Value::Null);
     let t = |k: &str| crate::util::truthy(ctx.get(k));
     let mut params: Vec<(String, Value)> = vec![
@@ -612,9 +605,10 @@ fn subs_search(c: &crate::routes::Ctx, video_rel: &str, langs: Option<Vec<String
     ctx.insert("hash".into(), hash.map(Value::String).unwrap_or(Value::Null));
     let fname = Path::new(video_rel).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let (mut results, mut errors) = (vec![], vec![]);
+    let cp: &Path = &c.app.config;
     std::thread::scope(|s| {
-        let a = if os { Some(s.spawn(|| os_search(c, &ctx, &langs))) } else { None };
-        let b = if subdl { Some(s.spawn(|| subdl_search(c, &ctx, &langs))) } else { None };
+        let a = if os { Some(s.spawn(|| os_search(cp, &ctx, &langs))) } else { None };
+        let b = if subdl { Some(s.spawn(|| subdl_search(cp, &ctx, &langs))) } else { None };
         for (name, h) in [("OpenSubtitles", a), ("SubDL", b)] {
             if let Some(h) = h {
                 match h.join() {
@@ -756,7 +750,7 @@ fn subs_download(c: &crate::routes::Ctx, video_rel: &str, sub_id: &str, lang: Op
     let mut ext = ".srt".to_string();
     let text = if let Some(id) = sub_id.strip_prefix("os:") {
         let fid: i64 = id.trim().parse().map_err(|_| format!("invalid literal for int() with base 10: '{}'", id))?;
-        let headers = os_headers(c, true)?;
+        let headers = os_headers(&c.app.config, true)?;
         let r = match http_json(&format!("{}/download", os_base()), "POST", &headers, Some(&json!({"file_id": fid, "sub_format": "srt"}))) {
             Ok(r) => r,
             Err(HErr::Status(code, _, p)) => {
@@ -764,7 +758,7 @@ fn subs_download(c: &crate::routes::Ctx, video_rel: &str, sub_id: &str, lang: Op
                 if code == 406 || p.get("remaining").is_some() {
                     let tr = |k: &str| if crate::util::truthy(p.get(k)) { Some(py_str(p.get(k))) } else { None };
                     let reset = tr("reset_time").or_else(|| tr("reset_time_utc")).unwrap_or_else(|| "tomorrow".into());
-                    let more = if crate::util::truthy(cfg(c).get("os_username")) {
+                    let more = if crate::util::truthy(cfg(&c.app.config).get("os_username")) {
                         ""
                     } else {
                         " Add your free OpenSubtitles username & password in Settings to get 20 a day."
@@ -772,7 +766,10 @@ fn subs_download(c: &crate::routes::Ctx, video_rel: &str, sub_id: &str, lang: Op
                     return Err(format!("OpenSubtitles daily download limit reached (resets {}).{}", reset, more));
                 }
                 if code == 401 {
-                    token().token = None;
+                    {
+                        let mut t = token();
+                        t.token = None;
+                    }
                     return Err("OpenSubtitles needs you to log in again — check the username/password in Settings.".into());
                 }
                 if crate::util::truthy(p.get("message")) {
@@ -887,7 +884,7 @@ fn subs_auto(c: &crate::routes::Ctx, video_rel: &str) -> Result<Value, String> {
 fn save_subs_config(c: &crate::routes::Ctx, body: &Value) -> Result<Value, String> {
     let b = body.as_object().cloned().unwrap_or_default();
     let tr = |k: &str| crate::util::truthy(b.get(k));
-    let mut conf = cfg(c);
+    let mut conf = cfg(&c.app.config);
     for k in ["os_api_key", "os_username", "os_password", "subdl_api_key"] {
         if let Some(v) = b.get(k).filter(|v| !v.is_null()) {
             let mut v = py_str(Some(v)).trim().to_string();
@@ -927,7 +924,7 @@ fn save_subs_config(c: &crate::routes::Ctx, body: &Value) -> Result<Value, Strin
         }
     }
     if ct("os_username") && (tr("os_username") || tr("os_password")) {
-        os_login(c, true)?;
+        os_login(&c.app.config, true)?;
         msgs.push("OpenSubtitles account connected".into());
     }
     if ct("subdl_api_key") && tr("subdl_api_key") {
