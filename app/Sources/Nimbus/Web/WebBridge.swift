@@ -174,10 +174,8 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     /// HTTPS to the connected server: its self-signed certificate must match the pinned fingerprint.
-    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
-                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        let (disposition, credential) = RemoteAuth.evaluate(challenge)
-        completionHandler(disposition, credential)
+    func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        RemoteAuth.evaluate(challenge)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

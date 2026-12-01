@@ -48,9 +48,11 @@ def make_app(name, mock_port, subs_base=None, extra_cfg=None, fresh=True):
     env = {"TMDB_BASE": mb + "/3", "TMDB_IMG": mb + "/t/p/", "FANART_BASE": mb + "/fanart/v3"}
     return app, env
 def start_server(app, env, port, library=None, extra_env=None):
-    e = dict(os.environ, PORT=str(port), NIMBUS_LIBRARY=str(library or (ENV / "library")), **env, **(extra_env or {}))
+    e = dict(os.environ, PORT=str(port), NIMBUS_LIBRARY=str(library or (ENV / "library")), **env)
+    e.pop("NIMBUS_P2P", None); e.update(extra_env or {})
     log = open(app / "qa_server.log", "a")
     if BIN:
+        e.setdefault("NIMBUS_P2P", "0")              # iroh off unless a test asks for it (it talks to relay servers)
         e["NIMBUS_STATIC"] = str(app / "static")
         cmd = [str(Path(BIN).resolve())]
     else:

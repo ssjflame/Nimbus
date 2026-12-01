@@ -9,8 +9,14 @@ license = "GPL-3.0-or-later"
 name = "nimbus-server"
 path = "src/main.rs"
 
+[workspace]
+members = [".", "p2p-client"]
+default-members = [".", "p2p-client"]
+resolver = "2"
+
 [dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "time", "sync"] }
+iroh = "1"
 tokio-util = { version = "0.7", features = ["io"] }
 axum = "0.7"
 serde = { version = "1", features = ["derive"] }

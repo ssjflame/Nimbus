@@ -1,0 +1,177 @@
+//! Zero-setup remote access over iroh: phones reach this server from anywhere without port forwarding or a VPN.
+//!
+//! The server runs an iroh endpoint with a key kept in DATA/p2p.key, so its id never changes. A client (the
+//! `nimbus-p2p` crate in ../p2p-client) connects to that id, directly when the routers allow it and through a relay
+//! otherwise; either way the traffic is encrypted end to end. Every stream the client opens is piped to an internal
+//! loopback listener that serves the normal HTTP API, with one difference: requests arriving this way are treated
+//! as coming from the internet, so they need the same sign-in tokens as any other remote device.
+use iroh::endpoint::{presets, Connection, RecvStream, RelayMode, SendStream};
+use iroh::{Endpoint, RelayUrl, SecretKey};
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use tokio::io::AsyncWriteExt;
+
+pub const ALPN: &[u8] = b"nimbus/http/1";
+
+struct Client {
+    n: u64,
+    id: String,
+    since: f64,
+    conn: Connection,
+}
+
+struct Running {
+    endpoint: Endpoint,
+    id: String,
+    custom_relays: Vec<String>,
+    clients: Mutex<Vec<Client>>,
+}
+
+static RUNNING: OnceLock<Running> = OnceLock::new();
+static LAST_ERROR: Mutex<String> = Mutex::new(String::new());
+static COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn load_or_create_key(data: &Path) -> Result<SecretKey, String> {
+    let f = data.join("p2p.key");
+    if let Ok(text) = std::fs::read_to_string(&f) {
+        if let Some(bytes) = crate::util::unhex(text.trim()) {
+            if let Ok(arr) = <[u8; 32]>::try_from(bytes.as_slice()) {
+                return Ok(SecretKey::from_bytes(&arr));
+            }
+        }
+        return Err(format!("{} is damaged. Delete it to get a new server id (devices will need to pair again).", f.display()));
+    }
+    let key = SecretKey::generate();
+    std::fs::write(&f, crate::util::hex(&key.to_bytes())).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(key)
+}
+
+/// {id, relays} for /api/auth/state and the pairing QR, once the endpoint is up.
+pub fn public_info() -> Option<Value> {
+    let r = RUNNING.get()?;
+    let mut relays: Vec<String> = r.endpoint.addr().relay_urls().map(|u| u.to_string()).collect();
+    if relays.is_empty() {
+        relays = r.custom_relays.clone();
+    }
+    Some(json!({"id": r.id, "relays": relays, "alpn": String::from_utf8_lossy(ALPN)}))
+}
+
+pub fn node_id() -> Option<String> {
+    RUNNING.get().map(|r| r.id.clone())
+}
+
+/// For the owner: is it running, and how is each device connected right now?
+pub fn status(enabled: bool) -> Value {
+    let r = match RUNNING.get() {
+        Some(r) => r,
+        None => {
+            let err = LAST_ERROR.lock().map(|e| e.clone()).unwrap_or_default();
+            return json!({"enabled": enabled, "running": false, "error": err, "clients": []});
+        }
+    };
+    let clients: Vec<Value> = r
+        .clients
+        .lock()
+        .map(|cs| {
+            cs.iter()
+                .map(|c| {
+                    let mut path = "connecting";
+                    let mut rtt = Value::Null;
+                    let paths = c.conn.paths();
+                    for p in paths.iter() {
+                        if p.is_selected() {
+                            path = if p.is_relay() { "relay" } else { "direct" };
+                            rtt = json!(p.rtt().as_millis() as u64);
+                        }
+                    }
+                    json!({"id": c.id, "since": c.since as i64, "path": path, "rttMs": rtt})
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let info = public_info().unwrap_or(json!({}));
+    json!({"enabled": enabled, "running": true, "id": r.id, "relays": info["relays"], "customRelays": r.custom_relays, "clients": clients})
+}
+
+async fn tunnel(mut send: SendStream, mut recv: RecvStream, port: u16) {
+    let tcp = match tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
+        Ok(t) => t,
+        Err(_) => return,
+    };
+    let (mut r, mut w) = tcp.into_split();
+    let up = async {
+        let _ = tokio::io::copy(&mut recv, &mut w).await;
+        let _ = w.shutdown().await;
+    };
+    let down = async {
+        let _ = tokio::io::copy(&mut r, &mut send).await;
+        let _ = send.finish();
+    };
+    tokio::join!(up, down);
+}
+
+/// Start the endpoint and keep accepting devices. `internal_port` is the loopback listener whose requests count as
+/// "from the internet"; `allowed` is asked before every stream (false while no owner account exists).
+pub async fn start(data: &Path, relays: Vec<String>, internal_port: u16, allowed: Arc<dyn Fn() -> bool + Send + Sync>) -> Result<String, String> {
+    if let Some(r) = RUNNING.get() {
+        return Ok(r.id.clone());
+    }
+    let res = start_inner(data, relays, internal_port, allowed).await;
+    if let Err(e) = &res {
+        if let Ok(mut l) = LAST_ERROR.lock() {
+            *l = e.clone();
+        }
+    }
+    res
+}
+
+async fn start_inner(data: &Path, relays: Vec<String>, internal_port: u16, allowed: Arc<dyn Fn() -> bool + Send + Sync>) -> Result<String, String> {
+    let key = load_or_create_key(data)?;
+    let mut builder = Endpoint::builder(presets::N0).secret_key(key).alpns(vec![ALPN.to_vec()]);
+    let mut custom: Vec<RelayUrl> = vec![];
+    for r in &relays {
+        custom.push(r.parse::<RelayUrl>().map_err(|_| format!("'{}' is not a relay address (expected https://…)", r))?);
+    }
+    if !custom.is_empty() {
+        builder = builder.relay_mode(RelayMode::custom(custom));
+    }
+    let endpoint = builder.bind().await.map_err(|e| format!("Couldn't start the direct-connection service: {}", e))?;
+    let id = endpoint.id().to_string();
+    let _ = RUNNING.set(Running { endpoint: endpoint.clone(), id: id.clone(), custom_relays: relays, clients: Mutex::new(vec![]) });
+    tokio::spawn(async move {
+        while let Some(incoming) = endpoint.accept().await {
+            let allowed = allowed.clone();
+            tokio::spawn(async move {
+                let conn = match incoming.await {
+                    Ok(c) => c,
+                    Err(_) => return,
+                };
+                let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+                if let Some(r) = RUNNING.get() {
+                    if let Ok(mut cs) = r.clients.lock() {
+                        cs.push(Client { n, id: conn.remote_id().to_string(), since: crate::util::now(), conn: conn.clone() });
+                    }
+                }
+                while let Ok((send, recv)) = conn.accept_bi().await {
+                    if !allowed() {
+                        break;
+                    }
+                    tokio::spawn(tunnel(send, recv, internal_port));
+                }
+                if let Some(r) = RUNNING.get() {
+                    if let Ok(mut cs) = r.clients.lock() {
+                        cs.retain(|c| c.n != n);
+                    }
+                }
+            });
+        }
+    });
+    Ok(id)
+}

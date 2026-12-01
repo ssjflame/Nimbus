@@ -522,7 +522,11 @@ impl Accounts {
             self.save(&mut g);
         }
         let name = if name.is_empty() { self.default_server_name() } else { name };
-        json!({"id": id, "name": name, "version": self.version})
+        let mut out = json!({"id": id, "name": name, "version": self.version});
+        if let Some(p) = crate::p2p::public_info() {
+            out["p2p"] = p; // zero-setup remote access: the iroh id (and relay) other devices connect to
+        }
+        out
     }
 
     pub fn is_setup(&self) -> bool {
@@ -780,13 +784,17 @@ impl Accounts {
             }
             o
         };
-        format!(
+        let mut link = format!(
             "nimbus://pair?u={}&c={}&s={}&f={}",
             enc(&self.base_urls(req).join(",")),
             enc(code),
             enc(&py_str(info.get("id"))),
             enc(&py_str(info.get("fingerprint")))
-        )
+        );
+        if let Some(n) = crate::p2p::node_id() {
+            link.push_str(&format!("&n={}", enc(&n)));
+        }
+        link
     }
 
     fn pair_start(&self, req: &Req, uid: &str) -> Value {
