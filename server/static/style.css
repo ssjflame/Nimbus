@@ -2502,3 +2502,76 @@ button, .btn, .round-btn, a.btn, [role="button"] { cursor: pointer; -webkit-tap-
 .episode { transition: background .2s; }
 .episode:hover { background: rgba(255,255,255,.06); }
 .episode.current { background: rgba(255,255,255,.08); }
+
+/* ---------- Shared disclosure toggle ("Advanced ▸"): a clear round chevron button + label, used app-wide ---------- */
+.disc { margin-top: 18px; }
+.disc > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 10px; padding: 6px 4px 6px 0;
+  color: var(--text-dim); font-weight: 700; font-size: 15px; border-radius: var(--r-md, 8px); user-select: none; }
+.disc > summary::-webkit-details-marker { display: none; }
+.disc > summary:hover { color: var(--text); }
+.disc > summary:focus-visible { outline: 2px solid var(--focus, #fff); outline-offset: 3px; }
+.disc-chev { width: 28px; height: 28px; flex: none; border-radius: 50%; display: grid; place-items: center;
+  border: 1.5px solid var(--border, rgba(255,255,255,.22)); background: var(--surface, rgba(255,255,255,.06)); color: var(--text);
+  transition: transform .22s cubic-bezier(.2,.8,.2,1), background .15s, border-color .15s; }
+.disc-chev svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.disc > summary:hover .disc-chev { border-color: var(--text); background: var(--surface-2, rgba(255,255,255,.12)); }
+.disc[open] > summary .disc-chev { transform: rotate(90deg); }
+.disc-hint { font-weight: 500; font-size: 13px; color: var(--text-faint, #888); }
+.disc-body { padding-top: 14px; }
+
+/* ---------- Library & Settings: concise section cards ---------- */
+.lib-btn { gap: 6px; }
+.lib-btn svg path, .lib-btn svg rect { stroke: currentColor; }
+.set-card { background: var(--bg-elev, #1a1a1a); border: 1px solid var(--border, rgba(255,255,255,.08)); border-radius: var(--r-lg, 12px);
+  padding: 18px 20px; margin-bottom: 14px; max-width: 920px; }
+.set-card > h3 { font-size: 17px; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
+.set-sub { color: var(--text-dim, #aaa); font-size: 13.5px; line-height: 1.45; margin: 0 0 14px; }
+.set-sub a { color: var(--accent); }
+.set-sub:empty { display: none; }
+.set-opt { font-size: 11px; font-weight: 600; color: var(--text-faint, #888); border: 1px solid var(--border, rgba(255,255,255,.15));
+  border-radius: 999px; padding: 1px 8px; text-transform: uppercase; letter-spacing: .04em; }
+.set-row { display: flex; gap: 10px; align-items: center; }
+.set-row .field { flex: 1; margin: 0; }
+.set-card .form { margin: 0; }
+.set-foot { color: var(--text-faint, #888); font-size: 13px; margin: 18px 0 8px; }
+.link-btn { background: none; border: 0; color: var(--text-dim, #bbb); font: inherit; cursor: pointer; padding: 0; text-decoration: underline; text-underline-offset: 3px; }
+.link-btn:hover { color: var(--text); }
+kbd { display: inline-block; min-width: 22px; padding: 2px 7px; border-radius: var(--r-xs, 4px); border: 1px solid var(--border, rgba(255,255,255,.2));
+  background: var(--surface, rgba(255,255,255,.06)); font: 600 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; text-align: center; color: var(--text); }
+.lib-h { font-size: 17px; margin: 26px 0 12px; }
+.lib-folders-card .lf-list { margin-top: 2px; }
+.seg { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--surface, rgba(255,255,255,.06)); border: 1px solid var(--border, rgba(255,255,255,.1)); margin-bottom: 16px; }
+.seg button { background: none; border: 0; color: var(--text-dim, #bbb); font: 600 14px/1 inherit; padding: 8px 18px; border-radius: 999px; cursor: pointer; transition: background .15s, color .15s; }
+.seg button.on { background: var(--text, #fff); color: var(--bg, #141414); }
+.seg button:not(.on):hover { color: var(--text); }
+.add-custom .drop { min-height: 72px; }
+.ac-form .field label { font-size: 13px; }
+
+/* ---------- Keyboard shortcuts overlay ---------- */
+.kb-overlay { position: fixed; inset: 0; z-index: 9000; background: rgba(0,0,0,.6); backdrop-filter: blur(6px); display: grid; place-items: center; animation: fadeIn .15s ease; }
+.kb-card { width: min(520px, calc(100vw - 32px)); max-height: 80vh; overflow: auto; background: var(--bg-elev, #1b1b1b); border: 1px solid var(--border, rgba(255,255,255,.1));
+  border-radius: var(--r-xl, 16px); padding: 20px 22px; box-shadow: 0 24px 60px rgba(0,0,0,.5); }
+.kb-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.kb-head h3 { font-size: 19px; margin: 0; }
+.kb-x { width: 32px; height: 32px; }
+.kb-group h4 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-faint, #888); margin: 14px 0 6px; }
+.kb-row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--border, rgba(255,255,255,.06)); font-size: 14px; }
+.kb-row:last-child { border-bottom: 0; }
+
+/* Playback · audio language (lang.js) */
+.nl-audio .nl-help { color: var(--text-dim); font-size: 13.5px; margin: 2px 0 12px; }
+.nl-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.nl-chips button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px; font-weight: 800; font-size: 13px; border: 1.5px solid rgba(255,255,255,.2); color: var(--text-soft); }
+.nl-chips button:hover { color: #fff; }
+.nl-chips button.on { background: #fff; color: var(--bg-deep); border-color: #fff; }
+.nl-chips button b { background: var(--accent); color: #fff; border-radius: 999px; min-width: 18px; height: 18px; display: inline-grid; place-items: center; font-size: 11px; }
+.nl-row { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; cursor: pointer; }
+.nl-row input { margin-top: 3px; accent-color: var(--accent); }
+.nl-row span { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.nl-row small { color: var(--text-faint); font-size: 12.5px; }
+.nl-reset { margin-top: 8px; }
+/* Mounted settings sections share the card look */
+.manage .tab-body > .th-section, .manage .tab-body > .fx-data { background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 18px 20px; max-width: 920px; margin: 0 0 16px; }
+.manage .tab-body > .th-section > h3, .manage .tab-body > .fx-data > h3 { margin: 0 0 4px !important; font-size: 17px; }
+.manage .tab-body > .th-section > .sub, .manage .tab-body > .fx-data > .sub { margin-bottom: 14px !important; font-size: 13.5px; color: var(--text-dim); }
+.enc-defaults > .enc-muted:first-of-type { margin-bottom: 12px; }
