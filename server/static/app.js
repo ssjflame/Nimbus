@@ -2451,14 +2451,21 @@ function renderBrowse(app, kind) {
   const page = kind === "show" ? "shows" : kind === "movie" ? "movies" : "home";
   const avail = AVAIL().filter((t) => !kind || t.type === kind);
   let rows;
+  let holder = null;   // keeps the hero's space while its pick is still on the way, so the rows never jump down
   const placeHero = (el) => {   // the popular pool arrived after the page rendered: slot the hero in at the top
     if (!el || hero || !document.body.contains(rows)) return;
-    hero = el; rows.before(hero); rows.classList.remove("page-top"); rows.querySelector(".page-title")?.remove();
+    hero = el;
+    if (holder && holder.isConnected) { hero.classList.add("hero-arrive"); holder.replaceWith(hero); } else rows.before(hero);
+    holder = null; rows.classList.remove("page-top"); rows.querySelector(".page-title")?.remove();
   };
   const first = chooseHero(page, avail, (t) => placeHero(heroEl([t], page)));
   let hero = first ? heroEl([first], page) : null;
   if (hero) app.append(hero);
-  rows = h(`<div class="rows${hero ? "" : " page-top"}"></div>`);
+  else if (ONLINE && TMDB) {   // a hero is expected: hold its place (given up after a while if nothing comes)
+    holder = h(`<section class="hero hero-card hero-ph" aria-hidden="true"><div class="hero-frame"></div></section>`); app.append(holder);
+    setTimeout(() => { if (holder && holder.isConnected && !hero) { holder.remove(); holder = null; if (document.body.contains(rows)) { rows.classList.add("page-top"); if (!rows.querySelector(".page-title")) rows.prepend(pageTitle()); } } }, 9000);
+  }
+  rows = h(`<div class="rows${hero || holder ? "" : " page-top"}"></div>`);
   app.append(rows);
   const f = getFilter(page);
   if (f.avail !== "not") f.avail = availMode() === "all" ? "all" : "have";   // prefs may have arrived after the filter was made
@@ -2514,7 +2521,8 @@ function renderBrowse(app, kind) {
       body.append(tmdbFooter());
     });
   };
-  if (!hero) rows.append(h(`<h1 class="page-title">${kind === "show" ? "Shows" : kind === "movie" ? "Movies" : "Home"}</h1>`));
+  const pageTitle = () => h(`<h1 class="page-title">${kind === "show" ? "Shows" : kind === "movie" ? "Movies" : "Home"}</h1>`);
+  if (!hero && !holder) rows.append(pageTitle());
   rows.append(filterBar(page, { avail: true, type: !kind }, fill), body);
   fill();
 }
@@ -4770,6 +4778,7 @@ function renderManage(app, tab) {
     window.NimbusParental?.mountSettings(anchor);   // this profile's limits (parental.js)
   }
   window.NimbusTheme?.mountSettings(body);   // Settings → Appearance (theme.js)
+  window.NimbusMotion?.mountSettings(body);   // Settings → Appearance → Animations: Full / Subtle / Off (motion.js)
   window.NimbusRecs?.mountSettings(body);   // Settings → Recommendations ▸ (recs.js)
   window.NimbusLists?.mountSettings(body);   // Settings → Lists · priority lists (lists.js)
   if (CAN_ADMIN) window.NimbusFilters?.mountData(body);   // Settings → Data · backups (filters.js) — owner / co-owner
