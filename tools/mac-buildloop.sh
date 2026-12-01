@@ -205,6 +205,26 @@ vpn_check() {
   [ "$want" = "$(cat "$LOGS/vpn.done" 2>/dev/null)" ] && return
   echo "$want" > "$LOGS/vpn.done"; vpn_diag; status "vpn: facts saved"
 }
+# .buildlogs/logcat.request (any new word): the phone app's recent log at every level (player, ExoPlayer, network), the
+# Mac's Nimbus server log tail and the installed app's version, for diagnosing playback. Read-only.
+logcat_dump() {
+  pid=$(adb shell pidof "$APP_ID" 2>/dev/null | tr -d '\r')
+  { echo "app pid: ${pid:-not running}"; date
+    if [ -n "$pid" ]; then adb logcat -d -t 6000 --pid="$pid" 2>&1 | grep -E 'NimbusPlayer|Nimbus|ExoPlayer|MediaCodec|HlsMedia|Hls|Playback|okhttp|Http|AndroidRuntime| E | W ' | tail -1500
+    else adb logcat -d -t 6000 2>&1 | grep -E 'NimbusPlayer|ExoPlayer|HlsMedia' | tail -800; fi
+  } > "$LOGS/logcat_play.txt" 2>&1
+  { /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' /Applications/Nimbus.app/Contents/Info.plist 2>&1
+    ls -la /Applications/Nimbus.app/Contents/Resources/server/transcode.py 2>&1
+    echo "--- server.log (last 600 lines)"; tail -600 "$HOME/Library/Logs/Nimbus/server.log" 2>&1
+    echo "--- ffmpeg processes"; ps -axo pid,etime,pcpu,command 2>/dev/null | grep -i '[f]fmpeg' | cut -c1-400
+  } > "$LOGS/mac_server.txt" 2>&1
+}
+logcat_check() {
+  [ -f "$LOGS/logcat.request" ] || return
+  want=$(cat "$LOGS/logcat.request" 2>/dev/null); [ -n "$want" ] || return
+  [ "$want" = "$(cat "$LOGS/logcat.done" 2>/dev/null)" ] && return
+  echo "$want" > "$LOGS/logcat.done"; logcat_dump; status "logcat: saved"
+}
 tools; vpn_diag; status "build loop started"; LAST=""; FIRST=1; SIG="$(toolsig)"; ARC=1; SELF=$(cksum < "$0")
 while true; do
   git fetch -q origin main 2>/dev/null
@@ -229,6 +249,7 @@ while true; do
   fi
   tour_check
   vpn_check
+  logcat_check
   shadow_check
   sleep 20
 done
