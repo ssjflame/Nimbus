@@ -8361,6 +8361,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 snap = nimbus_presence.snapshot()
                 snap["summary"] = nimbus_presence.summary(snap)
                 return self.send_json(snap)
+            if path == "/api/p2p/status":   # zero-setup remote access (remote.py): running?, server id, connected devices
+                if not self.can_admin():
+                    return self.send_error_json(403, "Only the owner can see this.")
+                return self.send_json(nimbus_remote.p2p_status())
             if path == "/api/remote/status":   # remote access: addresses, HTTPS fingerprint, router rule (host only)
                 if not self.can_admin():
                     return self.send_error_json(403, "Remote access is set up on the computer running Nimbus.")
@@ -8770,6 +8774,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.title_requests(url)
             if path.startswith("/api/stream/") and n <= 65536 and stream_post(self, path):   # on-the-fly conversion (transcode.py): any viewer
                 return
+            if path == "/api/p2p/settings":   # {enabled?, relays?}: owner, never through the gateway itself
+                if not self.can_admin() or nimbus_remote.via_p2p(self) or n > 10000:
+                    self.close_connection = True
+                    return self.send_error_json(403, "Only the owner can change this, on the server's own network.")
+                try:
+                    return self.send_json(nimbus_remote.set_p2p_settings(self.read_body_json() if n else {}))
+                except ValueError as e:
+                    return self.send_error_json(400, str(e))
             if path.startswith("/api/remote/"):   # remote access settings: only ever from this computer itself
                 if not self.is_this_computer() or not self.can_admin() or n > 4096:
                     self.close_connection = True

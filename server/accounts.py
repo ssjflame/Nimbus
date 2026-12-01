@@ -213,7 +213,23 @@ def server_info():
     urls = _candidates()
     if urls:
         info["urls"] = urls
+    p2p = _p2p()
+    if p2p:
+        info["p2p"] = p2p   # zero-setup remote access: the iroh id (and relays) devices connect to from anywhere
     return info
+
+
+def _p2p():
+    r = _remote()
+    fn = getattr(r, "p2p_info", None) if r else None
+    if callable(fn):
+        try:
+            v = fn()
+            if isinstance(v, dict) and re.fullmatch(r"[0-9a-z]{16,128}", str(v.get("id", ""))):
+                return v
+        except Exception:
+            pass
+    return None
 
 
 def _default_server_name():
@@ -1004,9 +1020,10 @@ def _pair_link(h, code, urls=None):
     info = server_info()
     urls = list(_base_urls(h) if urls is None else urls)
     while True:
-        q = urllib.parse.urlencode({"u": ",".join(urls), "c": code, "s": info["id"], "f": info.get("fingerprint", "")},
-                                   safe=":/,")
-        link = "nimbus://pair?" + q
+        q = {"u": ",".join(urls), "c": code, "s": info["id"], "f": info.get("fingerprint", "")}
+        if info.get("p2p"):
+            q["n"] = info["p2p"]["id"]   # the iroh id alone is enough to connect from anywhere
+        link = "nimbus://pair?" + urllib.parse.urlencode(q, safe=":/,")
         if len(link) <= _QR_MAX_BYTES or len(urls) <= 1:
             return link
         urls.pop()

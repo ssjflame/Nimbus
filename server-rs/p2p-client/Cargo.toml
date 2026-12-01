@@ -13,6 +13,11 @@ crate-type = ["rlib", "cdylib", "staticlib"]
 name = "nimbus-p2p-proxy"
 path = "src/main.rs"
 
+# The server half for the Python server (the Rust server has it built in): see src/gateway.rs
+[[bin]]
+name = "nimbus-p2p-gateway"
+path = "src/gateway.rs"
+
 [features]
 # JNI entry points for the Android app (class app.nimbus.p2p.NimbusP2p). Build with cargo-ndk, see ../P2P.md.
 android = ["dep:jni"]

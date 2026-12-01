@@ -1,12 +1,17 @@
-"""End-to-end test of zero-setup remote access (iroh), Rust server only:
+"""End-to-end test of zero-setup remote access (iroh):
     NIMBUS_SERVER_BIN=../target/release/nimbus-server NIMBUS_P2P_PROXY=../target/release/nimbus-p2p-proxy python3 p2p_test.py
+    NIMBUS_P2P_GATEWAY=../target/release/nimbus-p2p-gateway NIMBUS_P2P_PROXY=… python3 p2p_test.py   # Python server + its helper
 Starts the server with an owner account, starts the client proxy against its iroh id, and uses the normal HTTP API
 through the tunnel (ping, sign-in gate, a ranged video request). Needs internet (iroh's relay servers)."""
 import http.client, json, os, re, subprocess, sys, time
 import harness as H
 BIN = os.environ.get("NIMBUS_SERVER_BIN", ""); PROXY = os.environ.get("NIMBUS_P2P_PROXY", "")
-if not BIN or not PROXY:
-    print("set NIMBUS_SERVER_BIN and NIMBUS_P2P_PROXY"); sys.exit(2)
+GW = os.environ.get("NIMBUS_P2P_GATEWAY", "")
+if not (BIN or GW) or not PROXY:
+    print("set NIMBUS_P2P_PROXY and NIMBUS_SERVER_BIN (Rust) or NIMBUS_P2P_GATEWAY (Python)"); sys.exit(2)
+if GW and not BIN:
+    os.environ["NIMBUS_P2P_GATEWAY"] = os.path.abspath(GW)
+print("server:", "Rust " + BIN if BIN else "Python + " + GW)
 SP = 8395
 PASS = FAIL = 0
 def ok(n, c, x=""):
