@@ -655,3 +655,11 @@ taste-profile cache key, so rows rebuild straight away.
   `ratings`). Deleting a profile deletes its `data/recs/<pid>.json`.
 - Front end: `static/recs.js` exposes `window.NimbusRecs` (`rateBtn`, `openRate`, `scoreLine`, `notIntBtn`,
   `notIntItem`, `mountSettings`, `openPanel`). Cards carry `data-tid` so "Not interested" can hide them.
+
+## Prowlarr (host only: loopback peer, localhost Host, same-origin)
+- `GET /api/prowlarr/config` → `{url, configured}`; `POST` `{url, key}` tests + saves, `{clear:true}` forgets.
+- `GET /api/prowlarr/indexers` → `{indexers:[{id,name}], selected}`; `POST {ids:[…]}` saves default indexers.
+- `GET /api/prowlarr/search?q=&kind=movie|show&year=&indexer=` → `{query, results:[{title, indexer, protocol, size, seeders, leechers, date, details, magnet, grab}]}`.
+  `grab` is an opaque id (valid 6 h) for torrent results whose `.torrent` link points at the configured Prowlarr; the link itself is never sent to the page.
+- `POST /api/prowlarr/grab {id}` → downloads the `.torrent` through Prowlarr (API key, no redirects, ≤5 MB, must be bencoded), saves it in `<data>/torrents/` and opens it with the default torrent app → `{opened:true}`; if Prowlarr redirects to a magnet link → `{magnet}` for the page to open. Unknown/expired id → 400, upstream problems → 502.
+- Mac app: the page asks the app to open magnet links with `{action:"openMagnet", url}`; only well-formed `magnet:?xt=urn:btih|btmh:` links from the Nimbus page (not iframes) are handed to macOS.
