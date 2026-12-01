@@ -1,0 +1,40 @@
+name: server-rs catalogue check (manual)
+
+# Quick feedback for work on a branch: a debug build of the Rust server, its unit tests, and the catalogue
+# differential test (the same requests to the Python and the Rust server against the fake TMDB).
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: rs-catalog-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server-rs
+          cache-on-failure: true
+          shared-key: rs-catalog-dev
+      - name: Build (debug)
+        run: cargo build 2>&1 | grep -v '^\s*Compiling\|^\s*Downloaded\|^\s*Downloading' | tail -n 150; test ${PIPESTATUS[0]} -eq 0
+      - name: Unit tests
+        run: cargo test 2>&1 | tail -n 60; test ${PIPESTATUS[0]} -eq 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Catalogue - the same requests to both servers
+        run: |
+          set -o pipefail
+          cd compat
+          NIMBUS_SERVER_BIN=../target/debug/nimbus-server python3 cat_diff.py 2>&1 | tail -n 150
+      - name: Server logs when something failed
+        if: failure()
+        run: tail -n 40 compat/env/catdiff/*/server.log || true
