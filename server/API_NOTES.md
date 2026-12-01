@@ -680,8 +680,19 @@ scrypt password hashes, devices with sha256 token hashes, pending invites, the s
   the owner with no login, unless the setting `requireLocalSignIn` is on.
 - `?p=<profile>` must be one of the caller's own profiles (else 403). `GET/POST /api/profiles` only see / change the
   caller's profiles (cap of 8 per person). Existing profiles and their state move to the owner at setup.
-- `can_manage` = this computer (as owner) or a signed-in owner/admin. Prowlarr endpoints stay host-only.
-- Roles: `owner` (one), `admin`, `member`.
+- Roles, highest first: `owner` (one) > `coowner` > `admin` > `member` (`rank` 3..0). Nobody can change a user of equal or higher rank.
+- Permissions per user (`perms`): `canAddToServer` (default: admin and up), `canDeleteFromServer` and `canManageUsers`
+  (default: owner / co-owner). Owner / co-owners flip them with `PATCH /api/users/<id> {perms:{…}}`; `canManageUsers`
+  never applies below co-owner. The owner always has everything.
+- `can_manage` (library edits, uploads, settings) = `canAddToServer`. Prowlarr endpoints = this computer, or any
+  signed-in user with `canAddToServer` (same-site or native requests only).
+- Up to 15 profiles per account.
+- A damaged `accounts.json` falls back to `accounts.json.bak`; with neither, other devices get `503` (never open access)
+  and this computer can run setup again.
+- For other server modules: `accounts.current_user(h)`, `accounts_active(h)`, `rank(user)`, `perms(user)`,
+  `has_perm(user, perm)`, `get_user(id)`, `list_users()`, `profile_user(pid)`, `request_profile(h)`, plus two hooks:
+  `add_request_check(fn(h, url, path) -> None | (status, msg))` and `add_json_filter(fn(h, path, obj) -> obj)`
+  (runs on every `send_json`; use it to hide titles per user / profile).
 
 | Endpoint | Notes |
 |---|---|
@@ -690,16 +701,16 @@ scrypt password hashes, devices with sha256 token hashes, pending invites, the s
 | `POST /api/auth/login` `{name,password,deviceName,platform}` | → `{token,user,device,server}`; 5 failures / 5 min per IP and per name → `429` + `Retry-After` |
 | `POST /api/auth/logout` | revokes this device's token, clears the cookie |
 | `POST /api/auth/password` `{current,new}` | signs out the user's other devices |
-| `POST /api/auth/settings` `{requireLocalSignIn?,serverName?}` | owner only |
+| `POST /api/auth/settings` `{requireLocalSignIn?,serverName?}` | owner / co-owner |
 | `DELETE /api/auth/account` `{password, confirm:"<name>", transferTo?}` | owner needs `transferTo` while other users exist; deleting the last account returns the server to "no accounts" (profiles stay) |
-| `GET /api/users` | admin+; each `{id,name,role,created,pending,devices,invite?}` |
-| `POST /api/users` `{name, role: admin|member}` | → `{user, invite:{code:"ABCDE-FGHJK", expires}}` (7 days; only the owner adds admins) |
+| `GET /api/users` | owner / co-owner; each `{id,name,role,rank,perms,canEdit,created,pending,devices,invite?}` |
+| `POST /api/users` `{name, role: coowner|admin|member, perms?}` | → `{user, invite:{code:"ABCDE-FGHJK", expires}}` (7 days; role must be below your own) |
 | `POST /api/users/<id>/invite` | new invite code for someone who hasn't joined |
-| `PATCH /api/users/<id>` `{role}` | owner only |
+| `PATCH /api/users/<id>` `{role?, perms?}` | owner / co-owner, on users below them |
 | `DELETE /api/users/<id>` | removes the user, their devices, profiles and state |
 | `POST /api/auth/invite/accept` `{code,name?,password,deviceName,platform}` | → `{token,user,device,server}` |
 | `GET /api/devices` | own devices `{id,name,platform,created,lastSeen,current}` |
-| `DELETE /api/devices/<id>` | own device (owner: any) |
+| `DELETE /api/devices/<id>` | own device (owner / co-owner: devices of people below them) |
 | `POST /api/pair/start` | signed-in user → `{code:"482 913", qr:"nimbus://pair?u=<urls>&c=<code>&s=<serverId>&f=<fingerprint>", qrSvg, expires}`; 5 min, single use, one live code per user |
 | `GET /api/pair/qr.svg?code=` | SVG QR of that link (built-in encoder, byte mode, level M) |
 | `POST /api/pair/claim` `{code,deviceName,platform}` | → `{token,user,device,server}`; 5 wrong codes kill live codes and lock the IP for 5 min |

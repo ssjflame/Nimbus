@@ -6447,8 +6447,9 @@ def profile_action(body, owner=None):
         color = int(body.get("color", 0)) % AVATAR_COLORS
         face = int(body.get("face", 0)) % AVATAR_FACES
         if action == "create":
-            if len(profiles) >= MAX_PROFILES:
-                raise ValueError(f"You can have up to {MAX_PROFILES} profiles")
+            cap = accounts.MAX_PROFILES_PER_ACCOUNT if owner else MAX_PROFILES
+            if len(profiles) >= cap:
+                raise ValueError(f"You can have up to {cap} profiles")
             if not name:
                 raise ValueError("Give the profile a name")
             pid = "p" + str(int(time.time() * 1000))[-9:]
@@ -7423,6 +7424,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     # ---- responses
     def send_json(self, obj, code=200):
+        obj = accounts.filter_json(self, obj)   # per-user / per-profile filters (parental controls), when registered
         body = json.dumps(obj, separators=(",", ":")).encode("utf-8")
         gz = len(body) > 1400 and accepts_gzip(self.headers.get("Accept-Encoding"))
         if gz:   # catalogue rows are ~0.4 MB of JSON: gzip makes them ~10x smaller (matters over Wi-Fi / Tailscale)
@@ -7586,15 +7588,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
     def can_use_prowlarr(self):
+        """Before accounts: this computer only. With accounts: also signed-in users who may add to the server."""
+        return accounts.can_use_prowlarr(self, self._can_use_prowlarr_legacy())
+
+    def _can_use_prowlarr_legacy(self):
         # A loopback peer alone is insufficient when this server is exposed through a proxy.
         host = self.headers.get("Host", "")
         if not self.is_local_host() or not re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?", host, re.I):
             return False
         origin = self.headers.get("Origin")
-        if origin and origin.lower() not in ("http://" + host.lower(), "https://" + host.lower()):
-            return False
-        a = getattr(self, "auth", None)   # with accounts on, the person at this computer must also be owner/admin
-        return a is None or not a.active or a.admin
+        return not origin or origin.lower() in ("http://" + host.lower(), "https://" + host.lower())
 
     def can_manage(self):
         """Uploads/edits are only allowed from the host computer (or your own Tailscale devices),
