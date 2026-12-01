@@ -29,6 +29,7 @@ mod remote;
 mod routes;
 mod security;
 mod state;
+mod subs;
 mod sync;
 mod titlerequests;
 mod transcode;

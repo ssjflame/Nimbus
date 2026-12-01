@@ -28,7 +28,7 @@ pub enum Level {
 const GET_USER: &[&str] = &[
     "/api/art/candidates", "/api/epthumb", "/api/library/filter", "/api/link/hidden", "/api/link/info", "/api/link/play",
     "/api/link/targets", "/api/markers", "/api/markers/prefetch", "/api/markers/status", "/api/mediainfo", "/api/play",
-    "/api/recs", "/api/recs/profile", "/api/shows/missing", "/api/subs/syncstatus", "/api/tidy/status",
+    "/api/recs", "/api/recs/profile", "/api/shows/missing", "/api/tidy/status",
 ];
 const GET_ADD: &[&str] = &[
     "/api/prowlarr/complete", "/api/prowlarr/episode", "/api/prowlarr/indexers", "/api/prowlarr/search", "/api/subs/search",
@@ -38,11 +38,11 @@ const GET_ADMIN: &[&str] = &["/api/backup", "/api/backups", "/api/link/sharing",
 const GET_LOCAL: &[&str] = &["/api/selfcheck"];
 const POST_USER: &[&str] = &[
     "/api/link/hide", "/api/link/send", "/api/link/unhide", "/api/recs/feedback", "/api/recs/rate", "/api/recs/settings",
-    "/api/subs/autosync", "/api/subs/offset",
+    "/api/subs/autosync",
 ];
 const POST_ADD: &[&str] = &[
     "/api/art/pin", "/api/autothumb", "/api/episodes", "/api/episodes/tmdb", "/api/markers", "/api/prowlarr/grab",
-    "/api/subs/auto", "/api/subs/delete", "/api/subs/download", "/api/tidy", "/api/tidy/apply", "/api/tidy/undo",
+    "/api/subs/auto", "/api/subs/download", "/api/tidy", "/api/tidy/apply", "/api/tidy/undo",
     "/api/titles", "/api/titles/update", "/api/tmdb", "/api/upload", "/api/vpn/ensure",
 ];
 const POST_ADMIN: &[&str] = &[
