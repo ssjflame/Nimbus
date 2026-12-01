@@ -73,6 +73,7 @@ import app.nimbus.android.ui.Loading
 import app.nimbus.android.ui.PrimaryButton
 import app.nimbus.android.ui.app
 import app.nimbus.android.ui.theme.Nimbus
+import app.nimbus.android.ui.tv.*
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -102,6 +103,8 @@ fun NumberPad(onDigit: (Char) -> Unit, onDelete: () -> Unit, onDone: (() -> Unit
                         Modifier.size(width = (keySize * 1.25f).dp, height = keySize.dp).clip(RoundedCornerShape(14.dp))
                             .background(if (focused) Color.White else if (ch == '>') Nimbus.Blue.copy(alpha = if (enabled) 1f else 0.35f) else Nimbus.SurfaceHigh)
                             .border(2.dp, if (focused) Nimbus.Sky else Color.Transparent, RoundedCornerShape(14.dp))
+                            .tvInitialFocus(enabled = ch == '1')
+                            .then(if (ch == '0' && onDone == null) Modifier.tvEdge(right = true) else Modifier)      // OK is greyed out: Right from 0 stays on 0
                             .clickable(interactionSource = src, indication = null, enabled = enabled) {
                                 when (ch) { '<' -> onDelete(); '>' -> onDone?.invoke(); else -> onDigit(ch) }
                             },

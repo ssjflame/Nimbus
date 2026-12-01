@@ -55,6 +55,7 @@ import app.nimbus.android.R
 import app.nimbus.android.data.Row as MediaRow
 import app.nimbus.android.data.Title
 import app.nimbus.android.ui.theme.Nimbus
+import app.nimbus.android.ui.tv.*
 import coil.compose.AsyncImage
 
 @Composable
@@ -107,7 +108,7 @@ fun TitleCard(t: Title, width: Dp, rank: Int? = null, progress: Float? = null, p
                 .onGloballyPositioned { bounds[0] = it.boundsInRoot() }
                 .clip(RoundedCornerShape(8.dp)).background(Nimbus.SurfaceHigh)
                 .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(8.dp))
-                .pressScale(src).clickable(interactionSource = src, indication = null) { CardOrigin.rect = bounds[0]; onClick() },
+                .tvRemember().pressScale(src).clickable(interactionSource = src, indication = null) { CardOrigin.rect = bounds[0]; onClick() },
         ) {
             AsyncImage(model = api?.abs(if (usePoster) t.poster else t.wide), contentDescription = t.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             if (t.card == null && !usePoster) {   // plain backdrop: no title baked in, so write it
@@ -131,7 +132,7 @@ fun TitleCard(t: Title, width: Dp, rank: Int? = null, progress: Float? = null, p
 fun RowHeader(title: String, gutter: Dp, onMore: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(start = gutter, end = gutter - 6.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = Nimbus.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (onMore != null) Text("View more", color = Nimbus.Dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onMore).padding(horizontal = 6.dp, vertical = 4.dp))
+        if (onMore != null) Text("View more", color = Nimbus.Dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(RoundedCornerShape(8.dp)).tvRemember().clickable(onClick = onMore).padding(horizontal = 6.dp, vertical = 4.dp))
     }
 }
 
@@ -139,7 +140,7 @@ fun RowHeader(title: String, gutter: Dp, onMore: (() -> Unit)? = null) {
 fun RowSection(row: MediaRow, cardWidth: Dp, gutter: Dp, progressOf: (Title) -> Float? = { null }, onOpen: (Title) -> Unit, onMore: (() -> Unit)? = null) {
     Column(Modifier.padding(top = 22.dp)) {
         RowHeader(row.title, gutter, onMore)
-        LazyRow(contentPadding = PaddingValues(horizontal = gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(Modifier.tvRow(), contentPadding = PaddingValues(horizontal = gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(row.items, key = { i, t -> "${row.key}:${t.id}:$i" }) { i, t ->
                 TitleCard(t, cardWidth, rank = if (row.top10) i + 1 else null, progress = progressOf(t)) { onOpen(t) }
             }

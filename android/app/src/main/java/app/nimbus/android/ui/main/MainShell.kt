@@ -72,6 +72,8 @@ import app.nimbus.android.data.Title
 import app.nimbus.android.ui.Wordmark
 import app.nimbus.android.ui.app
 import app.nimbus.android.ui.theme.Nimbus
+import app.nimbus.android.ui.tv.TvShell
+import app.nimbus.android.ui.tv.isTv
 
 enum class Tab(val label: String, val icon: ImageVector, val outline: ImageVector) {
     Home("Home", Icons.Filled.Home, Icons.Outlined.Home), Search("Search", Icons.Filled.Search, Icons.Outlined.Search),
@@ -116,7 +118,7 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
     val app = app()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val session = app.session.state.collectAsState().value
-    val tv = remember { ctx.packageManager.hasSystemFeature("android.software.leanback") }
+    val tv = remember { ctx.isTv() }
     val layout = layoutFor(size.widthSizeClass, session.gridColumns, session.pref("gridCard", "poster") == "poster", tv)
     var tab by rememberSaveable { mutableStateOf(startTab) }
     var stack by rememberSaveable { mutableStateOf(listOf<String>()) }     // details opened from details keep a back stack
@@ -177,12 +179,9 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
             }
         }
     } else {
-        // Android TV: side rail (easy with a remote), details take the page
-        Row(Modifier.fillMaxSize().background(Nimbus.Bg)) {
-            NimbusRail(tab) { tab = it; stack = emptyList() }
-            if (detail != null) key(detail.id) { DetailScreen(detail, data, layout, open) { back() } }
-            else content(Modifier.weight(1f))
-        }
+        // Android TV: side rail (easy with a remote); an opened title is drawn over the page, which stays alive underneath
+        // so Back lands on the same card at the same scroll position. See ui/tv/TvShell.kt
+        TvShell(tab, { tab = it; stack = emptyList() }, detail?.id, { back() }, content) { if (detail != null) key(detail.id) { DetailScreen(detail, data, layout, open) { back() } } }
     }
 }
 

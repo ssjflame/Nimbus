@@ -45,6 +45,7 @@ import app.nimbus.android.ui.*
 import app.nimbus.android.ui.player.PlayerActivity
 import app.nimbus.android.ui.theme.Accents
 import app.nimbus.android.ui.theme.Nimbus
+import app.nimbus.android.ui.tv.*
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -56,7 +57,7 @@ import kotlinx.serialization.json.put
 /** One line in a settings group: icon, title, optional detail on the right, chevron. */
 @Composable
 internal fun Item(icon: ImageVector, title: String, detail: String? = null, danger: Boolean = false, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).tvFocusKey(title).clickable(onClick = onClick).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = if (danger) Nimbus.Red else Nimbus.Dim, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(16.dp))
         Text(title, Modifier.weight(1f), color = if (danger) Nimbus.Red else Nimbus.Text, fontSize = 15.sp)
@@ -76,14 +77,17 @@ internal fun Group(title: String? = null, content: @Composable ColumnScope.() ->
 internal fun Hairline() = Box(Modifier.padding(start = 54.dp).fillMaxWidth().height(1.dp).background(Nimbus.Line))
 
 @Composable
-internal fun SubPage(title: String, onBack: () -> Unit, scroll: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+internal fun SubPage(title: String, onBack: () -> Unit, scroll: Boolean = true, ready: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalTvScope provides title) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().tvSafe(h = 16).tvEnter(title to ready)) {      // TV: focus moves into the page (again once its content has loaded)
         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Nimbus.Text) }
+            if (LocalTv.current) Spacer(Modifier.width(16.dp))      // TV: the remote's Back, so no on-screen arrow to step over
+            else IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Nimbus.Text) }
             Text(title, style = MaterialTheme.typography.titleLarge, color = Nimbus.Text)
         }
         Column(if (scroll) Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 28.dp) else Modifier.fillMaxSize(), content = content)
+    }
     }
 }
 
@@ -108,7 +112,8 @@ internal fun Choice(title: String, options: List<Pair<String, String>>, value: S
 internal fun Toggle(title: String, hint: String?, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { onChange(!on) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Text(title, color = Nimbus.Text, fontSize = 15.sp); if (hint != null) Text(hint, color = Nimbus.Faint, fontSize = 12.sp) }
-        Switch(checked = on, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = Nimbus.Blue, checkedThumbColor = Color.White, uncheckedTrackColor = Nimbus.SurfaceHigh, uncheckedBorderColor = Color.Transparent, uncheckedThumbColor = Nimbus.Dim))
+        Switch(checked = on, onCheckedChange = if (LocalTv.current) null else onChange,      // TV: the row is the one thing to select
+             colors = SwitchDefaults.colors(checkedTrackColor = Nimbus.Blue, checkedThumbColor = Color.White, uncheckedTrackColor = Nimbus.SurfaceHigh, uncheckedBorderColor = Color.Transparent, uncheckedThumbColor = Nimbus.Dim))
     }
 }
 
@@ -128,10 +133,10 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
         "account" -> AccountPage(back)
         "profile" -> ProfileEditPage(back)
         "library" -> LocalLibraryPage(back)
-        else -> Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) {
+        else -> Column(Modifier.fillMaxSize().statusBarsPadding().tvSafe(h = 16).tvEnter(scope = "you", steal = false).verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) {
             val ratings = remember(data.version) { app.sync?.keys("rating/")?.size ?: 0 }
             Column(Modifier.fillMaxWidth().padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                ProfileAvatar(84.dp, Modifier.clip(RoundedCornerShape(20.dp)).clickable { page = "profile" })
+                ProfileAvatar(84.dp, Modifier.clip(RoundedCornerShape(20.dp)).tvFocusKey("avatar").clickable { page = "profile" })
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(s.profileName ?: "You", style = MaterialTheme.typography.titleLarge, color = Nimbus.Text)
@@ -141,9 +146,9 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Switch profile", color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).clickable { app.session.update { it.copy(profileId = null, profileName = null, profileAvatar = null) } }.padding(horizontal = 16.dp, vertical = 8.dp))
+                        modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).tvFocusKey("Switch profile").clickable { app.session.update { it.copy(profileId = null, profileName = null, profileAvatar = null) } }.padding(horizontal = 16.dp, vertical = 8.dp))
                     Text("Edit profile", color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).clickable { page = "profile" }.padding(horizontal = 16.dp, vertical = 8.dp))
+                        modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).tvFocusKey("Edit profile").clickable { page = "profile" }.padding(horizontal = 16.dp, vertical = 8.dp))
                 }
             }
             Group {
@@ -191,7 +196,7 @@ private fun RequestsPage(onBack: () -> Unit) {
     var list by remember { mutableStateOf<List<JsonObject>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { try { list = app.api?.requests() ?: emptyList() } catch (e: Exception) { list = emptyList(); error = if ((e as? ApiException)?.code == 404) "This server doesn't take requests yet. Update Nimbus on the server." else e.message } }
-    SubPage("Requests", onBack) {
+    SubPage("Requests", onBack, ready = list != null) {
         val l = list
         when {
             l == null -> Box(Modifier.fillMaxWidth().height(160.dp)) { Loading() }
@@ -200,7 +205,7 @@ private fun RequestsPage(onBack: () -> Unit) {
             else -> l.forEach { r ->
                 val status = r.s("status") ?: "pending"
                 val colour = when (status) { "available" -> Nimbus.Ok; "declined" -> Nimbus.Red; "approved" -> Nimbus.Sky; else -> Nimbus.Dim }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).tvReadable(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(64.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(Nimbus.SurfaceHigh)) { AsyncImage(model = app.api?.abs(r.s("poster")), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
@@ -281,7 +286,7 @@ private fun AdvancedPage(onBack: () -> Unit) {
         Group("Downloads") {
             Toggle("Download on Wi-Fi only", null, s.flag("wifiOnly", true)) { flag("wifiOnly", it) }
             Hairline()
-            val tvBox = LocalContext.current.packageManager.hasSystemFeature("android.software.leanback")
+            val tvBox = LocalContext.current.isTv()
             Toggle("Don't store downloads on this device", "On by default on TV boxes, which have little storage.", s.flag("noDownloads", tvBox)) { flag("noDownloads", it) }
         }
         Group("Interface") {
@@ -337,9 +342,9 @@ private fun AccountPage(onBack: () -> Unit) {
             Column {
                 Text("Your profiles, watch history, lists and ratings on ${s.serverName ?: "the server"} are removed for good. Films and shows on the server are not touched.", color = Nimbus.Dim)
                 Spacer(Modifier.height(12.dp))
-                OutlinedTextField(value = password, onValueChange = { password = it }, singleLine = true, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                OutlinedTextField(value = password, onValueChange = { password = it }, singleLine = true, label = { Text("Password") }, modifier = Modifier.tvField(), visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = typed, onValueChange = { typed = it }, singleLine = true, label = { Text("Type  ${s.userName ?: ""}  to confirm") })
+                OutlinedTextField(value = typed, onValueChange = { typed = it }, singleLine = true, label = { Text("Type  ${s.userName ?: ""}  to confirm") }, modifier = Modifier.tvField())
                 if (error != null) Text(error ?: "", color = Nimbus.Red, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
             }
         },
@@ -390,7 +395,7 @@ private fun LocalLibraryPage(onBack: () -> Unit) {
         }
         Group("Artwork and descriptions") {
             Column(Modifier.padding(16.dp)) {
-                OutlinedTextField(value = key, onValueChange = { key = it; note = null }, singleLine = true, label = { Text("TMDB key (optional)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = key, onValueChange = { key = it; note = null }, singleLine = true, label = { Text("TMDB key (optional)") }, modifier = Modifier.fillMaxWidth().tvField())
                 Spacer(Modifier.height(8.dp))
                 Text("Free at themoviedb.org → Settings → API → \"API Key\". Without one, Nimbus uses the file names and a frame from each video.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
                 Spacer(Modifier.height(10.dp))

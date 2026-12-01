@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.nimbus.android.ui.theme.Nimbus
+import app.nimbus.android.ui.tv.*
 
 /** (free bytes, total bytes) of the storage this app saves to. */
 fun deviceStorage(ctx: android.content.Context): Pair<Long, Long> = try {
@@ -41,7 +42,7 @@ fun StorageInfo(modifier: Modifier = Modifier, needBytes: Long = 0L) {
     val ctx = LocalContext.current
     val (free, total) = remember(needBytes) { deviceStorage(ctx) }
     if (total <= 0L) return
-    val tv = remember { ctx.packageManager.hasSystemFeature("android.software.leanback") }
+    val tv = remember { ctx.isTv() }
     val used by animateFloatAsState(((total - free).toFloat() / total).coerceIn(0f, 1f), tween(if (reduceMotion()) 0 else 600), label = "storage")
     val low = free < LOW_STORAGE_BYTES
     val wontFit = needBytes > 0 && needBytes > free - 500_000_000L
