@@ -27,12 +27,25 @@ const SCRYPT_R: u32 = 8;
 const SCRYPT_P: u32 = 1;
 const INVITE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
+fn is_zero64(n: &u64) -> bool {
+    *n == 0
+}
+fn is_zero32(n: &u32) -> bool {
+    *n == 0
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Pw {
     pub alg: String,
+    #[serde(default, skip_serializing_if = "is_zero64")]
     pub n: u64,
+    #[serde(default, skip_serializing_if = "is_zero32")]
     pub r: u32,
+    #[serde(default, skip_serializing_if = "is_zero32")]
     pub p: u32,
+    /// only in "pbkdf2-sha256" records (written by a Python server whose hashlib has no scrypt, e.g. macOS's own)
+    #[serde(default, skip_serializing_if = "is_zero64")]
+    pub iter: u64,
     pub salt: String,
     pub hash: String,
 }
@@ -264,18 +277,31 @@ fn scrypt_raw(pw: &[u8], salt: &[u8], log_n: u8, r: u32, p: u32, len: usize) -> 
 fn hash_pw(pw: &str) -> Pw {
     let salt = random_bytes(16);
     let h = scrypt_raw(pw.as_bytes(), &salt, SCRYPT_LOG_N, SCRYPT_R, SCRYPT_P, 32).unwrap_or_default();
-    Pw { alg: "scrypt".into(), n: 1u64 << SCRYPT_LOG_N, r: SCRYPT_R, p: SCRYPT_P, salt: hex(&salt), hash: hex(&h) }
+    Pw { alg: "scrypt".into(), n: 1u64 << SCRYPT_LOG_N, r: SCRYPT_R, p: SCRYPT_P, iter: 0, salt: hex(&salt), hash: hex(&h) }
 }
 
 pub(crate) fn verify_pw(pw: Option<&Value>, rec: Option<&Pw>) -> bool {
     let (pw, rec) = match (pw.and_then(|v| v.as_str()), rec) {
-        (Some(p), Some(r)) if r.alg == "scrypt" => (p, r),
+        (Some(p), Some(r)) if r.alg == "scrypt" || r.alg == "pbkdf2-sha256" => (p, r),
         _ => {
             // burn the same time as a real check so a missing user can't be told apart by timing
             let _ = scrypt_raw(b"x", &[b'0'; 16], SCRYPT_LOG_N, SCRYPT_R, SCRYPT_P, 32);
             return false;
         }
     };
+    if rec.alg == "pbkdf2-sha256" {
+        let (salt, want) = match (unhex(&rec.salt), unhex(&rec.hash)) {
+            (Some(s), Some(w)) => (s, w),
+            _ => return false,
+        };
+        if !(10000..=5000000).contains(&rec.iter) || want.is_empty() || want.len() > 32 {
+            return false;
+        }
+        let bytes = pw.as_bytes();
+        let bytes = if bytes.len() > 1024 { &bytes[..1024] } else { bytes };
+        let h = crate::parental::pbkdf2_sha256(bytes, &salt, rec.iter as u32);
+        return ct_eq(&hex(&h[..want.len()]), &hex(&want));
+    }
     if rec.n < 2 || !rec.n.is_power_of_two() || rec.n > (1 << 20) || rec.hash.len() < 2 {
         return false;
     }
@@ -1442,6 +1468,17 @@ impl Accounts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pbkdf2_records_from_python() {
+        // hashlib.pbkdf2_hmac("sha256", b"correct horse", bytes(range(16)), 10000, dklen=32).hex()
+        let rec: Pw = serde_json::from_value(json!({"alg": "pbkdf2-sha256", "iter": 10000, "salt": "000102030405060708090a0b0c0d0e0f", "hash": "e515070e0353a7db013961984b87babb9edccff4aadff4d081a0cfffc316e8bf"})).unwrap();
+        assert!(verify_pw(Some(&json!("correct horse")), Some(&rec)));
+        assert!(!verify_pw(Some(&json!("wrong horse")), Some(&rec)));
+        assert_eq!(serde_json::to_value(&rec).unwrap().as_object().unwrap().keys().cloned().collect::<Vec<_>>(), vec!["alg", "iter", "salt", "hash"]);
+        let s = hash_pw("x");
+        assert_eq!(serde_json::to_value(&s).unwrap().as_object().unwrap().keys().cloned().collect::<Vec<_>>(), vec!["alg", "n", "r", "p", "salt", "hash"]);
+    }
 
     #[test]
     fn scrypt_matches_python() {
