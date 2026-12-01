@@ -192,7 +192,8 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
     #[allow(unused_imports)]
     use serde_json::{json, Value};
     use crate::http::Resp;
-    let (app, req, a, path, can_manage) = (c.app, c.req, c.a, c.path, c.can_manage);
+    // Python's can_admin(): owner / admin (before accounts: this computer) - not members granted add rights
+    let (app, req, a, path, can_manage) = (c.app, c.req, c.a, c.path, if c.a.active { c.settings_ok() } else { c.can_manage });
     let (owner, p) = (c.owner.clone(), c.p.clone());
     if c.get() {
         if path == "/api/p2p/status" {
