@@ -8220,6 +8220,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = self.read_body_json()
                 if not isinstance(body, dict):
                     raise ValueError("Expected a JSON object.")
+                if accounts.accounts_active(self) and not accounts.has_perm(accounts.current_user(self), "canDeleteFromServer"):
+                    return self.send_error_json(403, "Your account isn't allowed to delete from the server.")
                 me = sys.modules[__name__]
                 scope = body.get("scope") or "server"
                 if body.get("dryRun", True) is not False:
