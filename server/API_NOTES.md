@@ -583,7 +583,7 @@ what finished within ~4 s and keeps warming the rest. The front end picks ~72% f
 user's own library (titles with art), skipping the profile's last 10 heroes; one choice per page per page load.
 ## Named lists (per profile)
 
-`/api/state?p=<pid>` now also returns `lists`: `[{id, title, subtitle, order, showOnHome, items:[{key, added}]}]`.
+`/api/state?p=<pid>` now also returns `lists`: `[{id, title, subtitle, order, showOnHome, prioList?, noRecs?, items:[{key, added, prio?}]}]`.
 Lists show on the My List page; a list appears as a row on Home only when its `showOnHome` is true (default false for every list, including My List).
 The first list is always the default **My List** (`id: "mylist"`); the old `mylist` array stays in sync with it
 (both ways: a PATCH of `mylist` from an older client rewrites that list's items, keeping `added` times).
@@ -599,6 +599,22 @@ Keys are the same title ids the front end already stores (`movie:123`, `tv:456`,
   - `add {id | ids:[...], key}` (added to the front) / `remove {id | ids:[...], key}`
   - `move {id, key, to}` (0-based index in that list)
   - `set {key, ids:[...]}` — exactly these lists contain the title (the "+" popover)
+  - `prio {id, key, on: true|false}` — mark / unmark a title as a priority in that list (400 if it isn't in the list)
+  - `sortPrio {id}` — priority titles first, otherwise the order is kept
+  - `add` also takes `prio: true|false`; without it a re-added title keeps its existing flag. `move` keeps the flag.
+  - `update` also takes `prioList: true|false` and `noRecs: true|false`.
+
+**Priority lists (opt-in, off by default).** Turned on per profile with `prefs.priorityLists: true` (POST `/api/state`
+`{prefs:{priorityLists:true}}`; web: Settings → Lists). Lists then carry optional flags (absent = false):
+- `prioList` — a "priority list": adding a title to it asks "Is this a priority?" (web prompt: P = priority,
+  N / Enter / Esc = not). Items carry `prio: true` when they're a priority.
+- `noRecs` — "Exclude from recommendations" (applies whether or not priority lists are on).
+Recommendation weights (recs.py `_seeds`): with the feature off — or for any list that isn't a priority list — every
+list item counts 0.5, exactly as before. In a priority list (feature on): `prio` items weigh `listPrioWeight` (default
+0.85 ≈ an 8/10 rating; reason "Because X is a priority on your list"), the others `listOtherWeight` (default 0.15; 0 =
+ignored). Both are `/api/recs/settings` fields (clamped 0–1.5 / 0–1; non-numbers → 400). `/api/recs/profile`
+`signals.listPriority` counts the priority titles in use. Flags, the feature switch and the weights are part of the
+taste-profile cache key, so rows rebuild straight away.
 - Same rules as My List: anyone using a profile (visitors included) can manage that profile's lists.
 - Backups include lists automatically (they live in the per-profile state file).
 
