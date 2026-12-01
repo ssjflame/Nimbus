@@ -82,6 +82,7 @@ struct SubtitleStyle {
             ("sub-pos", "100"),
             ("sub-align-y", "bottom"),
             ("sub-ass-override", mode == .nimbus ? "force" : "scale"),   // refined per track once it's known
+            ("sub-ass-use-video-data", mode == .nimbus ? "none" : "all"),  // ditto (see SubtitlePlacement.trackOptions)
             ("sub-margin-y", String(SubtitlePlacement.defaultMarginUnits)),
             ("sub-font", fontName),
             ("sub-font-size", String(format: "%.1f", 44 * size / 100)),
@@ -149,6 +150,8 @@ enum SubtitlePlacement {
     /// The native player's own "Position" slider (Subtitles tab): 0 = default height, 20 = 20 % of the picture
     /// height higher. Global, not per title.
     static let maxUserRaisePercent = 20.0
+    /// …and down to 10 % lower (for tracks that sit too high; text never goes below ~1.4 % of the window).
+    static let minUserRaisePercent = -10.0
 
     /// `sub-margin-y` in mpv scaled units.
     /// - raisePercent: the web player's "Position" slider. Only small nudges (≤ 5 % of the picture) are honoured —
@@ -166,15 +169,18 @@ enum SubtitlePlacement {
         let video = videoRect(windowWidth: w, windowHeight: h, videoAspect: videoAspect)
         var points = baseFraction * video.height
         points += min(max(raisePercent, 0), 5) / 100 * video.height
-        points += min(max(userRaisePercent, 0), maxUserRaisePercent) / 100 * video.height
+        points += min(max(userRaisePercent, minUserRaisePercent), maxUserRaisePercent) / 100 * video.height
         if controlsVisible { points += max(0, controlBar - video.bottomBar) }
         let units = points / unit
         return Int(min(max(units, 10), 0.45 * 720).rounded())
     }
 
     /// How mpv treats styling inside a subtitle track.
-    /// - Nimbus style: plain text tracks (SRT/WebVTT/mov_text) and ASS tracks that look like plain dialogue get
-    ///   `force` (our font/colour/margin win); ASS tracks that look typeset (signs/songs/karaoke) keep `scale`.
+    /// - Nimbus style: plain text tracks (SRT/WebVTT/mov_text) and ASS dialogue tracks get `force` — our font,
+    ///   colour and margin win, so the Position slider moves them (with `scale`, an ASS track keeps its own MarginV
+    ///   and `sub-margin-y` is ignored: that's why a yellow South Park track sat high and the slider did nothing).
+    ///   Only tracks titled as typesetting (signs/songs/karaoke) keep `scale`. "Full" is NOT typesetting: it is how
+    ///   most releases name the complete English dialogue track (vs "Forced").
     /// - Original: always `scale` (track's own look, positions scaled to the window).
     static func assOverride(mode: SubtitleMode, codec: String, title: String?) -> String {
         guard mode == .nimbus else { return "scale" }
@@ -182,7 +188,45 @@ enum SubtitlePlacement {
         let isASS = c == "ass" || c == "ssa"
         if !isASS { return "force" }
         let t = (title ?? "").lowercased()
-        let typeset = ["sign", "song", "karaoke", "typeset", "styled", "full", "fansub"].contains { t.contains($0) }
+        let typeset = ["sign", "song", "karaoke", "typeset"].contains { t.contains($0) }
         return typeset ? "scale" : "force"
+    }
+
+    /// Picture-based subtitles (Blu-ray PGS, DVD VobSub, DVB): mpv can't restyle them or use `sub-margin-y`;
+    /// they're moved with `sub-pos` instead (see `bitmapSubPos`).
+    static func isBitmap(codec: String) -> Bool {
+        ["hdmv_pgs_subtitle", "pgssub", "dvd_subtitle", "dvdsub", "dvb_subtitle", "dvbsub", "xsub"].contains(codec.lowercased())
+    }
+
+    /// Per-track mpv options, applied whenever a track is picked (by us or by mpv).
+    /// - `sub-ass-override`: see `assOverride`.
+    /// - `sub-ass-use-video-data`: `none` for tracks drawn in our style. With `all` libass is told the video's
+    ///   storage size and pixel aspect; with the display-only bar crop (`video-crop`) those describe the UNcropped
+    ///   frame, so libass "corrects" for an aspect that isn't on screen — text is stretched sideways and its centre
+    ///   drifts right (Street Fighter: lines centred ~6 % right of the screen centre). Our own style doesn't need
+    ///   video data (square screen pixels, sizes from `sub-scale-by-window`), so turning it off keeps dialogue centred.
+    ///   Tracks keeping their own look (`scale`) keep `all` so typeset signs still line up with the picture.
+    /// - `sub-pos`: 100 (placement is `sub-margin-y`), except picture subtitles — see `bitmapSubPos`.
+    static func trackOptions(mode: SubtitleMode, codec: String, title: String?, bitmapSubPos: Double) -> [(String, String)] {
+        let override = assOverride(mode: mode, codec: codec, title: title)
+        return [
+            ("sub-ass-override", override),
+            ("sub-ass-use-video-data", override == "force" ? "none" : "all"),
+            ("sub-pos", isBitmap(codec: codec) ? String(format: "%.1f", bitmapSubPos) : "100"),
+        ]
+    }
+
+    /// `sub-pos` for picture subtitles: 100 = where the disc put them; every point is 1 % of the picture height
+    /// (mpv shifts image subtitles by (100 − sub-pos) % of the video height, keeping them on screen).
+    /// The Position slider moves them like text (positive = higher, negative = lower), and they hop above the
+    /// control bar while it's showing.
+    static func bitmapSubPos(windowWidth w: Double, windowHeight h: Double, videoAspect: Double?,
+                             controlsVisible: Bool, controlBar: Double = controlBarPoints, userRaisePercent: Double) -> Double {
+        var pos = 100 - min(max(userRaisePercent, minUserRaisePercent), maxUserRaisePercent)
+        if controlsVisible, w > 0, h > 0 {
+            let video = videoRect(windowWidth: w, windowHeight: h, videoAspect: videoAspect)
+            if video.height > 0 { pos -= max(0, controlBar - video.bottomBar) / video.height * 100 }
+        }
+        return min(max(pos, 0), 150)
     }
 }
