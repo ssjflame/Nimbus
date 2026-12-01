@@ -225,32 +225,17 @@ fn new_recovery() -> (Vec<String>, Vec<String>) {
 
 // ---------------------------------------------------------------- where a request comes from
 
-/// local (this computer) | lan | tailscale | internet
+/// local (this computer) | lan | tailscale | internet - by remote.rs's rules, the same ones the sign-in gate uses.
+/// Requests that came through iroh carry a marker address (main.rs P2P_PEER) and always count as the internet.
 pub fn via_of(ip: &str) -> &'static str {
-    match ip.parse::<std::net::IpAddr>() {
-        Ok(std::net::IpAddr::V4(v4)) => {
-            let o = v4.octets();
-            if v4.is_loopback() {
-                "local"
-            } else if o[0] == 100 && (o[1] & 0xc0) == 64 {
-                "tailscale"
-            } else if v4.is_private() || v4.is_link_local() {
-                "lan"
-            } else {
-                "internet"
-            }
-        }
-        Ok(std::net::IpAddr::V6(v6)) => {
-            let s = v6.segments();
-            if v6.is_loopback() {
-                "local"
-            } else if (s[0] & 0xfe00) == 0xfc00 || (s[0] & 0xffc0) == 0xfe80 {
-                "lan"
-            } else {
-                "internet"
-            }
-        }
-        Err(_) => "internet",
+    if ip == "192.0.2.1" {
+        return "internet";
+    }
+    match crate::remote::classify(ip) {
+        "loopback" => "local",
+        "private" => "lan",
+        "tailscale" => "tailscale",
+        _ => "internet",
     }
 }
 

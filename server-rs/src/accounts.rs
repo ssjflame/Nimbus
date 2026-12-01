@@ -158,6 +158,9 @@ impl Auth {
     }
 }
 
+/// What the largest QR code qr.rs makes can hold (version 13, level M, byte mode).
+pub const QR_MAX_BYTES: usize = 331;
+
 pub struct AuthError {
     pub code: u16,
     pub msg: String,
@@ -549,8 +552,18 @@ impl Accounts {
         if need_save {
             self.save(&mut g);
         }
+        drop(g);
         let name = if name.is_empty() { self.default_server_name() } else { name };
         let mut out = json!({"id": id, "name": name, "version": self.version});
+        // remote access (remote.rs): the HTTPS fingerprint apps pin, and the addresses they should try in order
+        let fp = crate::remote::fingerprint();
+        if !fp.is_empty() {
+            out["fingerprint"] = json!(fp);
+        }
+        let urls = crate::remote::candidates();
+        if !urls.is_empty() {
+            out["urls"] = json!(urls);
+        }
         if let Some(p) = crate::p2p::public_info() {
             out["p2p"] = p; // zero-setup remote access: the iroh id (and relay) other devices connect to
         }
@@ -789,6 +802,10 @@ impl Accounts {
 
     // ---------------------------------------------------------------- pairing
     fn base_urls(&self, req: &Req) -> Vec<String> {
+        let got = crate::remote::urls();
+        if !got.is_empty() {
+            return got;
+        }
         let host = req.header("host");
         let mut out: Vec<String> = Vec::new();
         if !host.is_empty() && !loopback_host(host) {
@@ -819,17 +836,19 @@ impl Accounts {
             }
             o
         };
-        let mut link = format!(
-            "nimbus://pair?u={}&c={}&s={}&f={}",
-            enc(&self.base_urls(req).join(",")),
-            enc(code),
-            enc(&py_str(info.get("id"))),
-            enc(&py_str(info.get("fingerprint")))
-        );
-        if let Some(n) = crate::p2p::node_id() {
-            link.push_str(&format!("&n={}", enc(&n)));
+        // A QR code made by qr.rs holds at most QR_MAX_BYTES. Addresses are listed best first, so when the link
+        // would not fit, the least useful ones are left out (the iroh id alone is enough to connect from anywhere).
+        let mut urls = self.base_urls(req);
+        loop {
+            let mut link = format!("nimbus://pair?u={}&c={}&s={}&f={}", enc(&urls.join(",")), enc(code), enc(&py_str(info.get("id"))), enc(&py_str(info.get("fingerprint"))));
+            if let Some(n) = crate::p2p::node_id() {
+                link.push_str(&format!("&n={}", enc(&n)));
+            }
+            if link.len() <= QR_MAX_BYTES || urls.len() <= 1 {
+                return link;
+            }
+            urls.pop();
         }
-        link
     }
 
     fn pair_start(&self, req: &Req, uid: &str) -> Value {
@@ -894,6 +913,7 @@ impl Accounts {
     /// Call first for every request. Done = fully answered here; Pass = carry on with this identity.
     pub fn gate(&self, req: &Req) -> Gate {
         let a = self.identify(req);
+        crate::remote::set_caller(&req.peer, req.header("x-nimbus-via") == "p2p", a.user.is_some());
         let path = req.path.as_str();
         if path.starts_with("/api/auth/") || path.starts_with("/api/pair/") || path == "/api/users" || path.starts_with("/api/users/") || path == "/api/devices" || path.starts_with("/api/devices/") {
             return Gate::Done(match self.route(req, &a) {
