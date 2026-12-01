@@ -283,7 +283,7 @@ internal fun ProfileEditPage(onBack: () -> Unit) {
             Spacer(Modifier.height(14.dp))
             BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 val per = (maxWidth / 84.dp).toInt().coerceIn(4, 12)
-                val size = (maxWidth - 12.dp * (per - 1)) / per
+                val size = (maxWidth - 12.dp * (per - 1) - 1.dp) / per      // 1 dp of slack so rounding never pushes the last tile to the next row
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), maxItemsInEachRow = per) {
                     all.filter { cat.isEmpty() || it.cat == cat }.forEach { t ->
                         val current = p != null && (p.avatar == "lib:${t.id}" || (p.avatar.isNullOrEmpty() && p.color == t.color && p.face == t.face))

@@ -172,7 +172,7 @@ fun Onboarding(pendingLink: PairLink?, startAt: Int = 0, onLinkUsed: () -> Unit)
         BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
             val tall = maxHeight > 700.dp
             Column(
-                Modifier.widthIn(max = 420.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(top = if (tall) 20.dp else 8.dp, bottom = 24.dp),
+                Modifier.widthIn(max = 420.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(top = if (tall) maxHeight * 0.07f else 8.dp, bottom = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 when (step) {
@@ -364,7 +364,7 @@ private fun Connect(
     ErrorText(error)
     Spacer(Modifier.height(18.dp))
     if (!hasCamera || code.length == 6) PrimaryButton("Connect", Modifier.fillMaxWidth(), busy = busy, onClick = ::submit)
-    TextButton(onClick = onSignIn) { Text("Sign in with a name and password instead", color = Nimbus.Sky) }
+    TextButton(onClick = onSignIn) { Text("Sign in with a name and password instead", color = Nimbus.Sky, fontSize = 14.sp) }
 }
 
 @Composable
@@ -417,7 +417,7 @@ private fun SignIn(address: String, onAddress: (String) -> Unit, onBack: () -> U
     ErrorText(error)
     Spacer(Modifier.height(20.dp))
     PrimaryButton(if (useInvite) "Join" else "Sign in", Modifier.fillMaxWidth(), busy = busy, onClick = ::submit)
-    TextButton(onClick = { useInvite = !useInvite; error = null }) { Text(if (useInvite) "I already have an account" else "I have an invite code", color = Nimbus.Sky) }
+    TextButton(onClick = { useInvite = !useInvite; error = null }) { Text(if (useInvite) "I already have an account" else "I have an invite code", color = Nimbus.Sky, fontSize = 14.sp) }
 }
 
 /**
