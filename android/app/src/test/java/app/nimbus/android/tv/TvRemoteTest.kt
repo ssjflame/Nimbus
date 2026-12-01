@@ -1,6 +1,5 @@
 package app.nimbus.android.tv
 
-import app.nimbus.android.data.Failover
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -313,8 +312,7 @@ class TvRemoteTest {
         at("Requests", tv.down()); at("Appearance", tv.down()); at("Advanced", tv.down()); at("Devices", tv.down())
         at("People Roles and what each person may do", tv.down()); at("All devices Limits and profiles for each device", tv.down())
         at("Add one of my profiles to this device", tv.down()); at("Servers Switch, add or remove a server", tv.down())
-        val acct = "Account & server " + Failover.describe(tv.app.session.current.baseUrl, null, null)      // the test server is on 127.0.0.1 (looks like the tunnel)
-        at(acct, tv.down()); at(acct, tv.down())
+        at("Account & server Home network", tv.down()); at("Account & server Home network", tv.down())
         tv.up(7); at("Appearance"); tv.ok()
         at("Nimbus")                                            // Appearance: focus on the first colour
         at("Navy", tv.down()); at("Graphite", tv.right()); tv.ok()
@@ -329,9 +327,9 @@ class TvRemoteTest {
         at("Devices", tv.down()); tv.ok()
         assertTrue(tv.focused() in setOf("Remove", "Add another device"))
         at("Devices", tv.back())
-        tv.down(4); at(acct, tv.down()); tv.ok()
+        tv.down(4); at("Account & server Home network", tv.down()); tv.ok()
         at("Sign out of this device"); at("Delete my account", tv.down())
-        at(acct, tv.back())
+        at("Account & server Home network", tv.back())
         done()
     }
 
