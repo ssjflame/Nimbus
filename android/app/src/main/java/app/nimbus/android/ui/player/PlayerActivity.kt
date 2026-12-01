@@ -57,6 +57,8 @@ class PlayerActivity : ComponentActivity() {
     private var markersAsked = 0L
     private var markersLate = false
     private var credits: Double? = null
+    private var adaptiveLoaded = false       // playing the server's Auto master playlist: quality changes are track picks
+    private var ladder: List<app.nimbus.android.data.Rendition> = emptyList()
     private var hlsSession: String? = null   // set while the server converts on the fly (Quality menu, or a format this device can't play)
     private var knownDuration = 0.0
     private var streamRetries = 0
@@ -89,7 +91,7 @@ class PlayerActivity : ComponentActivity() {
         engine.onEnded = { ended = true; saveProgress(); if (!(app.session.current.flag("autoNext", true) && playNext())) finish() }
         engine.onError = { msg ->
             // a converted stream stops on the server after a long pause (or a server restart): ask for it again, once or twice
-            if (hlsSession != null && streamRetries < 2) { streamRetries++; changeQuality(ui.qualityId, announce = false) }
+            if (hlsSession != null && streamRetries < 2) { streamRetries++; changeQuality(ui.qualityId, announce = false, reload = true) }
             else Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
         }
         engine.onUnsupported = { convertOnServer() }
@@ -116,8 +118,7 @@ class PlayerActivity : ComponentActivity() {
                         override fun setSubPos(v: String) { app.session.setPref("subPos", v); ui.subPos = v; applySubtitleStyle() }
                         override fun setSpeed(v: Float) { ui.speed = v; engine.setSpeed(v) }
                         override fun setFill(v: Boolean) { ui.fill = v; engine.setZoom(v) }
-                        override fun setQuality(id: String) { changeQuality(id); if (ui.remembered) rememberQuality(id) }
-                        override fun setRemember(on: Boolean) { ui.remembered = on; if (on) rememberQuality(ui.qualityId) else forgetQuality() }
+                        override fun setQuality(id: String) { changeQuality(id) }
                         override fun pickVersion(path: String) {
                             if (path == videoPath) return
                             saveProgress()
@@ -336,10 +337,22 @@ class PlayerActivity : ComponentActivity() {
         engine.setSubtitleStyle(screen * user, bottom, s.flag("subBox", false))
     }
 
-    /** Plays the same film at another quality from where we are: "original" is the file itself, the rest the server converts as it streams. */
-    private fun changeQuality(id: String, announce: Boolean = true) {
+    /** Height to pin inside the Auto ladder for a quality id: null = adaptive, 0 = highest step. */
+    private fun stepFor(id: String): Int? = when (id) {
+        "auto" -> null
+        "highest" -> 0
+        else -> ladder.firstOrNull { it.id == id }?.height?.takeIf { it > 0 } ?: when (id) { "2160p" -> 2160; "1080p" -> 1080; "720p" -> 720; "480p" -> 480; "saver" -> 1; else -> null }      // saver not in the ladder: the lowest step
+    }
+
+    /**
+     * Changes quality without stopping: every converted choice (Auto, Highest, 1080p…) plays from the server's one Auto
+     * master playlist, so picking another step only changes which track ExoPlayer fetches next (no reload, no spinner).
+     * Only Original (the untouched file) and the first move onto the ladder load a new stream, from where we are.
+     */
+    private fun changeQuality(id: String, announce: Boolean = true, reload: Boolean = false) {
         val app = application as NimbusApp
         val api = app.api ?: return
+        if (id != "original" && adaptiveLoaded && !reload) { ui.qualityId = id; engine.setVideoStep(stepFor(id)); return }
         val path = videoPath
         val at = engine.positionMs / 1000.0
         val before = ui.qualityId
@@ -347,11 +360,12 @@ class PlayerActivity : ComponentActivity() {
         loadJob?.cancel()
         loadJob = lifecycleScope.launch {
             try {
-                val r = api.streamStart(path, id, at, clientId())
+                val r = api.streamStart(path, if (id == "original") "original" else "auto", at, clientId())
                 if (videoPath != path) return@launch
-                hlsSession = r.session
+                hlsSession = r.session; adaptiveLoaded = !r.direct; if (r.renditions.isNotEmpty()) ladder = r.renditions
                 r.duration?.takeIf { it > 0 }?.let { knownDuration = it }
                 engine.load(if (r.direct) api.mediaUrl(path, app.session.current.token) else r.url, (at * 1000).toLong(), sideSubs)
+                if (!r.direct) engine.setVideoStep(stepFor(id))
                 if (announce) streamRetries = 0
             } catch (e: Exception) {
                 if (videoPath == path) { ui.qualityId = before; if (announce) Toast.makeText(this@PlayerActivity, e.message ?: "Couldn't change the quality", Toast.LENGTH_LONG).show() }
@@ -359,18 +373,11 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    /** Key shared with the Mac / web players (API_NOTES "Remembered quality"): one per profile per title. */
-    private fun qualityKey(): String? = titleId.takeIf { it.isNotEmpty() }?.let { "pref/quality/$it" }
-    private fun rememberedQuality(): String? = qualityKey()?.let { k -> ((application as NimbusApp).sync?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNullSafe() }
-    private fun rememberQuality(id: String) {
-        val app = application as NimbusApp
-        val k = qualityKey() ?: return
-        app.sync?.set(k, kotlinx.serialization.json.JsonPrimitive(id)); app.syncNow()
-    }
-    private fun forgetQuality() {
-        val app = application as NimbusApp
-        val k = qualityKey() ?: return
-        app.sync?.delete(k); app.syncNow()
+    /** Settings → Streaming quality. Older installs kept "Quality away from home" under `quality`; a fixed pick there carries over. */
+    private fun streamingDefault(app: NimbusApp): String {
+        val s = app.session.current
+        val old = s.pref("quality", "original")
+        return s.pref("streamQuality", if (old != "original") old else "auto")
     }
 
     private fun clientId(): String = (application as NimbusApp).session.current.deviceId.filter { it.isLetterOrDigit() || it == '-' }.ifEmpty { "android" }
@@ -379,7 +386,7 @@ class PlayerActivity : ComponentActivity() {
     private fun start(path: String, resumeMs: Long? = null) {
         val app = application as NimbusApp
         val api = app.api ?: return
-        videoPath = path; ended = false; intro = null; recap = null; credits = null; markersPending = false; markersLate = false; hlsSession = null; knownDuration = 0.0; skippedIntro = false; streamRetries = 0
+        videoPath = path; ended = false; intro = null; recap = null; credits = null; markersPending = false; markersLate = false; hlsSession = null; adaptiveLoaded = false; ladder = emptyList(); knownDuration = 0.0; skippedIntro = false; streamRetries = 0
         loadJob?.cancel()
         loadMarkers(path)       // asked for straight away, alongside the stream itself, so Skip intro is ready at second 0
         ui.qualityId = "original"; ui.qualities = emptyList(); ui.sourceHeight = 0; ui.playingHeight = 0; ui.local = app.downloads.localFile(path) != null
@@ -392,11 +399,8 @@ class PlayerActivity : ComponentActivity() {
         val d = saved?.get("d").dbl() ?: 0.0
         val startMs = resumeMs ?: if (t > 30 && (d <= 0 || t < d * 0.95)) (t * 1000).toLong() else 0L
         val local = app.downloads.localFile(path)
-        // "Streaming quality" in Settings: Original, or let the server shrink the film as it streams (always, or only on mobile data)
-        // "Remember for this show/film" (synced, so the Mac and web players use it too) wins over that
-        val perTitle = rememberedQuality()
-        ui.remembered = perTitle != null
-        val wanted = perTitle ?: if (app.awayFromHome) app.session.current.pref("quality", "original") else "original"
+        // Settings → Streaming quality: Auto (default: no buffering), Highest available, a fixed step, or the Original file
+        val wanted = streamingDefault(app)
         sideSubs = emptyList(); subsChosen = false; ui.switching = false
         val onPhone = if (app.session.current.standalone) app.local.uris[path] else null      // "Nimbus on this phone": play the file where it is
         if (onPhone != null) { ui.local = true; engine.load(onPhone.toString(), startMs) }
@@ -409,11 +413,15 @@ class PlayerActivity : ComponentActivity() {
             loadJob = lifecycleScope.launch {
                 // subtitle files next to the video have to be known before loading; don't hold playback up for a slow answer
                 sideSubs = kotlinx.coroutines.withTimeoutOrNull(1500) { try { api.subtitleFiles(path) } catch (e: Exception) { emptyList() } }?.map { (u, label, lang) -> SideSub(u, label, lang) } ?: emptyList()
-                val r = if (wanted == "original") null else try { api.streamStart(path, wanted, startMs / 1000.0, clientId()) } catch (e: Exception) { null }
+                val r = if (wanted == "original") null else try { api.streamStart(path, "auto", startMs / 1000.0, clientId()) } catch (e: Exception) { null }
                 if (videoPath != path) return@launch
                 ui.switching = false
                 if (r == null || r.direct) { ui.qualityId = "original"; engine.load(api.mediaUrl(path, app.session.current.token), startMs, sideSubs) }
-                else { hlsSession = r.session; ui.qualityId = r.quality; r.duration?.takeIf { it > 0 }?.let { knownDuration = it }; engine.load(r.url, startMs, sideSubs) }
+                else {
+                    hlsSession = r.session; adaptiveLoaded = true; ladder = r.renditions; ui.qualityId = wanted
+                    r.duration?.takeIf { it > 0 }?.let { knownDuration = it }
+                    engine.load(r.url, startMs, sideSubs); engine.setVideoStep(stepFor(wanted))
+                }
             }
         }
         if (local == null && onPhone == null) lifecycleScope.launch {
@@ -426,9 +434,8 @@ class PlayerActivity : ComponentActivity() {
     private fun convertOnServer(): Boolean {
         val app = application as NimbusApp
         if (hlsSession != null || app.downloads.localFile(videoPath) != null || app.session.current.standalone) return false      // already converted, or an offline file
-        // the best quality the server offers that isn't the untouched file (the list leaves out steps above the source)
-        val id = ui.qualities.firstOrNull { !it.direct }?.id ?: "1080p"
-        changeQuality(id, announce = false)
+        // the server's Auto ladder: steps this device can decode, switching by itself to avoid buffering
+        changeQuality("auto", announce = false)
         return true
     }
 
@@ -484,5 +491,3 @@ class PlayerActivity : ComponentActivity() {
             Intent(ctx, PlayerActivity::class.java).putExtra(EXTRA_VIDEO, videoPath).putExtra(EXTRA_TITLE_ID, titleId).putStringArrayListExtra(EXTRA_QUEUE, ArrayList(queue))
     }
 }
-
-private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullSafe(): String? = if (this is kotlinx.serialization.json.JsonNull) null else content.takeIf { it.isNotBlank() }

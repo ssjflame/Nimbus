@@ -98,6 +98,10 @@ data class VideoVersion(val label: String, val videoPath: String, val online: Bo
 data class QualityOption(val id: String, val label: String, val detail: String, val direct: Boolean)
 
 /** What /api/stream/start answered: `direct` = the file itself, otherwise an HLS playlist the server converts on the fly. */
-data class StreamStart(val url: String, val direct: Boolean, val session: String?, val quality: String, val label: String, val duration: Double?)
+data class StreamStart(val url: String, val direct: Boolean, val session: String?, val quality: String, val label: String, val duration: Double?,
+                       val adaptive: Boolean = false, val renditions: List<Rendition> = emptyList())
+
+/** One step of the server's Auto ladder (all cut at the same keyframes, so the player can move between them mid-film). */
+data class Rendition(val id: String, val label: String, val height: Int, val kbps: Int)
 
 data class Person(val id: Int, val name: String, val photo: String?, val knownFor: String)

@@ -110,7 +110,6 @@ class PlayerUiState {
     var sourceHeight by mutableStateOf(0)     // the file's own height (from /api/stream/qualities), 0 = unknown
     var playingHeight by mutableStateOf(0)    // what is on screen now (Auto changes it as it goes)
     var versions by mutableStateOf<List<app.nimbus.android.data.VideoVersion>>(emptyList())
-    var remembered by mutableStateOf(false)   // "Remember for this show/film" is on (pref/quality/<title key>)
     var isShow by mutableStateOf(false)
     var seekStep by mutableStateOf(10)
     var gestures by mutableStateOf(true)
@@ -139,8 +138,6 @@ interface PlayerActions {
     fun setQuality(id: String)
     /** Plays another copy of the same film (Version section of the Quality menu). */
     fun pickVersion(path: String) {}
-    /** "Remember for this show/film": keeps the current quality for this title on this profile, synced to every player. */
-    fun setRemember(on: Boolean) {}
     fun brightness(delta: Float): Float
     fun volume(delta: Float): Float
     fun playEpisode(path: String)
@@ -155,6 +152,7 @@ internal fun qualityBadge(ui: PlayerUiState): String = when {
     ui.local -> "Downloaded"
     ui.qualityId == "original" -> resLabel(ui.sourceHeight).ifEmpty { resLabel(ui.playingHeight) }.ifEmpty { "Original" }
     ui.qualityId == "auto" -> "Auto" + resLabel(ui.playingHeight).let { if (it.isEmpty()) "" else " · $it" }
+    ui.qualityId == "highest" -> "Highest" + resLabel(ui.playingHeight).let { if (it.isEmpty()) "" else " · $it" }
     else -> (ui.qualities.firstOrNull { it.id == ui.qualityId }?.label?.takeIf { it.isNotBlank() } ?: if (ui.qualityId == "saver") "Data saver" else ui.qualityId) + " (converting)"
 }
 
@@ -260,16 +258,6 @@ private fun QualityButton(text: String, modifier: Modifier = Modifier, onClick: 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, Modifier.border(1.5.dp, c.copy(alpha = 0.85f), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 2.dp), color = c, fontSize = z.barText.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-    }
-}
-
-@Composable
-private fun SheetToggle(text: String, on: Boolean, onClick: () -> Unit) {
-    val src = remember { MutableInteractionSource() }
-    val focused by src.collectIsFocusedAsState()
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (focused) Color(0x33FFFFFF) else Color.Transparent).clickable(interactionSource = src, indication = null, onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp).testTag("rememberQuality"), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, Modifier.weight(1f), color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        androidx.compose.material3.Switch(on, null, Modifier.focusProperties { canFocus = false }, colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Nimbus.Sky))
     }
 }
 
@@ -505,14 +493,16 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                                 ui.versions.forEach { v -> SheetRow(v.label + if (v.online) "" else "  ·  offline", v.videoPath == ui.currentPath) { if (v.online && v.videoPath != ui.currentPath) act.pickVersion(v.videoPath); sheet = "" } }
                             }
                             head("Convert to")
-                            val src = resLabel(ui.sourceHeight)
-                            SheetRow("Original" + (if (src.isNotEmpty()) "  ·  $src" else "") + "  ·  untouched", ui.qualityId == "original") { if (ui.qualityId != "original") act.setQuality("original"); sheet = "" }
-                            val steps = ui.qualities.filter { !it.direct }
+                            val steps = ui.qualities.filter { !it.direct && it.id != "auto" }
+                            // all of these switch at the next few seconds of video without stopping (one adaptive stream)
                             if (steps.isNotEmpty()) {
-                                SheetRow("Auto  ·  follows your connection", ui.qualityId == "auto") { if (ui.qualityId != "auto") act.setQuality("auto"); sheet = "" }
-                                steps.filter { it.id != "auto" }.forEach { q -> SheetRow((if (q.id == "saver") "Data saver" else q.label) + (if (q.detail.isNotBlank()) "  ·  " + q.detail else ""), ui.qualityId == q.id) { if (ui.qualityId != q.id) act.setQuality(q.id); sheet = "" } }
+                                SheetRow("Auto  ·  never waits to load", ui.qualityId == "auto") { if (ui.qualityId != "auto") act.setQuality("auto"); sheet = "" }
+                                SheetRow("Highest available", ui.qualityId == "highest") { if (ui.qualityId != "highest") act.setQuality("highest"); sheet = "" }
+                                steps.forEach { q -> SheetRow((if (q.id == "saver") "Data saver" else q.label) + (if (q.detail.isNotBlank()) "  ·  " + q.detail else ""), ui.qualityId == q.id) { if (ui.qualityId != q.id) act.setQuality(q.id); sheet = "" } }
                             } else Text("This file can't be converted here.", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Nimbus.Faint, fontSize = 11.sp)
-                            SheetToggle(if (ui.isShow) "Remember for this show" else "Remember for this film", ui.remembered) { act.setRemember(!ui.remembered) }
+                            val src = resLabel(ui.sourceHeight)
+                            SheetRow("Original file" + (if (src.isNotEmpty()) "  ·  $src" else ""), ui.qualityId == "original") { if (ui.qualityId != "original") act.setQuality("original"); sheet = "" }
+                            Text("The default is in Settings → Streaming quality.", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Nimbus.Faint, fontSize = 11.sp)
                         }
                         head("Speed"); Segments(listOf("0.75" to "0.75×", "1.0" to "1×", "1.25" to "1.25×", "1.5" to "1.5×", "2.0" to "2×"), ui.speed.toString()) { act.setSpeed(it.toFloat()) }
                     }
