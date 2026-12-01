@@ -286,3 +286,12 @@ body.acct-member .lib-btn, body.acct-member .enc-nav { display: none !important;
 @media (max-width: 420px) {
   .acct-qr-box { width: 164px; height: 164px; }
 }
+
+/* button + what it does, side by side (wraps under on narrow cards) */
+.acct-act { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; margin-top: 12px; }
+.acct-act > button { flex: none; }
+.acct-act > .hint { flex: 1 1 240px; margin: 0; }
+.acct-pair-who { margin: 0 0 16px; color: var(--text-dim); font-size: 14px; line-height: 1.5; }
+.acct-pair-who b { color: var(--text); }
+/* a security notice outranks the "create your account" card: never two cards in the same corner */
+body:has(.sec-toast) .acct-nudge { display: none; }

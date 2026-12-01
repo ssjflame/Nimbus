@@ -207,7 +207,7 @@
       };
       const addrField = (val) => local ? `<label class="acct-field"><span>Server address</span>
           <input name="addr" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="192.168.1.20:8000 or nimbus.example.com" value="${esc(val || "")}" required>
-          <small>Shown on the server under Settings → Account → Add a device.</small></label>` : "";
+          <small>Shown on the server under Settings → Devices → Add one of my devices.</small></label>` : "";
       // Joining another server from this copy of Nimbus: the app switches server natively; a browser just goes there.
       const jump = (addr, hash) => {
         const b = bridge();
@@ -260,7 +260,7 @@
           const canScan = !!(bridge() && window.NimbusApp && (window.NimbusApp.canScanQR || window.NimbusApp.camera));
           const el = h(`<section class="acct-card acct-connect"><button type="button" class="acct-back" aria-label="Back">${ICON.back}<span>Back</span></button>
             <p class="acct-kicker">${local ? "Connect" : esc((AUTH && AUTH.server && AUTH.server.name) || "Nimbus")}</p><h2>Enter your pairing code</h2>
-            <p class="acct-sub">${data.note ? esc(data.note) : "On a device that's already signed in, open <b>Settings → Account → Add a device</b>."}</p>
+            <p class="acct-sub">${data.note ? esc(data.note) : "On a device that's already signed in, open <b>Settings → Devices → Add one of my devices</b>."}</p>
             <form novalidate>
               ${addrField(data.addr)}
               <div class="acct-code" role="group" aria-label="6-digit pairing code">${[0, 1, 2, 3, 4, 5].map((i) =>
@@ -375,7 +375,7 @@
           const el = h(`<section class="acct-card acct-done"><div class="acct-tick">${ICON.check}</div>
             <h2>${data.made ? "Your server is ready" : "You're in"}</h2>
             <p class="acct-sub">${data.made
-              ? `<b>${esc(data.server.name || "This device")}</b> is now a Nimbus server. To watch on another device, open <b>Settings → Account → Add a device</b>.`
+              ? `<b>${esc(data.server.name || "This device")}</b> is now a Nimbus server. To watch on another device, open <b>Settings → Devices → Add one of my devices</b>.`
               : `Signed in${data.user.name ? ` as <b>${esc(data.user.name)}</b>` : ""}${data.server.name ? ` on <b>${esc(data.server.name)}</b>` : ""}. This device stays signed in.`}</p>
             <button type="button" class="acct-primary" autofocus>Start watching${ICON.arrow}</button></section>`);
           el.querySelector("button").onclick = () => data.finish(true);
@@ -507,7 +507,9 @@
     return w;
   }
   function pairDialog() {
-    const w = dialog("Add a device", `<div class="acct-pair">
+    const me = (AUTH && AUTH.user) || {};
+    const w = dialog("Add one of my devices", `<p class="acct-pair-who">The new device signs in as <b>you${me.name ? ` (${esc(me.name)})` : ""}</b>, with your profiles and history. ${perm(me, "canManageUsers") || me.role === "admin" ? "Is it for someone else? Close this and use <b>Invite someone</b> instead." : "For someone else, ask the owner to invite them."}</p>
+      <div class="acct-pair">
       <div class="acct-qr"><div class="acct-qr-box"><span class="acct-spin lg"></span></div><small>Scan with the Nimbus app</small></div>
       <div class="acct-pair-side"><p class="acct-pair-or">or type this code on the new device</p>
         <div class="acct-pair-code" aria-live="polite">––– –––</div>
@@ -593,7 +595,8 @@
     };
   }
   function addUserDialog() {
-    const w = dialog("Add a person", `<form novalidate>
+    const w = dialog("Invite someone", `<form novalidate>
+      <p class="acct-pair-who">They get their own account, profiles and history. They can't open yours.</p>
       <label class="acct-field"><span>Name</span><input name="name" type="text" maxlength="32" autocapitalize="off" spellcheck="false" autofocus required></label>
       <div class="acct-field"><span>Role</span><div class="acct-seg" role="radiogroup">${rolesBelow((AUTH && AUTH.user && AUTH.user.role) || "admin").reverse().map((r, i) =>
         `<label><input type="radio" name="role" value="${r}"${i ? "" : " checked"}><span><b>${roleName[r]}</b>${ROLE_HINT[r]}</span></label>`).join("")}</div></div>
@@ -650,7 +653,7 @@
     const u = AUTH.user || {}, srv = AUTH.server || {}, boss = perm(u, "canManageUsers"), admin = boss;   // People (/api/users) is for the owner / co-owner
     const hasToken = AUTH.signedIn && (!AUTH.local || !!AUTH.requireLocalSignIn);
     el.innerHTML = `<section class="set-card acct-set"><h3>Account ${AUTH.local ? `<span class="set-opt acct-chip">this device is the server</span>` : ""}</h3>
-        <div class="acct-me"><span class="acct-ava">${esc((u.name || "?").slice(0, 1).toUpperCase())}</span>
+        <div class="acct-me">
           <div><b>${esc(u.name || "")}</b><span>${esc(roleName[u.role] || "")}${srv.name ? ` · ${esc(srv.name)}` : ""}</span></div>
           <div class="acct-me-btns"><button type="button" class="acct-ghost sm" data-a="pw">Change password</button>
           ${hasToken ? `<button type="button" class="acct-ghost sm" data-a="out">Sign out</button>` : ""}</div></div>
@@ -661,11 +664,13 @@
       <section class="set-card acct-set"><h3>Devices</h3>
         <p class="hint">Every device signed in to your account. Remove one to sign it out.</p>
         <div class="acct-list acct-devs"><p class="acct-empty">Loading…</p></div>
-        <button type="button" class="acct-primary sm" data-a="pair">Add a device</button></section>
+        <div class="acct-act"><button type="button" class="acct-primary sm" data-a="pair">Add one of my devices</button>
+          <span class="hint">Signs the device in as you${u.name ? ` (${esc(u.name)})` : ""}. ${boss || u.role === "admin" ? "For someone else, use <b>Invite someone</b>." : "For someone else, ask the owner to invite them."}</span></div></section>
       ${admin ? `<section class="set-card acct-set"><h3>People</h3>
         <p class="hint">Others who can sign in to this server. Everyone can watch and download for offline; you choose who can add to the server.</p>
         <div class="acct-list acct-users"><p class="acct-empty">Loading…</p></div>
-        ${boss || u.role === "admin" ? `<button type="button" class="acct-ghost sm" data-a="adduser">Add a person</button>` : ""}</section>
+        ${boss || u.role === "admin" ? `<div class="acct-act"><button type="button" class="acct-ghost sm" data-a="adduser">Invite someone</button>
+          <span class="hint">They get their own account, profiles and history. They can't open yours.</span></div>` : ""}</section>
       <div class="acct-mount" data-acct-mount="requests"></div>
       ${boss ? `<div class="acct-mount" data-acct-mount="parental"></div><div class="acct-mount" data-acct-mount="activity"></div>` : ""}` : `<div class="acct-mount" data-acct-mount="requests"></div>`}`;
     announce(el, u, null);
@@ -683,8 +688,9 @@
         setToken(""); location.hash = "#/"; location.reload();
       } }));
     // devices
+    const devBox = el.querySelector(".acct-devs");
     api("GET", "/api/devices").then((res) => {
-      const box = el.querySelector(".acct-devs");
+      const box = devBox;
       if (!box) return;
       const list = Array.isArray(res.j) ? res.j : res.j.devices || [];
       if (!res.ok) { box.innerHTML = `<p class="acct-empty">Couldn't load devices.</p>`; return; }
@@ -710,7 +716,7 @@
       list.forEach((p) => {
         const me = p.id === u.id, fixed = me || !boss || rank(p.role) >= rank(u.role);
         const opts = rolesBelow(u.role);
-        const row = h(`<div class="acct-person" data-user-id="${esc(p.id)}"><div class="acct-row"><span class="acct-ava sm">${esc((p.name || "?").slice(0, 1).toUpperCase())}</span>
+        const row = h(`<div class="acct-person" data-user-id="${esc(p.id)}"><div class="acct-row">
           <div><b>${esc(p.name)}${me ? " <em>(you)</em>" : ""}</b><span>${p.pending || p.invited ? `Invite not used yet${p.invite && p.invite.code ? ` · <code>${esc(p.invite.code)}</code>` : ""}` : roleName[p.role] || ""}</span></div>
           ${fixed ? `<span class="acct-chip">${esc(roleName[p.role] || "")}</span>` : `<label class="acct-switch" title="Lets them use Prowlarr, upload and edit the library"><input type="checkbox" data-perm="canAddToServer"${perm(p, "canAddToServer") ? " checked" : ""}><i></i><span>Can add to server</span></label>
             <select class="acct-role" aria-label="Role for ${esc(p.name)}">${opts.map((r) => `<option value="${r}"${p.role === r ? " selected" : ""}>${roleName[r]}</option>`).join("")}</select>

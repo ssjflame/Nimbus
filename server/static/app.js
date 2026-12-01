@@ -2824,7 +2824,13 @@ async function renderPage(hash) {
 /* ---------------------------------------------------------------- modal */
 let modalTitle = null;
 let M_PUSHED = false;   // the details modal pushed a history entry so the browser's Back closes it (like Netflix)
+let M_BACKING = false;  // closing the window stepped back over that entry; the browser does it a moment later
 addEventListener("popstate", () => {
+  if (M_BACKING) {   // our own step back has landed. A window opened in the meantime gets its own entry now (never closes itself).
+    M_BACKING = false;
+    if ($("#modalWrap").classList.contains("open") && !M_PUSHED && !history.state?.modal) { try { history.pushState({ ...(history.state || {}), modal: 1 }, "", location.href); M_PUSHED = true; } catch {} }
+    return;
+  }
   if (M_PUSHED && !history.state?.modal && $("#modalWrap").classList.contains("open") && !$("#player").classList.contains("open")) { M_PUSHED = false; closeModal(); }
 });
 /** close every popup sheet (folder picker, review, editor) – on Escape and when the page changes */
@@ -2939,7 +2945,7 @@ function openModal(t, keepScroll, scrollTo) {
   };
   if (!wrap.classList.contains("open")) SFX.open();
   overlayPauseHero(true);
-  if (!wrap.classList.contains("open") && !M_PUSHED) {
+  if (!wrap.classList.contains("open") && !M_PUSHED && !M_BACKING) {   // (while M_BACKING the popstate handler adds the entry)
     if (history.state?.modal) M_PUSHED = true;
     else { try { history.pushState({ ...(history.state || {}), modal: 1 }, "", location.href); M_PUSHED = true; } catch {} }
   }
@@ -3145,7 +3151,7 @@ function renderEpisodes(t, season) {
 function closeModal(instant) {
   const wrap = $("#modalWrap");
   if (!wrap.classList.contains("open")) return;
-  if (M_PUSHED) { M_PUSHED = false; if (!instant && history.state?.modal) { try { history.back(); } catch {} } }
+  if (M_PUSHED) { M_PUSHED = false; if (!instant && history.state?.modal) { try { M_BACKING = true; history.back(); setTimeout(() => { M_BACKING = false; }, 1500); } catch { M_BACKING = false; } } }
   clearTimeout(openModal._t);
   killVideo($("#modal video"));
   killTrailers($("#modal"));
@@ -4766,7 +4772,7 @@ function renderManage(app, tab) {
   // the owner / co-owner (CAN_ADMIN); everyone gets their own account, appearance, recommendations and playback.
   const page = h(`<div class="manage fade-in${tab === "settings" && !CAN_ADMIN ? " set-personal" : ""}">
     <h1>${tab === "settings" ? "Settings" : "Library"}</h1>
-    <p class="sub">${tab === "settings" ? (CAN_ADMIN ? "Keys, matching, subtitles, appearance and playback." : "Your account, appearance and playback.") : `The folders ${esc(BRAND)} plays from, and everything in them.`}</p>
+    <p class="sub">${tab === "settings" ? (CAN_ADMIN ? "Your account and people, devices and sharing, the library, playback and how Nimbus looks." : "Your account and devices, playback and how Nimbus looks.") : `The folders ${esc(BRAND)} plays from, and everything in them.`}</p>
     <div class="tab-body"></div></div>`);
   app.append(page);
   const body = page.querySelector(".tab-body");
@@ -4790,6 +4796,7 @@ function renderManage(app, tab) {
   const foot = h(`<p class="set-foot"><button type="button" class="link-btn">Keyboard shortcuts</button> · press <kbd>?</kbd> anywhere</p>`);
   foot.querySelector("button").onclick = () => showShortcuts();
   body.append(foot);
+  window.NimbusSetNav?.mount(page, body, MANAGE_PARAMS);   // group the cards under headings + sticky jump bar (setnav.js)
 }
 
 function manageMovie(body) {
