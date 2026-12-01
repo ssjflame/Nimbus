@@ -146,19 +146,30 @@ enum SubtitlePlacement {
         return (vh, max(0, (h - vh) / 2))
     }
 
+    /// The native player's own "Position" slider (Subtitles tab): 0 = default height, 20 = 20 % of the picture
+    /// height higher. Global, not per title.
+    static let maxUserRaisePercent = 20.0
+
     /// `sub-margin-y` in mpv scaled units.
     /// - raisePercent: the web player's "Position" slider. Only small nudges (≤ 5 % of the picture) are honoured —
     ///   bigger values were made for the browser overlay and put dialogue mid-screen in the native player.
+    /// - userRaisePercent: the native player's Position slider, 0–20 % of the picture height above the default.
+    ///
+    /// Example: 1440 × 900 pt window, 16:9 episode, controls hidden, slider at 10 %:
+    ///   picture 1440 × 810 (bars 45 pt), unit = 900 / 720 = 1.25 pt;
+    ///   6.5 % × 810 = 52.7 pt + 10 % × 810 = 81 pt → 133.7 pt = 107 units above the picture's bottom edge.
     static func marginY(windowWidth w: Double, windowHeight h: Double, videoAspect: Double?,
-                        controlsVisible: Bool, controlBar: Double = controlBarPoints, raisePercent: Double = 0) -> Int {
+                        controlsVisible: Bool, controlBar: Double = controlBarPoints, raisePercent: Double = 0,
+                        userRaisePercent: Double = 0) -> Int {
         guard w > 0, h > 0 else { return defaultMarginUnits }
         let unit = h / 720                                   // points per scaled unit
         let video = videoRect(windowWidth: w, windowHeight: h, videoAspect: videoAspect)
         var points = baseFraction * video.height
         points += min(max(raisePercent, 0), 5) / 100 * video.height
+        points += min(max(userRaisePercent, 0), maxUserRaisePercent) / 100 * video.height
         if controlsVisible { points += max(0, controlBar - video.bottomBar) }
         let units = points / unit
-        return Int(min(max(units, 10), 0.35 * 720).rounded())
+        return Int(min(max(units, 10), 0.45 * 720).rounded())
     }
 
     /// How mpv treats styling inside a subtitle track.

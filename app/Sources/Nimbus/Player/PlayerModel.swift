@@ -80,6 +80,10 @@ final class PlayerModel: ObservableObject {
     // UI
     @Published var controlsVisible = true { didSet { if controlsVisible != oldValue { updateSubtitlePosition() } } }
     @Published var subtitleMode: SubtitleMode = .current
+    /// Subtitles tab "Position" slider: % of the picture height above the default (0–20), global.
+    @Published var subtitleRaise: Double = min(max(UserDefaults.standard.double(forKey: PlayerModel.subtitleRaiseKey), 0),
+                                               SubtitlePlacement.maxUserRaisePercent)
+    static let subtitleRaiseKey = "playerSubtitleRaise"
     @Published var showDebugHUD = false
     @Published var debugLines: [String] = []
     @Published var showTrackMenu = false
@@ -484,7 +488,20 @@ final class PlayerModel: ObservableObject {
                                          videoAspect: ViewMode.effectiveAspect(videoAspect, mode: viewMode,
                                                                                windowAspect: Double(size.width / max(size.height, 1))),
                                          controlsVisible: controlsVisible,
-                                         raisePercent: subtitleStyle.raise)
+                                         raisePercent: subtitleStyle.raise,
+                                         userRaisePercent: subtitleRaise)
+    }
+
+    /// Position slider: moves the subtitles straight away (no glide, so dragging previews live) and remembers it.
+    func setSubtitleRaise(_ percent: Double) {
+        let v = min(max(percent.rounded(), 0), SubtitlePlacement.maxUserRaisePercent)
+        guard v != subtitleRaise else { return }
+        subtitleRaise = v
+        UserDefaults.standard.set(v, forKey: Self.subtitleRaiseKey)
+        subMarginTimer?.invalidate(); subMarginTimer = nil
+        subMargin = targetSubMargin()
+        mpv?.set("sub-margin-y", String(subMargin))
+        poke()
     }
 
     private func refreshVideoAspect() {
