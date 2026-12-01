@@ -4171,8 +4171,45 @@ def find_title(tid):
     return None
 
 
+def follow_moves(tid):
+    """A title id the page still holds can go stale when a tidy moves freshly added files (the page was
+    loaded before the move). Follow the rename log (newest first) to the title that now holds those files."""
+    if not tid or not RENAME_LOG.exists():
+        return None
+    base = tid.split("/~show/")[0]
+    try:
+        logs = read_json(RENAME_LOG).get("logs", [])
+    except Exception:
+        return None
+    for log in reversed(logs[-20:]):
+        for mv in log.get("moves", []):
+            src, dst = str(mv.get("from") or ""), str(mv.get("to") or "")
+            if not dst or not (src == base or src.startswith(base + "/")):
+                continue
+            best = None
+            for t in scan_library()["titles"]:
+                i = t["id"].split("/~show/")[0]
+                if (dst == i or dst.startswith(i + "/")) and (best is None or len(i) > len(best["id"].split("/~show/")[0])):
+                    best = t
+            if best:
+                return best["id"]
+    return None
+
+
+def live_title_id(tid):
+    """tid if it still exists in the library, else where a recent tidy moved it, else raise Unknown title."""
+    node = lib_path(tid.split("/~show/")[0]) if is_virtual(tid) else lib_path(tid)
+    if inside_lib(node) and node.exists():
+        return tid
+    moved = follow_moves(tid)
+    if moved:
+        return moved
+    raise ValueError("Unknown title")
+
+
 def tmdb_fetch(title_id, tmdb_id=None):
     """Fill a library title's info.json from TMDB (search by name unless an id is known)."""
+    title_id = live_title_id(title_id)
     t = find_title(title_id)
     virtual = is_virtual(title_id)
     node = lib_path(title_id.split("/~show/")[0]) if virtual else lib_path(title_id)
@@ -6107,6 +6144,7 @@ EPTHUMB_DIR = DATA / "epthumbs"
 
 
 def show_node(tid):
+    tid = live_title_id(tid)
     node = lib_path(tid.split("/~show/")[0]) if is_virtual(tid) else lib_path(tid)
     if not inside_lib(node) or not node.exists():
         raise ValueError("Unknown title")
@@ -7956,7 +7994,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return {"ok": True, "id": rel(folder)}
 
     def update_title(self, body):
-        tid = body["id"]
+        tid = live_title_id(body["id"])
         node = lib_path(tid.split("/~show/")[0]) if is_virtual(tid) else lib_path(tid)
         if not inside_lib(node) or not node.exists():
             raise ValueError("Unknown title")
