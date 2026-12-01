@@ -81,6 +81,21 @@ class FindAndDownloadShots {
         }, noActions)
     }
 
+    private fun saving(vpn: Boolean, many: Boolean) = ProwlarrUi(title(false), false).apply {
+        results = films; picking = films[0]; phoneVpn = vpn
+        val more = if (many) (1..6).map { SaveTarget("x$it", "Office PC $it", false, 90_000_000_000L * it) } else emptyList()
+        targets = SaveTargets(listOf(SaveTarget("local", "Albert's MacBook Pro", true, 182_000_000_000L), SaveTarget("d2", "Living-room NAS", false, 3_400_000_000_000L)) + more, "local")
+        if (many) chosen = setOf("phone", "local", "d2")
+    }
+    @Test @Config(qualifiers = "w840dp-h900dp-420dpi") fun fold_06_find_save_to() = shot("fold_06_find_save_to_unfolded") { ProwlarrContent(saving(true, false), noActions) }
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_26_find_save_to_many() = shot("phone_26_find_save_to_many") { ProwlarrContent(saving(false, true), noActions) }
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_27_find_more_filters() = shot("phone_27_find_more_filters") {
+        ProwlarrContent(ProwlarrUi(title(false), false).apply { results = films; filters = ReleaseFilters(minSeeders = 20); moreFilters = true }, noActions)
+    }
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_28_find_vpn_refused() = shot("phone_28_find_vpn_refused") {
+        ProwlarrContent(saving(true, false).apply { vpnRefused = targets!!.targets[0] }, noActions)
+    }
+
     @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_22_find_episodes() = shot("phone_22_find_episodes") {
         val eps = (5 downTo 1).map { AiredEpisode(2, it, "Chapter ${it + 6}", "2026-11-1$it", it >= 4) } + (6 downTo 1).map { AiredEpisode(1, it, "Chapter $it", "2025-03-0$it", false) }
         ProwlarrContent(ProwlarrUi(title(true), true).apply {
