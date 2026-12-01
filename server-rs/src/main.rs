@@ -11,6 +11,7 @@ mod catalog;
 mod episodes;
 mod features;
 mod http;
+mod libmeta;
 mod library;
 mod media;
 mod tmdb;
