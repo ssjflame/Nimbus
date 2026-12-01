@@ -13,6 +13,16 @@ final class MPVMetalLayer: CAMetalLayer {
 }
 
 /// NSView backed by the Metal layer mpv draws into.
+///
+/// Fit centring, worked through (16:10 window 1440 × 900 pt, 2.39:1 film, controls hidden or shown):
+///  - The view fills the player area exactly; AppKit owns the layer's frame (layer-BACKED via `makeBackingLayer`,
+///    so the layer always sits where the view is — the old code forced `layer.frame = bounds`, i.e. origin 0,0 in
+///    the superlayer, which could shift the picture under the title strip and make one bar look bigger).
+///  - drawable = bounds × scale = 2880 × 1800 px; mpv letterboxes inside it with video-align-y = 0 and all
+///    video-margin-ratio-* = 0: picture height = 2880 / 2.39 = 1205 px, bars = (1800 − 1205) / 2 = 297.5 px top
+///    AND bottom (osd-dimensions/mt = mb in the ⌥⌘D HUD).
+///  - The SwiftUI controls are an overlay in a ZStack: they never change this view's size, so showing them doesn't
+///    move the picture.
 final class MPVMetalView: NSView {
     let metalLayer = MPVMetalLayer()
     /// Called (debounced) after the drawable size settles, e.g. at the end of a live resize or a full-screen switch.
@@ -24,11 +34,14 @@ final class MPVMetalView: NSView {
         metalLayer.backgroundColor = NSColor.black.cgColor
         metalLayer.framebufferOnly = true
         metalLayer.wantsExtendedDynamicRangeContent = true   // lets HDR highlights use the XDR display's headroom
+        // The drawable always matches the bounds, so gravity only matters for the odd frame while a resize is in
+        // flight: resizeAspect keeps even that one centred instead of stretched.
         metalLayer.contentsGravity = .resizeAspect
-        metalLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-        layer = metalLayer          // layer-hosting view: set the layer first, then wantsLayer
-        wantsLayer = true
+        wantsLayer = true           // layer-backed: AppKit asks makeBackingLayer() and keeps the frame in sync
+        layerContentsRedrawPolicy = .never      // mpv draws; AppKit must never try to
     }
+
+    override func makeBackingLayer() -> CALayer { metalLayer }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -64,11 +77,20 @@ final class MPVMetalView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if metalLayer.contentsScale != scale { metalLayer.contentsScale = scale }
-        if metalLayer.frame != bounds { metalLayer.frame = bounds }
         let changed = metalLayer.drawableSize != pixels
         if changed { metalLayer.drawableSize = pixels }
         CATransaction.commit()
         if changed { scheduleSettled() }
+    }
+
+    /// ⌥⌘D HUD: where the video view / layer really are, to check Fit centring on a real Mac.
+    var geometryDescription: String {
+        let inWindow = convert(bounds, to: nil)
+        let win = window?.contentView?.bounds.size ?? .zero
+        return String(format: "video view: %.0f×%.0f at y %.0f (window %.0f×%.0f)  layer: %.0f×%.0f at %.0f,%.0f  drawable: %.0f×%.0f",
+                      bounds.width, bounds.height, inWindow.minY, win.width, win.height,
+                      metalLayer.frame.width, metalLayer.frame.height, metalLayer.frame.minX, metalLayer.frame.minY,
+                      metalLayer.drawableSize.width, metalLayer.drawableSize.height)
     }
 
     override func viewDidEndLiveResize() {
@@ -92,6 +114,7 @@ struct MPVVideoView: NSViewRepresentable {
         let view = MPVMetalView(frame: NSRect(x: 0, y: 0, width: 1280, height: 720))
         view.autoresizingMask = [.width, .height]
         view.onSizeSettled = { [weak model] in model?.videoResized() }
+        model.videoView = view
         model.attach(layer: view.metalLayer)
         return view
     }
