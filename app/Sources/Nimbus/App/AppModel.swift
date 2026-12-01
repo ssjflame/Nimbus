@@ -145,7 +145,11 @@ final class AppModel: ObservableObject {
         let fm = FileManager.default
         let fresh = !fm.fileExists(atPath: Self.configFile.path)
             && !fm.fileExists(atPath: dataDir.appendingPathComponent("profiles.json").path)
-        if fresh, let legacy = NimbusFolder.saved ?? NimbusFolder.autodetect(), legacy.standardizedFileURL != serverDir.standardizedFileURL {
+        // A copy that started but never finished (quit/crash before the server wrote .migrated.json) carries on:
+        // the server only copies what's missing or older, so running it again is safe.
+        let unfinished = UserDefaults.standard.string(forKey: "migratedFromFolder") != nil
+            && !fm.fileExists(atPath: dataDir.appendingPathComponent(".migrated.json").path)
+        if fresh || unfinished, let legacy = NimbusFolder.saved ?? NimbusFolder.autodetect(), legacy.standardizedFileURL != serverDir.standardizedFileURL {
             env["NIMBUS_MIGRATE_FROM"] = legacy.path
             UserDefaults.standard.set(legacy.path, forKey: "migratedFromFolder")
         }
