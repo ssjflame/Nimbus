@@ -48,6 +48,9 @@ interface PlayerEngine {
     /** `scale` 1 = the engine's normal size; `bottom` = gap under the text as a fraction of the view; `box` = dark box behind. */
     fun setSubtitleStyle(scale: Float, bottom: Float, box: Boolean)
     fun setSpeed(speed: Float)
+    /** Within an adaptive (HLS master) stream: null = let the player pick (Auto), 0 = always the highest step,
+     *  else stay on the step closest to this height. Takes effect at the next segment; playback never stops. */
+    fun setVideoStep(height: Int?) {}
     /** 0 = fit (bars), 1 = zoom to fill. */
     fun setZoom(fill: Boolean)
     fun release()
@@ -75,7 +78,10 @@ class ExoEngine(context: Context, http: OkHttpClient) : PlayerEngine {
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) onEnded?.invoke() }
             override fun onIsPlayingChanged(isPlaying: Boolean) { onPlayingChanged?.invoke(isPlaying) }
-            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { onTracksChanged?.invoke() }
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                if (wantedStep != null && player.trackSelectionParameters.overrides.keys.none { it.type == C.TRACK_TYPE_VIDEO }) applyStep()
+                onTracksChanged?.invoke()
+            }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 val format = error.errorCode in 3000..4999      // container / decoder problems, not the network
                 if (format && onUnsupported?.invoke() == true) return
@@ -129,9 +135,27 @@ class ExoEngine(context: Context, http: OkHttpClient) : PlayerEngine {
     }
 
     override fun setSpeed(speed: Float) { player.setPlaybackSpeed(speed) }
+
+    private var wantedStep: Int? = null
+    override fun setVideoStep(height: Int?) { wantedStep = height; applyStep() }
+    private fun applyStep() {
+        val b = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+        val h = wantedStep
+        if (h != null) {
+            // the ladder is one video group in the master playlist: pin one of its tracks (the switch lands on the next segment)
+            val g = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.length > 1 }
+            if (g == null) { player.trackSelectionParameters = b.build(); return }      // tracks not known yet: applied again from onTracksChanged
+            val idx = (0 until g.length).filter { g.isTrackSupported(it) }.let { ok ->
+                if (h == 0) ok.maxByOrNull { g.getTrackFormat(it).height } else ok.minByOrNull { kotlin.math.abs(g.getTrackFormat(it).height - h) }
+            }
+            if (idx != null) b.setOverrideForType(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, idx))
+        }
+        player.trackSelectionParameters = b.build()
+    }
     override fun setZoom(fill: Boolean) { view?.resizeMode = if (fill) androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT }
 
     override fun load(url: String, startMs: Long, subs: List<SideSub>) {
+        wantedStep = null; player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).build()
         val item = MediaItem.Builder().setUri(url).setSubtitleConfigurations(subs.map {
             MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(it.url)).setMimeType(androidx.media3.common.MimeTypes.TEXT_VTT)
                 .setLanguage(it.lang).setLabel(it.label).build()

@@ -290,7 +290,9 @@ private fun AdvancedPage(onBack: () -> Unit) {
             Hairline()
             Choice("Double-tap skips", listOf("5" to "5 s", "10" to "10 s", "15" to "15 s", "30" to "30 s"), s.pref("seekStep", "10")) { set("seekStep", it) }
             Hairline()
-            Choice("Quality away from home", listOf("original" to "Original", "1080p" to "1080p", "720p" to "720p", "480p" to "480p", "saver" to "Data saver"), s.pref("quality", "original"), "Used when the server can convert video as it streams.") { set("quality", it) }
+            Choice("Streaming quality", listOf("auto" to "Auto (never waits to load)", "highest" to "Highest available", "1080p" to "1080p", "720p" to "720p", "480p" to "480p", "saver" to "Data saver", "original" to "Original file"),
+                s.pref("streamQuality", s.pref("quality", "original").takeIf { it != "original" } ?: "auto"),
+                "Auto moves between qualities as your connection changes, without pausing. Change it any time from the Quality button while watching.") { set("streamQuality", it) }
             Hairline()
             Toggle("Swipe for brightness and volume", null, s.flag("gestures", true)) { flag("gestures", it) }
         }

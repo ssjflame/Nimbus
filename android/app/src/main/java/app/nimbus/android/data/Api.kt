@@ -226,6 +226,9 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
         return StreamStart(
             url = abs(o.s("url")) ?: throw ApiException(500, "The server didn't say where the stream is"),
             direct = o["direct"].bool(), session = o.s("session"), quality = o.s("quality") ?: quality, label = o.s("label") ?: quality, duration = o["duration"].dbl(),
+            adaptive = o["adaptive"].bool(),
+            renditions = o["renditions"].arr().mapNotNull { r -> val ro = r.obj() ?: return@mapNotNull null
+                Rendition(ro.s("id") ?: return@mapNotNull null, ro.s("label") ?: "", ro["height"].int() ?: 0, ro["kbps"].int() ?: 0) },
         )
     }
     suspend fun streamStop(session: String) { try { post("/api/stream/stop", buildJsonObject { put("session", session) }) } catch (_: Exception) {} }

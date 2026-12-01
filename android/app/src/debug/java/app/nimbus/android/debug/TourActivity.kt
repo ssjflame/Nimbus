@@ -25,6 +25,7 @@ import app.nimbus.android.NimbusApp
 import app.nimbus.android.data.Episode
 import app.nimbus.android.data.Profile
 import app.nimbus.android.data.QualityOption
+import app.nimbus.android.data.VideoVersion
 import app.nimbus.android.data.Title
 import app.nimbus.android.data.obj
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -170,8 +171,8 @@ class TourActivity : ComponentActivity() {
             "player_subs" -> FakeVideo { PlayerOverlay(playerState().apply { sheet = "subs" }, noActions) }
             "player_audio" -> FakeVideo { PlayerOverlay(playerState().apply { sheet = "audio" }, noActions) }
             "player_quality" -> FakeVideo { PlayerOverlay(playerState().apply {
-                qualityId = "auto"; playingHeight = 720; remembered = true; currentPath = "a.mkv"; sheet = "more"
-                versions = listOf(app.nimbus.android.data.VideoVersion("4K · This Mac", "a.mkv", true), app.nimbus.android.data.VideoVersion("1080p · Living-room NAS", "b.mkv", true))
+                qualityId = "auto"; playingHeight = 720; currentPath = "a.mkv"; sheet = "more"
+                versions = listOf(VideoVersion("4K · This Mac", "a.mkv", true), VideoVersion("1080p · Living-room NAS", "b.mkv", true))
             }, noActions) }
             "player_converting" -> FakeVideo { PlayerOverlay(playerState().apply { qualityId = "1080p" }, noActions) }
             "find" -> Find(prowlarr())
