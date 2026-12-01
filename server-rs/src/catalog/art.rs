@@ -626,6 +626,7 @@ impl Catalog {
             if let Some(key) = key {
                 let me2 = me.clone();
                 std::thread::spawn(move || {
+                    crate::tmdb::mark_background();
                     let _ = me2.title_art(&key.0, key.1);
                     let mut w = me2.awarm.lock().unwrap_or_else(|e| e.into_inner());
                     w.inflight = w.inflight.saturating_sub(1);
