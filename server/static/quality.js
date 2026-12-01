@@ -1,105 +1,236 @@
-/* Convert-on-the-fly quality (server: transcode.py, /api/stream/*).
-   - Web player: a "Quality" button where the browser plays HLS itself (Safari); the native Mac player has its own Quality tab.
-   - Settings → Playback: "Streaming quality" card (defaults for home / away, conversions at once, hardware encoding). */
+/* Quality while playing (server: /api/play?mse=1 + /api/stream?q=…, transcode.py for the native players).
+   - Web player (and the Windows/Linux app, which uses it): a Quality badge in the control bar (right group, next to
+     subtitles) and in the top-right corner, both opening one compact menu: Version (linked copies), Auto ·
+     <live step>, Highest available, the sizes the file allows, Data saver, and "Default for this device".
+   - Every film plays through ONE MediaSource (app.js MseStream), so a quality change appends the new rendition from
+     a few seconds ahead of the playhead: the picture never pauses and no loading screen appears.
+   - Auto is adaptive bitrate whose job is to stop buffering: it watches how fast the stream arrives compared with
+     real time and how much is buffered ahead, steps down quickly when it can't keep up and up slowly when it can.
+   - Settings → Playback: "Quality on this device" (Auto by default), stored per device in localStorage; the Mac
+     player gets it in the bridge play request. Plus the server's conversion settings (home / away defaults for
+     native players on other servers, conversions at once, hardware encoding). */
 (function () {
   "use strict";
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const CLIENT = "web-" + Math.random().toString(36).slice(2, 12);
-  const ICON = `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 6h16v12H4z M8 10v4 M8 12h2.5 M10.5 10v4 M14 10v4h1.2a2 2 0 0 0 0-4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const post = (path, body) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
     .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "That didn't work"); return j; });
-  const nativeHls = () => { const v = document.createElement("video"); return !!v.canPlayType && v.canPlayType("application/vnd.apple.mpegurl") !== ""; };
-  const state = { path: null, quality: "original", session: null, audio: null, burn: null };
+
+  /* ---- the device default */
+  const DEVKEY = "nimbus.quality";
+  const CHOICES = [["auto", "Auto", "Changes with the connection so it never buffers"], ["max", "Highest available", "The file itself when this device can play it"],
+    ["1080p", "1080p", "About 7 Mbit/s"], ["720p", "720p", "About 3 Mbit/s"], ["480p", "480p", "About 1.2 Mbit/s"], ["saver", "Data saver", "720p at about 1.3 Mbit/s"]];
+  function deviceDefault() { try { const v = localStorage.getItem(DEVKEY); return CHOICES.some((c) => c[0] === v) ? v : "auto"; } catch (e) { return "auto"; } }
+  function setDeviceDefault(v) { try { localStorage.setItem(DEVKEY, v); } catch (e) { /* private mode */ } }
 
   function player() { return typeof P !== "undefined" ? P : null; }
   function versions() { const p = player(); return p && p.t && !p.ep && window.NimbusLinked && window.NimbusLinked.versionsOf ? window.NimbusLinked.versionsOf(p.t) : []; }
+  const resLabel = (h) => !h ? "" : h >= 1600 ? "4K" : h >= 1000 ? "1080p" : h >= 700 ? "720p" : h + "p";
+  const local = () => { const h = location.hostname; return h === "localhost" || h === "127.0.0.1" || h === "[::1]" || /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(h) || h.endsWith(".local"); };
 
-  // q: a quality id. extra: {audio: index} / {burn: index | null} to change the sound track or draw a picture subtitle
-  // (both mean converting: the stream starts again at the same position).
-  async function choose(q, extra) {
-    const p = player(); if (!p || !p.video) return;
-    const v = p.video, at = v.currentTime || 0, path = p.path;
-    if (state.path !== path) { state.audio = null; state.burn = null; }
-    if (extra && "audio" in extra) state.audio = extra.audio;
-    if (extra && "burn" in extra) state.burn = extra.burn;
-    if (q === "original") { state.audio = null; state.burn = null; }
-    const body = { video: path, quality: q, start: at, client: CLIENT };
-    if (state.audio != null) body.audio = state.audio;
-    if (state.burn != null) body.subs = { burn: state.burn };
-    try {
-      const j = await post("/api/stream/start", body);
-      if (player().video !== v || player().path !== path) return;
-      try { p.mse && p.mse.destroy(); } catch (e) { /* gone already */ }
-      p.mse = null;
-      state.path = path; state.quality = j.quality; state.session = j.session;
-      if (j.direct && j.url === v.currentSrc.replace(location.origin, "")) return;
-      v.addEventListener("loadedmetadata", () => { if (at > 1) v.currentTime = at; v.play().catch(() => {}); }, { once: true });
-      v.src = j.url;
-      v.load();
-      if (typeof toast === "function") toast(j.direct ? "Original quality" : "Quality: " + j.label);
-    } catch (e) {
-      if (typeof toast === "function") toast(e.message);
+  /* ---- levels of the film playing (highest first). Original = the file's own video, copied (when this browser decodes it). */
+  function levels(plan) {
+    if (!plan || plan.mode !== "stream") return [];
+    const h = plan.height || 0, b = plan.base || plan, out = [];
+    const avc = 'video/mp4; codecs="avc1.640029' + ((plan.audio || []).length ? ', mp4a.40.2"' : '"');
+    if (b.vcopy) out.push({ id: "original", label: resLabel(h) || "Original", vcopy: true, acopy: b.acopy, mime: b.mime, q: null, h: h || 9999 });
+    for (const id of ["1080p", "720p", "480p"]) {
+      const hh = parseInt(id, 10);
+      if (h && hh > h + 40) continue;                                   // never bigger than the file
+      if (b.vcopy && h && Math.abs(hh - h) <= 40) continue;             // the same size as the original: the original wins
+      out.push({ id, label: id, vcopy: false, acopy: false, mime: avc, q: id, h: hh });
     }
+    if (!out.length) out.push({ id: "1080p", label: "1080p", vcopy: false, acopy: false, mime: avc, q: "1080p", h: 1080 });
+    return out;
+  }
+  const saverLevel = (plan) => ({ id: "saver", label: "Data saver", vcopy: false, acopy: false, mime: levels(plan).slice(-1)[0].mime, q: "saver", h: 719 });
+  function levelFor(plan, mode) {
+    const L = levels(plan); if (!L.length) return null;
+    if (mode === "saver") return saverLevel(plan);
+    if (mode === "max" || mode === "auto") return L[0];
+    const want = parseInt(mode, 10) || 1080;
+    return L.find((l) => l.h <= want + 40 && (l.id !== "original" || l.h <= want + 40)) || L[L.length - 1];
+  }
+  const levelById = (plan, id) => id === "saver" ? saverLevel(plan) : levels(plan).find((l) => l.id === id) || null;
+
+  /* ---- controller state for the player that's open */
+  const ctl = { path: null, mode: "auto", level: null, lastSwitch: 0, stalls: [], ceiling: null, ceilingUntil: 0, timer: null, video: null };
+
+  // app.js asks before it starts a film: put the starting rendition into the plan.
+  function prepare(plan, opts) {
+    const p = player();
+    if (!plan || plan.mode !== "stream") return plan;
+    if (!plan.base) plan.base = { vcopy: plan.vcopy, acopy: plan.acopy, mime: plan.mime };
+    const path = p && p.path;
+    if (ctl.path !== path) { Object.assign(ctl, { path, mode: deviceDefault(), level: null, lastSwitch: 0, stalls: [], ceiling: null, ceilingUntil: 0 }); }
+    let lv = (ctl.level && levelById(plan, ctl.level)) || null;      // same film again (sound track change): keep the step
+    if (!lv) {
+      if (ctl.mode === "auto") {
+        const L = levels(plan);
+        // Auto starts high on the home network and at a safe step elsewhere, then adapts.
+        const dl = navigator.connection && navigator.connection.downlink;   // Mbit/s, Chromium only
+        lv = local() ? L[0] : dl ? (L.find((l) => (l.id === "original" ? 25 : l.h >= 1000 ? 8 : l.h >= 700 ? 4 : 1.6) < dl * 0.7) || L[L.length - 1])
+          : (L.find((l) => l.h <= 760) || L[L.length - 1]);
+      } else lv = levelFor(plan, ctl.mode);
+    }
+    if (lv) { Object.assign(plan, { q: lv.q, vcopy: lv.vcopy, acopy: lv.acopy, mime: lv.mime }); ctl.level = lv.id; }
+    setTimeout(paintBadges, 0);
+    return plan;
   }
 
-  async function openMenu(btn) {
+  function playingLevel() {
+    const p = player(); if (!p || !p.mse) return null;
+    return p.mse.levelAt(p.video ? p.video.currentTime : 0) || ctl.level;
+  }
+
+  function switchTo(id, why) {
+    const p = player(); if (!p || !p.mse || !p.plan) return false;
+    const lv = levelById(p.plan, id); if (!lv) return false;
+    if (id === ctl.level) return true;
+    if (!(p.mse.switches || []).length) p.mse.switches = [{ at: 0, level: ctl.level }];
+    ctl.level = id; ctl.lastSwitch = Date.now();
+    p.mse.switchLevel(lv);
+    paintBadges();
+    if (why && typeof toast === "function") toast(why);
+    return true;
+  }
+
+  /* ---- Auto: step down fast when it can't keep up, step up slowly when it clearly can */
+  function tick() {
+    const p = player(), v = p && p.video;
+    if (!p || !v || !p.mse || !p.plan || ctl.path !== p.path) return;
+    paintBadges();
+    if (ctl.mode !== "auto") return;
+    const now = Date.now(), ahead = p.mse.ahead(), rate = p.mse.rate();
+    // stuck = nothing to play (at the start, after a jump, or mid-film); a pause by the viewer isn't
+    const starving = v.readyState < 3 && ahead < 2;
+    ctl.stuckSince = starving ? ctl.stuckSince || now : 0;
+    if (v.paused && !starving) return;
+    const L = levels(p.plan); if (L.length < 2) return;
+    const i = L.findIndex((l) => l.id === ctl.level); if (i < 0) return;
+    ctl.stalls = ctl.stalls.filter((t) => now - t < 60000);
+    const since = now - ctl.lastSwitch;
+    const struggling = (ctl.stuckSince && now - ctl.stuckSince > 6000) || (rate != null && rate < 1.15 && ahead < 25) || (ctl.stalls.length >= 2 && ahead < 12);
+    if (struggling && i < L.length - 1 && since > 6000) {
+      ctl.ceiling = ctl.level; ctl.ceilingUntil = now + 5 * 60000;      // don't climb back to this step for 5 min
+      // a long way behind (rate < 0.6): skip a step
+      const step = rate != null && rate < 0.6 && i < L.length - 2 ? 2 : 1;
+      return switchTo(L[i + step].id);
+    }
+    const blocked = ctl.ceiling && now < ctl.ceilingUntil && L.findIndex((l) => l.id === ctl.ceiling) <= i - 1;
+    const roomy = ahead > 45 && (rate == null || rate > 2.2);
+    if (i > 0 && roomy && !blocked && !ctl.stalls.length && since > 30000) return switchTo(L[i - 1].id);
+  }
+  function watchVideo(v) {
+    if (!v || ctl.video === v) return;
+    ctl.video = v;
+    v.addEventListener("waiting", () => { if (!v.seeking && v.currentTime > 1) { ctl.stalls.push(Date.now()); tick(); } });
+    ["loadedmetadata", "resize"].forEach((ev) => v.addEventListener(ev, paintBadges));
+    v.addEventListener("seeking", () => {   // a jump outside what's buffered reloads in the current step
+      const p = player(); if (p && p.mse && p.video === v && !p.mse.isBuffered(v.currentTime)) p.mse.switches = [{ at: 0, level: ctl.level }];
+    });
+    clearInterval(ctl.timer);
+    ctl.timer = setInterval(() => { if (!v.isConnected) { clearInterval(ctl.timer); return; } tick(); }, 2000);
+  }
+
+  /* ---- the badge */
+  function badgeText() {
+    const p = player();
+    const plan = p && p.plan, id = playingLevel(), lv = plan && id ? levelById(plan, id) : null;
+    const h = (p && p.video && p.video.videoHeight) || (plan && plan.height) || 0;
+    const name = lv ? (lv.id === "original" ? resLabel(h) || "Original" : lv.label) : resLabel(h);
+    if (ctl.mode === "auto" && p && p.mse) return { text: "Auto" + (name ? " · " + name : ""), conv: !!lv && lv.id !== "original" };
+    return { text: name || "Quality", conv: !!lv && lv.id !== "original" };
+  }
+  function paintBadges() {
+    const b = badgeText();
+    document.querySelectorAll("#player .pl-qbadge").forEach((el) => {
+      const t = el.querySelector(".pl-qtext"); if (t && t.textContent !== b.text) t.textContent = b.text;
+      el.classList.toggle("conv", b.conv);
+      el.title = b.conv ? b.text + " (converting) — Quality" : "Quality";
+    });
+  }
+
+  // a choice from the menu: auto | max | 1080p | 720p | 480p | saver
+  function choose(mode) {
+    const p = player(); if (!p) return;
+    if (!p.mse || !p.plan) { if (typeof toast === "function") toast("This file plays as it is here — quality can't change"); return; }
+    ctl.mode = mode; ctl.ceiling = null; ctl.stalls = [];
+    const lv = mode === "auto" ? null : levelFor(p.plan, mode);
+    if (lv && lv.id !== ctl.level) switchTo(lv.id);
+    paintBadges();
+    if (typeof toast === "function") toast(mode === "auto" ? "Quality: Auto" : mode === "max" ? "Highest available" : "Quality: " + (lv ? lv.label : mode));
+  }
+
+  function goSettings() {
+    const menu = document.querySelector("#player .pl-menu"); if (menu) menu.className = "pl-menu";
+    if (typeof closePlayer === "function") closePlayer();
+    setTimeout(() => { location.hash = "#/settings?tab=playback"; }, 50);
+  }
+
+  function openMenu(anchor) {
     const menu = document.querySelector("#player .pl-menu"), p = player();
     if (!menu || !p) return;
     if (menu.classList.contains("open") && menu.dataset.kind === "quality") { menu.className = "pl-menu"; return; }
     menu.dataset.kind = "quality";
-    menu.className = "pl-menu open";
-    menu.innerHTML = `<h4>Quality</h4><div class="q-note">Loading…</div>`;
-    // Versions = the same film on linked devices (linked.js). Picking one plays THAT file; "Convert to" below
-    // shrinks whichever version is playing.
+    menu.className = "pl-menu open q-menu" + (anchor === "top" ? " q-top" : "");
+    // Versions = the same film on linked devices (linked.js): picking one plays THAT file.
     const vers = versions(), title = p.t;
     const verHtml = vers.length > 1 ? `<h4>Version</h4>` + vers.map((v, i) =>
-      `<button class="${v.videoPath === p.path ? "on" : ""}" data-ver="${i}"><span>${esc(v.label || v.quality || "Version")}</span><small class="q-detail">${v.here ? "the copy on this device" : "plays that copy"}</small></button>`).join("") : "";
-    const pickVersion = (e) => {
-      const b = e.target.closest("[data-ver]"); if (!b) return false;
-      menu.className = "pl-menu";
-      const v = vers[+b.dataset.ver];
-      if (v && v.videoPath !== p.path) window.NimbusLinked.playVersion(title.id, v.videoPath);
-      return true;
-    };
-    if (!nativeHls()) {        // this browser can't play converted streams: versions only
-      menu.innerHTML = verHtml + `<div class="q-note">Each version is a separate copy of the film. Your place is kept when you switch.</div>`;
-      menu.onclick = pickVersion;
-      return;
+      `<button class="${v.videoPath === p.path ? "on" : ""}" data-ver="${i}"><span>${esc(v.label || v.quality || "Version")}</span><small class="q-detail">${v.here ? "this device" : "linked"}</small></button>`).join("") : "";
+    const plan = p.plan, L = p.mse && plan ? levels(plan) : [];
+    const live = playingLevel(), liveLv = plan && live ? levelById(plan, live) : null;
+    const h = (p.video && p.video.videoHeight) || (plan && plan.height) || 0;
+    const top = L[0];
+    let rows = "";
+    if (L.length) {
+      const on = (m) => (ctl.mode === m ? "on" : "");
+      rows += `<button class="${on("auto")}" data-q="auto"><span>Auto${ctl.mode === "auto" && liveLv ? " · " + esc(liveLv.id === "original" ? resLabel(h) || "Original" : liveLv.label) : ""}</span><small class="q-detail">never buffers</small></button>`;
+      rows += `<button class="${on("max")}" data-q="max"><span>Highest available</span><small class="q-detail">${esc(top.id === "original" ? (resLabel(h) || "the file") + " · the file itself" : top.label)}</small></button>`;
+      L.filter((l) => l.id !== "original").forEach((l) => { rows += `<button class="${on(l.id)}" data-q="${l.id}"><span>${l.label}</span><small class="q-detail">${esc((CHOICES.find((c) => c[0] === l.id) || [])[2] || "")}</small></button>`; });
+      rows += `<button class="${on("saver")}" data-q="saver"><span>Data saver</span><small class="q-detail">about 1.3 Mbit/s</small></button>`;
+    } else {
+      rows = `<div class="q-note">${plan && plan.mode === "direct" ? "This file plays as it is in this browser." : "Install ffmpeg on the server to change quality while streaming."}</div>`;
     }
-    let j;
-    try { j = await fetch("/api/stream/qualities?video=" + encodeURIComponent(p.path), { cache: "no-store" }).then((r) => r.json()); }
-    catch (e) { j = { options: [] }; }
-    if (menu.dataset.kind !== "quality") return;
-    const cur = state.path === p.path ? state.quality : "original";
-    const same = state.path === p.path, pics = j.pictureSubtitles || [], sounds = j.audioTracks || [];
-    const burn = same ? state.burn : null, snd = same && state.audio != null ? state.audio : 0;
-    menu.innerHTML = verHtml + `<h4>${verHtml ? "Convert to" : "Quality"}</h4>` + (j.options || []).map((o) =>
-      `<button class="${o.id === cur ? "on" : ""}" data-q="${esc(o.id)}"><span>${esc(o.label)}</span><small class="q-detail">${esc(o.id === "auto" ? "changes with your connection as you watch" : o.detail || "")}</small></button>`).join("")
-      + (pics.length && j.canConvert !== false ? `<h4>Picture subtitles</h4><button class="${burn == null ? "on" : ""}" data-burn="off"><span>Off</span></button>`
-        + pics.map((s) => `<button class="${burn === s.index ? "on" : ""}" data-burn="${s.index}"><span>${esc(s.label)}</span><small class="q-detail">drawn into the picture</small></button>`).join("") : "")
-      + (sounds.length > 1 && cur !== "original" ? `<h4>Sound while converting</h4>`
-        + sounds.map((s) => `<button class="${snd === s.index ? "on" : ""}" data-snd="${s.index}"><span>${esc(s.label)}</span></button>`).join("") : "")
-      + `<div class="q-note">${j.canConvert === false ? "Install ffmpeg on the server to convert while streaming." : "Smaller sizes are converted by the server as you watch. Your file is never changed."}</div>`;
+    menu.innerHTML = verHtml + `<h4>${verHtml ? "Convert to" : "Quality"}</h4>` + rows
+      + `<div class="q-foot"><a href="#" class="q-dev" data-dev>Default for this device: ${esc((CHOICES.find((c) => c[0] === deviceDefault()) || CHOICES[0])[1])} ›</a></div>`;
     menu.onclick = (e) => {
-      if (pickVersion(e)) return;
-      const b = e.target.closest("[data-q],[data-burn],[data-snd]"); if (!b) return;
+      if (e.target.closest("[data-dev]")) { e.preventDefault(); return goSettings(); }
+      const vb = e.target.closest("[data-ver]");
+      if (vb) {
+        menu.className = "pl-menu";
+        const v = vers[+vb.dataset.ver];
+        if (v && v.videoPath !== p.path) window.NimbusLinked.playVersion(title.id, v.videoPath);
+        return;
+      }
+      const b = e.target.closest("[data-q]"); if (!b) return;
       menu.className = "pl-menu";
-      const conv = cur === "original" ? "1080p" : cur;       // these two need a converted stream
-      if (b.dataset.burn != null) return choose(b.dataset.burn === "off" && cur === "original" ? "original" : conv, { burn: b.dataset.burn === "off" ? null : +b.dataset.burn });
-      if (b.dataset.snd != null) return choose(conv, { audio: +b.dataset.snd });
       choose(b.dataset.q);
     };
   }
 
-  function addButton() {
-    const speed = document.querySelector('#player .pl-btn[data-a="speed"]');
-    if (!speed || speed.parentNode.querySelector(".pl-quality-btn")) return;
-    if (!nativeHls() && versions().length < 2) return;      // nothing to choose in this browser
+  const badge = (cls) => {
     const b = document.createElement("button");
-    b.className = "pl-btn pl-quality-btn"; b.type = "button"; b.title = "Quality"; b.innerHTML = ICON;
-    b.addEventListener("click", (e) => { e.stopPropagation(); openMenu(b); });
-    speed.parentNode.insertBefore(b, speed);
-    state.path = null; state.quality = "original";
+    b.className = cls + " pl-qbadge"; b.type = "button"; b.title = "Quality";
+    b.innerHTML = `<span class="pl-qtext">Quality</span><svg class="pl-qconv" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M6 21v-4h4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    return b;
+  };
+
+  function addButton() {
+    const root = document.getElementById("player"), p = player();
+    if (p && p.video) watchVideo(p.video);
+    const subs = root && root.querySelector('.pl-controls .pl-btn[data-a="subs"]');
+    if (!subs || subs.parentNode.querySelector(".pl-quality-btn")) return;
+    // right group: next · Episodes · Quality · subtitles … full screen
+    const b = badge("pl-btn pl-quality-btn");
+    b.addEventListener("click", (e) => { e.stopPropagation(); openMenu("bottom"); });
+    subs.parentNode.insertBefore(b, subs);
+    const top = root.querySelector(".pl-top");
+    if (top && !top.querySelector(".pl-qtop")) {
+      const t = badge("pl-qtop");
+      t.addEventListener("click", (e) => { e.stopPropagation(); openMenu("top"); });
+      top.appendChild(t);
+    }
+    paintBadges();
   }
 
   function watch() {
@@ -118,29 +249,37 @@
     const after = body.querySelector(".nl-audio");
     if (after && after.nextSibling) body.insertBefore(sec, after.nextSibling); else body.prepend(sec);
     const sel = (key, val) => `<select data-k="${key}">${NAMES.map(([id, n]) => `<option value="${id}" ${id === val ? "selected" : ""}>${n}</option>`).join("")}</select>`;
+    const devRow = () => `
+        <label class="q-row q-dev-row"><span><b>Quality on this device</b><small>${esc((CHOICES.find((c) => c[0] === deviceDefault()) || CHOICES[0])[2])}. Every player's Quality menu changes it for one film.</small></span>
+          <select data-dev-default>${CHOICES.map(([id, n]) => `<option value="${id}" ${id === deviceDefault() ? "selected" : ""}>${n}${id === "auto" ? " (default)" : ""}</option>`).join("")}</select></label>`;
     const draw = (s, msg) => {
-      const c = s.caps || {};
+      const c = (s && s.caps) || {};
       sec.innerHTML = `
-        <h3>Playback · streaming quality ${c.ffmpeg === false ? `<span class="chip-na">needs ffmpeg</span>` : ""}</h3>
-        <p class="q-help">The server can shrink a film as it streams, so it plays smoothly away from home or on mobile data. Every player also has a Quality menu to switch at any time.</p>
-        <label class="q-row"><span><b>On this computer and home Wi-Fi</b><small>Original plays the file untouched</small></span>${sel("lanDefault", s.lanDefault)}</label>
-        <label class="q-row"><span><b>Away from home</b><small>Over the internet or Tailscale</small></span>${sel("remoteDefault", s.remoteDefault)}</label>
+        <h3>Playback · quality ${s && c.ffmpeg === false ? `<span class="chip-na">needs ffmpeg</span>` : ""}</h3>
+        <p class="q-help">Auto changes the quality with your connection so films don't stop to buffer. The server converts as it streams; your files are never changed.</p>
+        ${devRow()}
+        ${s ? `
+        <label class="q-row"><span><b>Native players on home Wi-Fi</b><small>The Mac and phone apps connected to this server · Original plays the file untouched</small></span>${sel("lanDefault", s.lanDefault)}</label>
+        <label class="q-row"><span><b>Native players away from home</b><small>Over the internet or Tailscale</small></span>${sel("remoteDefault", s.remoteDefault)}</label>
         <label class="q-row"><span><b>Conversions at once</b><small>More needs a faster server</small></span>
           <select data-k="maxConcurrent">${[1, 2, 3, 4, 6, 8].map((n) => `<option ${n === s.maxConcurrent ? "selected" : ""}>${n}</option>`).join("")}</select></label>
         <label class="q-row q-check"><span><b>Hardware encoding</b><small>${c.h264_videotoolbox ? "Uses the Mac's video chip: fast and cool" : "Not available on this server — the processor does the work"}</small></span>
-          <input type="checkbox" data-k="hardware" ${s.hardware ? "checked" : ""} ${c.h264_videotoolbox ? "" : "disabled"}></label>
+          <input type="checkbox" data-k="hardware" ${s.hardware ? "checked" : ""} ${c.h264_videotoolbox ? "" : "disabled"}></label>` : ""}
         <p class="q-msg">${esc(msg || "")}</p>`;
     };
-    const load = () => fetch("/api/stream/settings", { cache: "no-store" }).then((r) => r.json()).then((s) => { if (s && s.lanDefault) draw(s); else sec.remove(); }).catch(() => sec.remove());
+    let last = null;
+    const load = () => fetch("/api/stream/settings", { cache: "no-store" }).then((r) => r.json()).then((s) => { last = s && s.lanDefault ? s : null; draw(last); }).catch(() => draw(null));
     sec.addEventListener("change", (e) => {
+      const d = e.target.closest("[data-dev-default]");
+      if (d) { setDeviceDefault(d.value); draw(last, "Saved for this device"); return; }
       const el = e.target.closest("[data-k]"); if (!el) return;
       const k = el.dataset.k, val = k === "hardware" ? el.checked : k === "maxConcurrent" ? parseInt(el.value, 10) : el.value;
-      post("/api/stream/settings", { [k]: val }).then(() => fetch("/api/stream/settings", { cache: "no-store" }).then((r) => r.json()).then((s) => draw(s, "Saved")))
+      post("/api/stream/settings", { [k]: val }).then(() => fetch("/api/stream/settings", { cache: "no-store" }).then((r) => r.json()).then((s) => { last = s; draw(s, "Saved"); }))
         .catch((err) => { const m = sec.querySelector(".q-msg"); if (m) m.textContent = err.message; });
     });
-    load();
+    draw(null); load();
   }
 
-  window.NimbusQuality = { mountSettings, choose, state };
+  window.NimbusQuality = { mountSettings, choose, prepare, deviceDefault, setDeviceDefault, openMenu, levels, state: ctl };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watch); else watch();
 })();
