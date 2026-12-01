@@ -217,7 +217,7 @@ class Scanner:
             if len(c) > 5000:
                 for old in list(c)[: len(c) - 5000]:
                     c.pop(old, None)
-            tmp = self.file + ".tmp"
+            tmp = self.file + ".%s.tmp" % "%d-%d" % (os.getpid(), threading.get_ident())
             try:
                 with open(tmp, "w", encoding="utf-8") as fh:
                     json.dump(c, fh)

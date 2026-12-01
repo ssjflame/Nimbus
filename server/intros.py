@@ -351,7 +351,7 @@ class Detector:
         except OSError:
             return
         os.makedirs(self.dir, exist_ok=True)
-        tmp = os.path.join(self.dir, k + ".tmp")
+        tmp = os.path.join(self.dir, k + ".%s.tmp" % "%d-%d" % (os.getpid(), threading.get_ident()))
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(result, fh)
         os.replace(tmp, os.path.join(self.dir, k + ".json"))

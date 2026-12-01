@@ -54,7 +54,7 @@ def _lines():
 
 def _compact(events):
     events = events[-KEEP_EVENTS:]
-    tmp = _file.with_name(_file.name + ".tmp")
+    tmp = _file.with_name(_file.name + ".%s.tmp" % "%d-%d" % (os.getpid(), threading.get_ident()))
     with open(str(tmp), "w", encoding="utf-8") as fh:
         for e in events:
             fh.write(json.dumps(e, separators=(",", ":")) + "\n")

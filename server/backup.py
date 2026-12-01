@@ -5,6 +5,8 @@ included only when asked; otherwise they're blanked so a backup is safe to send 
 Stdlib only, Python 3.9+.
 """
 import io
+import threading
+import os
 import json
 import re
 import time
@@ -149,7 +151,7 @@ def read_backup(blob):
 
 def _write_bytes(path, raw, private=False):
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp = path.with_name(path.name + ".%s.tmp" % "%d-%d" % (os.getpid(), threading.get_ident()))
     if private:   # password hashes / two-factor secrets: readable by this user only, from the first byte
         import os
         fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

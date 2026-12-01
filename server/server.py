@@ -5547,7 +5547,7 @@ def make_thumb(video_rel, width=640):
         dur = p.get("duration") or 0
         t = dur * 0.18 if dur > 60 else dur * 0.3
         THUMB_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_suffix(".tmp.jpg")
+        tmp = out.with_name(out.stem + ".%s.tmp.jpg" % "%d-%d" % (os.getpid(), threading.get_ident()))
         # 'thumbnail' picks the most representative of the next 40 frames, which skips fades/black frames
         r = subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", f"{t:.2f}", "-i", str(f),
                             "-vf", f"thumbnail=40,scale={width}:-2", "-frames:v", "1", "-q:v", "4", "-y", str(tmp)],
@@ -5570,7 +5570,7 @@ def extract_sub(video_rel, idx):
         if out.exists():
             return out
         SUBCACHE_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_suffix(".tmp.vtt")
+        tmp = out.with_name(out.stem + ".%s.tmp.vtt" % "%d-%d" % (os.getpid(), threading.get_ident()))
         r = subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(f), "-map", f"0:s:{int(idx)}",
                             "-f", "webvtt", "-y", str(tmp)], capture_output=True, timeout=900)
         if r.returncode != 0 or not tmp.exists():
@@ -7078,7 +7078,7 @@ def _sync_run(pid, fn):
         meta["sig"] = sig()                                  # state file unchanged next time -> nothing to diff
         if dirty or meta["sig"] != was or before != (meta["seq"], meta["floor"], len(meta["ids"])) or not mf.exists():
             SYNC_DIR.mkdir(parents=True, exist_ok=True)
-            tmp = mf.with_suffix(".json.tmp")
+            tmp = mf.with_name(mf.name + ".%s.tmp" % "%d-%d" % (os.getpid(), threading.get_ident()))
             tmp.write_text(json.dumps(meta, separators=(",", ":"), ensure_ascii=False), "utf-8")
             tmp.replace(mf)
     return out

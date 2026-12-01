@@ -10,6 +10,7 @@ fewer candidates.
 server.py wires this up with init(deps); see API_NOTES.md "Ratings + recommendations".
 """
 import hashlib
+import os
 import json
 import re
 import math
@@ -64,7 +65,7 @@ def _load(pid):
 def _save(pid, st):
     f = _file(pid)
     f.parent.mkdir(parents=True, exist_ok=True)
-    tmp = f.with_suffix(".tmp")
+    tmp = f.with_name(f.name + ".%s.tmp" % "%d-%d" % (os.getpid(), threading.get_ident()))
     tmp.write_text(json.dumps(st))
     tmp.replace(f)
 

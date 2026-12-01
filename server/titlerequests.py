@@ -77,7 +77,7 @@ def _save():
         closed = sorted((r for r in d["requests"] if r["status"] in ("declined", "available")), key=lambda r: r.get("updated", 0))
         drop = {r["id"] for r in closed[:len(d["requests"]) - MAX_REQUESTS]}
         d["requests"] = [r for r in d["requests"] if r["id"] not in drop]
-    tmp = path + ".tmp"
+    tmp = path + ".%s.tmp" % "%d-%d" % (os.getpid(), threading.get_ident())
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(d, f, ensure_ascii=False, separators=(",", ":"))
     os.replace(tmp, path)

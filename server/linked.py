@@ -106,7 +106,7 @@ def _load():
 
 def _save():
     f = _file()
-    tmp = f.with_suffix(".tmp")
+    tmp = f.with_name(f.name + ".%s.tmp" % "%d-%d" % (os.getpid(), threading.get_ident()))
     with open(str(tmp), "w", encoding="utf-8") as fh:
         json.dump(_state, fh, separators=(",", ":"))
     os.replace(str(tmp), str(f))
