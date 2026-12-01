@@ -86,7 +86,7 @@ def _data_paths():
 DATA, CONFIG_FILE = _data_paths()
 MIGRATE_MARKER = DATA / ".migrated.json"
 # small state worth copying first when moving an old install to a new data folder (caches come after, in the background)
-_STATE_NAMES = ("profiles.json", "state", "artchoice.json", "sub_offsets.json", "sub_scales.json", "markers",
+_STATE_NAMES = ("profiles.json", "accounts.json", "state", "artchoice.json", "sub_offsets.json", "sub_scales.json", "markers",
                 "rename_log.json", "review.json", "tidy_seen.json", "tidy_kept.json", "meta.json", "overlay",
                 "backups", "folders.json")
 _MIGRATE_SKIP = ("run.json",)

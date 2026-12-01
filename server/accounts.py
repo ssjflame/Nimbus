@@ -38,7 +38,7 @@ _file = None              # DATA/accounts.json
 _cache = None             # parsed accounts.json
 _fails = {}               # ("ip"|"user"|"pair", key) -> [timestamps of failures]
 _pairs = {}               # code -> {"user": id, "expires": t, "tries": n}
-_seen_dirty = {}          # device id -> last time lastSeen was written
+_broken = False           # accounts.json exists but can't be read: other devices are refused until it's fixed
 
 
 class AuthError(Exception):
@@ -84,15 +84,28 @@ def _blank():
     return {"v": 1, "server": {}, "settings": {"requireLocalSignIn": False}, "users": [], "devices": [], "invites": []}
 
 
+def _read(path):
+    d = json.loads(path.read_text("utf-8"))
+    if not isinstance(d, dict) or not isinstance(d.get("users"), list):
+        raise ValueError("not an accounts file")
+    return d
+
+
 def _load():
-    global _cache
+    global _cache, _broken
     if _cache is None:
         d = None
-        try:
-            if _file is not None and _file.exists():
-                d = json.loads(_file.read_text("utf-8"))
-        except Exception:
-            d = None
+        _broken = False
+        if _file is not None and _file.exists():
+            try:
+                d = _read(_file)
+            except Exception:
+                bak = _file.with_name(_file.name + ".bak")
+                try:
+                    d = _read(bak)   # the copy kept from the previous save
+                except Exception:
+                    d = None
+                    _broken = True   # never fall open: a damaged file must not silently turn sign-in off
         if not isinstance(d, dict):
             d = _blank()
         for k, v in _blank().items():
@@ -103,9 +116,21 @@ def _load():
 
 
 def _save():
+    global _broken
     if _file is None:
         return
     _file.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if _broken and _file.exists():   # keep the unreadable file for a human to look at
+            os.replace(str(_file), str(_file.with_name(_file.name + ".damaged")))
+        elif _file.exists():
+            bak = _file.with_name(_file.name + ".bak")
+            fd = os.open(str(bak), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(_file.read_bytes())
+    except OSError:
+        pass
+    _broken = False
     tmp = _file.with_name(_file.name + ".tmp")
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -297,7 +322,7 @@ def _request_token(h, url):
         k, _, v = part.strip().partition("=")
         if k == TOKEN_COOKIE and v:
             return v
-    if h.command in ("GET", "HEAD") and url.query and "t=" in url.query:   # players (mpv) can't always send headers
+    if h.command in ("GET", "HEAD") and url.query:   # players (mpv) can't always send headers
         t = urllib.parse.parse_qs(url.query).get("t")
         if t and t[0]:
             return t[0]
@@ -442,6 +467,11 @@ def gate(h):
                 path.startswith("/api/users/") or path == "/api/devices" or path.startswith("/api/devices/"):
             _route(h, a, url, path)
             return True
+        if _broken and not a.loopback and not _exempt(path, h.command):
+            _drain(h)
+            _send(h, {"error": "This server's accounts file is damaged. Open " + str(_deps.get("brand") or "Nimbus")
+                      + " on the computer that runs it to set accounts up again."}, 503)
+            return True
         if not a.active or _exempt(path, h.command):
             return False
         if not a.user:
@@ -449,9 +479,9 @@ def gate(h):
             _send(h, {"error": "Sign in to use this " + str(_deps.get("brand") or "Nimbus") + " server.", "auth": "required"},
                   401, [("WWW-Authenticate", 'Bearer realm="nimbus"')])
             return True
-        if url.query and "p=" in url.query:   # a profile id in the query must be one of this user's profiles
-            pid = (urllib.parse.parse_qs(url.query).get("p") or [""])[0]
-            if pid and not owns_profile(a.uid, pid):
+        if url.query:   # a profile id in the query must be one of this user's profiles
+            pids = urllib.parse.parse_qs(url.query, keep_blank_values=True).get("p") or []
+            if any(not owns_profile(a.uid, pid) for pid in pids):
                 _drain(h)
                 _send(h, {"error": "Unknown profile"}, 403)
                 return True
@@ -492,8 +522,10 @@ def _adopt_profiles(uid):
     with (lock or _lock):
         profiles = load()
         changed = False
+        with _lock:
+            known = {u["id"] for u in _load()["users"]}
         for p in profiles:
-            if not p.get("owner"):
+            if p.get("owner") not in known:   # no owner yet, or one left behind by a lost accounts file
                 p["owner"] = uid
                 changed = True
         if changed:
@@ -637,7 +669,7 @@ def _need_admin(a):
 
 
 def _state(h, a):
-    out = {"setup": a.active, "signedIn": bool(a.user), "local": bool(a.local or (not a.active and a.loopback)),
+    out = {"setup": a.active, "damaged": bool(_broken), "signedIn": bool(a.user), "local": bool(a.local or (not a.active and a.loopback)),
            "server": server_info(), "requireLocalSignIn": bool(settings().get("requireLocalSignIn"))}
     if a.user:
         out["user"] = _public_user(a.user)
