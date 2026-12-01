@@ -13,21 +13,24 @@ object Failover {
     /** The tunnel's local address (also what "Nimbus on this phone" uses, which never comes through here). */
     fun isTunnel(url: String?): Boolean = url != null && (url.startsWith("http://127.0.0.1:") || url.startsWith("http://localhost:"))
 
-    /** Real addresses to try, best first. */
-    fun order(base: String?, urls: List<String>): List<String> {
-        val real = urls.filter { it.startsWith("http") && !isTunnel(it) }
-        return if (base == null || isTunnel(base)) real.distinct() else (listOf(base) + real).distinct()
+    /** Real addresses to try, best first. Only a server with a tunnel id (`p2pId`) has a tunnel address to skip:
+     *  without one a loopback address is a real server on this device (tests, the emulator). */
+    fun order(base: String?, urls: List<String>, p2pId: String?): List<String> {
+        val tun = { u: String -> p2pId != null && isTunnel(u) }
+        val real = urls.filter { it.startsWith("http") && !tun(it) }
+        return if (base == null || tun(base)) real.distinct() else (listOf(base) + real).distinct()
     }
 
     /** The address list to keep: never the tunnel's (its port changes every time), at most 8. */
-    fun keep(urls: List<String>): List<String> = urls.filter { !isTunnel(it) }.distinct().take(8)
+    fun keep(urls: List<String>, p2pId: String?): List<String> = urls.filter { p2pId == null || !isTunnel(it) }.distinct().take(8)
 
     /** A usable iroh id ("n=" in the pairing link, server.p2p.id in /api/auth/state). */
     fun cleanId(id: String?): String? = id?.trim()?.lowercase()?.takeIf { Regex("[0-9a-z]{16,128}").matches(it) }
 
-    /** How the app is connected right now, in words for "Account & server". `path` from the tunnel's status. */
-    fun describe(base: String?, fingerprint: String?, path: String?): String = when {
-        isTunnel(base) -> when (path) {
+    /** How the app is connected right now, in words for "Account & server". `path` from the tunnel's status;
+     *  `p2pId` the server's tunnel id (a loopback address without one is a test or local server, not the tunnel). */
+    fun describe(base: String?, fingerprint: String?, path: String?, p2pId: String?): String = when {
+        p2pId != null && isTunnel(base) -> when (path) {
             "direct" -> "From anywhere · direct"
             "relay" -> "From anywhere · via a Nimbus relay"
             else -> "From anywhere · connecting"

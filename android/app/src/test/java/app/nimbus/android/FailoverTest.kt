@@ -19,16 +19,22 @@ class FailoverTest {
     private val id = "f".repeat(52)
 
     @Test fun currentAddressFirstThenTheServersOrder() {
-        assertEquals(listOf(pub, lan, ts), Failover.order(pub, listOf(lan, pub, ts)))
+        assertEquals(listOf(pub, lan, ts), Failover.order(pub, listOf(lan, pub, ts), id))
     }
 
     @Test fun onTheTunnelTheRealAddressesComeFirst() {
         // back home: the home network must win over the tunnel that still works
-        assertEquals(listOf(lan, pub, ts), Failover.order(tunnel, listOf(lan, tunnel, pub, ts)))
+        assertEquals(listOf(lan, pub, ts), Failover.order(tunnel, listOf(lan, tunnel, pub, ts), id))
+    }
+
+    @Test fun withoutATunnelIdLoopbackIsARealServer() {
+        // tests and the emulator talk to a server on 127.0.0.1: never skipped or dropped
+        assertEquals(listOf(tunnel, lan), Failover.order(tunnel, listOf(lan), null))
+        assertEquals(listOf(tunnel, lan), Failover.keep(listOf(tunnel, lan), null))
     }
 
     @Test fun tunnelAddressIsNeverKept() {
-        assertEquals(listOf(lan, pub), Failover.keep(listOf(tunnel, lan, pub, lan, "http://localhost:9")))
+        assertEquals(listOf(lan, pub), Failover.keep(listOf(tunnel, lan, pub, lan, "http://localhost:9"), id))
         assertTrue(Failover.isTunnel(tunnel)); assertFalse(Failover.isTunnel(lan)); assertFalse(Failover.isTunnel(null))
     }
 
@@ -38,11 +44,13 @@ class FailoverTest {
     }
 
     @Test fun describesTheConnection() {
-        assertEquals("From anywhere · via a Nimbus relay", Failover.describe(tunnel, null, "relay"))
-        assertEquals("From anywhere · direct", Failover.describe(tunnel, "ab", "direct"))
-        assertEquals("From anywhere · connecting", Failover.describe(tunnel, null, null))
-        assertEquals("Encrypted", Failover.describe(pub, "ab", null))
-        assertEquals("Home network", Failover.describe(lan, null, null))
+        assertEquals("From anywhere · via a Nimbus relay", Failover.describe(tunnel, null, "relay", id))
+        assertEquals("From anywhere · direct", Failover.describe(tunnel, "ab", "direct", id))
+        assertEquals("From anywhere · connecting", Failover.describe(tunnel, null, null, id))
+        assertEquals("Encrypted", Failover.describe(pub, "ab", null, id))
+        assertEquals("Home network", Failover.describe(lan, null, null, id))
+        // a server on this machine (tests, emulator) without a tunnel id is just the home network
+        assertEquals("Home network", Failover.describe(tunnel, null, null, null))
     }
 
     @Test fun pairingLinkCarriesTheTunnelId() {

@@ -209,7 +209,7 @@ class NimbusApp : Application(), ImageLoaderFactory {
         if (s.standalone) { ensureLocal(); return@withLock true }
         val base = s.baseUrl ?: return@withLock false
         lastReconnect = System.currentTimeMillis()
-        val real = Failover.order(base, s.urls).filter { !(it.startsWith("https://") && s.fingerprint == null) }
+        val real = Failover.order(base, s.urls, s.p2pId).filter { !(it.startsWith("https://") && s.fingerprint == null) }
         run {
             // every address at once (a few seconds at most, not a few seconds each); on mobile data the tunnel starts
             // alongside, since the home addresses almost never answer there
@@ -267,7 +267,7 @@ class NimbusApp : Application(), ImageLoaderFactory {
             if (info.id.isNotEmpty() && !session.current.serverId.isNullOrEmpty() && info.id != session.current.serverId) return
             session.update {
                 it.copy(
-                    urls = Failover.keep(listOfNotNull(it.baseUrl) + info.urls + it.urls),
+                    urls = Failover.keep(listOfNotNull(it.baseUrl) + info.urls + it.urls, info.p2pId ?: it.p2pId),
                     p2pId = info.p2pId ?: it.p2pId, p2pRelay = if (info.p2pId != null) info.p2pRelay else it.p2pRelay,
                     fingerprint = it.fingerprint ?: info.fingerprint,      // never replaces a certificate we already pinned
                     serverName = info.name.ifBlank { it.serverName ?: "" },
