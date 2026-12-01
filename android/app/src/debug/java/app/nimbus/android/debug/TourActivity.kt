@@ -167,6 +167,7 @@ class TourActivity : ComponentActivity() {
             "player" -> FakeVideo { PlayerOverlay(playerState(), noActions) }
             "player_eps" -> FakeVideo { PlayerOverlay(playerState().apply { episodes = titles(0..0, show = true)[0].episodes; currentPath = episodes[2].videoPath ?: ""; sheet = "eps" }, noActions) }
             "player_subs" -> FakeVideo { PlayerOverlay(playerState().apply { sheet = "subs" }, noActions) }
+            "player_audio" -> FakeVideo { PlayerOverlay(playerState().apply { sheet = "audio" }, noActions) }
             "player_quality" -> FakeVideo { PlayerOverlay(playerState().apply { qualityId = "720p"; sheet = "more" }, noActions) }
             "find" -> Find(prowlarr())
             "find_save" -> Find(prowlarr().apply { picking = results?.get(0); phoneVpn = false })

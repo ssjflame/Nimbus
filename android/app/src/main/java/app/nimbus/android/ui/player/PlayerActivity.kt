@@ -23,7 +23,14 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import app.nimbus.android.NimbusApp
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.nimbus.android.data.ApiException
 import app.nimbus.android.data.Episode
+import app.nimbus.android.downloads.DownloadConfirmSheet
+import app.nimbus.android.downloads.DownloadItem
+import app.nimbus.android.data.bool
 import app.nimbus.android.data.dbl
 import app.nimbus.android.data.enc
 import app.nimbus.android.data.obj
@@ -42,7 +49,12 @@ class PlayerActivity : ComponentActivity() {
     private var ended = false
     private val ui = PlayerUiState()
     private var queue = arrayListOf<String>()
+    private var askDownload by mutableStateOf<List<DownloadItem>?>(null)
     private var intro: Pair<Double, Double>? = null
+    private var recap: Pair<Double, Double>? = null
+    private var markersPending = false
+    private var markersAsked = 0L
+    private var markersLate = false
     private var credits: Double? = null
     private var hlsSession: String? = null   // set while the server converts on the fly (Quality menu, or a format this device can't play)
     private var knownDuration = 0.0
@@ -110,9 +122,9 @@ class PlayerActivity : ComponentActivity() {
                             val all = app.titles[titleId]?.episodes?.mapNotNull { it.videoPath } ?: emptyList()
                             queue = ArrayList(all.drop(all.indexOf(path) + 1)); start(path)
                         }
-                        override fun downloadEpisode(e: Episode) {
-                            val t = app.titles[titleId] ?: return
-                            e.videoPath?.let { app.downloads.start(it, t.id, t.title, "S${e.season} E${e.episode} · ${e.title}", api.abs(t.wide)) }
+                        override fun downloadEpisode(e: Episode) {      // asks first, like everywhere else: size, room left, mobile data
+                            val path = e.videoPath ?: return
+                            askDownload = listOf(DownloadItem(path, "${e.episode}. ${e.title.ifBlank { "Episode ${e.episode}" }}", e.runtime?.takeIf { it > 0 }?.let { "$it min" } ?: "", "S${e.season} E${e.episode} · ${e.title}"))
                         }
                         override fun brightness(delta: Float): Float {
                             val lp = window.attributes
@@ -129,6 +141,9 @@ class PlayerActivity : ComponentActivity() {
                             return volumeLevel
                         }
                     })
+                    val t = app.titles[titleId]
+                    val ask = askDownload
+                    if (t != null && ask != null) DownloadConfirmSheet(t.title, t.id, true, api.abs(t.wide), ask) { askDownload = null; ui.sheet = "" }
                 }
             }
         }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -136,8 +151,8 @@ class PlayerActivity : ComponentActivity() {
         queue = intent.getStringArrayListExtra(EXTRA_QUEUE) ?: arrayListOf()
         start(videoPath)
 
-        // twice a second: clock, Skip intro while inside the intro, Next episode once the credits start
-        lifecycleScope.launch { while (isActive) { delay(500); tick() } }
+        // four times a second: clock, Skip intro from the moment the intro starts, Next episode from the moment the credits do
+        lifecycleScope.launch { while (isActive) { delay(250); tick() } }
         lifecycleScope.launch {
             while (isActive) { delay(10_000); if (engine.isPlaying) saveProgress() }
         }
@@ -248,14 +263,40 @@ class PlayerActivity : ComponentActivity() {
         ui.buffered = engine.bufferedMs / 1000.0
         ui.duration = (engine.durationMs / 1000.0).takeIf { it > 0 } ?: knownDuration
         ui.playing = engine.isPlaying; ui.buffering = engine.isBuffering || ui.switching; ui.hasNext = queue.isNotEmpty()
-        val i = intro; val c = credits
-        when {
-            i != null && pos >= i.first && pos < i.second - 1 -> {
-                if (app.session.current.flag("autoSkipIntro", false) && !skippedIntro) { skippedIntro = true; seekSeconds(i.second) }
-                else { ui.skipLabel = "Skip intro"; ui.skipAction = { seekSeconds(i.second) } }
+        val dur = ui.duration
+        // the server may still be working the markers out (or the first ask failed): ask again every 5 s while playing,
+        // and once more near the end when the credits are still unknown
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (markersPending && engine.isPlaying && now - markersAsked > 5000) loadMarkers(videoPath)
+        if (credits == null && !markersLate && dur > 0 && pos / dur > 0.8) { markersLate = true; loadMarkers(videoPath) }
+        val offer = SkipOffer.at(pos, dur, intro, recap, credits, queue.isNotEmpty())
+        when (offer?.kind) {
+            SkipOffer.NEXT -> { ui.skipLabel = "Next episode"; ui.skipAction = { ended = true; saveProgress(); playNext() } }
+            null -> { ui.skipLabel = null; ui.skipAction = null }
+            else -> {
+                val to = offer?.to ?: 0.0
+                if (offer?.kind == SkipOffer.INTRO && app.session.current.flag("autoSkipIntro", false) && !skippedIntro) { skippedIntro = true; seekSeconds(to) }
+                else { ui.skipLabel = if (offer?.kind == SkipOffer.RECAP) "Skip recap" else "Skip intro"; ui.skipAction = { seekSeconds(to) } }
             }
-            c != null && pos >= c && queue.isNotEmpty() -> { ui.skipLabel = "Next episode"; ui.skipAction = { ended = true; saveProgress(); playNext() } }
-            else -> { ui.skipLabel = null; ui.skipAction = null }
+        }
+    }
+
+    /** Intro, recap and credits times for this file (seconds). Keeps `markersPending` set while the server is still detecting. */
+    private fun loadMarkers(path: String) {
+        val api = (application as NimbusApp).api ?: return
+        markersAsked = android.os.SystemClock.elapsedRealtime(); markersPending = false
+        lifecycleScope.launch {
+            try {
+                val m = api.get("/api/markers?id=" + enc(path))
+                if (videoPath != path) return@launch
+                fun range(k: String): Pair<Double, Double>? { val o = m[k].obj(); val e = o?.get("end").dbl() ?: return null; val s0 = o?.get("start").dbl() ?: 0.0; return if (e > s0) s0 to e else null }
+                range("intro")?.let { intro = it }; range("recap")?.let { recap = it }
+                m["credits"].obj()?.get("start").dbl()?.takeIf { it > 0 }?.let { credits = it }
+                markersPending = m["pending"].bool()
+                android.util.Log.i("NimbusPlayer", "markers intro=$intro recap=$recap credits=$credits pending=$markersPending at=${engine.positionMs / 1000}s")
+            } catch (e: ApiException) {
+                if (videoPath == path) markersPending = e.code != 404 && e.code != 403       // a hiccup: try again; no such endpoint: stop asking
+            } catch (e: Exception) { if (videoPath == path) markersPending = true }
         }
     }
     private var skippedIntro = false
@@ -319,8 +360,9 @@ class PlayerActivity : ComponentActivity() {
     private fun start(path: String) {
         val app = application as NimbusApp
         val api = app.api ?: return
-        videoPath = path; ended = false; intro = null; credits = null; hlsSession = null; knownDuration = 0.0; skippedIntro = false; streamRetries = 0
+        videoPath = path; ended = false; intro = null; recap = null; credits = null; markersPending = false; markersLate = false; hlsSession = null; knownDuration = 0.0; skippedIntro = false; streamRetries = 0
         loadJob?.cancel()
+        loadMarkers(path)       // asked for straight away, alongside the stream itself, so Skip intro is ready at second 0
         ui.qualityId = "original"; ui.qualities = emptyList(); ui.local = app.downloads.localFile(path) != null
         ui.currentPath = path; ui.episodes = app.titles[titleId]?.episodes?.filter { it.videoPath != null } ?: emptyList()
         ui.art = { api.abs(it) }; ui.downloaded = { p -> p != null && app.downloads.localFile(p) != null }
@@ -354,15 +396,6 @@ class PlayerActivity : ComponentActivity() {
         if (local == null && onPhone == null) lifecycleScope.launch {
             val opts = try { api.qualities(path) } catch (e: Exception) { emptyList() }
             if (videoPath == path) ui.qualities = opts.filter { it.id != "auto" }
-        }
-        lifecycleScope.launch {
-            try {
-                val m = api.get("/api/markers?id=" + enc(path))
-                val io = m["intro"].obj()
-                val s0 = io?.get("start").dbl(); val e0 = io?.get("end").dbl()
-                if (s0 != null && e0 != null && videoPath == path) intro = s0 to e0
-                m["credits"].obj()?.get("start").dbl()?.let { if (videoPath == path) credits = it }
-            } catch (e: Exception) { }
         }
     }
 

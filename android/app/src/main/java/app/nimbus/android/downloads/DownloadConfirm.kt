@@ -9,7 +9,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -114,7 +120,6 @@ fun DownloadConfirmContent(
 }
 
 /** Always shown before a download starts. Sizes come from the server; nothing is queued until Download is pressed. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadConfirmSheet(title: String, titleId: String, show: Boolean, art: String?, items: List<DownloadItem>, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
@@ -128,7 +133,19 @@ fun DownloadConfirmSheet(title: String, titleId: String, show: Boolean, art: Str
         items.forEach { sizes[it.videoPath] = try { api?.mediaSize(it.videoPath) } catch (e: Exception) { null } }
         sizing = false
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Nimbus.Surface) {
+    // a centred card: a bottom sheet got cut off by the bottom of the screen on some phones
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+      androidx.compose.foundation.layout.BoxWithConstraints(
+        Modifier.fillMaxSize().clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onDismiss)
+            .systemBarsPadding().padding(horizontal = 20.dp, vertical = 16.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        val shape = RoundedCornerShape(20.dp)
+        Box(
+            Modifier.widthIn(max = if (maxWidth >= 600.dp) 480.dp else 420.dp).fillMaxWidth().heightIn(max = maxHeight * 0.8f).clip(shape).background(Nimbus.Surface).border(1.dp, Nimbus.Line, shape)
+                .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { }
+                .verticalScroll(rememberScrollState()).padding(top = 20.dp),
+        ) {
         DownloadConfirmContent(
             title = title, show = show, items = items, picked = picked, sizes = sizes, sizing = sizing,
             free = app.downloads.freeBytes(), metered = metered, wifiOnly = app.session.current.flag("wifiOnly", true),
@@ -139,8 +156,9 @@ fun DownloadConfirmSheet(title: String, titleId: String, show: Boolean, art: Str
                 onDismiss()
             },
             onCancel = onDismiss,
-            modifier = Modifier.navigationBarsPadding(),
         )
+        }
+      }
     }
 }
 
