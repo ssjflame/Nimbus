@@ -43,7 +43,11 @@
     if (typeof PROFILE === "undefined" || !PROFILE) return Promise.resolve();
     refreshing = api("GET", "").then((j) => {
       Object.assign(ST, { list: j.requests || [], canApprove: !!j.canApprove, pending: j.pending || 0, limit: j.limit || 10, open: j.open || 0, loaded: true });
+      const sig = JSON.stringify([j.requests, j.canApprove, j.limit]);
+      const changed = sig !== ST.sig;
+      ST.sig = sig;
       paintNav(); syncButtons(); news();
+      if (changed && !document.querySelector(".rq-decline:not([hidden])")) rerender();   // keep an open page current (not mid-typing)
       document.dispatchEvent(new CustomEvent("nimbus:requests-changed"));
     }).catch(() => {}).finally(() => { refreshing = null; });
     return refreshing;
@@ -242,6 +246,8 @@
     const fresh = ST.list.filter((r) => r.status === "available" && r.mine && r.unseen && !told.has(r.id));
     if (!fresh.length) return;
     fresh.forEach((r) => told.add(r.id));
+    // the page's copy of the library doesn't have the new arrival yet: fetch it so the title opens with Play
+    try { if (typeof loadLibrary === "function") Promise.resolve(loadLibrary()).then(syncButtons).catch(() => {}); } catch {}
     const first = fresh[0];
     const text = fresh.length === 1 ? `“${first.title}” is now on Nimbus — you asked for it` : `${fresh.length} titles you asked for are now on Nimbus`;
     flash(text, () => (fresh.length === 1 ? openTitle(first) : (location.hash = "#/requests")), 7000);
@@ -249,7 +255,11 @@
   }
   async function openTitle(r) {
     try { await resolveIds([r.key]); } catch {}
-    const t = getAny(r.key);
+    let t = getAny(r.key);
+    if (r.status === "available" && t && !t.available && typeof loadLibrary === "function") {   // arrived since this page loaded
+      try { await loadLibrary(); } catch {}
+      t = getAny(r.key);
+    }
     if (t) openModal(t);
   }
 
@@ -363,8 +373,8 @@
       if (pid) refresh();
     }
   }, 700);
-  setInterval(() => { if (!document.hidden && ST.profile) refresh().then(rerender); }, 60000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && ST.profile) refresh().then(rerender); });
+  setInterval(() => { if (!document.hidden && ST.profile) refresh(); }, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && ST.profile) refresh(); });
 
   window.NimbusRequests = { modalBtn, pvBtn, banner, renderPage, refresh, openSheet, state: ST };
 })();
