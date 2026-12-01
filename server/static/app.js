@@ -1269,7 +1269,10 @@ function rowEl(title, items, opts = {}) {
      the position drifts into the copies it silently jumps by one full lap (W), which looks identical. */
   const LP = { on: false, K: 0, base: 0, W: 0, moved: false, loading: false, done: !opts.loadMore, page: 1, seen: new Set(all.map((x) => (x.t || x).id)) };
   const pad = () => parseFloat(getComputedStyle(track).paddingLeft) || 0;
-  const step = () => { const a = track.children[0], b = track.children[1]; return b ? b.offsetLeft - a.offsetLeft : a.offsetWidth; };
+  // card pitch averaged over the whole track: offsetLeft is whole pixels, so a two-card difference drifts by up to
+  // ~1px per card and a looped row (K cards in front) would rest several px off the page gutter
+  const step = () => { const a = track.firstElementChild, z = track.lastElementChild, n = track.children.length;
+    return n > 1 ? (z.offsetLeft - a.offsetLeft) / (n - 1) : (a ? a.offsetWidth : 0); };
   const maxOff = () => { const last = track.lastElementChild; return Math.max(0, last.offsetLeft + last.offsetWidth + pad() - track.clientWidth); };
   const view = () => track.clientWidth - pad() * 2;
   const clamp = (o) => LP.on ? o : Math.max(0, Math.min(maxOff(), o));
@@ -1308,6 +1311,7 @@ function rowEl(title, items, opts = {}) {
     LP.tail = LP.first; for (let i = 0; i < all.length; i++) LP.tail = LP.tail.nextElementSibling;   // first copy after the real lap
     track.prepend(head);
     LP.on = true; LP.K = K; LP.base = K * st; LP.W = all.length * st;
+    measure();                // exact lap/base from the DOM (whole-pixel steps would leave the rest position off the gutter)
     offset += LP.base; apply(false);
   };
   const loadMore = async () => {
