@@ -82,3 +82,6 @@
 /api/perf	misc
 /api/epthumb	misc
 /api/config	misc
+/api/limits*	pins
+/api/remote/	remote
+/api/remote/automap	portmap
