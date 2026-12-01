@@ -47,6 +47,7 @@ OWNERS = [   # prefix, owner
 GATEKEEPERS = {
     "parental": ("/api/parental", "/api/activity"), "linked": ("/api/linked", "/linked"), "features": (),
     "accounts": ("/api/auth", "/api/users", "/api/devices", "/api/pair"), "security": ("/api/auth",), "remote": ("/api/remote",),
+    "presence": ("/api/presence", "/api/awake"), "awake": ("/api/awake",),   # they watch /media/, /linked/, /api/upload go by
 }
 
 

@@ -23,6 +23,7 @@ mod p2p;
 mod parental;
 mod playinfo;
 mod portmap;
+mod presence;
 mod prowlarr;
 mod qr;
 mod remote;
@@ -226,6 +227,7 @@ fn handle_sync(app: &App, req: &Req) -> Resp {
         Gate::Done(r) => return r,
         Gate::Pass(a) => a,
     };
+    presence::note(app, req, &a);
     // parental controls, title requests, avatars... (features.rs): may answer here, and scrubs the final answer
     let (ctx, early) = features::before(app, req, &a);
     let resp = match early {

@@ -194,6 +194,11 @@ pub fn any_busy() -> bool {
     TC.get().map(|t| t.busy()).unwrap_or(false)
 }
 
+/// how many conversions have a running ffmpeg right now
+pub fn running_count() -> usize {
+    TC.get().map(|t| t.all().iter().filter(|s| s.running()).count()).unwrap_or(0)
+}
+
 /// The one converter of this server (made on first use; its temp folder is nimbus-stream-<pid>).
 pub fn get(data: &Path, config: &Path) -> Arc<Transcoder> {
     TC.get_or_init(|| {
