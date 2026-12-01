@@ -48,6 +48,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # sibling modules (filters.py) when run from elsewhere
 import filters  # noqa: E402
+import avatars as nimbus_avatars  # noqa: E402
 import prowlarr  # noqa: E402
 import accounts  # noqa: E402  (users, device tokens, pairing; gates every request once an owner exists)
 import episodes as episodes_mod  # noqa: E402
@@ -6759,6 +6760,8 @@ def profile_action(body, owner=None):
             while any(p["id"] == pid for p in everyone):   # two profiles made in the same millisecond
                 pid = "p" + str(int(pid[1:]) + 1)[-9:]
             profiles.append({"id": pid, "name": name, "color": color, "face": face, "kids": bool(body.get("kids"))})
+            if body.get("avatar"):
+                profiles[-1]["avatar"] = nimbus_avatars.clean_ref(body.get("avatar"))
             if owner:
                 profiles[-1]["owner"] = owner
         elif action == "update":
@@ -6767,6 +6770,8 @@ def profile_action(body, owner=None):
                     if name:
                         p["name"] = name
                     p["color"], p["face"], p["kids"] = color, face, bool(body.get("kids"))
+                    if "avatar" in body:
+                        p["avatar"] = nimbus_avatars.clean_ref(body.get("avatar"), p.get("avatar", ""))
         elif action == "delete":
             pid = body.get("id")
             mine = any(p["id"] == pid for p in profiles)
@@ -6783,7 +6788,25 @@ def profile_action(body, owner=None):
         else:
             raise ValueError("Unknown action")
         save_profiles(others + profiles)
+        nimbus_avatars.sweep(DATA, others + profiles)
         return {"ok": True, "profiles": profiles}
+
+
+def profile_avatar(pid, owner, data=None):
+    """Set (data = image bytes) or clear (None) a profile's uploaded picture. Only the profile's own account may."""
+    with STATE_LOCK:
+        everyone = load_profiles()
+        p = next((x for x in everyone if x["id"] == pid and (not owner or x.get("owner") == owner)), None)
+        if p is None:
+            raise ValueError("Unknown profile")
+        if data is None:
+            if str(p.get("avatar", "")).startswith("up:"):
+                p["avatar"] = ""
+        else:
+            p["avatar"] = nimbus_avatars.store(DATA, data)
+        save_profiles(everyone)
+        nimbus_avatars.sweep(DATA, everyone)
+        return {"ok": True, "profile": p, "profiles": [x for x in everyone if not owner or x.get("owner") == owner]}
 
 
 def state_file(pid):
@@ -8008,9 +8031,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
-    def do_DELETE(self):   # only the accounts API uses DELETE / PATCH
-        if not accounts.gate(self):
-            self.send_error_json(404, "Unknown endpoint")
+    def do_DELETE(self):   # the accounts API, plus removing a profile picture
+        if accounts.gate(self):
+            return
+        m_av = re.fullmatch(r"/api/profiles/(p\d{1,12})/avatar", urllib.parse.urlparse(self.path).path)
+        if m_av and self.command == "DELETE":
+            try:
+                return self.send_json(profile_avatar(m_av.group(1), accounts.profile_owner(self)))
+            except ValueError as e:
+                return self.send_error_json(400, str(e))
+        self.send_error_json(404, "Unknown endpoint")
 
     do_PATCH = do_DELETE
 
@@ -8220,6 +8250,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     lib["reviewCount"] = len({r.get("group") or review_group_key(r["video"], r.get("parsed")) for r in _rv})  # questions, not files
                     lib["reviewFiles"] = len(_rv)
                 return self.send_json(lib)
+            if path == "/api/avatars":      # built-in avatar library (static/avatars, see gen.py)
+                return self.send_json(nimbus_avatars.manifest())
+            if path.startswith("/api/avatars/u/"):   # an uploaded profile picture
+                f = nimbus_avatars.file_for(DATA, path.rsplit("/", 1)[1])
+                if not f:
+                    return self.send_error_json(404, "Not found")
+                data = f.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", nimbus_avatars.TYPES[f.suffix[1:]])
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "private, max-age=31536000, immutable")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if path == "/api/profiles":
                 owner = accounts.profile_owner(self)   # with accounts: only the signed-in person's profiles
                 return self.send_json({"profiles": [p for p in load_profiles() if not owner or p.get("owner") == owner]})
@@ -8595,6 +8641,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     DATA.mkdir(exist_ok=True)
                     write_json(SUB_OFFSETS_FILE, offs)
                 return self.send_json({"ok": True, "offset": off})
+            m_av = re.fullmatch(r"/api/profiles/(p\d{1,12})/avatar", path)
+            if m_av:                         # upload (or {"remove": true}) a profile picture
+                if n > 3_000_000:
+                    if n <= 16_000_000:          # swallow a moderately oversized body so the browser gets a clean answer
+                        left = n
+                        while left > 0:
+                            chunk = self.rfile.read(min(left, 65536))
+                            if not chunk:
+                                break
+                            left -= len(chunk)
+                    else:
+                        self.close_connection = True
+                    return self.send_error_json(413, "That picture is too big (2 MB at most)")
+                body = self.read_body_json()
+                data = None if body.get("remove") else nimbus_avatars.decode_body(body)
+                return self.send_json(profile_avatar(m_av.group(1), accounts.profile_owner(self), data))
             if path == "/api/profiles":
                 if n > 10000:
                     raise ValueError("Too big")

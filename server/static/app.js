@@ -5909,6 +5909,8 @@ const AV_FACES = [
   '<circle cx="35" cy="44" r="6"/><circle cx="65" cy="44" r="6"/><circle cx="24" cy="58" r="5" opacity=".45"/><circle cx="76" cy="58" r="5" opacity=".45"/><path d="M40 62q10 8 20 0" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/>',
 ];
 function avatarSVG(p) {
+  const custom = p && (p.avatar || p._upload) && window.NimbusAvatars ? NimbusAvatars.html(p) : "";   // library avatar or uploaded photo (avatars.js)
+  if (custom) return custom;
   const [a, b] = AV_COLORS[(p.color || 0) % AV_COLORS.length];
   const id = "g" + Math.random().toString(36).slice(2, 8);
   // the gradient is both the SVG's own CSS background and an over-sized rect, so it always fills its rounded tile edge to edge
@@ -5982,6 +5984,7 @@ function profileEditor(p) {
     <div class="ed-row"><div class="av big"></div>
       <div class="ed-fields">
         <input class="ed-name" maxlength="20" placeholder="Name" value="${esc(draft.name)}">
+        ${window.NimbusAvatars ? `<div class="ed-avatar-btns"><button type="button" class="pill-btn" data-a="avatar">Choose avatar</button></div>` : ""}
         <div class="ed-label">Colour</div><div class="swatches"></div>
         <div class="ed-label">Face</div><div class="faces"></div>
         <div class="ed-avatar-mount" data-avatar-mount></div>
@@ -6002,15 +6005,26 @@ function profileEditor(p) {
   document.dispatchEvent(new CustomEvent("nimbus:profile-editor", { detail: { root: g, draft, profile: p, redraw: draw } }));   // avatar library / photo upload mount here
   g.onclick = async (e) => {
     const c = e.target.closest("[data-c]"), f = e.target.closest("[data-f]"), a = e.target.closest("[data-a]")?.dataset.a;
-    if (c) { draft.color = +c.dataset.c; draw(); }
-    if (f) { draft.face = +f.dataset.f; draw(); }
+    if (c) { draft.color = +c.dataset.c; draft.avatar = ""; delete draft._upload; draw(); }
+    if (f) { draft.face = +f.dataset.f; draft.avatar = ""; delete draft._upload; draw(); }
+    if (a === "avatar" || (!a && e.target.closest(".av.big") && window.NimbusAvatars)) {
+      const sel = await NimbusAvatars.pick(draft);
+      if (sel) { delete draft._upload; if (sel.upload) draft._upload = sel.upload; else Object.assign(draft, sel); draw(); }
+      return;
+    }
     if (a === "cancel") showProfileGate(!!PROFILES.length);
     if (a === "save") {
       draft.name = g.querySelector(".ed-name").value.trim();
       if (!draft.name) { g.querySelector(".ed-name").focus(); return toast("Give it a name first"); }
+      const before = new Set(PROFILES.map((x) => x.id));
       try {
-        const r = await api("/api/profiles", { action: p ? "update" : "create", ...draft });
+        const { _upload, ...fields } = draft;
+        const r = await api("/api/profiles", { action: p ? "update" : "create", ...fields });
         PROFILES = r.profiles;
+        if (_upload) {   // a cropped photo: sent once the profile exists
+          const id = p ? p.id : (PROFILES.find((x) => !before.has(x.id)) || PROFILES[PROFILES.length - 1]).id;
+          try { PROFILES = (await NimbusAvatars.upload(id, _upload)).profiles; } catch (err) { toast(err.message); }
+        }
         if (!p && PROFILES.length === 1) return selectProfile(PROFILES[0]);
         if (PROFILE && p && PROFILE.id === p.id) { PROFILE = PROFILES.find((x) => x.id === p.id); $(".avatar").innerHTML = avatarSVG(PROFILE); }
         showProfileGate(!!p);

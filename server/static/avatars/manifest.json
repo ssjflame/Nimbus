@@ -1,0 +1,780 @@
+{
+ "categories": [
+  {
+   "id": "people",
+   "name": "People"
+  },
+  {
+   "id": "animals",
+   "name": "Animals"
+  },
+  {
+   "id": "creatures",
+   "name": "Creatures"
+  },
+  {
+   "id": "things",
+   "name": "Food & things"
+  },
+  {
+   "id": "hobbies",
+   "name": "Hobbies"
+  },
+  {
+   "id": "abstract",
+   "name": "Abstract"
+  }
+ ],
+ "avatars": [
+  {
+   "id": "person-01",
+   "cat": "people",
+   "label": "Short black hair"
+  },
+  {
+   "id": "person-02",
+   "cat": "people",
+   "label": "Afro"
+  },
+  {
+   "id": "person-03",
+   "cat": "people",
+   "label": "Hijab, violet"
+  },
+  {
+   "id": "person-04",
+   "cat": "people",
+   "label": "Long ginger hair"
+  },
+  {
+   "id": "person-05",
+   "cat": "people",
+   "label": "Turban and beard"
+  },
+  {
+   "id": "person-06",
+   "cat": "people",
+   "label": "Curly brown hair"
+  },
+  {
+   "id": "person-07",
+   "cat": "people",
+   "label": "Grey bun, glasses"
+  },
+  {
+   "id": "person-08",
+   "cat": "people",
+   "label": "Bald with beard"
+  },
+  {
+   "id": "person-09",
+   "cat": "people",
+   "label": "Blonde bob"
+  },
+  {
+   "id": "person-10",
+   "cat": "people",
+   "label": "Cap"
+  },
+  {
+   "id": "person-11",
+   "cat": "people",
+   "label": "Space buns"
+  },
+  {
+   "id": "person-12",
+   "cat": "people",
+   "label": "Side part, moustache"
+  },
+  {
+   "id": "person-13",
+   "cat": "people",
+   "label": "Headwrap"
+  },
+  {
+   "id": "person-14",
+   "cat": "people",
+   "label": "Beanie"
+  },
+  {
+   "id": "person-15",
+   "cat": "people",
+   "label": "Ponytail"
+  },
+  {
+   "id": "person-16",
+   "cat": "people",
+   "label": "Sunglasses"
+  },
+  {
+   "id": "person-17",
+   "cat": "people",
+   "label": "Hijab, coral"
+  },
+  {
+   "id": "person-18",
+   "cat": "people",
+   "label": "White hair, beard"
+  },
+  {
+   "id": "person-19",
+   "cat": "people",
+   "label": "Mohawk"
+  },
+  {
+   "id": "person-20",
+   "cat": "people",
+   "label": "Pigtails"
+  },
+  {
+   "id": "person-21",
+   "cat": "people",
+   "label": "Buzz cut"
+  },
+  {
+   "id": "person-22",
+   "cat": "people",
+   "label": "Long black hair"
+  },
+  {
+   "id": "person-23",
+   "cat": "people",
+   "label": "Ginger beard"
+  },
+  {
+   "id": "person-24",
+   "cat": "people",
+   "label": "Purple fringe"
+  },
+  {
+   "id": "person-25",
+   "cat": "people",
+   "label": "Headphones"
+  },
+  {
+   "id": "person-26",
+   "cat": "people",
+   "label": "Grey hair, glasses"
+  },
+  {
+   "id": "person-27",
+   "cat": "people",
+   "label": "Blue bob"
+  },
+  {
+   "id": "person-28",
+   "cat": "people",
+   "label": "Turban, orange"
+  },
+  {
+   "id": "person-29",
+   "cat": "people",
+   "label": "Curly blonde"
+  },
+  {
+   "id": "person-30",
+   "cat": "people",
+   "label": "Afro, glasses"
+  },
+  {
+   "id": "person-31",
+   "cat": "people",
+   "label": "Hijab, teal"
+  },
+  {
+   "id": "person-32",
+   "cat": "people",
+   "label": "Beanie, beard"
+  },
+  {
+   "id": "person-33",
+   "cat": "people",
+   "label": "Chestnut bun"
+  },
+  {
+   "id": "person-34",
+   "cat": "people",
+   "label": "Cap, backwards vibe"
+  },
+  {
+   "id": "person-35",
+   "cat": "people",
+   "label": "Long pink hair"
+  },
+  {
+   "id": "person-36",
+   "cat": "people",
+   "label": "Bald, glasses"
+  },
+  {
+   "id": "person-37",
+   "cat": "people",
+   "label": "Headwrap, pink"
+  },
+  {
+   "id": "person-38",
+   "cat": "people",
+   "label": "Fringe, freckles"
+  },
+  {
+   "id": "person-39",
+   "cat": "people",
+   "label": "Goatee"
+  },
+  {
+   "id": "person-40",
+   "cat": "people",
+   "label": "White ponytail"
+  },
+  {
+   "id": "cat",
+   "cat": "animals",
+   "label": "Cat"
+  },
+  {
+   "id": "cat-black",
+   "cat": "animals",
+   "label": "Black cat"
+  },
+  {
+   "id": "dog",
+   "cat": "animals",
+   "label": "Dog"
+  },
+  {
+   "id": "fox",
+   "cat": "animals",
+   "label": "Fox"
+  },
+  {
+   "id": "panda",
+   "cat": "animals",
+   "label": "Panda"
+  },
+  {
+   "id": "owl",
+   "cat": "animals",
+   "label": "Owl"
+  },
+  {
+   "id": "frog",
+   "cat": "animals",
+   "label": "Frog"
+  },
+  {
+   "id": "capybara",
+   "cat": "animals",
+   "label": "Capybara"
+  },
+  {
+   "id": "bear",
+   "cat": "animals",
+   "label": "Bear"
+  },
+  {
+   "id": "polar-bear",
+   "cat": "animals",
+   "label": "Polar bear"
+  },
+  {
+   "id": "rabbit",
+   "cat": "animals",
+   "label": "Rabbit"
+  },
+  {
+   "id": "koala",
+   "cat": "animals",
+   "label": "Koala"
+  },
+  {
+   "id": "penguin",
+   "cat": "animals",
+   "label": "Penguin"
+  },
+  {
+   "id": "lion",
+   "cat": "animals",
+   "label": "Lion"
+  },
+  {
+   "id": "tiger",
+   "cat": "animals",
+   "label": "Tiger"
+  },
+  {
+   "id": "monkey",
+   "cat": "animals",
+   "label": "Monkey"
+  },
+  {
+   "id": "pig",
+   "cat": "animals",
+   "label": "Pig"
+  },
+  {
+   "id": "cow",
+   "cat": "animals",
+   "label": "Cow"
+  },
+  {
+   "id": "mouse",
+   "cat": "animals",
+   "label": "Mouse"
+  },
+  {
+   "id": "chick",
+   "cat": "animals",
+   "label": "Chick"
+  },
+  {
+   "id": "elephant",
+   "cat": "animals",
+   "label": "Elephant"
+  },
+  {
+   "id": "raccoon",
+   "cat": "animals",
+   "label": "Raccoon"
+  },
+  {
+   "id": "sloth",
+   "cat": "animals",
+   "label": "Sloth"
+  },
+  {
+   "id": "octopus",
+   "cat": "animals",
+   "label": "Octopus"
+  },
+  {
+   "id": "bee",
+   "cat": "animals",
+   "label": "Bee"
+  },
+  {
+   "id": "deer",
+   "cat": "animals",
+   "label": "Deer"
+  },
+  {
+   "id": "whale",
+   "cat": "animals",
+   "label": "Whale"
+  },
+  {
+   "id": "hedgehog",
+   "cat": "animals",
+   "label": "Hedgehog"
+  },
+  {
+   "id": "robot-blue",
+   "cat": "creatures",
+   "label": "Robot"
+  },
+  {
+   "id": "robot-mint",
+   "cat": "creatures",
+   "label": "Robot, mint"
+  },
+  {
+   "id": "robot-red",
+   "cat": "creatures",
+   "label": "Robot, red"
+  },
+  {
+   "id": "alien-green",
+   "cat": "creatures",
+   "label": "Alien"
+  },
+  {
+   "id": "alien-pink",
+   "cat": "creatures",
+   "label": "Alien, pink"
+  },
+  {
+   "id": "ghost",
+   "cat": "creatures",
+   "label": "Ghost"
+  },
+  {
+   "id": "ghost-mint",
+   "cat": "creatures",
+   "label": "Ghost, mint"
+  },
+  {
+   "id": "ghost-night",
+   "cat": "creatures",
+   "label": "Ghost at night"
+  },
+  {
+   "id": "monster-teal",
+   "cat": "creatures",
+   "label": "One-eyed monster"
+  },
+  {
+   "id": "monster-purple",
+   "cat": "creatures",
+   "label": "One-eyed monster, purple"
+  },
+  {
+   "id": "monster-orange",
+   "cat": "creatures",
+   "label": "One-eyed monster, orange"
+  },
+  {
+   "id": "slime",
+   "cat": "creatures",
+   "label": "Slime"
+  },
+  {
+   "id": "dino",
+   "cat": "creatures",
+   "label": "Dinosaur"
+  },
+  {
+   "id": "yeti",
+   "cat": "creatures",
+   "label": "Yeti"
+  },
+  {
+   "id": "astronaut",
+   "cat": "creatures",
+   "label": "Astronaut"
+  },
+  {
+   "id": "ninja",
+   "cat": "creatures",
+   "label": "Ninja"
+  },
+  {
+   "id": "pumpkin",
+   "cat": "creatures",
+   "label": "Pumpkin"
+  },
+  {
+   "id": "wizard",
+   "cat": "creatures",
+   "label": "Wizard"
+  },
+  {
+   "id": "cloud",
+   "cat": "things",
+   "label": "Nimbus cloud"
+  },
+  {
+   "id": "cloud-storm",
+   "cat": "things",
+   "label": "Storm cloud"
+  },
+  {
+   "id": "popcorn",
+   "cat": "things",
+   "label": "Popcorn"
+  },
+  {
+   "id": "pizza",
+   "cat": "things",
+   "label": "Pizza"
+  },
+  {
+   "id": "cactus",
+   "cat": "things",
+   "label": "Cactus"
+  },
+  {
+   "id": "planet",
+   "cat": "things",
+   "label": "Planet"
+  },
+  {
+   "id": "rocket",
+   "cat": "things",
+   "label": "Rocket"
+  },
+  {
+   "id": "donut",
+   "cat": "things",
+   "label": "Donut"
+  },
+  {
+   "id": "ice-cream",
+   "cat": "things",
+   "label": "Ice cream"
+  },
+  {
+   "id": "mushroom",
+   "cat": "things",
+   "label": "Mushroom"
+  },
+  {
+   "id": "star",
+   "cat": "things",
+   "label": "Star"
+  },
+  {
+   "id": "moon",
+   "cat": "things",
+   "label": "Moon"
+  },
+  {
+   "id": "sun",
+   "cat": "things",
+   "label": "Sun"
+  },
+  {
+   "id": "cupcake",
+   "cat": "things",
+   "label": "Cupcake"
+  },
+  {
+   "id": "avocado",
+   "cat": "things",
+   "label": "Avocado"
+  },
+  {
+   "id": "watermelon",
+   "cat": "things",
+   "label": "Watermelon"
+  },
+  {
+   "id": "coffee",
+   "cat": "things",
+   "label": "Coffee cup"
+  },
+  {
+   "id": "flower",
+   "cat": "things",
+   "label": "Flower"
+  },
+  {
+   "id": "lightning",
+   "cat": "things",
+   "label": "Lightning"
+  },
+  {
+   "id": "heart",
+   "cat": "things",
+   "label": "Heart"
+  },
+  {
+   "id": "rainbow",
+   "cat": "things",
+   "label": "Rainbow"
+  },
+  {
+   "id": "mountain",
+   "cat": "things",
+   "label": "Mountain"
+  },
+  {
+   "id": "cherry",
+   "cat": "things",
+   "label": "Cherries"
+  },
+  {
+   "id": "burger",
+   "cat": "things",
+   "label": "Burger"
+  },
+  {
+   "id": "leaf",
+   "cat": "things",
+   "label": "Leaf"
+  },
+  {
+   "id": "balloon",
+   "cat": "things",
+   "label": "Balloon"
+  },
+  {
+   "id": "football",
+   "cat": "hobbies",
+   "label": "Football"
+  },
+  {
+   "id": "basketball",
+   "cat": "hobbies",
+   "label": "Basketball"
+  },
+  {
+   "id": "tennis",
+   "cat": "hobbies",
+   "label": "Tennis ball"
+  },
+  {
+   "id": "gamepad",
+   "cat": "hobbies",
+   "label": "Gamepad"
+  },
+  {
+   "id": "headphones",
+   "cat": "hobbies",
+   "label": "Headphones"
+  },
+  {
+   "id": "music",
+   "cat": "hobbies",
+   "label": "Music note"
+  },
+  {
+   "id": "clapper",
+   "cat": "hobbies",
+   "label": "Clapperboard"
+  },
+  {
+   "id": "film-reel",
+   "cat": "hobbies",
+   "label": "Film reel"
+  },
+  {
+   "id": "dice",
+   "cat": "hobbies",
+   "label": "Dice"
+  },
+  {
+   "id": "vinyl",
+   "cat": "hobbies",
+   "label": "Vinyl record"
+  },
+  {
+   "id": "camera",
+   "cat": "hobbies",
+   "label": "Camera"
+  },
+  {
+   "id": "palette",
+   "cat": "hobbies",
+   "label": "Paint palette"
+  },
+  {
+   "id": "book",
+   "cat": "hobbies",
+   "label": "Book"
+  },
+  {
+   "id": "trophy",
+   "cat": "hobbies",
+   "label": "Trophy"
+  },
+  {
+   "id": "skateboard",
+   "cat": "hobbies",
+   "label": "Skateboard"
+  },
+  {
+   "id": "ticket",
+   "cat": "hobbies",
+   "label": "Cinema ticket"
+  },
+  {
+   "id": "glasses-3d",
+   "cat": "hobbies",
+   "label": "3D glasses"
+  },
+  {
+   "id": "controller-joystick",
+   "cat": "hobbies",
+   "label": "Arcade stick"
+  },
+  {
+   "id": "chess",
+   "cat": "hobbies",
+   "label": "Chess knight"
+  },
+  {
+   "id": "guitar",
+   "cat": "hobbies",
+   "label": "Guitar"
+  },
+  {
+   "id": "abs-sunset",
+   "cat": "abstract",
+   "label": "Sunset"
+  },
+  {
+   "id": "abs-ocean",
+   "cat": "abstract",
+   "label": "Ocean waves"
+  },
+  {
+   "id": "abs-rings",
+   "cat": "abstract",
+   "label": "Rings"
+  },
+  {
+   "id": "abs-stripes",
+   "cat": "abstract",
+   "label": "Stripes"
+  },
+  {
+   "id": "abs-dots",
+   "cat": "abstract",
+   "label": "Dots"
+  },
+  {
+   "id": "abs-blobs",
+   "cat": "abstract",
+   "label": "Blobs"
+  },
+  {
+   "id": "abs-peaks",
+   "cat": "abstract",
+   "label": "Peaks"
+  },
+  {
+   "id": "abs-checker",
+   "cat": "abstract",
+   "label": "Checker"
+  },
+  {
+   "id": "abs-aurora",
+   "cat": "abstract",
+   "label": "Aurora"
+  },
+  {
+   "id": "abs-pie",
+   "cat": "abstract",
+   "label": "Quarters"
+  },
+  {
+   "id": "abs-zigzag",
+   "cat": "abstract",
+   "label": "Zigzag"
+  },
+  {
+   "id": "abs-petals",
+   "cat": "abstract",
+   "label": "Petals"
+  },
+  {
+   "id": "abs-sliced",
+   "cat": "abstract",
+   "label": "Slices"
+  },
+  {
+   "id": "abs-bubbles",
+   "cat": "abstract",
+   "label": "Bubbles"
+  },
+  {
+   "id": "abs-nimbus",
+   "cat": "abstract",
+   "label": "Nimbus sky"
+  },
+  {
+   "id": "abs-pixel",
+   "cat": "abstract",
+   "label": "Pixels"
+  },
+  {
+   "id": "abs-moonrise",
+   "cat": "abstract",
+   "label": "Moonrise"
+  },
+  {
+   "id": "abs-candy",
+   "cat": "abstract",
+   "label": "Candy"
+  }
+ ]
+}
