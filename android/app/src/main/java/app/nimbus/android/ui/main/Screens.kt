@@ -1,5 +1,6 @@
 package app.nimbus.android.ui.main
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -323,6 +325,8 @@ fun SettingsScreen() {
             }
         }
         Spacer(Modifier.height(14.dp))
+        DevicesCard()
+        Spacer(Modifier.height(14.dp))
         Text("Watching as ${s.profileName ?: ""}. Progress, My List and ratings sync with the server automatically.", color = Nimbus.Dim, fontSize = 13.sp)
     }
     if (confirm) AlertDialog(
@@ -459,5 +463,69 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, onBack: () -> Unit
         },
         confirmButton = { TextButton(onClick = { rate = false }) { Text("Close") } },
         dismissButton = { if (rating != null) TextButton(onClick = { app.sync?.delete("rating/${t0.id}"); rating = null; rate = false; app.syncNow() }) { Text("Clear rating", color = Nimbus.Dim) } },
+    )
+}
+
+
+private fun qrBitmap(text: String, size: Int = 640): android.graphics.Bitmap? = try {
+    val m = com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, size, size)
+    val px = IntArray(size * size) { i -> if (m.get(i % size, i / size)) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() }
+    android.graphics.Bitmap.createBitmap(px, size, size, android.graphics.Bitmap.Config.ARGB_8888)
+} catch (e: Exception) { null }
+
+/** Your signed-in devices (remove any of them) and "Add another device": the QR code and the 6-digit code together. */
+@Composable
+private fun DevicesCard() {
+    val app = app()
+    val scope = rememberCoroutineScope()
+    var devices by remember { mutableStateOf<List<kotlinx.serialization.json.JsonObject>>(emptyList()) }
+    var pair by remember { mutableStateOf<kotlinx.serialization.json.JsonObject?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    suspend fun load() { devices = try { (app.api?.get("/api/devices")?.get("devices") as? kotlinx.serialization.json.JsonArray)?.mapNotNull { it.obj() } ?: emptyList() } catch (e: Exception) { emptyList() } }
+    LaunchedEffect(Unit) { load() }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Nimbus.Surface).padding(18.dp)) {
+        Text("Devices", color = Nimbus.Dim, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        devices.forEach { d ->
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(d.s("name") ?: "Device", color = Nimbus.Text, fontWeight = FontWeight.SemiBold)
+                    Text(if (d["current"]?.toString() == "true") "This device" else (d.s("platform") ?: ""), color = Nimbus.Dim, fontSize = 12.sp)
+                }
+                if (d["current"]?.toString() != "true") TextButton(onClick = {
+                    scope.launch {
+                        try {
+                            val api = app.api ?: return@launch
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                api.client.newCall(okhttp3.Request.Builder().url(api.baseUrl + "/api/devices/" + (d.s("id") ?: "")).delete().build()).execute().close()
+                            }
+                        } catch (e: Exception) { }
+                        load()
+                    }
+                }) { Text("Remove", color = Nimbus.Red) }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        QuietButton("Add another device") {
+            scope.launch {
+                try { pair = app.api?.post("/api/pair/start", kotlinx.serialization.json.JsonObject(emptyMap())); error = null } catch (e: Exception) { error = e.message }
+            }
+        }
+        if (error != null) Text(error ?: "", color = Nimbus.Red, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+    }
+    val p = pair
+    if (p != null) AlertDialog(
+        onDismissRequest = { pair = null; scope.launch { load() } }, containerColor = Nimbus.SurfaceHigh,
+        title = { Text("Add another device") },
+        text = {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                val bmp = remember(p) { p.s("qr")?.let { qrBitmap(it) } }
+                if (bmp != null) Image(bmp.asImageBitmap(), "Pairing QR code", Modifier.size(220.dp).clip(RoundedCornerShape(12.dp)))
+                Spacer(Modifier.height(14.dp))
+                Text(p.s("code") ?: "", color = Nimbus.Text, fontSize = 34.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+                Spacer(Modifier.height(8.dp))
+                Text("On the new device open Nimbus → Connect to a server, then scan this or type the code. It works once, for 5 minutes.", color = Nimbus.Dim, fontSize = 13.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = { pair = null; scope.launch { load() } }) { Text("Done") } },
     )
 }

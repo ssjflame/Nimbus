@@ -42,6 +42,9 @@ class PlayerActivity : ComponentActivity() {
     private var queue = arrayListOf<String>()
     private var intro: Pair<Double, Double>? = null
     private var credits: Double? = null
+    private var convert = 0            // 0 = original file, 1 = server converts the audio, 2 = server converts everything
+    private var streamBase = 0.0       // where a converted stream started (its own clock starts at 0)
+    private var knownDuration = 0.0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,6 +68,7 @@ class PlayerActivity : ComponentActivity() {
 
         engine.onEnded = { ended = true; saveProgress(); if (!playNext()) finish() }
         engine.onError = { msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+        engine.onUnsupported = { convertOnServer() }
 
         // "Skip intro" / "Next episode" pill, bottom right above the seek bar
         skip = Button(this).apply {
@@ -80,10 +84,10 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch {
             while (isActive) {
                 delay(1000)
-                val pos = engine.positionMs / 1000.0
+                val pos = streamBase + engine.positionMs / 1000.0
                 val i = intro; val c = credits
                 when {
-                    i != null && pos >= i.first && pos < i.second - 1 -> showSkip("Skip intro") { engine.seekTo((i.second * 1000).toLong()) }
+                    i != null && pos >= i.first && pos < i.second - 1 -> showSkip("Skip intro") { seekSeconds(i.second) }
                     c != null && pos >= c && queue.isNotEmpty() -> showSkip("Next episode") { ended = true; saveProgress(); playNext() }
                     else -> skip.visibility = View.GONE
                 }
@@ -116,7 +120,7 @@ class PlayerActivity : ComponentActivity() {
     private fun start(path: String) {
         val app = application as NimbusApp
         val api = app.api ?: return
-        videoPath = path; ended = false; intro = null; credits = null
+        videoPath = path; ended = false; intro = null; credits = null; convert = 0; streamBase = 0.0; knownDuration = 0.0
         val saved = app.sync?.get("progress/$path").obj()
         val t = saved?.get("t").dbl() ?: 0.0
         val d = saved?.get("d").dbl() ?: 0.0
@@ -134,6 +138,31 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** Phones often can't decode TrueHD/DTS audio (or some video): ask the server to convert on the fly, from where we were. */
+    private fun convertOnServer(): Boolean {
+        val app = application as NimbusApp
+        val api = app.api ?: return false
+        if (convert >= 2 || app.downloads.localFile(videoPath) != null) return false
+        convert++
+        val at = streamBase + engine.positionMs / 1000.0
+        val path = videoPath
+        lifecycleScope.launch {
+            if (knownDuration <= 0) knownDuration = try { api.get("/api/play?v=" + enc(path) + "&caps=%7B%7D")["duration"].dbl() ?: 0.0 } catch (e: Exception) { 0.0 }
+            if (videoPath == path) loadConverted(at)
+        }
+        return true
+    }
+
+    private fun loadConverted(at: Double) {
+        val app = application as NimbusApp
+        val api = app.api ?: return
+        streamBase = at
+        val token = app.session.current.token
+        engine.load(api.baseUrl + "/api/stream?v=" + enc(videoPath) + "&start=" + at + "&vc=" + (if (convert == 1) "1" else "0") + "&sid=" + app.session.current.deviceId.filter { it.isLetterOrDigit() } + (if (token != null) "&t=" + enc(token) else ""), 0)
+    }
+
+    private fun seekSeconds(to: Double) { if (convert > 0) loadConverted(to) else engine.seekTo((to * 1000).toLong()) }
+
     private fun playNext(): Boolean {
         val next = queue.removeFirstOrNull() ?: return false
         (application as NimbusApp).syncNow()
@@ -143,8 +172,8 @@ class PlayerActivity : ComponentActivity() {
 
     private fun saveProgress() {
         val app = application as NimbusApp
-        val pos = engine.positionMs / 1000.0
-        val dur = engine.durationMs / 1000.0
+        val pos = streamBase + engine.positionMs / 1000.0
+        val dur = if (convert > 0) knownDuration else engine.durationMs / 1000.0
         if (pos < 5 && !ended) return
         app.sync?.set("progress/$videoPath", buildJsonObject {
             put("t", if (ended && dur > 0) dur else pos); put("d", dur); put("at", System.currentTimeMillis())
