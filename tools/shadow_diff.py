@@ -92,6 +92,11 @@ def main():
     rs = sys.argv[1]
     py = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] not in ("", "0") else None
     print("shadow run %s  rust=:%s  python=%s" % (time.strftime("%Y-%m-%d %H:%M:%S"), rs, (":" + py) if py else "not running"))
+    _, st_py, _ = fetch(py, "/api/status")
+    _, st_rs, _ = fetch(rs, "/api/status")
+    def ver(v):
+        return "%s/%s" % (v.get("version"), v.get("build", "-")) if isinstance(v, dict) else "?"
+    print("versions: python %s, rust %s (rust here is a DEBUG build: timings are not representative)" % (ver(st_py), ver(st_rs)))
     _, prof, _ = fetch(py or rs, "/api/profiles")
     p = first_profile(prof)
     paths = ["/api/status", "/api/auth/state", "/api/profiles", "/api/library", "/api/library/sizes", "/api/genres",
@@ -117,6 +122,17 @@ def main():
         print(line)
         if py and cr == cp and shape(vr) == shape(vp) and titles(vr) == titles(vp):
             same += 1
+            continue
+        # Both refuse the same way (route missing on the older Python app, or unported on Rust): not a data mismatch.
+        if py and cr == cp and isinstance(cr, int) and cr >= 400:
+            same += 1
+            print("    same refusal on both (%s)" % cr)
+            continue
+        # Rust answers with everything Python has plus newer fields (Python app older than this checkout): superset.
+        if (py and cr == cp and isinstance(vr, dict) and isinstance(vp, dict) and set(vp) <= set(vr)
+                and titles(vr) >= titles(vp) and all(shape(vr[k]) == shape(vp[k]) for k in vp if not isinstance(vp[k], (dict, list)))):
+            same += 1
+            print("    rust is a superset (newer fields: %s)" % ", ".join(sorted(set(vr) - set(vp))[:10]))
             continue
         if any(h in label.lower() for h in ("config", "auth")):
             if shape(vr) != shape(vp):
