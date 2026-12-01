@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-pub const KINDS: [&str; 4] = ["watch", "download", "add", "request"];
+pub const KINDS: [&str; 5] = ["watch", "download", "add", "request", "security"];
 const MAX_EVENTS: usize = 40000;
 const KEEP_EVENTS: usize = 30000;
 const WATCH_DEDUPE: f64 = 30.0 * 60.0;
