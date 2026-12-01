@@ -43,6 +43,13 @@ OWNERS = [   # prefix, owner
 ]
 
 
+# Files that mostly LIST other modules' routes (to gate or filter them): only these prefixes count as theirs.
+GATEKEEPERS = {
+    "parental": ("/api/parental", "/api/activity"), "linked": ("/api/linked", "/linked"), "features": (),
+    "accounts": ("/api/auth", "/api/users", "/api/devices", "/api/pair"), "security": ("/api/auth",), "remote": ("/api/remote",),
+}
+
+
 def literals(folder, ext):
     out = {}
     for name in sorted(os.listdir(folder)):
@@ -52,8 +59,11 @@ def literals(folder, ext):
             text = open(os.path.join(folder, name), encoding="utf-8", errors="replace").read()
         except OSError:
             continue
+        own = GATEKEEPERS.get(name[:-len(ext)])
         for m in LIT.finditer(text):
             r = m.group(1)
+            if own is not None and not r.startswith(own):
+                continue
             if r in ("/api", "/api/", "/api/v1", "/api/v2", "/api/v2/"):   # prefixes and other services' APIs, not routes
                 continue
             if r in ("/media", "/subs", "/img", "/linked"):

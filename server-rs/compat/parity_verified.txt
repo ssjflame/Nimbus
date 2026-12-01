@@ -24,3 +24,14 @@
 /api/catalog/season	catalog
 /api/catalog/person	catalog
 /api/ratings	catalog
+/api/catalog/filter	catalog
+/api/catalog/details	catalog
+/api/catalog/hero	catalog
+/api/catalog/art	catalog
+/api/catalog/franchise-match	catalog
+/api/art	catalog
+/api/franchises	catalog
+/api/franchises/search	catalog
+/api/genres	catalog
+/api/stream*	stream
+/api/bars*	bars
