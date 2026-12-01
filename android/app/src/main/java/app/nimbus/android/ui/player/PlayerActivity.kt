@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import app.nimbus.android.ui.theme.NimbusTheme
+import app.nimbus.android.ui.tv.*
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -101,7 +102,7 @@ class PlayerActivity : ComponentActivity() {
         applySubtitleStyle()
         root.addView(androidx.compose.ui.platform.ComposeView(this).apply {
             setContent {
-                NimbusTheme {
+                NimbusTheme { TvHost {
                     PlayerOverlay(ui, object : PlayerActions {
                         override fun back() { finish() }
                         override fun toggle() { if (engine.isPlaying) engine.pause() else engine.play() }
@@ -144,7 +145,7 @@ class PlayerActivity : ComponentActivity() {
                     val t = app.titles[titleId]
                     val ask = askDownload
                     if (t != null && ask != null) DownloadConfirmSheet(t.title, t.id, true, api.abs(t.wide), ask) { askDownload = null; ui.sheet = "" }
-                }
+                } }
             }
         }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
@@ -230,30 +231,26 @@ class PlayerActivity : ComponentActivity() {
      *  Back closes a panel first, then hides the controls, then leaves. With controls showing, the D-pad moves focus. */
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (!this::engine.isInitialized) return super.dispatchKeyEvent(event)
-        val down = event.action == android.view.KeyEvent.ACTION_DOWN
-        when (event.keyCode) {
-            android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, android.view.KeyEvent.KEYCODE_SPACE -> { if (down && event.repeatCount == 0) { if (engine.isPlaying) engine.pause() else engine.play() }; return true }
-            android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> { if (down) engine.play(); return true }
-            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (down) engine.pause(); return true }
-            android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down) seekSeconds(engine.positionMs / 1000.0 + 30); return true }
-            android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) seekSeconds((engine.positionMs / 1000.0 - 30).coerceAtLeast(0.0)); return true }
-            android.view.KeyEvent.KEYCODE_BACK, android.view.KeyEvent.KEYCODE_ESCAPE -> {
-                if (ui.sheet.isNotEmpty()) { if (!down) ui.sheet = ""; return true }
-                if (ui.shown && engine.isPlaying && packageManager.hasSystemFeature("android.software.leanback")) { if (!down) ui.shown = false; return true }
-            }
+        // what each key does is decided in one tested place (ui/tv/TvShell.kt → PlayerKeys); anything it leaves alone goes to the focused control
+        val r = PlayerKeys.decide(event.keyCode, event.action == android.view.KeyEvent.ACTION_DOWN, event.repeatCount, ui.shown, ui.sheet.isNotEmpty(), engine.isPlaying, isTv(), ui.seekStep, ui.skipLabel != null)
+            ?: return super.dispatchKeyEvent(event)
+        when (r.action) {
+            PlayerKeyAction.Toggle -> if (engine.isPlaying) engine.pause() else engine.play()
+            PlayerKeyAction.ToggleShow -> { if (engine.isPlaying) engine.pause() else engine.play(); ui.shown = true }
+            PlayerKeyAction.Skip -> ui.skipAction?.invoke()
+            PlayerKeyAction.Play -> engine.play()
+            PlayerKeyAction.Pause -> engine.pause()
+            PlayerKeyAction.SeekBy -> { seekSeconds((engine.positionMs / 1000.0 + r.seconds).coerceAtLeast(0.0)); tick() }
+            PlayerKeyAction.ShowControls -> ui.shown = true
+            PlayerKeyAction.HideControls -> ui.shown = false
+            PlayerKeyAction.CloseSheet -> ui.sheet = ""
+            PlayerKeyAction.Next -> if (queue.isNotEmpty()) { ended = true; saveProgress(); if (!playNext()) finish() }
+            PlayerKeyAction.Restart -> { seekSeconds(0.0); tick() }
+            PlayerKeyAction.Exit -> finish()
+            PlayerKeyAction.OpenSettings -> { ui.shown = true; ui.sheet = "more" }
+            null -> Unit
         }
-        if (!ui.shown && ui.sheet.isEmpty()) {
-            when (event.keyCode) {
-                android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    // held down = scrub faster the longer it's held
-                    if (down) { val step = ui.seekStep * (1 + event.repeatCount / 6).coerceAtMost(6); seekSeconds((engine.positionMs / 1000.0 + if (event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT) -step else step).coerceAtLeast(0.0)); tick() }
-                    return true
-                }
-                android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (down && event.repeatCount == 0) { if (engine.isPlaying) engine.pause() else engine.play(); ui.shown = true }; return true }
-                android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) ui.shown = true; return true }
-            }
-        }
-        return super.dispatchKeyEvent(event)
+        return true
     }
 
     private fun tick() {
@@ -324,7 +321,7 @@ class PlayerActivity : ComponentActivity() {
         val s = app.session.current
         ui.subSize = s.pref("subSize", "m"); ui.subPos = s.pref("subPos", "normal")
         val widthDp = resources.configuration.screenWidthDp
-        val tv = packageManager.hasSystemFeature("android.software.leanback")
+        val tv = isTv()
         val screen = when { tv -> 0.92f; widthDp >= 1000 -> 0.95f; widthDp >= 600 -> 1.0f; else -> 1.12f }     // small screens need relatively bigger text
         val user = when (ui.subSize) { "s" -> 0.8f; "l" -> 1.25f; "xl" -> 1.55f; else -> 1f }
         val bottom = when (ui.subPos) { "low" -> 0.03f; "high" -> 0.16f; else -> 0.07f }

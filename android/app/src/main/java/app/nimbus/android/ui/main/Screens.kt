@@ -88,6 +88,7 @@ import app.nimbus.android.ui.Wordmark
 import app.nimbus.android.ui.app
 import app.nimbus.android.ui.player.PlayerActivity
 import app.nimbus.android.ui.theme.Nimbus
+import app.nimbus.android.ui.tv.*
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -125,7 +126,7 @@ internal fun nextEpisode(app: NimbusApp, t: Title): Episode? {
 
 @Composable
 internal fun PageTitle(text: String, layout: Layout) {
-    Text(text, Modifier.statusBarsPadding().padding(start = layout.gutter, end = layout.gutter, top = 18.dp, bottom = 6.dp), style = MaterialTheme.typography.headlineMedium, color = Nimbus.Text)
+    Text(text, Modifier.statusBarsPadding().tvPad(top = 9).padding(start = layout.gutter, end = layout.gutter, top = 18.dp, bottom = 6.dp), style = MaterialTheme.typography.headlineMedium, color = Nimbus.Text)
 }
 
 internal fun gb(n: Long): String = if (n >= 1_000_000_000L) "%.1f GB".format(n / 1e9) else "${n / 1_000_000} MB"
@@ -153,7 +154,7 @@ fun DownloadsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
             }
             Spacer(Modifier.height(6.dp))
             Text("${gb(used)} used by Nimbus  ·  ${gb(free)} free on this device", color = Nimbus.Dim, fontSize = 12.sp)
-            val tvBox = LocalContext.current.packageManager.hasSystemFeature("android.software.leanback")
+            val tvBox = LocalContext.current.isTv()
             val warn = when {
                 app.session.current.standalone -> "Your films are already on this device, so there's nothing to download here."
                 !app.canDownloadHere -> if (tvBox) "TV boxes have little storage, so downloads are off on this device. Turn them on under You → Advanced." else "Downloads are off on this device (You → Advanced)."
@@ -210,7 +211,7 @@ fun DownloadsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                 list.filter { it.videoPath in picked }.take(6).forEach { Text("•  ${it.title}${if (it.subtitle.isBlank()) "" else " — ${it.subtitle}"}", color = Nimbus.Text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 if (picked.size > 6) Text("…and ${picked.size - 6} more", color = Nimbus.Dim, fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
-                OutlinedTextField(value = typed, onValueChange = { typed = it }, singleLine = true, label = { Text("Type  I am sure  to confirm") })
+                OutlinedTextField(value = typed, onValueChange = { typed = it }, singleLine = true, label = { Text("Type  I am sure  to confirm") }, modifier = Modifier.tvField())
             }
         },
         confirmButton = {

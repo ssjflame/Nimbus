@@ -5,6 +5,7 @@ import android.os.Build
 import app.nimbus.android.data.Http
 import app.nimbus.android.data.NimbusApi
 import app.nimbus.android.data.Session
+import app.nimbus.android.ui.tv.*
 import app.nimbus.android.data.SessionStore
 import app.nimbus.android.data.Title
 import app.nimbus.android.sync.SyncEngine
@@ -72,7 +73,7 @@ class NimbusApp : Application(), ImageLoaderFactory {
 
     /** Downloads make no sense when the films are already on this phone, and are off by default on TV boxes (little storage). */
     val canDownloadHere: Boolean get() = !session.current.standalone &&
-        !session.current.flag("noDownloads", packageManager.hasSystemFeature("android.software.leanback"))
+        !session.current.flag("noDownloads", isTv())
 
     /** Titles handed between screens (details/player) without re-fetching. */
     val titles = HashMap<String, Title>()

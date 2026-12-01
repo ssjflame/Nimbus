@@ -49,6 +49,7 @@ import app.nimbus.android.ui.*
 import app.nimbus.android.ui.player.PlayerActivity
 import app.nimbus.android.ui.theme.Accents
 import app.nimbus.android.ui.theme.Nimbus
+import app.nimbus.android.ui.tv.*
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -107,7 +108,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
         Box(Modifier.fillMaxWidth().then(if (layout.compact) Modifier.aspectRatio(16f / 10.5f) else Modifier.height(if (layout.tv) 230.dp else heroHeight()))) {
             AsyncImage(model = api?.abs(t.backdrop ?: t0.backdrop ?: t.wide), contentDescription = null, contentScale = ContentScale.Crop, alignment = androidx.compose.ui.BiasAlignment(0f, -0.35f), modifier = Modifier.fillMaxSize())
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x66000000), 0.35f to Color.Transparent, 1f to Nimbus.Bg)))
-            IconButton(onClick = onBack, modifier = Modifier.statusBarsPadding().padding(8.dp).size(40.dp).background(Color(0x80000000), CircleShape)) {
+            if (!layout.tv) IconButton(onClick = onBack, modifier = Modifier.statusBarsPadding().padding(8.dp).size(40.dp).background(Color(0x80000000), CircleShape)) {      // TV: the remote's Back
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
             }
             Box(Modifier.align(Alignment.BottomStart).padding(horizontal = layout.gutter)) {
@@ -116,7 +117,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
             }
         }
         // one column on every size, like the web: picture → title, facts, buttons, description → collection → More like this
-        Column(Modifier.fillMaxWidth().padding(horizontal = layout.gutter)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = layout.gutter).tvEnter(t0.id)) {      // TV: focus starts on Play (or Request)
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 t.year?.let { Text("$it", color = Nimbus.Dim, fontSize = 14.sp) }
@@ -164,7 +165,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
             }
             if (description.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
-                Text(description, color = Nimbus.Text.copy(alpha = 0.86f), fontSize = 14.sp, lineHeight = 20.sp, maxLines = if (more || !layout.compact) 40 else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 720.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { more = !more })
+                Text(description, color = Nimbus.Text.copy(alpha = 0.86f), fontSize = 14.sp, lineHeight = 20.sp, maxLines = if (more || !layout.compact) 40 else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 720.dp).then(if (layout.compact) Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { more = !more } else Modifier))
             }
             if (layout.compact && (cast.isNotEmpty() || t.genres.isNotEmpty())) {
                 Spacer(Modifier.height(8.dp))
@@ -258,7 +259,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 if (credits.isNotEmpty()) {
                     Spacer(Modifier.height(24.dp))
                     credits.forEach { (label, value) ->
-                        Row(Modifier.padding(vertical = 4.dp).widthIn(max = 720.dp)) {
+                        Row(Modifier.then(if (similar.isEmpty()) Modifier.tvReadable() else Modifier).padding(vertical = 4.dp).widthIn(max = 720.dp)) {      // TV: nothing selectable below, so the D-pad can still scroll down to these
                             Text(label, Modifier.width(120.dp), color = Nimbus.Faint, fontSize = 13.sp)
                             Text(value, Modifier.weight(1f), color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
                         }
@@ -286,7 +287,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 5) {
                 (1..10).forEach { n ->
                     val sel = rating == n
-                    Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(if (sel) Nimbus.Accent else Brush.linearGradient(listOf(Nimbus.SurfaceHigh, Nimbus.SurfaceHigh))).clickable {
+                    Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(if (sel) Nimbus.Accent else Brush.linearGradient(listOf(Nimbus.SurfaceHigh, Nimbus.SurfaceHigh))).tvInitialFocus(enabled = n == (rating ?: 7)).clickable {
                         app.sync?.set("rating/${t0.id}", JsonPrimitive(n)); rating = n; rate = false; data.version++; app.syncNow()
                     }, contentAlignment = Alignment.Center) { Text("$n", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp) }
                 }

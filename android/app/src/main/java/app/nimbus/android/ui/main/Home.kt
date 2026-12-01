@@ -44,7 +44,11 @@ import app.nimbus.android.data.Row as MediaRow
 import app.nimbus.android.ui.*
 import app.nimbus.android.ui.player.PlayerActivity
 import app.nimbus.android.ui.theme.Accents
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import app.nimbus.android.ui.theme.Nimbus
+import app.nimbus.android.ui.tv.*
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -93,10 +97,10 @@ fun TitleGrid(items: List<Title>, layout: Layout, modifier: Modifier = Modifier,
 }
 
 @Composable
-private fun FilterChip(text: String, selected: Boolean, onClick: () -> Unit) {
+private fun FilterChip(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Text(
         text, color = if (selected) Color(0xFF0F1218) else Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (selected) Color.White else Color.Transparent)
+        modifier = modifier.clip(RoundedCornerShape(50)).background(if (selected) Color.White else Color.Transparent)
             .border(1.dp, if (selected) Color.White else Color(0x66FFFFFF), RoundedCornerShape(50)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
     )
 }
@@ -114,7 +118,7 @@ private fun HomeTopBar(solid: Boolean, layout: Layout, onProfile: () -> Unit) {
         Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!layout.tv) { Wordmark(if (layout.compact) 21 else 23); Spacer(Modifier.width(8.dp)); KidsBubble() }      // TV shows it on the rail
             Spacer(Modifier.weight(1f))
-            ProfileAvatar(30.dp, Modifier.clickable(onClick = onProfile))
+            if (!layout.tv) ProfileAvatar(30.dp, Modifier.clickable(onClick = onProfile))      // TV: the rail's You does this
         }
     }
 }
@@ -127,7 +131,7 @@ private fun CategoryStrip(filter: String, layout: Layout, onFilter: (String) -> 
         Modifier.fillMaxWidth().padding(top = 14.dp).then(if (layout.compact) Modifier else Modifier.padding(start = layout.gutter + 8.dp)),
         horizontalArrangement = if (layout.compact) Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally) else Arrangement.spacedBy(8.dp),
     ) {
-        FilterChip("Shows", filter == "show") { onFilter(if (filter == "show") "all" else "show") }
+        FilterChip("Shows", filter == "show", Modifier.tvLeftToRail()) { onFilter(if (filter == "show") "all" else "show") }
         FilterChip("Films", filter == "movie") { onFilter(if (filter == "movie") "all" else "movie") }
         FilterChip("On my server", filter == "mine") { onFilter(if (filter == "mine") "all" else "mine") }
     }
@@ -135,19 +139,26 @@ private fun CategoryStrip(filter: String, layout: Layout, onFilter: (String) -> 
 
 @Composable
 fun HomeScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit, onProfile: () -> Unit = {}) {
-    val app = app()
     var more by remember { mutableStateOf<MediaRow?>(null) }
+    var returnTo by remember { mutableStateOf<Any?>(null) }       // TV: what had focus when "View more" was opened
+    LaunchedEffect(more) { if (more == null && returnTo != null) { withFrameNanos { }; withFrameNanos { }; TvFocus.restoreTo(returnTo); returnTo = null } }
+    // Home stays alive under "View more" (not drawn, not focusable), so Back returns to the same row at the same scroll position
+    Box(Modifier.fillMaxSize().keepAlive(more == null)) { HomeBody(data, layout, open, onProfile) { returnTo = TvFocus.mark(); more = it } }
     more?.let { r ->
         BackHandler { more = null }
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.fillMaxSize().background(Nimbus.Bg).statusBarsPadding().tvSafe(h = 48).tvEnter(r.key)) {
             Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { more = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Nimbus.Text) }
+                if (layout.tv) Spacer(Modifier.width(layout.gutter)) else IconButton(onClick = { more = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Nimbus.Text) }
                 Text(r.title, style = MaterialTheme.typography.titleLarge, color = Nimbus.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             TitleGrid(r.items.distinctBy { it.id }, layout, open = open)
         }
-        return
     }
+}
+
+@Composable
+private fun HomeBody(data: BrowseData, layout: Layout, open: (Title) -> Unit, onProfile: () -> Unit, showMore: (MediaRow) -> Unit) {
+    val app = app()
     val rows = data.rows
     @Suppress("UNUSED_VARIABLE") val v = data.version
     if (rows == null) { HomeSkeleton(layout); return }
@@ -168,26 +179,27 @@ fun HomeScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit, onProfil
     val recent = remember(library) { library.filter { it.available }.sortedByDescending { it.year ?: 0 } }
     val hero = remember(shown, library) { shown.firstOrNull { !it.top10 }?.items?.firstOrNull() ?: library.firstOrNull() }
     val state = rememberLazyListState()
+    val heroScope = rememberCoroutineScope()      // TV: focusing the hero's buttons scrolls Home right back to the top
     val solid by remember { derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 260 } }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = 28.dp)) {
-            item("hero") { if (hero != null) Hero(hero, data, layout, open) else Spacer(Modifier.statusBarsPadding().height(64.dp)) }
+            item("hero") { if (hero != null) Hero(hero, data, layout, open, onFocus = { if (layout.tv) heroScope.launch { state.animateScrollToItem(0) } }) else Spacer(Modifier.statusBarsPadding().height(64.dp)) }
             item("filters") { CategoryStrip(filter, layout) { filter = it } }
             if (continuing.isNotEmpty()) item("continue") {
                 RowSection(MediaRow("continue", "Continue Watching for ${app.session.current.profileName ?: "you"}", continuing, false), layout.card, layout.gutter, { progressOf(app, it) }, open)
             }
             if (recent.isNotEmpty()) item("recent") {
                 Column(Modifier.padding(top = 22.dp)) {
-                    RowHeader("Recently Added", layout.gutter) { more = MediaRow("recent", "Recently Added", recent, false) }
+                    RowHeader("Recently Added", layout.gutter) { showMore(MediaRow("recent", "Recently Added", recent, false)) }
                     GridBlock(recent, layout, open = open)
                 }
             }
             itemsIndexed(shown, key = { i, r -> "row:$i:${r.key}" }) { i, r ->
                 // every third row opens up into a small grid, so Home isn't only strips
                 if (i % 3 == 2 && !r.top10 && r.items.size >= layout.gridCols()) Column(Modifier.padding(top = 22.dp)) {
-                    RowHeader(r.title, layout.gutter) { more = r }
+                    RowHeader(r.title, layout.gutter) { showMore(r) }
                     GridBlock(r.items, layout, open = open)
-                } else RowSection(r, layout.card, layout.gutter, onOpen = open, onMore = if (r.top10) null else ({ more = r }))
+                } else RowSection(r, layout.card, layout.gutter, onOpen = open, onMore = if (r.top10) null else ({ showMore(r) }))
             }
             if (shown.isEmpty() && recent.isEmpty()) item("empty") {
                 Text(data.error ?: if (filter == "all") "Nothing here yet. Add films or shows on the server." else "Nothing matches that filter.", Modifier.padding(layout.gutter), color = Nimbus.Dim)
@@ -205,13 +217,13 @@ internal fun heroHeight(): Dp {
 }
 
 @Composable
-private fun Hero(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> Unit) {
+private fun Hero(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> Unit, onFocus: () -> Unit = {}) {
     val app = app(); val api = app.api; val ctx = LocalContext.current
     val t = data.owned(t0) ?: t0
     val playable = playableOf(app, t)
     @Suppress("UNUSED_VARIABLE") val v = data.version
     val inList = app.sync?.get("item/mylist/${t0.id}") != null
-    Box(Modifier.fillMaxWidth().then(if (layout.compact) Modifier.aspectRatio(0.74f) else Modifier.height(heroHeight())).clickable { open(t0) }) {
+    Box(Modifier.fillMaxWidth().then(if (layout.compact) Modifier.aspectRatio(0.74f) else Modifier.height(heroHeight())).then(if (layout.tv) Modifier else Modifier.clickable { open(t0) })) {
         // wide windows: a 16:9-ish crop focused a little above the middle (faces, titles), never a stretched poster
         AsyncImage(model = api?.abs(if (layout.compact) (t0.poster ?: t0.backdrop ?: t0.wide) else (t0.backdrop ?: t0.wide)), contentDescription = t0.title, contentScale = ContentScale.Crop,
             alignment = if (layout.compact) Alignment.Center else androidx.compose.ui.BiasAlignment(0f, -0.35f), modifier = Modifier.fillMaxSize())
@@ -228,7 +240,7 @@ private fun Hero(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
             Text(listOfNotNull(t0.genres.take(2).joinToString(" · ").ifBlank { null }, t0.year?.toString()).joinToString("  ·  "), color = Nimbus.Dim, fontSize = 13.sp, maxLines = 1)
             Spacer(Modifier.height(12.dp))
             Row(Modifier.then(if (layout.compact) Modifier.fillMaxWidth() else Modifier.width(360.dp)), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                WideButton(if (playable != null) "Play" else "Details", if (playable != null) Icons.Filled.PlayArrow else Icons.Outlined.Info, true, Modifier.weight(1f)) { if (playable != null) playTitle(ctx, app, t, playable) else open(t0) }
+                WideButton(if (playable != null) "Play" else "Details", if (playable != null) Icons.Filled.PlayArrow else Icons.Outlined.Info, true, Modifier.weight(1f).tvHomeFocus().tvLeftToRail().onFocusChanged { if (it.isFocused) onFocus() }) { if (playable != null) playTitle(ctx, app, t, playable) else open(t0) }
                 WideButton("My List", if (inList) Icons.Filled.Check else Icons.Filled.Add, false, Modifier.weight(1f)) {
                     val key = "item/mylist/${t0.id}"
                     if (inList) app.sync?.delete(key) else app.sync?.set(key, buildJsonObject { put("added", System.currentTimeMillis() / 1000) })
@@ -278,17 +290,18 @@ fun SearchScreen(layout: Layout, open: (Title) -> Unit, st: SearchState = rememb
         busy = false
     }
     BackHandler(person != null) { person = null }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    val box = remember { androidx.compose.ui.focus.FocusRequester() }; val chips = remember { androidx.compose.ui.focus.FocusRequester() }
+    Column(Modifier.fillMaxSize().statusBarsPadding().tvSafe(h = 48).tvEntry(box)) {      // TV: coming in from the rail lands on the search box
         OutlinedTextField(
             value = q, onValueChange = { q = it }, singleLine = true, placeholder = { Text("Search films and shows", color = Nimbus.Faint) },
             leadingIcon = { Icon(Icons.Filled.Search, null, tint = Nimbus.Dim) },
             trailingIcon = { if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, "Clear", tint = Nimbus.Dim) } },
-            shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(start = layout.gutter, end = layout.gutter, top = 12.dp, bottom = 8.dp),
+            shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(start = layout.gutter, end = layout.gutter, top = 12.dp, bottom = 8.dp).tvField().focusRequester(box).tvNext(down = chips).testTag("search"),      // TV: box, then the chips, then the results
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent, focusedContainerColor = Nimbus.SurfaceHigh, unfocusedContainerColor = Nimbus.SurfaceHigh),
         )
         Row(Modifier.padding(horizontal = layout.gutter, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip("Films & shows", mode == "titles") { mode = "titles"; person = null }
+            FilterChip("Films & shows", mode == "titles", Modifier.tvLeftToRail().focusRequester(chips)) { mode = "titles"; person = null }
             FilterChip("People", mode == "people") { mode = "people" }
         }
         val p = person

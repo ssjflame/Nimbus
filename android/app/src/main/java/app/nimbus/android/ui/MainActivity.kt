@@ -19,6 +19,8 @@ import app.nimbus.android.ui.onboarding.Onboarding
 import app.nimbus.android.ui.onboarding.ProfilePicker
 import app.nimbus.android.ui.theme.Nimbus
 import app.nimbus.android.ui.theme.NimbusTheme
+import app.nimbus.android.ui.tv.TvHost
+import app.nimbus.android.ui.tv.isTv
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -37,11 +39,13 @@ class MainActivity : ComponentActivity() {
                 val session by app.session.state.collectAsState()
                 androidx.compose.runtime.LaunchedEffect(session.prefs) { Nimbus.apply(session.pref("accent", "nimbus"), session.pref("bg", "navy")) }
                 val size = calculateWindowSizeClass(this)     // recalculated on fold / unfold / rotate / resize
-                when {
-                    !loaded -> Loading()
-                    !session.signedIn -> Onboarding(pendingLink) { pendingLink = null }
-                    session.profileId == null -> ProfilePicker()
-                    else -> MainShell(size)
+                TvHost {      // TV remotes: focus ring, focus never lost (no-op on phones)
+                    when {
+                        !loaded -> Loading()
+                        !session.signedIn -> Onboarding(pendingLink) { pendingLink = null }
+                        session.profileId == null -> ProfilePicker()
+                        else -> MainShell(size)
+                    }
                 }
             }
         }
@@ -61,7 +65,7 @@ class MainActivity : ComponentActivity() {
         val app = application as NimbusApp
         if (android.os.Build.VERSION.SDK_INT < 33 || !app.session.current.signedIn || app.session.current.flag("askedNotif", false)) return
         if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
-        if (packageManager.hasSystemFeature("android.software.leanback")) return
+        if (isTv()) return
         app.session.setPref("askedNotif", "1")
         try { askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) } catch (e: Exception) { }
     }

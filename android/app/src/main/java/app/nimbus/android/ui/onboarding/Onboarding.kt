@@ -95,6 +95,7 @@ import app.nimbus.android.ui.QuietButton
 import app.nimbus.android.ui.Wordmark
 import app.nimbus.android.ui.app
 import app.nimbus.android.ui.theme.Nimbus
+import app.nimbus.android.ui.tv.*
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
@@ -176,7 +177,7 @@ fun Onboarding(pendingLink: PairLink?, startAt: Int = 0, onLinkUsed: () -> Unit)
         BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
             val tall = maxHeight > 700.dp
             Column(
-                Modifier.widthIn(max = 420.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(top = if (tall) maxHeight * 0.07f else 8.dp, bottom = 24.dp),
+                Modifier.widthIn(max = 420.dp).fillMaxWidth().tvPad(top = 27, bottom = 27).tvEnter(step).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(top = if (tall) maxHeight * 0.07f else 8.dp, bottom = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 when (step) {
@@ -242,7 +243,7 @@ fun WelcomeScreen(onLocal: () -> Unit = {}, hasLocal: Boolean = false, onConnect
             Text("Your films and shows. Your library.", color = Nimbus.Text.copy(alpha = 0.92f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.graphicsLayer { alpha = late })
             Spacer(Modifier.weight(1.25f))
             Column(Modifier.widthIn(max = 420.dp).graphicsLayer { translationY = rise; alpha = late }, horizontalAlignment = Alignment.CenterHorizontally) {
-                PrimaryButton(if (hasLocal) "Open my library on this device" else "Set up Nimbus on this device", Modifier.fillMaxWidth(), onClick = onLocal)
+                PrimaryButton(if (hasLocal) "Open my library on this device" else "Set up Nimbus on this device", Modifier.fillMaxWidth().tvInitialFocus(), onClick = onLocal)
                 Spacer(Modifier.height(12.dp))
                 QuietButton("Connect to a device", Modifier.fillMaxWidth(), onClick = onConnect)
                 Spacer(Modifier.height(14.dp))
@@ -256,7 +257,7 @@ fun WelcomeScreen(onLocal: () -> Unit = {}, hasLocal: Boolean = false, onConnect
 @Composable
 private fun Header(title: String, sub: String, onBack: () -> Unit) {
     Box(Modifier.fillMaxWidth().height(48.dp)) {
-        IconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart).offset(x = (-12).dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Nimbus.Text) }
+        if (!LocalTv.current) IconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart).offset(x = (-12).dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Nimbus.Text) }      // TV: the remote's Back
         Wordmark(20, Modifier.align(Alignment.Center))
     }
     Spacer(Modifier.height(28.dp))
@@ -270,7 +271,9 @@ private fun Header(title: String, sub: String, onBack: () -> Unit) {
 @Composable
 fun CodeBoxes(code: String, onCode: (String) -> Unit, onDone: () -> Unit) {
     val focus = remember { FocusRequester() }
+    val tv = LocalTv.current      // a TV types the code on the number pad under the boxes: no hidden field, no on-screen keyboard
     BasicTextField(
+        enabled = !tv,
         value = code,
         onValueChange = { v -> val d = v.filter { it.isDigit() }.take(6); onCode(d); if (d.length == 6 && code.length < 6) onDone() },
         modifier = Modifier.focusRequester(focus),
@@ -295,13 +298,13 @@ fun CodeBoxes(code: String, onCode: (String) -> Unit, onDone: () -> Unit) {
             }
         },
     )
-    LaunchedEffect(Unit) { try { focus.requestFocus() } catch (e: Exception) { } }
+    LaunchedEffect(Unit) { if (!tv) try { focus.requestFocus() } catch (e: Exception) { } }
 }
 
 @Composable
 private fun Field(value: String, onValue: (String) -> Unit, label: String, password: Boolean = false, keyboard: KeyboardType = KeyboardType.Text, imeAction: ImeAction = ImeAction.Next, onDone: () -> Unit = {}) {
     OutlinedTextField(
-        value = value, onValueChange = onValue, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        value = value, onValueChange = onValue, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth().tvField(),
         shape = RoundedCornerShape(14.dp),
         visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboard, imeAction = imeAction, autoCorrectEnabled = false),
@@ -394,7 +397,7 @@ private fun Connect(
         Spacer(Modifier.height(14.dp))
     }
     CodeBoxes(code, { code = it; onError(null) }, ::submit)
-    if (remember { ctx.packageManager.hasSystemFeature("android.software.leanback") }) {
+    if (LocalTv.current) {
         // TV: an on-screen keyboard is clumsy with a remote, so the digits are right here
         Spacer(Modifier.height(18.dp))
         NumberPad(onDigit = { d -> if (code.length < 6) { code += d; onError(null) } }, onDelete = { code = code.dropLast(1) }, onDone = if (code.length == 6) ::submit else null, keySize = 46)
@@ -585,7 +588,7 @@ private fun avatarUrl(app: NimbusApp, library: Map<String, String>, p: Profile):
 @Composable
 fun WhoIsWatching(profiles: List<Profile>?, error: String?, avatarOf: (Profile) -> String?, onPick: (Profile) -> Unit, onRetry: () -> Unit, onSignOut: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Nimbus.Bg)) {
-        Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxSize().systemBarsPadding().tvSafe(h = 24).tvEnter(profiles == null).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(18.dp))
             Wordmark(22)
             Spacer(Modifier.height(40.dp))

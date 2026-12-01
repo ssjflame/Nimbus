@@ -73,7 +73,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.nimbus.android.data.Episode
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.testTag
 import app.nimbus.android.ui.theme.Nimbus
+import app.nimbus.android.ui.tv.*
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
@@ -148,12 +153,12 @@ private val TvSizes = Sizes(big = 72, bigIcon = 44, side = 52, sideIcon = 30, ga
 private val LocalSizes = androidx.compose.runtime.staticCompositionLocalOf { PhoneSizes }
 
 @Composable
-private fun RoundIcon(icon: ImageVector, label: String, big: Boolean = false, onClick: () -> Unit) {
+private fun RoundIcon(icon: ImageVector, label: String, big: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
     val z = LocalSizes.current
     Box(
-        Modifier.size((if (big) z.big else z.side).dp).clip(CircleShape).background(if (focused) Color.White else if (big) Color(0x33FFFFFF) else Color.Transparent)
+        modifier.size((if (big) z.big else z.side).dp).clip(CircleShape).background(if (focused) Color.White else if (big) Color(0x33FFFFFF) else Color.Transparent)
             .clickable(interactionSource = src, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, label, tint = if (focused) Color(0xFF0F1218) else Color.White, modifier = Modifier.size((if (big) z.bigIcon else z.sideIcon).dp)) }
@@ -207,12 +212,12 @@ private fun SeekBar(fraction: Float, buffered: Float, modifier: Modifier = Modif
 }
 
 @Composable
-private fun BarButton(icon: ImageVector, label: String, iconOnly: Boolean = false, onClick: () -> Unit) {
+private fun BarButton(icon: ImageVector, label: String, iconOnly: Boolean = false, key: String = label, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
     val z = LocalSizes.current
     Row(
-        Modifier.clip(RoundedCornerShape(10.dp)).background(if (focused) Color.White else Color.Transparent).clickable(interactionSource = src, indication = null, onClick = onClick).padding(horizontal = z.barPadH.dp, vertical = z.barPadV.dp),
+        modifier.clip(RoundedCornerShape(10.dp)).background(if (focused) Color.White else Color.Transparent).tvFocusKey(key, "player").clickable(interactionSource = src, indication = null, onClick = onClick).padding(horizontal = z.barPadH.dp, vertical = z.barPadV.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val c = if (focused) Color(0xFF0F1218) else Color.White
@@ -265,9 +270,17 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
     }
     LaunchedEffect(shown, poke, ui.playing, sheet) { if (shown && ui.playing && sheet.isEmpty()) { delay(3500); shown = false } }
     LaunchedEffect(hud) { if (hud != null && scrub == null) { delay(700); hud = null } }
+    // TV: closing a panel puts focus back on the button it belongs to (also when the Menu key opened it)
+    val lastSheet = remember { arrayOf("") }
+    val skipFocus = remember { androidx.compose.ui.focus.FocusRequester() }; val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(sheet) {
+        val button = when (sheet) { "subs" -> "Subtitles"; "audio" -> "Audio"; "more" -> "Quality"; "eps" -> "Episodes"; else -> null }
+        if (button != null) TvFocus.focused("player", button) else if (lastSheet[0].isNotEmpty()) TvFocus.restore("player")
+        lastSheet[0] = sheet
+    }
 
     androidx.compose.runtime.CompositionLocalProvider(LocalSizes provides z) {
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().onPreviewKeyEvent { poke++; false }) {      // moving around with a remote keeps the controls up
         // gestures live under the controls
         Box(Modifier.fillMaxSize()
             .pointerInput(ui.seekStep) {
@@ -306,7 +319,7 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
             val portrait = ui.videoBottom > 0 && ui.tabletopTop == 0
             val vTop = with(density) { ui.videoTop.toDp() }; val vBot = with(density) { ui.videoBottom.toDp() }
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xB3000000), 0.25f to Color.Transparent, 0.6f to Color.Transparent, 1f to Color(0xCC000000)))) {
-                Row(Modifier.align(Alignment.TopStart).fillMaxWidth().safeDrawingPadding().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.align(Alignment.TopStart).fillMaxWidth().safeDrawingPadding().tvSafe(8, 6).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     RoundIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back") { act.back() }
                     Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
                         Text(ui.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = z.title.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -321,12 +334,15 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                     RoundIcon(if (ui.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (ui.playing) "Pause" else "Play", big = true) { act.toggle(); poke++ }
                     RoundIcon(Icons.Filled.Forward10, "Forward ${ui.seekStep} seconds") { act.seekBy(ui.seekStep); poke++ }
                 }
-                Column(Modifier.then(if (portrait) Modifier.align(Alignment.TopCenter).padding(top = vBot + 4.dp) else Modifier.align(Alignment.BottomCenter).safeDrawingPadding()).fillMaxWidth().padding(horizontal = z.edge.dp, vertical = 4.dp)) {
+                Column(Modifier.then(if (portrait) Modifier.align(Alignment.TopCenter).padding(top = vBot + 4.dp) else Modifier.align(Alignment.BottomCenter).safeDrawingPadding()).fillMaxWidth().tvSafe(z.edge, 4).padding(horizontal = z.edge.dp, vertical = 4.dp)) {
                     val pos = scrub ?: ui.position
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         SeekBar(
                             if (ui.duration > 0) (pos / ui.duration).toFloat() else 0f, if (ui.duration > 0) (ui.buffered / ui.duration).toFloat() else 0f,
-                            Modifier.weight(1f).padding(end = if (wideBar) 0.dp else 12.dp), label = { v -> clock(v * ui.duration) },
+                            Modifier.weight(1f).padding(end = if (wideBar) 0.dp else 12.dp)
+                                // TV: the bar takes focus (Left / Right skip). Down from it is Play/Pause; Up is Skip intro when that is offered, else the Back arrow
+                                .then(if (wideBar) Modifier.focusProperties { down = playFocus; if (ui.skipLabel != null && sheet.isEmpty()) up = skipFocus } else Modifier)
+                                .tvSeek(ui.seekStep) { act.seekBy(it); poke++ }.testTag("seek"), label = { v -> clock(v * ui.duration) },
                             onScrub = { v -> scrub = v * ui.duration; poke++ }, onDone = { scrub?.let { act.seekTo(it) }; scrub = null },
                         )
                         if (!wideBar) Text(clock((ui.duration - pos).coerceAtLeast(0.0)), color = Color.White, fontSize = z.time.sp, textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.widthIn(min = 44.dp))
@@ -334,7 +350,7 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                     val quality = if (ui.qualityId == "original") "Quality" else (ui.qualities.firstOrNull { it.id == ui.qualityId }?.label ?: "Quality")
                     if (wideBar) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         // left: play, back, forward, time. right: episodes, next, subtitles, audio, quality, picture size
-                        BarButton(if (ui.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (ui.playing) "Pause" else "Play", true) { act.toggle(); poke++ }
+                        BarButton(if (ui.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (ui.playing) "Pause" else "Play", true, key = "PlayPause", modifier = Modifier.tvInitialFocus().focusRequester(playFocus)) { act.toggle(); poke++ }      // TV: focus starts here
                         BarButton(Icons.Filled.Replay10, "Back ${ui.seekStep} seconds", true) { act.seekBy(-ui.seekStep); poke++ }
                         BarButton(Icons.Filled.Forward10, "Forward ${ui.seekStep} seconds", true) { act.seekBy(ui.seekStep); poke++ }
                         Text(clock(pos) + "  /  " + clock(ui.duration), Modifier.padding(start = 8.dp), color = Color.White, fontSize = z.time.sp, maxLines = 1)
@@ -344,8 +360,8 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                         if (ui.hasNext) BarButton(Icons.Filled.SkipNext, "Next episode", icons) { act.next() }
                         BarButton(Icons.Outlined.Subtitles, "Subtitles", icons) { sheet = "subs" }
                         BarButton(Icons.Outlined.GraphicEq, "Audio", icons) { sheet = "audio" }
-                        BarButton(Icons.Outlined.Settings, quality, icons) { sheet = "more" }
-                        BarButton(Icons.Outlined.AspectRatio, if (ui.fill) "Fill" else "Fit", icons) { act.setFill(!ui.fill); poke++ }
+                        BarButton(Icons.Outlined.Settings, quality, icons, key = "Quality") { sheet = "more" }
+                        BarButton(Icons.Outlined.AspectRatio, if (ui.fill) "Fill" else "Fit", icons, key = "Fit") { act.setFill(!ui.fill); poke++ }
                     } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                         BarButton(Icons.Outlined.Subtitles, "Subtitles", true) { sheet = "subs" }
                         BarButton(Icons.Outlined.GraphicEq, "Audio", true) { sheet = "audio" }
@@ -365,23 +381,24 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
             val lift by androidx.compose.animation.core.animateDpAsState(if (shown) (z.barPadV * 2 + 84).dp else 28.dp, androidx.compose.animation.core.tween(220), label = "skip")
             val upright = ui.videoBottom > 0 && ui.tabletopTop == 0
             val below = with(density) { ui.videoBottom.toDp() } + if (shown) 106.dp else 12.dp
-            Text(label, Modifier.then(if (upright) Modifier.align(Alignment.TopEnd).padding(top = below) else Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = lift)).padding(end = 24.dp).clip(RoundedCornerShape(10.dp)).background(Color.White)
+            Text(label, Modifier.focusRequester(skipFocus).then(if (upright) Modifier.align(Alignment.TopEnd).padding(top = below) else Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = lift)).tvPad(end = 24, bottom = 24).padding(end = 24.dp).clip(RoundedCornerShape(10.dp)).background(Color.White)
                 .clickable(interactionSource = src, indication = null) { act.skip() }.padding(horizontal = 16.dp, vertical = 10.dp), color = Color(0xFF0F1218), fontWeight = FontWeight.Bold, fontSize = z.skipText.sp)
         }
 
         // Episodes slides over the right edge. Subtitles, Audio and Quality are small menus above their buttons:
         // as wide and tall as what is in them (at most 70% of the height, then they scroll)
-        if (sheet.isNotEmpty()) Box(Modifier.fillMaxSize().background(if (sheet == "eps") Color(0x66000000) else Color(0x26000000)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { sheet = "" }) {
+        if (sheet.isNotEmpty()) Box(Modifier.fillMaxSize().background(if (sheet == "eps") Color(0x66000000) else Color(0x26000000)).focusProperties { canFocus = false }.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { sheet = "" }) {
             val upright = ui.videoBottom > 0 && ui.tabletopTop == 0
             val menu = RoundedCornerShape(14.dp)
             Column(
-                (if (sheet != "eps") Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = z.edge.dp, start = z.edge.dp, bottom = if (upright) 12.dp else (z.barPadV * 2 + 76).dp, top = 12.dp)
+                (if (sheet != "eps") Modifier.align(Alignment.BottomEnd).safeDrawingPadding().tvPad(end = 30, bottom = 23).padding(end = z.edge.dp, start = z.edge.dp, bottom = if (upright) 12.dp else (z.barPadV * 2 + 76).dp, top = 12.dp)
                     .width(if (sheet == "audio") 240.dp else 280.dp).heightIn(max = (cfg.screenHeightDp * 0.7f).dp).clip(menu).background(Color(0xF7151920)).border(1.dp, Color(0x1FFFFFFF), menu)
                 // phone held upright: a bottom sheet of modest height instead of a side panel
                 else if (upright) Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = (cfg.screenHeightDp * 0.55f).dp)
                     .background(Color(0xF7151920), RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).safeDrawingPadding()
-                else Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(320.dp).background(Color(0xF2151920)).safeDrawingPadding())
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }.verticalScroll(rememberScrollState()).padding(vertical = if (sheet == "eps") 14.dp else 6.dp),
+                else Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(320.dp).background(Color(0xF2151920)).safeDrawingPadding().tvPad(top = 13, bottom = 13, end = 40))
+                    .tvTrap().tvEnter(sheet)      // TV: focus goes into the menu and stays there until Back
+                    .focusProperties { canFocus = false }.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }.verticalScroll(rememberScrollState()).padding(vertical = if (sheet == "eps") 14.dp else 6.dp),
             ) {
                 @Composable fun head(t: String) = Text(t.uppercase(), Modifier.padding(start = 14.dp, top = 10.dp, bottom = 6.dp), color = Nimbus.Faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 when (sheet) {
@@ -399,7 +416,7 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                             val src = remember(e.id) { MutableInteractionSource() }
                             val focused by src.collectIsFocusedAsState()
                             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).clip(RoundedCornerShape(10.dp)).background(if (focused) Color(0x33FFFFFF) else if (cur) Color(0x1AFFFFFF) else Color.Transparent)
-                                .clickable(interactionSource = src, indication = null, enabled = e.videoPath != null) { e.videoPath?.let { act.playEpisode(it) }; sheet = "" }.padding(6.dp), verticalAlignment = Alignment.Top) {
+                                .tvInitialFocus(enabled = cur).clickable(interactionSource = src, indication = null, enabled = e.videoPath != null) { e.videoPath?.let { act.playEpisode(it) }; sheet = "" }.padding(6.dp), verticalAlignment = Alignment.Top) {
                                 Box(Modifier.width(96.dp).height(54.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x22FFFFFF))) {
                                     coil.compose.AsyncImage(model = ui.art(e.thumb), contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                     if (cur) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Nimbus.Accent))

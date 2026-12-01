@@ -66,6 +66,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Renders the real screens on the JVM and writes PNGs to build/outputs/roborazzi (CI uploads them).
+ * TV screens are rendered by TvScreenshotTest (with the remote's focus showing).
  * A fake server answers the API with invented titles; artwork is generated gradients (no real posters).
  */
 @RunWith(AndroidJUnit4::class)
@@ -183,10 +184,6 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w1280dp-h800dp-land-240dpi") fun tablet_02_film() = shot("tablet_02_film") {
         DetailScreen(titles(1..1, true)[0], data(), layoutFor(androidx.compose.material3.windowsizeclass.WindowWidthSizeClass.Expanded, 0, true, false)) { }
     }
-    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi") fun tv_02_player() = shot("tv_02_player") { FakeVideo { PlayerOverlay(playerState, noActions) } }
-    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi") fun tv_03_details() = shot("tv_03_details") {
-        DetailScreen(titles(1..1, true)[0], data(), layoutFor(androidx.compose.material3.windowsizeclass.WindowWidthSizeClass.Expanded, 0, true, true)) { }
-    }
     @Test @Config(qualifiers = "w840dp-h900dp-420dpi") fun fold_03_details() = shot("fold_03_details_unfolded") {
         DetailScreen(titles(0..0, true)[0], data(), layoutFor(androidx.compose.material3.windowsizeclass.WindowWidthSizeClass.Medium, 0, true, false)) { }
     }
@@ -194,7 +191,6 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w840dp-h900dp-420dpi") fun fold_01_home() = shot("fold_01_home_unfolded") { MainShell(WindowSizeClass.calculateFromSize(DpSize(840.dp, 900.dp))) }
     @Test @Config(qualifiers = "w840dp-h900dp-420dpi") fun fold_02_profiles() = shot("fold_02_profiles_unfolded") { WhoIsWatching(profiles, null, { null }, { }, { }, { }) }
     @Test @Config(qualifiers = "w1280dp-h800dp-land-240dpi") fun tablet_01_home() = shot("tablet_01_home") { MainShell(WindowSizeClass.calculateFromSize(DpSize(1280.dp, 800.dp))) }
-    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi") fun tv_01_home() = shot("tv_01_home") { MainShell(WindowSizeClass.calculateFromSize(DpSize(960.dp, 540.dp))) }
 
     // ---- onboarding at three widths (small phone, large phone, unfolded): buttons and code boxes must look composed on all of them
     @Test @Config(qualifiers = "w360dp-h800dp-420dpi") fun phone_12_connect_small() = shot("phone_12_connect_360") { Onboarding(null, startAt = 1) { } }
@@ -207,9 +203,6 @@ class ScreenshotTest {
             qualities = listOf(QualityOption("original", "Original", "", true), QualityOption("1080p", "1080p", "6.2 Mbit/s", false), QualityOption("720p", "720p", "3.1 Mbit/s", false), QualityOption("480p", "480p", "1.3 Mbit/s", false), QualityOption("saver", "Data saver", "1.4 Mbit/s", false))
             qualityId = "720p"; sheet = "more"
         }, noActions) }
-    }
-    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi") fun tv_04_number_pad() = shot("tv_04_number_pad") {
-        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF0B0E14)), contentAlignment = androidx.compose.ui.Alignment.Center) { NumberPad({ }, { }, { }) }
     }
     @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_18_setup_local() = shot("phone_18_setup_on_this_device") { Onboarding(null, startAt = 3) { } }
 }
