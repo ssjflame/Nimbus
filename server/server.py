@@ -50,6 +50,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # sibling modul
 import filters  # noqa: E402
 import avatars as nimbus_avatars  # noqa: E402
 import prowlarr  # noqa: E402
+import diag as nimbus_diag  # noqa: E402
+nimbus_diag.build_id()   # fingerprint the code as loaded, before an update can change the files
 import accounts  # noqa: E402  (users, device tokens, pairing; gates every request once an owner exists)
 import episodes as episodes_mod  # noqa: E402
 import libdelete  # noqa: E402
@@ -7842,6 +7844,7 @@ def stream_post(h, path):
     return False
 
 
+nimbus_diag.init_log(DATA)
 accounts.init(DATA, brand=BRAND, version=APP_VERSION, port=lambda: _SERVING_PORT[0], load_profiles=load_profiles,
               save_profiles=save_profiles, profile_lock=STATE_LOCK, drop_profile=_drop_profile)
 # linked servers (linked.py): from here on scan_library() also returns the titles of every linked server
@@ -7958,6 +7961,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if code >= 500 and nimbus_remote.is_public(self):   # no file paths / internals to internet visitors
             msg = "Something went wrong on the server."
         self.send_json({"error": msg}, code)
+
+    def send_crash_json(self, exc):
+        """An unexpected error: traceback to the server log, plain words to the page, the technical line as 'details'."""
+        ref = nimbus_diag.log_exception("%s %s" % (self.command, self.path), exc)
+        if nimbus_remote.is_public(self):
+            return self.send_json({"error": "Something went wrong on the server.", "ref": ref}, 500)
+        self.send_json({"error": nimbus_diag.friendly(exc), "details": "%s: %s" % (type(exc).__name__, exc), "ref": ref}, 500)
 
     def send_bytes(self, data, ctype, code=200):
         self.send_response(code)
@@ -8321,9 +8331,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not self.can_admin():
                     return self.send_error_json(403, "Only the host can see backups")
                 return self.send_json({"dir": str(nimbus_backup.backups_dir(DATA)), "backups": nimbus_backup.list_backups(DATA)})
+            if path == "/api/selfcheck":   # what this computer's Python / TLS / tools can do (Settings -> Diagnostics)
+                if not self.is_this_computer() or not self.can_admin():
+                    return self.send_error_json(403, "Diagnostics are only shown on the computer running Nimbus")
+                return self.send_json(nimbus_diag.selfcheck({"version": APP_VERSION, "ffmpeg": bool(FFMPEG), "ffprobe": bool(FFPROBE),
+                                                             "dataDir": str(DATA)}))
             if path == "/api/status":
                 return self.send_json({"online": net_online(), "tmdb": bool(clean_key(load_config().get("tmdb_api_key", ""))),
                                        "ffmpeg": bool(FFMPEG), "fanart": fanart_on(), "version": APP_VERSION,
+                                       "build": nimbus_diag.build_id(),
                                        # pictures through the local cache: on for this computer / LAN / your own tailnet,
                                        # off for public Funnel visitors (TMDB's CDN is faster for them than your upload)
                                        "imgProxy": img_cache_enabled() and not self.headers.get("Tailscale-Funnel-Request"),
@@ -8618,7 +8634,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except ValueError as e:   # bad/unknown ids, disconnected folders, junk query values: a clean 400, not a 500
             self.send_error_json(400, str(e))
         except Exception as e:
-            self.send_error_json(500, str(e))
+            self.send_crash_json(e)
 
     def read_body_json(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -8980,6 +8996,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             self.send_error_json(404, "Unknown endpoint")
         except Exception as e:
+            if not isinstance(e, (ValueError, KeyError, PermissionError, FileNotFoundError, BrokenPipeError, ConnectionResetError,
+                                  urllib.error.URLError, AuthError if "AuthError" in globals() else ValueError)):
+                nimbus_diag.log_exception("%s %s" % (self.command, self.path), e)   # a likely bug: keep the traceback
             self.send_error_json(400, str(e))
 
     # ---- actions
@@ -9201,7 +9220,8 @@ def main():
     run_file = DATA / "run.json"   # lets nimbus.sh find the port (for Tailscale Funnel) and `nimbus stop` find us
     try:
         DATA.mkdir(parents=True, exist_ok=True)
-        write_json(run_file, {"pid": os.getpid(), "port": port, "version": APP_VERSION, "started": int(time.time())})
+        write_json(run_file, {"pid": os.getpid(), "port": port, "version": APP_VERSION, "started": int(time.time()),
+                              "build": nimbus_diag.build_id()})
 
         def _clear_run():
             try:
@@ -9219,6 +9239,7 @@ def main():
         # server is never left running after the app is updated.
         parent = os.environ.get("NIMBUS_PARENT_PID", "")
         if parent.isdigit() and int(parent) > 1:
+            nimbus_diag.watch_stale(_clear_run)   # the app was updated underneath us: stop, the app starts the new server
             def _watch_parent(pid=int(parent)):
                 while True:
                     time.sleep(2)

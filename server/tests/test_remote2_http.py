@@ -5,7 +5,7 @@ SRV = os.environ.get("NIMBUS_SERVER_DIR", os.path.dirname(os.path.dirname(os.pat
 P39 = os.environ.get("QA_PY", sys.executable)
 sys.path.insert(0, SRV); sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fakes, security
-PORT, TPORT = 8951, 8952
+PORT, TPORT = int(os.environ.get("QA_PORT", "8357")), int(os.environ.get("QA_TPORT", "8358"))
 ok = bad = 0
 def check(name, cond, extra=""):
     global ok, bad

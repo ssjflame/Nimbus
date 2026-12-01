@@ -1,0 +1,17 @@
+/* Diagnostics: restarting overlay, error toast, Settings card (diag.js) */
+.diag-restart{position:fixed;inset:0;z-index:100000;display:grid;place-items:center;background:rgba(0,0,0,.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.diag-restart-box{max-width:420px;margin:24px;padding:28px 30px;border-radius:var(--r-lg,16px);background:var(--panel,#1b1f27);color:var(--text,#fff);text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.diag-restart-box h2{margin:14px 0 8px;font-size:20px}
+.diag-restart-box p{margin:6px 0 0;color:var(--muted,#aab);font-size:14px;line-height:1.5}
+.diag-spin{width:30px;height:30px;margin:0 auto;border-radius:50%;border:3px solid rgba(255,255,255,.18);border-top-color:var(--accent,#6aa8ff);animation:diag-spin .9s linear infinite}
+@keyframes diag-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.diag-spin{animation-duration:2.4s}}
+.diag-toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:99990;display:flex;align-items:center;gap:12px;max-width:min(680px,calc(100vw - 32px));padding:12px 14px 12px 16px;border-radius:var(--r-md,12px);background:var(--panel,#1b1f27);color:var(--text,#fff);border:1px solid rgba(255,120,120,.35);box-shadow:0 12px 40px rgba(0,0,0,.45);font-size:14px;line-height:1.4}
+.diag-toast b{font-weight:600}
+.diag-ref{margin-left:8px;color:var(--muted,#aab);font-size:12px;font-variant-numeric:tabular-nums}
+.diag-toast .small-btn{flex:none;white-space:nowrap}
+.diag-x{flex:none;border:0;background:none;color:var(--muted,#aab);font-size:20px;line-height:1;cursor:pointer;padding:2px 4px}
+.diag-x:hover{color:var(--text,#fff)}
+.diag-pre{margin:12px 0;padding:14px 16px;border-radius:var(--r-sm,8px);background:rgba(0,0,0,.28);color:var(--text,#fff);font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto;user-select:text;-webkit-user-select:text}
+.diag-problems{margin:10px 0 0;padding:10px 14px 10px 30px;border-radius:var(--r-sm,8px);background:rgba(255,170,60,.12);color:var(--text,#fff);font-size:14px;line-height:1.5}
+.diag-card .fa-btns{align-items:center}

@@ -5808,6 +5808,7 @@ function manageSettings(body) {
   window.NimbusSecurity?.mountSettings(body);   // two-factor, sessions, recent sign-ins (security.js)
   window.NimbusParental?.mountSettings(body.querySelector(".set-card:last-of-type"));
   window.NimbusLinked?.mountSettings(body);     // linked devices: pooled libraries (linked.js)
+  window.NimbusDiag?.mountSettings(body);       // Settings → Diagnostics, last card (diag.js)
   const faState = (j) => {
     faChip.innerHTML = j.fanart ? `<span class="chip-ok">● fanart.tv on</span>` : `<span class="chip-na">off</span>`;
     fa.querySelectorAll(".fa-k").forEach((s) => { s.innerHTML = j[s.dataset.k] ? `<span class="chip-ok">saved</span>` : ""; });

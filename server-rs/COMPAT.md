@@ -247,3 +247,10 @@ Rust only (no Python equivalent): `/api/p2p/settings`, `/api/p2p/status`, `/api/
 
 </details>
 <!-- parity:end -->
+## Notes from the Python side (macpy, 1 Dec)
+- **Password records: support `pbkdf2-sha256` as well as `scrypt`.** On Macs the Python server writes
+  `{"alg":"pbkdf2-sha256","iter":600000,"salt":hex,"hash":hex}` (PBKDF2-HMAC-SHA256, 32-byte key) because the system
+  Python has no scrypt. server-rs must verify both formats or Mac users can't sign in after switching. Not ported yet.
+- **`/api/status` must include `build`** (any non-empty string identifying the binary). The web UI treats a server
+  without it as an old server mid-update and covers the page with "Nimbus is restarting its server…". Not ported yet.
+- New Python endpoint `GET /api/selfcheck` (this computer only). Not ported.
