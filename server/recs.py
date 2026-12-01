@@ -23,7 +23,7 @@ _build = {}               # pid -> {"running": bool, "at": ts}
 _profiles = {}            # pid -> computed taste profile (memory)
 _served = {}              # pid -> {title id: [(row, ts)]}  (cross-row "max 2 rows" bookkeeping)
 
-DEFAULTS = {"wildcardShare": 0.15, "ownTitlesPerRow": "all", "freshness": 0.3, "excludeGenres": [],
+DEFAULTS = {"wildcardShare": 0.15, "ownTitlesPerRow": "all", "ownRowsPerTitle": 2, "freshness": 0.3, "excludeGenres": [],
             "includeAnime": True, "maturityMax": None}
 CERT_ORDER = ["U", "PG", "12", "12A", "15", "18", "R18"]
 LANG_NAMES = {"en": "English", "ja": "Japanese", "ko": "Korean", "fr": "French", "es": "Spanish", "de": "German",
@@ -93,6 +93,12 @@ def set_settings(pid, body):
         if "ownTitlesPerRow" in body:
             v = body["ownTitlesPerRow"]
             cur["ownTitlesPerRow"] = "all" if v in ("all", None, "") else max(0, min(40, int(v)))
+        if "ownRowsPerTitle" in body:      # "Allowed rows per movie/show": 1..10 or "all" (unlimited)
+            v = body["ownRowsPerTitle"]
+            if v in ("all", "unlimited", None, "", 0, "0"):
+                cur["ownRowsPerTitle"] = "all"
+            else:
+                cur["ownRowsPerTitle"] = max(1, min(10, int(v)))
         if "freshness" in body:
             cur["freshness"] = max(0.0, min(1.0, float(body["freshness"])))
         if "excludeGenres" in body:
@@ -160,9 +166,10 @@ def _features(d, kind):
         f[("keyword", k["name"], k["id"])] = 0.6
     cr = d.get("credits") or {}
     for c in (cr.get("cast") or [])[:5]:
-        f[("person", c["name"], c["id"])] = 0.5
+        if c.get("id") and c.get("name"):        # an entry without an id can't be searched by person - skip it
+            f[("person", c["name"], c["id"])] = 0.5
     for c in cr.get("crew") or []:
-        if c.get("job") == "Director":
+        if c.get("job") == "Director" and c.get("id") and c.get("name"):
             f[("person", c["name"], c["id"])] = 0.8
     for c in d.get("created_by") or []:
         f[("person", c["name"], c["id"])] = 0.8
@@ -275,6 +282,8 @@ def _row_spec(row):
     """(title, source path, params, kind) for a row key; 'popular' and 'for-you' are synthetic."""
     if row == "popular":
         return ("Popular", None, {}, None)
+    if row == "trending":
+        return ("Trending", None, {}, None)
     if row == "for-you":
         return ("Picked for you", None, {}, None)
     reg = D["row_registry"]()
@@ -362,6 +371,10 @@ def _candidates(prof, spec, st):
         for page in (1, 2):
             jobs.append(("/movie/popular", {"page": page}, "movie", "row", None))
             jobs.append(("/tv/popular", {"page": page}, "tv", "row", None))
+    elif _t == "Trending":
+        for page in (1, 2, 3):
+            jobs.append(("/trending/movie/week", {"page": page}, "movie", "row", None))
+            jobs.append(("/trending/tv/week", {"page": page}, "tv", "row", None))
     # wild card pool: acclaimed titles, judged "outside the profile" at scoring time
     for k in ("movie", "tv"):
         jobs.append((f"/{k}/top_rated", {"page": 1 + int(time.time() // 86400) % 5}, k, "wild", None))
@@ -509,7 +522,7 @@ def recommend(pid, row, count=20, exclude=()):
     top_langs = {f[1] for f, v in prof["vec"].items() if f[0] == "language" and v > 0.35}
     for key, c in cands.items():
         from_row = any(src == "row" for src, _ in c["_srcs"])
-        if not from_row and (spec[0] == "Popular" or not _theme_ok(c, spec)):
+        if not from_row and (spec[0] in ("Popular", "Trending") or not _theme_ok(c, spec)):
             continue        # "Popular" only takes what's actually popular; themed rows need the theme
         if not s.get("includeAnime", True) and c.get("original_language") == "ja" and 16 in (c.get("genre_ids") or []):
             continue
@@ -593,7 +606,7 @@ def recommend(pid, row, count=20, exclude=()):
         served.setdefault(i, []).append((row, now))
     items = [byid[i] for i in final_ids]
     return {"row": row, "title": spec[0], "items": items, "ownTitlesPerRow": s.get("ownTitlesPerRow", "all"),
-            "pending": pending}
+            "ownRowsPerTitle": s.get("ownRowsPerTitle", 2), "pending": pending}
 
 
 def profile_summary(pid):
