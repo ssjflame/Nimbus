@@ -10,6 +10,7 @@ mod media;
 mod tmdb;
 mod p2p;
 mod qr;
+mod security;
 mod state;
 mod sync;
 mod util;
@@ -556,6 +557,7 @@ async fn main() {
     let host = if args.iter().any(|a| a == "--lan") || std::env::var("NIMBUS_LAN").is_ok() { "0.0.0.0" } else { "127.0.0.1" };
     let _ = std::fs::create_dir_all(&data);
 
+    security::init(&data, BRAND);
     let app = Arc::new(App { accounts: Accounts::new(&data, BRAND, APP_VERSION, port), lib: library::Library::new(lib.clone(), data.clone(), config.clone()), data: data.clone(), config: config.clone(), static_dir: static_dir.clone() });
     println!("{} (Rust port, experimental) on http://{}:{}", BRAND, host, port);
     println!("  data:    {}", data.display());
