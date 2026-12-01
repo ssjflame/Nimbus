@@ -8,7 +8,9 @@ struct PlayerView: View {
     var body: some View {
         ZStack {
             Color.black
+            // Full player area, always: the controls below are overlays and never shrink the picture (Fit stays centred).
             MPVVideoView(model: model)
+                .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) { model.toggleFullScreen() }
                 .onTapGesture { model.togglePause() }

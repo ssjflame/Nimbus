@@ -91,6 +91,7 @@ final class PlayerModel: ObservableObject {
     private(set) var request: PlayRequest
     weak var bridge: WebBridge?
     weak var window: NSWindow?
+    weak var videoView: MPVMetalView?
     var onClose: (() -> Void)?
 
     private var mpv: MPVController?
@@ -556,6 +557,10 @@ final class PlayerModel: ObservableObject {
                                 win.width, win.height, self.controlsVisible ? "shown" : "hidden",
                                 self.subtitleMode.label, self.targetSubMargin()))
             lines.append("aspect used: \(self.videoAspect.map { String(format: "%.4f", $0) } ?? "unknown")")
+            if let geo = self.videoView?.geometryDescription { lines.append(geo) }
+            if let mt = Double(v["osd-dimensions/mt"] ?? ""), let mb = Double(v["osd-dimensions/mb"] ?? "") {
+                lines.append(String(format: "bars top/bottom: %.0f / %.0f px %@", mt, mb, abs(mt - mb) <= 1 ? "(centred)" : "(UNEVEN)"))
+            }
             lines.append("source: \(self.sourceKind.rawValue)  id: \(self.item.id)")
             lines.append("load: " + (self.loadTimings.isEmpty ? "–" : self.loadTimings.map { String(format: "%@ %.2fs", $0.0, $0.1) }.joined(separator: " · ")) + (self.loading ? "  (still loading)" : ""))
             lines.append("black bars: \(self.barsStatus)")
