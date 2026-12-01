@@ -6,14 +6,14 @@
 .rr-row.rr-out-row { opacity: 0; transform: translateY(-8px); }
 .rr-head { display: flex; align-items: baseline; gap: 12px; padding: 0 var(--pad); margin-bottom: 12px; }
 .rr-head .row-title { margin: 0; padding: 0; }
-.rr-count { color: var(--text-faint, #8c8c8c); font-size: 13px; font-weight: 600; }
+.rr-count { color: var(--text-faint); font-size: 13px; font-weight: 600; }
 .rr-slider { position: relative; }
 .rr-track { display: flex; gap: var(--gap, .5vw); overflow-x: auto; scroll-snap-type: x proximity; scroll-padding: 0 var(--pad);
   padding: 4px var(--pad) 8px; scrollbar-width: none; overscroll-behavior-x: contain; }
 .rr-track::-webkit-scrollbar { display: none; }
 .rr-slider .slider-btn { position: absolute; top: 4px; bottom: 58px; z-index: 3; width: calc(var(--pad) - 6px); min-width: 34px; display: grid; place-items: center;
-  background: linear-gradient(90deg, rgba(var(--bg-rgb, 10,12,16), .85), transparent); color: #fff; opacity: 0; transition: opacity .2s; border: 0; }
-.rr-slider .slider-btn.right { right: 0; background: linear-gradient(270deg, rgba(var(--bg-rgb, 10,12,16), .85), transparent); }
+  background: linear-gradient(90deg, rgba(var(--bg-rgb), .85), transparent); color: var(--text); opacity: 0; transition: opacity .2s; border: 0; }
+.rr-slider .slider-btn.right { right: 0; background: linear-gradient(270deg, rgba(var(--bg-rgb), .85), transparent); }
 .rr-slider .slider-btn.left { left: 0; }
 .rr-slider:hover .slider-btn:not(.hidden) { opacity: 1; }
 .rr-slider .slider-btn.hidden { opacity: 0 !important; pointer-events: none; }
@@ -24,36 +24,36 @@
 .rr-tile.rr-out { opacity: 0; transform: scale(.92); width: 0 !important; margin-right: calc(-1 * var(--gap, .5vw)); overflow: hidden; }
 .rr-ctl { display: flex; flex-direction: column; gap: 6px; }
 .rr-nums { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; }
-.rr-n { height: 30px; border-radius: var(--r-sm); border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.05); color: var(--text, #fff);
+.rr-n { height: 30px; border-radius: var(--r-sm); border: 1px solid var(--border); background: rgba(var(--text-rgb), .05); color: var(--text);
   font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; transition: background .15s, border-color .15s, color .15s, transform .15s; }
 .rr-n:hover, .rr-n.lit { background: var(--rt); border-color: var(--rt); color: #111; }
 .rr-n:hover { transform: translateY(-1px); }
 .rr-n.sel { background: var(--rt); border-color: var(--rt); color: #111; }
-.rr-n:focus-visible, .rr-skip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.rr-skip { align-self: flex-start; font-size: 12px; font-weight: 600; color: var(--text-faint, #8c8c8c); padding: 2px 0; background: none; border: 0; }
-.rr-skip:hover { color: var(--text, #fff); text-decoration: underline; }
+.rr-n:focus-visible, .rr-skip:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 1px; }
+.rr-skip { align-self: flex-start; font-size: 12px; font-weight: 600; color: var(--text-faint); padding: 2px 0; background: none; border: 0; }
+.rr-skip:hover { color: var(--text); text-decoration: underline; }
 
 /* ---- controls + grid ---- */
 .rg-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; padding: 0 var(--pad); margin-bottom: 18px; }
 .rg-bar[hidden] { display: none; }
 .rg-sort { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 14px; border-radius: 999px;
-  border: 1px solid rgba(255,255,255,.22); color: #d0d0d0; font-size: 13px; }
-.rg-sort span { color: var(--text-faint, #8c8c8c); }
-.rg-sort select { background: transparent; color: var(--text, #fff); border: 0; font: inherit; font-weight: 600; padding-right: 6px; cursor: pointer; }
-.rg-sort select option { background: var(--bg-deep, #111); color: #fff; }
-.rg-sort:hover { border-color: rgba(255,255,255,.55); }
-.rg-total { margin-left: auto; color: var(--text-faint, #8c8c8c); font-size: 13px; font-weight: 600; }
+  border: 1px solid var(--border); color: var(--text-soft); font-size: 13px; }
+.rg-sort span { color: var(--text-faint); }
+.rg-sort select { background: transparent; color: var(--text); border: 0; font: inherit; font-weight: 600; padding-right: 6px; cursor: pointer; }
+.rg-sort select option { background: var(--bg-deep); color: var(--text); }
+.rg-sort:hover { border-color: rgba(var(--text-rgb), .55); }
+.rg-total { margin-left: auto; color: var(--text-faint); font-size: 13px; font-weight: 600; }
 .rg-grid { row-gap: 26px; }
 .rg-tile { position: relative; display: flex; flex-direction: column; gap: 8px; }
 .rg-score { position: absolute; top: 8px; left: 8px; z-index: 2; display: flex; align-items: center; gap: 8px; pointer-events: none;
-  padding: 4px 10px 4px 6px; border-radius: var(--r-lg); background: rgba(10,10,12,.78); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  padding: 4px 10px 4px 6px; border-radius: var(--r-lg); background: rgba(var(--bg-deep-rgb), .8); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
   box-shadow: 0 4px 14px rgba(0,0,0,.35); }
 .rg-n { display: grid; place-items: center; min-width: 34px; height: 34px; padding: 0 4px; border-radius: var(--r-md); background: var(--rt); color: #111;
   font-size: 21px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
-.rg-tmdb { font-size: 11.5px; font-weight: 600; color: rgba(255,255,255,.78); white-space: nowrap; }
+.rg-tmdb { font-size: 11.5px; font-weight: 600; color: var(--text-soft); white-space: nowrap; }
 .rg-cap { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.rg-title { font-size: 14px; font-weight: 600; color: var(--text, #fff); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rg-sub { font-size: 12.5px; color: var(--text-faint, #8c8c8c); }
+.rg-title { font-size: 14px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rg-sub { font-size: 12.5px; color: var(--text-faint); }
 .rg-diff.up { color: #8fdca0; } .rg-diff.down { color: #f0a0a0; }
 @media (max-width: 900px) {
   .rr-tile { width: clamp(210px, 42vw, 300px); }
