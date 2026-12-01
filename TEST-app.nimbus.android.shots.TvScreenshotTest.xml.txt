@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="app.nimbus.android.shots.TvScreenshotTest" tests="23" skipped="0" failures="0" errors="0" timestamp="2026-12-01T21:57:36.215Z" hostname="runnervm3lb7s" time="29.04">
+  <properties/>
+  <testcase name="tv_10b_player_bar" classname="app.nimbus.android.shots.TvScreenshotTest" time="6.955"/>
+  <testcase name="tv_03_home_rail" classname="app.nimbus.android.shots.TvScreenshotTest" time="1.277"/>
+  <testcase name="tv_14_search" classname="app.nimbus.android.shots.TvScreenshotTest" time="1.565"/>
+  <testcase name="tv_22_setup_on_this_device" classname="app.nimbus.android.shots.TvScreenshotTest" time="0.857"/>
+  <testcase name="tv_11_player_subtitles" classname="app.nimbus.android.shots.TvScreenshotTest" time="0.989"/>
+  <testcase name="tv_02_home_row" classname="app.nimbus.android.shots.TvScreenshotTest" time="1.246"/>
+  <testcase name="tv_19_sign_in" classname="app.nimbus.android.shots.TvScreenshotTest" time="0.876"/>
+  <testcase name="tv_13_player_skip_intro" classname="app.nimbus.android.shots.TvScreenshotTest" time="0.699"/>
+  <testcase name="tv_06_film_more_like_this" classname="app.nimbus.android.shots.TvScreenshotTest" time="1.231"/>
+  <testcase name="tv_10_player_seek" classname="app.nimbus.android.shots.TvScreenshotTest" time="0.787"/>
+  <testcase name="tv_20_profiles" classname="app.nimbus.android.shots.TvScreenshotTest" time="0.747"/>
+  <testcase name="tv_18_connect" classname="app.nimbus.android.shots.TvScreenshotTest" time="1.166"/>
+  <testcase name="tv_01_home" classname="app.nimbus.android.shots.TvScreenshotTest" time="0.755"/>
+  <testcase name="tv_05_film" classname="app.nimbus.android.shots.TvScreenshotTest" time="0.713"/>
+  <testcase name="tv_12_player_episodes" classname="app.nimbus.android.shots.TvScreenshotTest" time="0.909"/>
+  <testcase name="tv_08_request" classname="app.nimbus.android.shots.TvScreenshotTest" time="0.689"/>
+  <testcase name="tv_15_you" classname="app.nimbus.android.shots.TvScreenshotTest" time="0.911"/>
+  <testcase name="tv_21_pin" classname="app.nimbus.android.shots.TvScreenshotTest" time="0.891"/>
+  <testcase name="tv_09_player" classname="app.nimbus.android.shots.TvScreenshotTest" time="0.674"/>
+  <testcase name="tv_04_view_more" classname="app.nimbus.android.shots.TvScreenshotTest" time="2.255"/>
+  <testcase name="tv_17_welcome" classname="app.nimbus.android.shots.TvScreenshotTest" time="0.688"/>
+  <testcase name="tv_16_appearance" classname="app.nimbus.android.shots.TvScreenshotTest" time="1.11"/>
+  <testcase name="tv_07_show_episodes" classname="app.nimbus.android.shots.TvScreenshotTest" time="1.048"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

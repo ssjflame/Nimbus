@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="app.nimbus.android.tv.TvRemoteTest" tests="23" skipped="0" failures="0" errors="0" timestamp="2026-12-01T21:56:25.411Z" hostname="runnervm3lb7s" time="60.922">
+  <properties/>
+  <testcase name="titleThatIsNotOnTheServer_request" classname="app.nimbus.android.tv.TvRemoteTest" time="6.28"/>
+  <testcase name="home_topToBottomAndBack_noTraps" classname="app.nimbus.android.tv.TvRemoteTest" time="4.311"/>
+  <testcase name="you_pagesOpenAndBackReturnsToTheRow" classname="app.nimbus.android.tv.TvRemoteTest" time="5.108"/>
+  <testcase name="you_profileButtons_requests" classname="app.nimbus.android.tv.TvRemoteTest" time="2.68"/>
+  <testcase name="connect_deleteKeyRemovesADigit" classname="app.nimbus.android.tv.TvRemoteTest" time="1.902"/>
+  <testcase name="home_startsOnPlay_railAndBack" classname="app.nimbus.android.tv.TvRemoteTest" time="2.498"/>
+  <testcase name="pinPad" classname="app.nimbus.android.tv.TvRemoteTest" time="2.313"/>
+  <testcase name="search" classname="app.nimbus.android.tv.TvRemoteTest" time="2.687"/>
+  <testcase name="signIn" classname="app.nimbus.android.tv.TvRemoteTest" time="2.126"/>
+  <testcase name="player_controlsStayUpWhileYouMoveAround_thenFade" classname="app.nimbus.android.tv.TvRemoteTest" time="2.84"/>
+  <testcase name="show_seasonsAndEpisodes" classname="app.nimbus.android.tv.TvRemoteTest" time="3.136"/>
+  <testcase name="setUpOnThisDevice" classname="app.nimbus.android.tv.TvRemoteTest" time="0.989"/>
+  <testcase name="home_viewMore_andBack" classname="app.nimbus.android.tv.TvRemoteTest" time="1.621"/>
+  <testcase name="whoIsWatching" classname="app.nimbus.android.tv.TvRemoteTest" time="1.622"/>
+  <testcase name="film" classname="app.nimbus.android.tv.TvRemoteTest" time="2.545"/>
+  <testcase name="player_menus" classname="app.nimbus.android.tv.TvRemoteTest" time="4.294"/>
+  <testcase name="player_controls" classname="app.nimbus.android.tv.TvRemoteTest" time="3.337"/>
+  <testcase name="home_rowsRememberWhereYouWere" classname="app.nimbus.android.tv.TvRemoteTest" time="1.265"/>
+  <testcase name="myList_empty_focusStaysOnTheRail" classname="app.nimbus.android.tv.TvRemoteTest" time="0.786"/>
+  <testcase name="home_openATitle_backReturnsToTheSameCard" classname="app.nimbus.android.tv.TvRemoteTest" time="2.872"/>
+  <testcase name="welcome" classname="app.nimbus.android.tv.TvRemoteTest" time="1.199"/>
+  <testcase name="player_skipIntro" classname="app.nimbus.android.tv.TvRemoteTest" time="1.078"/>
+  <testcase name="connect_typeTheCodeOnTheNumberPad" classname="app.nimbus.android.tv.TvRemoteTest" time="3.432"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

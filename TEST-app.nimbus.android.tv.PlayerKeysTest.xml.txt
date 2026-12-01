@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="app.nimbus.android.tv.PlayerKeysTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-01T21:56:22.230Z" hostname="runnervm3lb7s" time="0.006">
+  <properties/>
+  <testcase name="panelOpen_dpadBelongsToThePanel" classname="app.nimbus.android.tv.PlayerKeysTest" time="0.001"/>
+  <testcase name="back_closesPanel_thenHidesControls_thenLeaves" classname="app.nimbus.android.tv.PlayerKeysTest" time="0.0"/>
+  <testcase name="holdingPlayPauseDoesNotFlicker" classname="app.nimbus.android.tv.PlayerKeysTest" time="0.0"/>
+  <testcase name="controlsHidden_dpadSeeksTogglesAndShows" classname="app.nimbus.android.tv.PlayerKeysTest" time="0.0"/>
+  <testcase name="controlsShowing_dpadBelongsToTheFocusedButton" classname="app.nimbus.android.tv.PlayerKeysTest" time="0.0"/>
+  <testcase name="keyCodesMatchAndroid" classname="app.nimbus.android.tv.PlayerKeysTest" time="0.0"/>
+  <testcase name="otherKeysAreLeftAlone" classname="app.nimbus.android.tv.PlayerKeysTest" time="0.0"/>
+  <testcase name="mediaKeysWorkInEveryState" classname="app.nimbus.android.tv.PlayerKeysTest" time="0.0"/>
+  <testcase name="backNeverGetsStuck" classname="app.nimbus.android.tv.PlayerKeysTest" time="0.003"/>
+  <testcase name="okPressesSkipIntroWhenItIsTheOnlyThingOnScreen" classname="app.nimbus.android.tv.PlayerKeysTest" time="0.0"/>
+  <testcase name="holdingLeftOrRightScrubsFasterAndFaster" classname="app.nimbus.android.tv.PlayerKeysTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
