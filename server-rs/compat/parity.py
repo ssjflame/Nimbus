@@ -6,7 +6,7 @@
     python3 compat/parity.py --check    exit 1 when COMPAT.md's table is out of date (CI)
 
 A route is every "/api/…" (or /media/, /subs/, /img/, /linked/) string literal in server/*.py.
-  written   the same literal appears in server-rs/src/*.rs
+  written   the same literal appears in server-rs/src/*.rs (or it is listed as verified: some are matched by prefix)
   verified  written AND listed in compat/parity_verified.txt (route-or-prefix <tab> the CI suite that proves it)
 Owners come from OWNERS below (longest matching prefix wins)."""
 import os, re, sys
@@ -97,8 +97,8 @@ def build():
     vmap = verified_map()
     rows = []
     for r in sorted(py):
-        written = r in rs
-        suite = suite_for(r, vmap) if written else ""
+        suite = suite_for(r, vmap)
+        written = r in rs or bool(suite)   # a verified route is written even when the Rust code matches it by prefix
         rows.append((r, ", ".join(sorted(py[r])), owner(r), written, suite))
     extra = sorted(set(rs) - set(py))
     return rows, extra
