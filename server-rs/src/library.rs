@@ -555,6 +555,19 @@ impl Library {
         self.inner.ffmpeg_bin.is_some()
     }
 
+    /// The ffmpeg program, when there is one.
+    pub fn ffmpeg_bin(&self) -> Option<PathBuf> {
+        self.inner.ffmpeg_bin.clone()
+    }
+
+    /// A video's length in seconds (ffprobe, cached like Python's probe); 0 when unknown.
+    pub fn video_duration(&self, f: &Path) -> f64 {
+        if self.inner.ffprobe_bin.is_none() {
+            return 0.0;
+        }
+        crate::media::duration(self.inner.ffprobe_bin.as_deref(), &self.inner.data, f)
+    }
+
     /// The whole library. Reused for 3 s; when a walk is slow (big or cloud-mounted library) requests get the last
     /// result at once and a background scan brings it up to date (same rules as scan_library in server.py).
     pub fn scan(&self) -> Value {
@@ -635,7 +648,7 @@ impl Library {
     }
 
     /// The path for a video id, when it is a playable video inside a library folder.
-    fn video(&self, rel: &str) -> Option<PathBuf> {
+    pub fn video(&self, rel: &str) -> Option<PathBuf> {
         let p = self.inner.lib_path(&self.inner.roots(), rel)?;
         if self.resolve(rel).is_some() && is_video(&p) {
             Some(p)
@@ -845,7 +858,7 @@ impl<'a> Scan<'a> {
                 _ => String::new(),
             };
             subs.push(json!({"label": nice, "lang": truncate_chars(&code, 3), "path": r, "offset": self.offs.get(&r).cloned().unwrap_or(json!(0)),
-                             "scale": scale.unwrap_or(json!(1.0)), "sync": null, "url": format!("/subs/{}{}", quote(&r), q)}));
+                             "scale": scale.unwrap_or(json!(1.0)), "sync": crate::subs::sync_status(&r), "url": format!("/subs/{}{}", quote(&r), q)}));
         }
         subs
     }

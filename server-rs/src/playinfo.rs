@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 const BRAND: &str = "Nimbus";
 const TEXT_SUB_CODECS: [&str; 7] = ["subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"];
 
-fn lang_name(code: &str) -> Option<&'static str> {
+pub fn lang_name(code: &str) -> Option<&'static str> {
     Some(match code {
         "en" | "eng" => "English",
         "es" | "spa" => "Spanish",
