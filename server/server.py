@@ -52,6 +52,7 @@ import prowlarr  # noqa: E402
 import accounts  # noqa: E402  (users, device tokens, pairing; gates every request once an owner exists)
 import episodes as episodes_mod  # noqa: E402
 import libdelete  # noqa: E402
+import transcode  # noqa: E402
 
 BRAND = "Nimbus"  # <- rename the site here (and BRAND at the top of static/app.js)
 APP_VERSION = 12  # bump with static/app.js APP_VERSION so the page can spot an outdated server
@@ -7690,6 +7691,88 @@ def _drop_profile(pid):
     profile_action({"action": "delete", "id": pid}, owner)
 
 
+transcode.init({"ffmpeg": FFMPEG, "ffprobe": FFPROBE, "lib_path": lambda r_: lib_path(r_), "inside_lib": lambda p: inside_lib(p),
+                "is_video": lambda p: is_video(p), "rel": lambda p: rel(p), "probe": lambda f: probe(f),
+                "media_url": lambda p: media_url(p), "load_config": lambda: load_config(),
+                "save_config": lambda c: save_config(c)})
+
+
+def _stream_owner(h):
+    u = accounts.current_user(h)
+    return ("u:" + str(u.get("id"))) if isinstance(u, dict) and u.get("id") else ("ip:" + nimbus_remote.peer_ip(h))
+
+
+def stream_get(h, path, url):
+    """GET /api/stream/... (on-the-fly conversion, transcode.py). Returns True when handled."""
+    if path == "/api/stream/qualities":
+        h.send_json(transcode.qualities(qs_get(url, "video")))
+        return True
+    if path == "/api/stream/settings":
+        h.send_json(dict(transcode.settings(), caps=dict(transcode.caps())))
+        return True
+    if path == "/api/stream/status":
+        if not h.can_manage():
+            h.send_error_json(403, "Only the host can do that")
+        else:
+            h.send_json(transcode.status())
+        return True
+    m = re.fullmatch(r"/api/stream/([A-Za-z0-9_-]{16,40})/([A-Za-z0-9.-]{1,24})", path)
+    if not m:
+        return False
+    try:
+        data, ctype = transcode.serve(h, m.group(1), m.group(2), url.query)
+    except KeyError as e:
+        h.send_error_json(404, str(e.args[0]) if e.args else "That stream has ended")
+        return True
+    if data is None:
+        h.send_error_json(404, "Past the end")
+    elif isinstance(data, bytes):
+        h.send_response(200)
+        h.send_header("Content-Type", ctype)
+        h.send_header("Content-Length", str(len(data)))
+        h.send_header("Cache-Control", "no-store")
+        h.end_headers()
+        if h.command != "HEAD":
+            h.wfile.write(data)
+    else:
+        raw = data.read_bytes()
+        h.send_response(200)
+        h.send_header("Content-Type", ctype)
+        h.send_header("Content-Length", str(len(raw)))
+        h.send_header("Cache-Control", "no-store")
+        h.end_headers()
+        if h.command != "HEAD":
+            h.wfile.write(raw)
+    return True
+
+
+def stream_post(h, path):
+    """POST /api/stream/start|stop|settings. Returns True when handled."""
+    if path == "/api/stream/start":
+        body = h.read_body_json()
+        try:
+            out = transcode.start(body, _stream_owner(h), nimbus_remote.classify(nimbus_remote.peer_ip(h)), h)
+        except transcode.Busy as e:
+            h.send_error_json(503, str(e))
+            return True
+        except PermissionError as e:
+            h.send_error_json(403, str(e))
+            return True
+        h.send_json(out)
+        return True
+    if path == "/api/stream/stop":
+        body = h.read_body_json()
+        h.send_json({"ok": transcode.stop(str((body or {}).get("session") or ""), _stream_owner(h))})
+        return True
+    if path == "/api/stream/settings":
+        if not h.can_manage():
+            h.send_error_json(403, "Only the host can do that")
+            return True
+        h.send_json(transcode.set_settings(h.read_body_json()))
+        return True
+    return False
+
+
 accounts.init(DATA, brand=BRAND, version=APP_VERSION, port=lambda: _SERVING_PORT[0], load_profiles=load_profiles,
               save_profiles=save_profiles, profile_lock=STATE_LOCK, drop_profile=_drop_profile)
 try:   # two-factor sign-in, new-device notices, session origins (security.py; accounts.py calls into it)
@@ -7939,6 +8022,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith("/api/") and path not in ("/api/status", "/api/perf", "/api/stream", "/api/bars/playing"):
             WARM["busy"] = time.time()      # someone is browsing: the background warm-up steps aside
         try:
+            if path.startswith("/api/stream/") and stream_get(self, path, url):   # on-the-fly conversion (transcode.py)
+                return
             if path == "/api/library/sizes":   # per-title / per-episode file sizes for Library → Select
                 if not self.can_manage():
                     return self.send_error_json(403, "Only the host can do that")
@@ -8537,6 +8622,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             invalidate_scan()                       # anything below may change files
             if path == "/api/folders":
                 return self.send_json(folder_action(self.read_body_json()))
+            if path.startswith("/api/stream/") and stream_post(self, path):   # on-the-fly conversion (transcode.py)
+                return
             if path == "/api/library/delete":       # bulk delete: dry-run plan first, then type-to-confirm (libdelete.py)
                 if n > 2_000_000:
                     raise ValueError("Too big")
