@@ -272,7 +272,7 @@ async function loadLibrary() {
   LIB = j.titles || [];
   if (PROFILE) { try { sweepFinished(); } catch {} }
   TMDB = !!j.tmdb;
-  CAN_MANAGE = !!j.canManage;
+  CAN_MANAGE = !!j.canManage && !window.NimbusAccount?.isMember();   // members only watch (account.js)
   if (CAN_MANAGE && j.version !== APP_VERSION) showRestartBanner();
   if (typeof j.online === "boolean") setOnline(j.online);
   if (j.folders) FOLDERS = j.folders;
@@ -2767,6 +2767,7 @@ async function renderPage(hash) {
     case "browse": renderRowPage(app, params); break;
     case "person": renderPerson(app, parts[1] || ""); break;
     case "encoding": if (window.NimbusEncode && CAN_MANAGE) window.NimbusEncode.renderPage(app); else renderBrowse(app, null); break;
+    case "account": if (window.NimbusAccount) window.NimbusAccount.renderPage(app); else renderBrowse(app, null); break;
     case "manage": MANAGE_PARAMS = params; renderManage(app, params.get("tab") || "movie"); break;
     case "settings": MANAGE_PARAMS = params; renderManage(app, "settings"); break;
     default: renderBrowse(app, null);
@@ -4727,6 +4728,7 @@ function renderManage(app, tab) {
   if (tab === "settings") window.NimbusLang?.mountPlayback(body);   // Settings → Playback · audio language (lang.js)
   if (tab === "settings" && CAN_MANAGE) window.NimbusQuality?.mountSettings(body);   // Settings → Playback · streaming quality (quality.js)
   if (tab === "settings") window.NimbusEncode?.mountDefaults(body);   // Settings → Shrinking · languages & subtitles (encode.js)
+  if (tab === "settings") window.NimbusAccount?.mountSettings(body);   // first card: Settings → Account · Devices · People (account.js)
   if (tab === "settings") {
     const foot = h(`<p class="set-foot"><button type="button" class="link-btn">Keyboard shortcuts</button> · press <kbd>?</kbd> anywhere</p>`);
     foot.querySelector("button").onclick = () => showShortcuts();
@@ -6041,6 +6043,7 @@ function profileEditor(p) {
     const items = [["Manage Profiles", () => showProfileGate(true)], ["Switch Profile", () => showProfileGate(false)]];
     if (window.NimbusTheme) items.push(["Appearance", () => NimbusTheme.openPanel()]);
     if (window.NimbusRecs) items.push(["Recommendations", () => NimbusRecs.openPanel()]);
+    if (window.NimbusAccount?.enabled()) items.push(["Account", () => (location.hash = "#/account")]);
     if (CAN_MANAGE) items.push(["Library", () => (location.hash = "#/manage?tab=library")]);
     if (CAN_MANAGE) items.push(["Settings", () => (location.hash = "#/settings")]);
     if (m.children.length) m.append(h(`<hr>`));
@@ -6055,6 +6058,7 @@ addEventListener("hashchange", () => PROFILE && route());
 addEventListener("popstate", () => PROFILE && route());
 (async function boot() {
   const introDone = intro();
+  if (window.NimbusAccount) { try { await window.NimbusAccount.gate(); } catch (e) { console.warn("account gate", e); } }   // first-run welcome / sign-in (account.js)
   try { await loadLibrary(); } catch { toast("Can't reach the server"); }
   loadSubsConfig();
   await loadProfiles();
