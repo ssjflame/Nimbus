@@ -105,7 +105,7 @@ final class Updater: ObservableObject {
         guard let tag = obj["tag_name"] as? String,
               (obj["draft"] as? Bool) != true, (obj["prerelease"] as? Bool) != true else { return nil }
         let assets = obj["assets"] as? [[String: Any]] ?? []
-        guard let index = Self.pickAsset(assets.map { ($0["name"] as? String) ?? "" }) else { return nil }
+        guard let index = Self.pickAsset(assets.map { ($0["name"] as? String) ?? "" }, rust: ServerCore.bundleDefault == .rust) else { return nil }
         let zip: [String: Any]? = assets[index]
         guard let zip, let s = zip["browser_download_url"] as? String, let assetURL = URL(string: s) else { return nil }
         let version = tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : tag
@@ -118,8 +118,9 @@ final class Updater: ObservableObject {
 
     /// Which release file is the Mac app. Releases also carry other things (the Android .apk, maybe Windows or
     /// Linux builds later), so go by name: exactly "Nimbus.app.zip", else a zip that says it's the Mac app.
-    /// Never "the first zip".
-    nonisolated static func pickAsset(_ names: [String]) -> Int? {
+    /// Never "the first zip". The Rust flavour (Nimbus-rust.app.zip, Rust core by default) updates to its own flavour.
+    nonisolated static func pickAsset(_ names: [String], rust: Bool = false) -> Int? {
+        if rust, let i = names.firstIndex(of: "Nimbus-rust.app.zip") { return i }
         if let i = names.firstIndex(of: "Nimbus.app.zip") { return i }
         let lower = names.map { $0.lowercased() }
         if let i = lower.firstIndex(where: { $0.hasSuffix(".app.zip") && $0.contains("nimbus") }) { return i }

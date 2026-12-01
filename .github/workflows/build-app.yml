@@ -3,7 +3,7 @@ name: Build Nimbus.app
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'server/**', '.github/workflows/build-app.yml']
+    paths: ['app/**', 'server/**', 'server-rs/**', '.github/workflows/build-app.yml']
   pull_request:
   workflow_dispatch:
 
@@ -14,7 +14,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: app
@@ -91,6 +91,43 @@ jobs:
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:8765/api/status > "$TMP/status.json" && break; sleep 1; done
           cat "$TMP/status.json" || { echo "::error::bundled server didn't start"; cat "$TMP/log.txt"; exit 1; }
           pkill -f "python3 server.py --no-browser" || true
+
+      # The Rust server core (preview): bundled so Settings → Advanced can switch to it. If it doesn't build, the app
+      # still ships with the Python core only (the switch then shows Rust as not included).
+      - name: Cache Rust build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            server-rs/target
+          key: rs-release-${{ runner.os }}-${{ hashFiles('server-rs/Cargo.lock') }}
+          restore-keys: rs-release-${{ runner.os }}-
+
+      - name: Build and bundle the Rust core
+        id: rust
+        continue-on-error: true
+        working-directory: server-rs
+        run: |
+          set -e
+          command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; }
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo build --release --bin nimbus-server
+          APP="$GITHUB_WORKSPACE/app/build/Build/Products/Release/Nimbus.app"
+          mkdir -p "$APP/Contents/Resources/server-rs"
+          cp target/release/nimbus-server "$APP/Contents/Resources/server-rs/nimbus-server"
+          chmod 755 "$APP/Contents/Resources/server-rs/nimbus-server"
+          TMP=$(mktemp -d)
+          (cd "$TMP" && NIMBUS_DATA_DIR="$TMP/data" NIMBUS_CONFIG="$TMP/config.json" NIMBUS_P2P=0 PORT=8766 \
+            NIMBUS_STATIC="$APP/Contents/Resources/server/static" "$APP/Contents/Resources/server-rs/nimbus-server" > "$TMP/log.txt" 2>&1 &)
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8766/api/status > "$TMP/status.json" && break; sleep 1; done
+          cat "$TMP/status.json" && grep -q '"server":"rust"' "$TMP/status.json" || { echo "::warning::bundled Rust core didn't start"; cat "$TMP/log.txt"; rm -rf "$APP/Contents/Resources/server-rs"; pkill -x nimbus-server || true; exit 1; }
+          pkill -x nimbus-server || true
+          ls -lh "$APP/Contents/Resources/server-rs/nimbus-server"
+
+      - name: Rust core status
+        if: steps.rust.outcome != 'success'
+        run: echo "::warning::The Rust core wasn't bundled in this build (Python only)."
 
       - name: Ad-hoc sign (Apple Silicon needs a signature to launch)
         run: |

@@ -21,7 +21,7 @@ concurrency:
 jobs:
   release:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 70
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
@@ -81,6 +81,43 @@ jobs:
           cat "$TMP/status.json" || { echo "::error::bundled server didn't start"; cat "$TMP/log.txt"; exit 1; }
           pkill -f "python3 server.py --no-browser" || true
 
+      # The Rust server core (preview): bundled so Settings → Advanced can switch to it. If it doesn't build, the app
+      # still ships with the Python core only (the switch then shows Rust as not included).
+      - name: Cache Rust build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            server-rs/target
+          key: rs-release-${{ runner.os }}-${{ hashFiles('server-rs/Cargo.lock') }}
+          restore-keys: rs-release-${{ runner.os }}-
+
+      - name: Build and bundle the Rust core
+        id: rust
+        continue-on-error: true
+        working-directory: server-rs
+        run: |
+          set -e
+          command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; }
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo build --release --bin nimbus-server
+          APP="$GITHUB_WORKSPACE/app/build/Build/Products/Release/Nimbus.app"
+          mkdir -p "$APP/Contents/Resources/server-rs"
+          cp target/release/nimbus-server "$APP/Contents/Resources/server-rs/nimbus-server"
+          chmod 755 "$APP/Contents/Resources/server-rs/nimbus-server"
+          TMP=$(mktemp -d)
+          (cd "$TMP" && NIMBUS_DATA_DIR="$TMP/data" NIMBUS_CONFIG="$TMP/config.json" NIMBUS_P2P=0 PORT=8766 \
+            NIMBUS_STATIC="$APP/Contents/Resources/server/static" "$APP/Contents/Resources/server-rs/nimbus-server" > "$TMP/log.txt" 2>&1 &)
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8766/api/status > "$TMP/status.json" && break; sleep 1; done
+          cat "$TMP/status.json" && grep -q '"server":"rust"' "$TMP/status.json" || { echo "::warning::bundled Rust core didn't start"; cat "$TMP/log.txt"; rm -rf "$APP/Contents/Resources/server-rs"; pkill -x nimbus-server || true; exit 1; }
+          pkill -x nimbus-server || true
+          ls -lh "$APP/Contents/Resources/server-rs/nimbus-server"
+
+      - name: Rust core status
+        if: steps.rust.outcome != 'success'
+        run: echo "::warning::The Rust core wasn't bundled in this build (Python only)."
+
       - name: Ad-hoc sign
         working-directory: app
         run: |
@@ -91,14 +128,26 @@ jobs:
         working-directory: app/build/Build/Products/Release
         run: ditto -c -k --keepParent Nimbus.app "$GITHUB_WORKSPACE/Nimbus.app.zip"
 
+      # Same app, Rust core by default (Settings → Advanced still switches back; it falls back to Python by itself).
+      - name: Zip the Rust flavour
+        if: steps.rust.outcome == 'success'
+        working-directory: app/build/Build/Products/Release
+        run: |
+          mkdir -p rust && rm -rf rust/Nimbus.app && ditto Nimbus.app rust/Nimbus.app
+          echo rust > rust/Nimbus.app/Contents/Resources/server-core-default
+          codesign --force --deep --sign - rust/Nimbus.app
+          codesign --verify --deep --strict rust/Nimbus.app
+          ditto -c -k --keepParent rust/Nimbus.app "$GITHUB_WORKSPACE/Nimbus-rust.app.zip"
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          FILES="Nimbus.app.zip"; [ -f Nimbus-rust.app.zip ] && FILES="$FILES Nimbus-rust.app.zip"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" Nimbus.app.zip --clobber
+            gh release upload "$TAG" $FILES --clobber
           else
-            gh release create "$TAG" Nimbus.app.zip --title "Nimbus $TAG" --generate-notes --target "$GITHUB_SHA"
+            gh release create "$TAG" $FILES --title "Nimbus $TAG" --generate-notes --target "$GITHUB_SHA"
           fi
 
       - uses: actions/upload-artifact@v4
