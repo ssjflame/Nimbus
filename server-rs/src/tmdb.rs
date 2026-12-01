@@ -1,12 +1,12 @@
 //! TMDB client with the Python server's on-disk cache (data/tmdb_cache/<sha1>.json), so both servers share one cache.
 //! Same rules as tmdb_cached in server/server.py: fresh entries are served from memory/disk; an expired entry (up to
 //! 30 days old) is served at once and refreshed in the background; when TMDB can't be reached the old copy is used.
-//! Nothing in the HTTP API uses this yet - the catalogue endpoints are not ported (see COMPAT.md).
+//! Used by catalog.rs.
 #![allow(dead_code)]
 use crate::util::{hex, now, py_str, read_json};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
@@ -110,6 +110,8 @@ pub struct Tmdb {
     agent: ureq::Agent,
     mem: Mutex<HashMap<String, (f64, Value)>>,
     refreshing: Mutex<HashSet<String>>,
+    /// (calls, total ms, recent calls) for /api/perf
+    timing: Mutex<(u64, f64, VecDeque<Value>)>,
 }
 
 const MEM_MAX: usize = 4000;
@@ -125,6 +127,7 @@ impl Tmdb {
             agent: ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).build(),
             mem: Mutex::new(HashMap::new()),
             refreshing: Mutex::new(HashSet::new()),
+            timing: Mutex::new((0, 0.0, VecDeque::new())),
         })
     }
 
@@ -164,7 +167,19 @@ impl Tmdb {
         if bearer {
             req = req.set("Authorization", &format!("Bearer {}", key));
         }
-        match req.call() {
+        let started = std::time::Instant::now();
+        let answer = req.call();
+        {
+            let ms = started.elapsed().as_secs_f64() * 1000.0;
+            let mut t = self.timing.lock().unwrap_or_else(|e| e.into_inner());
+            t.0 += 1;
+            t.1 += ms;
+            if t.2.len() >= 200 {
+                t.2.pop_front();
+            }
+            t.2.push_back(serde_json::json!([(now() * 100.0).round() / 100.0, ms.round() as i64, path, "new"]));
+        }
+        match answer {
             Ok(resp) => {
                 let text = resp.into_string().map_err(|_| TmdbError::Offline)?;
                 serde_json::from_str(&text).map_err(|_| TmdbError::Other("TMDB returned an error (bad JSON). Try again in a minute.".into()))
@@ -235,6 +250,34 @@ impl Tmdb {
                 None => Err(e),
             },
         }
+    }
+
+    /// {"calls", "avgMs", "recent"} like the Python server's /api/perf
+    pub fn timing(&self) -> Value {
+        let t = self.timing.lock().unwrap_or_else(|e| e.into_inner());
+        let recent: Vec<Value> = t.2.iter().rev().take(60).rev().cloned().collect();
+        serde_json::json!({"calls": t.0, "avgMs": (t.1 / std::cmp::max(1, t.0) as f64).round() as i64, "recent": recent})
+    }
+
+    pub fn mem_len(&self) -> usize {
+        self.mem.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    /// Fetch into the cache in the background (no-op when it is already there; never fails).
+    pub fn prefetch(self: &Arc<Self>, path: &str, params: &[(String, Value)]) {
+        if self.has(path, params) {
+            return;
+        }
+        let h = cache_key(path, params, &self.lang);
+        if !self.refreshing.lock().unwrap_or_else(|e| e.into_inner()).insert(h.clone()) {
+            return;
+        }
+        let me = self.clone();
+        let (p, ps) = (path.to_string(), params.to_vec());
+        std::thread::spawn(move || {
+            let _ = me.fetch_store(&p, &ps, &h);
+            me.refreshing.lock().unwrap_or_else(|e| e.into_inner()).remove(&h);
+        });
     }
 
     pub fn has(&self, path: &str, params: &[(String, Value)]) -> bool {

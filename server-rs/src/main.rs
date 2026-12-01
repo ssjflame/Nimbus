@@ -4,6 +4,7 @@
 //!   NIMBUS_DATA_DIR (default ./data), NIMBUS_CONFIG (default ./config.json, or <data>/config.json when the data dir
 //!   is set), NIMBUS_LIBRARY or --library (default ./library), NIMBUS_STATIC (default ./static), PORT (default 8080).
 mod accounts;
+mod catalog;
 mod http;
 mod library;
 mod media;
@@ -38,6 +39,7 @@ pub struct App {
     static_dir: PathBuf,
     lib: library::Library,
     accounts: Accounts,
+    cat: Arc<catalog::Catalog>,
 }
 
 fn env_path(name: &str) -> Option<PathBuf> {
@@ -287,6 +289,9 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
                 }
                 _ => Resp::error(404, "Not found"),
             });
+        }
+        if let Some(r) = catalog::route(&app.cat, req, &|| app.lib.scan(), can_manage && legacy_local(req)) {
+            return Ok(r);
         }
         if path.starts_with("/api/") {
             return Ok(Resp::error(404, "Unknown endpoint - not ported to the Rust server yet (see server-rs/COMPAT.md)"));
@@ -558,7 +563,7 @@ async fn main() {
     let _ = std::fs::create_dir_all(&data);
 
     security::init(&data, BRAND);
-    let app = Arc::new(App { accounts: Accounts::new(&data, BRAND, APP_VERSION, port), lib: library::Library::new(lib.clone(), data.clone(), config.clone()), data: data.clone(), config: config.clone(), static_dir: static_dir.clone() });
+    let app = Arc::new(App { cat: catalog::Catalog::new(data.clone(), config.clone()), accounts: Accounts::new(&data, BRAND, APP_VERSION, port), lib: library::Library::new(lib.clone(), data.clone(), config.clone()), data: data.clone(), config: config.clone(), static_dir: static_dir.clone() });
     println!("{} (Rust port, experimental) on http://{}:{}", BRAND, host, port);
     println!("  data:    {}", data.display());
     println!("  library: {}", lib.display());
