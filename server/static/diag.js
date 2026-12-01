@@ -76,7 +76,7 @@ window.NimbusDiag = (() => {
     const t = j.tools || {};
     return [
       `Nimbus build ${j.build} (API v${j.version ?? "?"})${j.stale ? " - files changed on disk, restart pending" : ""}`,
-      `Python ${j.python?.version} (${j.python?.executable})`,
+      `${j.python?.implementation === "Rust" ? "Rust server" : "Python"} ${j.python?.version} (${j.python?.executable})`,
       `System: ${j.os?.system} ${j.os?.mac || j.os?.release} ${j.os?.machine}`,
       `TLS library: ${j.tls?.library} | TLS 1.3: ${yes(j.tls?.tls13)} | minimum_version: ${yes(j.tls?.minimumVersion)}`,
       `Features: scrypt ${yes(j.features?.scrypt)}, pbkdf2 ${yes(j.features?.pbkdf2)}, sendfile ${yes(j.features?.sendfile)}`,
