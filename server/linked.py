@@ -1362,7 +1362,8 @@ def public_peer(p):
     x = (_libs.get(pid) or {}).get("x", [])
     g = p.get("grants") if isinstance(p.get("grants"), dict) else {}
     return {"id": pid, "name": p.get("name"), "status": p.get("status"), "online": online(pid), "via": via,
-            "grants": {"add": bool(g.get("add")), "delete": bool(g.get("delete")), "users": list(g.get("users") or [])},
+            "grants": {"add": bool(g.get("add")), "delete": bool(g.get("delete")), "users": list(g.get("users") or []),
+                       "requests": g.get("requests") is not False},
             "free": (_target_cache.get(pid) or {}).get("free"),
             "films": sum(1 for t in x if t.get("type") == "movie"), "shows": sum(1 for t in x if t.get("type") == "show"),
             "lastSeen": p.get("lastSeen"), "added": p.get("added"),
@@ -1581,6 +1582,22 @@ def _peer_api(h, peer, method, path, url):
             code, out = receive_grab(peer, _body(h, 8 * 1024 * 1024))
         except ValueError as e:
             code, out = 400, {"error": str(e)}
+        _send(h, out, code)
+        return True
+    if path == "/api/link/treq" and method == "POST":   # one of their people asks for a title here / takes it back
+        try:
+            body = _body(h)
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            _send(h, {"error": "Bad request."}, 400)
+            return True
+        if body.get("action") in ("create",) and not _takes_requests(peer):
+            _log("request-refused", device=peer.get("name"), user=str(body.get("name") or "")[:60], title=str(body.get("title") or "")[:200])
+            _send(h, {"error": "%s doesn't take requests from %s." % (my_info()["name"], peer.get("name") or "that device")}, 403)
+            return True
+        import titlerequests
+        code, out = titlerequests.peer_receive(peer["id"], peer.get("name") or "", body)
         _send(h, out, code)
         return True
     if path == "/api/link/library" and method == "GET":
@@ -2064,6 +2081,8 @@ def set_grant(body):
                     seen.append(u)
             g["users"] = seen[:50]
         g["add"] = bool(g.get("users"))
+        if isinstance(body.get("requests"), bool):   # may people on that device ask for titles here? (on by default)
+            g["requests"] = body["requests"]
         g["delete"] = False          # linked people can never delete or change files here
         p["grants"] = g
         _save()
@@ -2074,7 +2093,15 @@ def target_info(peer):
     g = peer.get("grants") if isinstance(peer.get("grants"), dict) else {}
     st = settings()
     return {"name": my_info()["name"], "add": bool(g.get("users")) and not st["noDownloads"], "delete": False,
-            "users": list(g.get("users") or []), "free": _free(), "noDownloads": st["noDownloads"]}
+            "users": list(g.get("users") or []), "free": _free(), "noDownloads": st["noDownloads"],
+            "requests": _takes_requests(peer)}
+
+
+def _takes_requests(peer):
+    """People on a linked device may ask for titles here unless this device's owner switched that off for it.
+    A request is only a question: nothing reaches the library until someone here approves it."""
+    g = peer.get("grants") if isinstance(peer.get("grants"), dict) else {}
+    return peer.get("status") == "active" and g.get("requests") is not False
 
 
 def _log(kind, **kw):
@@ -2156,7 +2183,8 @@ def _peer_target(peer, fresh=False):
     except PeerError:
         st, j = 0, {}
     val = {"at": time.time(), "add": st == 200 and bool(j.get("add")), "free": j.get("free") if st == 200 else None,
-           "users": [str(u).lower() for u in (j.get("users") or [])] if st == 200 else [], "delete": bool(j.get("delete")) if st == 200 else False}
+           "users": [str(u).lower() for u in (j.get("users") or [])] if st == 200 else [], "delete": bool(j.get("delete")) if st == 200 else False,
+           "requests": (j.get("requests") is not False) if st == 200 else (hit or {}).get("requests", True), "reached": st == 200 or bool((hit or {}).get("reached"))}
     _target_cache[pid] = val
     return val
 
@@ -2190,6 +2218,29 @@ def targets(h):
             out.append({"id": p["id"], "name": p.get("name"), "here": False, "free": t["free"]})
     default = st["defaultTarget"] if any(t["id"] == st["defaultTarget"] for t in out) else (out[0]["id"] if out else "")
     return {"targets": out, "default": default, "noDownloads": st["noDownloads"]}
+
+
+def request_targets(h):
+    """Linked servers this person may send a title request to (this server is added by titlerequests). Offline
+    ones are listed too: the request waits and goes when they're back."""
+    out = []
+    for p in peers("active"):
+        on = online(p["id"])
+        t = _peer_target(p) if on else (_target_cache.get(p["id"]) or {"requests": True})
+        if t.get("requests", True):
+            out.append({"id": p["id"], "name": p.get("name") or "Linked server", "online": on})
+    return out
+
+
+def peer_call(pid, method, path, body=None):
+    """(status, json) from a linked server; (0, {}) when it can't be reached."""
+    p = _peer(pid)
+    if not p or p.get("status") != "active":
+        return 403, {"error": "That device isn't linked any more."}
+    try:
+        return _call(p, method, path, body, timeout=10)
+    except Exception:
+        return 0, {}
 
 
 def send_grab(h, body):
@@ -2233,6 +2284,11 @@ def send_grab(h, body):
 def init(srv, data_dir, accounts, remote, port):
     """Called once from server.py after its functions exist. Wraps scan_library so every feature sees the merged library."""
     _ctx.update(srv=srv, data=data_dir, accounts=accounts, remote=remote, port=port)
+    try:   # title requests can go to linked servers too
+        import titlerequests
+        titlerequests.connect_linked(targets=request_targets, call=peer_call, name=lambda: my_info()["name"])
+    except Exception:
+        pass
     if _orig_scan[0] is None:
         _orig_scan[0] = srv.scan_library
         srv.scan_library = _wrap_scan(srv.scan_library)

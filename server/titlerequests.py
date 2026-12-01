@@ -21,6 +21,8 @@ _APPROVER_ROLES = ("owner", "admin", "coowner")
 
 _lock = threading.RLock()
 _deps = {}
+_link = {}      # set by linked.py: targets(h) -> [{id, name, online}], call(pid, method, path, body) -> (code, json), name() -> str
+OPEN_TARGET = ("sending", "pending", "approved")
 _file = [None]
 _cache = {"mtime": None, "data": None}
 
@@ -43,7 +45,7 @@ def init(data_dir, **deps):
 
 # ---------------------------------------------------------------- storage
 def _blank():
-    return {"requests": [], "settings": {"limit": DEFAULT_LIMIT}, "seq": 0}
+    return {"requests": [], "settings": {"limit": DEFAULT_LIMIT}, "seq": 0, "outbox": []}
 
 
 def _load():
@@ -64,6 +66,7 @@ def _load():
                 if isinstance(raw.get("settings"), dict):
                     d["settings"].update(raw["settings"])
                 d["seq"] = int(raw.get("seq") or 0)
+                d["outbox"] = [o for o in raw.get("outbox") or [] if isinstance(o, dict) and o.get("id") and isinstance(o.get("targets"), dict)]
         except (OSError, ValueError):
             pass
     _cache.update(mtime=m, data=d)
@@ -247,6 +250,13 @@ def listing(h, pid):
         rows = [r for r in d["requests"] if approver or any(b["who"] == who for b in r["by"])]
         rows.sort(key=lambda r: -(r.get("updated") or 0))
         out = [_public(r, who, approver) for r in rows]
+        if who:   # where my requests went: this server and/or linked servers
+            boxes = {(o["kind"], o["tmdbId"]): o for o in d["outbox"] if o["who"] == who}
+            out = [_out_public(boxes.pop((r["kind"], r["tmdbId"]), None), row) if row["mine"] else row
+                   for row, r in zip(out, rows)]
+            extra = [_out_public(o, None) for o in boxes.values()]
+            extra.sort(key=lambda x: -(x.get("updated") or 0))
+            out = extra + out
         mine_open = sum(1 for r in d["requests"] if r["status"] == "pending" and any(b["who"] == who for b in r["by"]))
         lim = limit()
     return {"requests": out, "canApprove": approver, "limit": lim, "open": mine_open,
@@ -366,6 +376,27 @@ def create(h, pid, body):
         p = body.get("poster")
         poster = p if isinstance(p, str) and len(p) < 400 and re.match(r"^(https://image\.tmdb\.org/|/)[^\s\"'<>]*$", p) else None
 
+    local, out_peers = _targets_arg(h, body)
+    res = None
+    if local:
+        res = _create_local(h, pid, who, name, approver, kind, tid, seasons, note, release, title, year, poster)
+    sent = {}
+    if out_peers:
+        o = _queue_out(who, name, kind, tid, seasons, note, title, year, poster, out_peers)
+        for p in out_peers:
+            _flush_one(o["id"], p["id"])
+        with _lock:
+            o = next((x for x in _load()["outbox"] if x["id"] == o["id"]), o)
+            sent = {k: v.get("status") for k, v in o["targets"].items()}
+            if res is None:
+                res = {"request": _out_public(o, None), "merged": False}
+            else:
+                res["request"] = _out_public(o, res["request"])
+    res["sent"] = sent
+    return res
+
+
+def _create_local(h, pid, who, name, approver, kind, tid, seasons, note, release, title, year, poster):
     owned = {}
     try:
         owned = _owned((_deps["scan"]() or {}).get("titles") or []) if _deps.get("scan") else {}
@@ -478,8 +509,9 @@ def decide(h, pid, rid, body):
         return {"request": _public(r, who, True)}
 
 
-def withdraw(h, pid, rid):
-    """Requester takes their own ask back (the request goes when nobody wants it any more); approvers can remove it."""
+def withdraw(h, pid, rid, own_only=False):
+    """Requester takes their own ask back (the request goes when nobody wants it any more); approvers can remove it.
+    own_only: only ever take this person's own ask back, even for an approver (cancel from "My requests")."""
     approver = can_approve(h)
     try:
         who, _n = _who(h, pid)
@@ -491,9 +523,9 @@ def withdraw(h, pid, rid):
         d = _load()
         r = _find(d, rid)
         mine = any(b["who"] == who for b in r["by"])
-        if mine and (len(r["by"]) > 1 or not approver):
+        if mine and (len(r["by"]) > 1 or not approver or own_only):
             r["by"] = [b for b in r["by"] if b["who"] != who]
-        elif approver:
+        elif approver and not own_only:
             r["by"] = []
         else:
             raise RequestError(403, "That isn't your request.")
@@ -538,6 +570,302 @@ def set_settings(h, body):
     return {"limit": v}
 
 
+# ---------------------------------------------------------------- sending requests to linked servers
+# A request can go to this server ("local") and/or to linked servers the person may ask (picked one by one, nothing
+# but this server ticked by default). What went where is kept in DATA/requests.json "outbox" on the server the person
+# is signed in to: one entry per person and title, with a status per linked server. Sends and cancels that can't
+# reach a server stay queued ("op") and are retried until they get through, so an offline server catches up later.
+def connect_linked(targets=None, call=None, name=None):
+    _link.update({k: v for k, v in (("targets", targets), ("call", call), ("name", name)) if v})
+    if not _link.get("thread"):
+        t = threading.Thread(target=_sync_loop, daemon=True, name="request-sync")
+        _link["thread"] = t
+        t.start()
+
+
+def _sync_loop():
+    every = float(os.environ.get("NIMBUS_REQ_SYNC") or 30)
+    while True:
+        time.sleep(every)
+        try:
+            sync_outbox()
+        except Exception:
+            pass
+
+
+def link_targets(h):
+    """Servers this person can send a request to: this one first, then linked servers that take their requests."""
+    here = {"id": "local", "name": (_link["name"]() if _link.get("name") else "") or "This server", "here": True, "online": True}
+    out = [here]
+    fn = _link.get("targets")
+    if fn:
+        try:
+            for t in fn(h) or []:
+                if t.get("id") and t["id"] != "local":
+                    out.append({"id": str(t["id"]), "name": str(t.get("name") or "Linked server"), "here": False,
+                                "online": bool(t.get("online"))})
+        except Exception:
+            pass
+    return out
+
+
+def _targets_arg(h, body):
+    """(ask this server?, [linked servers]) from body["targets"]; no list = this server only (older apps)."""
+    want = body.get("targets")
+    if want is None:
+        return True, []
+    if not isinstance(want, list) or not want or len(want) > 32:
+        raise RequestError(400, "Pick where to send the request.")
+    want = [str(x) for x in want]
+    avail = {t["id"]: t for t in link_targets(h)}
+    peers = []
+    for t in want:
+        if t not in avail:
+            raise RequestError(403, "You can't send requests to that server.")
+        if t != "local" and all(p["id"] != t for p in peers):
+            peers.append(avail[t])
+    return "local" in want, peers
+
+
+def _queue_out(who, name, kind, tid, seasons, note, title, year, poster, peers):
+    now = int(time.time() * 1000)
+    with _lock:
+        d = _load()
+        o = next((x for x in d["outbox"] if x["who"] == who and x["kind"] == kind and x["tmdbId"] == tid), None)
+        if o is None:
+            d["seq"] = int(d.get("seq") or 0) + 1
+            o = {"id": "o%d" % d["seq"], "who": who, "name": name, "kind": kind, "tmdbId": tid, "title": title,
+                 "year": year, "poster": poster, "seasons": seasons, "note": note, "created": now, "targets": {}}
+            d["outbox"].append(o)
+        else:
+            o["seasons"] = _merge_seasons(o.get("seasons"), seasons) if kind == "show" else None
+            if note:
+                o["note"] = note
+        for p in peers:
+            t = o["targets"].get(p["id"])
+            if t is None or t.get("status") not in OPEN_TARGET or t.get("op") == "cancel":
+                o["targets"][p["id"]] = {"name": p["name"], "status": "sending", "op": "send", "t": now,
+                                         "rid": (t or {}).get("rid") if t and t.get("op") == "cancel" else None}
+            else:
+                t["op"] = "send"      # send again: seasons / note may have changed (the other side merges)
+        o["updated"] = now
+        _save()
+        return dict(o)
+
+
+def _flush_one(oid, pid):
+    """Push one queued send / cancel to its server. Network outside the lock; result applied under it."""
+    call = _link.get("call")
+    if not call:
+        return
+    with _lock:
+        o = next((x for x in _load()["outbox"] if x["id"] == oid), None)
+        t = (o or {}).get("targets", {}).get(pid)
+        if not o or not t or not t.get("op"):
+            return
+        op = t["op"]
+        payload = {"action": "cancel", "rid": t.get("rid"), "who": o["who"]} if op == "cancel" else {
+            "action": "create", "who": o["who"], "name": o["name"], "kind": o["kind"], "tmdbId": o["tmdbId"],
+            "title": o["title"], "year": o.get("year"), "poster": o.get("poster"), "seasons": o.get("seasons"),
+            "note": o.get("note", "")}
+    try:
+        code, j = call(pid, "POST", "/api/link/treq", payload)
+    except Exception:
+        return      # offline: stays queued
+    if not code:
+        return
+    j = j if isinstance(j, dict) else {}
+    with _lock:
+        d = _load()
+        o = next((x for x in d["outbox"] if x["id"] == oid), None)
+        t = (o or {}).get("targets", {}).get(pid)
+        if not o or not t or t.get("op") != op:
+            return      # changed while we were away; the next round sends the new op
+        now = int(time.time() * 1000)
+        if op == "cancel":
+            if code in (200, 401, 403, 404):    # taken back, already gone, or no longer linked: nothing left there
+                del o["targets"][pid]
+        elif code == 200:
+            t.update(status=str(j.get("status") or "pending"), rid=j.get("rid"), op=None, t=now)
+            t.pop("error", None)
+        elif code in (401, 403, 409, 429):
+            t.update(status="declined" if code != 409 else "available", op=None, t=now,
+                     error=str(j.get("error") or "That server didn't take the request.")[:200])
+        else:
+            return
+        if not o["targets"] and not o.get("keep"):
+            d["outbox"] = [x for x in d["outbox"] if x["id"] != oid]
+        o["updated"] = now
+        _save()
+
+
+def sync_outbox():
+    """Retry queued sends / cancels and ask linked servers how open requests are doing."""
+    call = _link.get("call")
+    if not call:
+        return
+    with _lock:
+        d = _load()
+        todo = [(o["id"], pid) for o in d["outbox"] for pid, t in o["targets"].items() if t.get("op")]
+        ask = {}
+        for o in d["outbox"]:
+            for pid, t in o["targets"].items():
+                if not t.get("op") and t.get("rid") and t.get("status") in ("pending", "approved"):
+                    ask.setdefault(pid, []).append(t["rid"])
+    for oid, pid in todo:
+        _flush_one(oid, pid)
+    for pid, rids in ask.items():
+        try:
+            code, j = call(pid, "POST", "/api/link/treq", {"action": "status", "rids": rids[:500]})
+        except Exception:
+            continue
+        if code != 200 or not isinstance(j, dict) or not isinstance(j.get("status"), dict):
+            continue
+        with _lock:
+            d = _load()
+            changed = False
+            for o in d["outbox"]:
+                t = o["targets"].get(pid)
+                if not t or t.get("op") or t.get("rid") not in j["status"]:
+                    continue
+                st = j["status"][t["rid"]]
+                st = "declined" if st == "gone" else st
+                if st in STATUSES and st != t.get("status"):
+                    t.update(status=st, t=int(time.time() * 1000))
+                    if st == "declined" and isinstance(j.get("reasons"), dict) and j["reasons"].get(t["rid"]):
+                        t["reason"] = _text(j["reasons"][t["rid"]], 280)
+                    changed = True
+            if changed:
+                _save()
+
+
+def _target_view(pid, t):
+    out = {"id": pid, "name": t.get("name") or "Linked server", "status": "cancelled" if t.get("op") == "cancel" else t.get("status"),
+           "syncing": bool(t.get("op"))}
+    if t.get("reason") or t.get("error"):
+        out["reason"] = t.get("reason") or t.get("error")
+    return out
+
+
+def _out_public(o, local):
+    """One "my requests" row: the local request (if any) plus where else it went."""
+    if local is not None:
+        row = dict(local)
+        here = [{"id": "local", "name": (_link["name"]() if _link.get("name") else "") or "This server",
+                 "status": local["status"], "syncing": False}]
+    else:
+        row = {"id": o["id"], "key": "tmdb:%s:%d" % (o["kind"], o["tmdbId"]), "tmdbId": o["tmdbId"], "kind": o["kind"],
+               "title": o.get("title", ""), "year": o.get("year"), "poster": o.get("poster"), "seasons": o.get("seasons"),
+               "created": o.get("created"), "updated": o.get("updated"), "mine": True, "by": [], "wanted": 1, "others": 0}
+        here = []
+    row["targets"] = here + ([_target_view(pid, t) for pid, t in (o or {}).get("targets", {}).items()])
+    if local is None:
+        sts = [t["status"] for t in row["targets"]]
+        row["status"] = next((s for s in ("available", "approved", "pending", "sending", "declined", "cancelled") if s in sts), "pending")
+        row["remote"] = True
+    return row
+
+
+def cancel(h, pid, rid, body):
+    """Requester takes back their request on some or all servers it went to: {targets: [...]} or {all: true}."""
+    who, _n = _who(h, pid)
+    body = body if isinstance(body, dict) else {}
+    want = body.get("targets")
+    every = body.get("all") is True or want is None
+    want = None if every else {str(x) for x in want} if isinstance(want, list) else set()
+    with _lock:
+        d = _load()
+        local = next((x for x in d["requests"] if x["id"] == rid), None)
+        o = next((x for x in d["outbox"] if x["id"] == rid), None)
+        if local is not None and o is None:
+            o = next((x for x in d["outbox"] if x["who"] == who and x["kind"] == local["kind"] and x["tmdbId"] == local["tmdbId"]), None)
+        if o is not None and o["who"] != who:
+            raise RequestError(403, "That isn't your request.")
+        if local is None and o is not None:
+            local = next((x for x in d["requests"] if x["kind"] == o["kind"] and x["tmdbId"] == o["tmdbId"]
+                          and any(b["who"] == who for b in x["by"])), None)
+        if local is None and o is None:
+            raise RequestError(404, "That request is gone.")
+        if o is None and not any(b["who"] == who for b in local["by"]):
+            raise RequestError(403, "That isn't your request.")
+        peers = []
+        if o is not None:
+            for p, t in list(o["targets"].items()):
+                if every or p in want:
+                    if not t.get("rid") and t.get("op") == "send" and t.get("status") == "sending":
+                        del o["targets"][p]        # never got there: nothing to take back
+                    else:
+                        t["op"] = "cancel"
+                        peers.append(p)
+            if not o["targets"]:
+                d["outbox"] = [x for x in d["outbox"] if x["id"] != o["id"]]
+            _save()
+        oid = o["id"] if o is not None else None
+        local_id = local["id"] if local is not None and (every or "local" in want) and any(b["who"] == who for b in local["by"]) else None
+    if local_id:
+        withdraw(h, pid, local_id, own_only=True)
+    for p in peers:
+        _flush_one(oid, p)
+    return {"ok": True, "cancelled": (["local"] if local_id else []) + peers}
+
+
+def peer_receive(peer_id, peer_name, body):
+    """A linked server relays one of its people's requests (signed; linked.py checked this device may ask)."""
+    body = body if isinstance(body, dict) else {}
+    action = body.get("action")
+    if action == "status":
+        rids = {str(r) for r in (body.get("rids") or [])[:500]}
+        pre = "l:%s:" % peer_id
+        with _lock:
+            d = _load()
+            out, reasons = {}, {}
+            for r in d["requests"]:
+                if r["id"] in rids and any(b["who"].startswith(pre) for b in r["by"]):
+                    out[r["id"]] = r["status"]
+                    if r.get("reason"):
+                        reasons[r["id"]] = r["reason"]
+        return 200, {"status": dict({x: "gone" for x in rids}, **out), "reasons": reasons}
+    who = "l:%s:%s" % (peer_id, _text(body.get("who"), 80))
+    if action == "cancel":
+        with _lock:
+            d = _load()
+            r = next((x for x in d["requests"] if x["id"] == str(body.get("rid") or "")), None)
+            if r is None or not any(b["who"] == who for b in r["by"]):
+                return 404, {"error": "That request is gone."}
+            r["by"] = [b for b in r["by"] if b["who"] != who]
+            if not r["by"]:
+                d["requests"] = [x for x in d["requests"] if x["id"] != r["id"]]
+            else:
+                r["updated"] = int(time.time() * 1000)
+            _save()
+        return 200, {"ok": True}
+    if action != "create":
+        return 400, {"error": "Unknown action."}
+    kind = "show" if body.get("kind") == "show" else "movie" if body.get("kind") == "movie" else None
+    tid = body.get("tmdbId")
+    if kind is None or isinstance(tid, bool) or not isinstance(tid, int) or not 0 < tid < 10 ** 9:
+        return 400, {"error": "That title can't be requested."}
+    try:
+        seasons = _seasons(body.get("seasons")) if kind == "show" else None
+        det = _deps["details"](kind, tid) if _deps.get("details") else None
+    except RequestError as e:
+        return e.code, {"error": e.msg}
+    except Exception:
+        det = None
+    title = _text((det or {}).get("title") or body.get("title"), 200)
+    if not title:
+        return 400, {"error": "That title can't be requested right now."}
+    year = (det or {}).get("year") or body.get("year")
+    year = year if isinstance(year, int) and not isinstance(year, bool) and 1870 <= year <= 2200 else None
+    poster = (det or {}).get("poster") or None
+    name = "%s (%s)" % (_text(body.get("name"), 60) or "Someone", _text(peer_name, 60) or "linked server")
+    try:
+        res = _create_local(None, "", who, name, False, kind, tid, seasons, _text(body.get("note"), 280), None, title, year, poster)
+    except RequestError as e:
+        return e.code, {"error": e.msg}
+    return 200, {"rid": res["request"]["id"], "status": res["request"]["status"]}
+
+
 # ---------------------------------------------------------------- HTTP
 def handles(path):
     return path == "/api/requests" or path.startswith("/api/requests/")
@@ -548,6 +876,8 @@ def route(h, method, path, pid, read_body):
     try:
         rest = path[len("/api/requests"):].strip("/")
         if method in ("GET", "HEAD"):
+            if rest == "targets":
+                return 200, {"targets": link_targets(h)}
             if rest:
                 raise RequestError(404, "Unknown endpoint")
             return 200, listing(h, pid)
@@ -562,6 +892,8 @@ def route(h, method, path, pid, read_body):
                 return 200, seen(h, pid, body)
             if rest == "settings":
                 return 200, set_settings(h, body)
+            if rest.endswith("/cancel"):   # requester: take it back here and / or on linked servers
+                return 200, cancel(h, pid, rest[:-len("/cancel")].strip("/"), body)
             if rest.endswith("/download"):   # approve + send the attached release on
                 res = download(h, pid, rest[:-len("/download")].strip("/"), body)
                 return (409 if res.get("vpn") else 200), res
