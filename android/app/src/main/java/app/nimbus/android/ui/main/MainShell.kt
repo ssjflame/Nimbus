@@ -2,6 +2,8 @@ package app.nimbus.android.ui.main
 
 import androidx.compose.ui.graphics.graphicsLayer
 import app.nimbus.android.ui.Appear
+import app.nimbus.android.ui.GrowFrom
+import kotlinx.coroutines.launch
 import app.nimbus.android.ui.Motion
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -81,6 +83,8 @@ class BrowseData {
     var library by mutableStateOf<List<Title>>(emptyList())
     var error by mutableStateOf<String?>(null)
     var version by mutableStateOf(0)        // bumped when synced state (progress, lists, ratings) changes
+    var reload by mutableStateOf(0)         // bumped by "Try again": loads the library and rows again
+    var offline by mutableStateOf(false)    // the server didn't answer last time
     fun owned(t: Title): Title? = if (t.videoPath != null || t.episodes.isNotEmpty()) t else library.firstOrNull { it.tmdbId != null && it.tmdbId == t.tmdbId && it.type == t.type }
 }
 
@@ -92,22 +96,33 @@ fun layoutFor(width: WindowWidthSizeClass, columns: Int, poster: Boolean, tv: Bo
 }.copy(columns = columns, poster = poster, tv = tv)
 
 @Composable
-fun MainShell(size: WindowSizeClass) {
+fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
     val app = app()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val session = app.session.state.collectAsState().value
     val tv = remember { ctx.packageManager.hasSystemFeature("android.software.leanback") }
     val layout = layoutFor(size.widthSizeClass, session.gridColumns, session.pref("gridCard", "poster") == "poster", tv)
-    var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    var tab by rememberSaveable { mutableStateOf(startTab) }
     var stack by rememberSaveable { mutableStateOf(listOf<String>()) }     // details opened from details keep a back stack
     val data = remember(session.profileId) { BrowseData() }
 
-    LaunchedEffect(data, app.libraryVersion.value) {
+    LaunchedEffect(data, app.libraryVersion.value, data.reload) {
         app.sync?.onChange = { data.version++ }
         val api = app.api ?: return@LaunchedEffect
-        try { data.library = api.library() } catch (e: ApiException) { if (e.code == 401) { app.session.signOut(); return@LaunchedEffect } }
-        try { data.rows = api.catalogRows("home"); data.error = null } catch (e: ApiException) { data.rows = emptyList(); data.error = e.message }
+        // a sign-in that the server no longer accepts goes back to the sign-in screen; an unreachable server keeps what is
+        // already on screen and offers "Try again"
+        try { data.library = api.library(); data.offline = false } catch (e: ApiException) {
+            if (e.code == 401) { app.session.signOut(); return@LaunchedEffect }
+            if (e.code < 0) data.offline = true
+        }
+        try { data.rows = api.catalogRows("home"); data.error = null } catch (e: ApiException) {
+            if (e.code == 401) { app.session.signOut(); return@LaunchedEffect }
+            if (data.rows == null) data.rows = emptyList()
+            data.error = e.message
+        }
     }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val retry: () -> Unit = { scope.launch { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { try { app.reconnect() } catch (e: Exception) { } }; data.reload++ } }
 
     val open: (Title) -> Unit = { t -> app.titles[t.id] = t; stack = stack + t.id }
     val back = { stack = stack.dropLast(1) }
@@ -127,12 +142,13 @@ fun MainShell(size: WindowSizeClass) {
                     else -> SettingsScreen(data, layout, open)
                 }
             }
+            if (data.offline && tab != Tab.Downloads) OfflineBanner(session.serverName, Modifier.align(androidx.compose.ui.Alignment.TopCenter), retry)
         }
     }
 
     if (layout.compact) {
         // phone / cover screen: bottom tabs, details take the whole screen
-        if (detail != null) key(detail.id) { Appear(detail.id, rise = 40f) { DetailScreen(detail, data, layout, open) { back() } } }
+        if (detail != null) key(detail.id) { GrowFrom(detail.id) { DetailScreen(detail, data, layout, open) { back() } } }
         else Box(Modifier.fillMaxSize().background(Nimbus.Bg)) {
             val floating = session.pref("bar", "minimal") == "floating"
             content(Modifier.padding(bottom = if (floating) 0.dp else 52.dp).then(if (floating) Modifier else Modifier.navigationBarsPadding()))
@@ -221,4 +237,22 @@ fun KidsBubble(modifier: Modifier = Modifier) {
         "kids", modifier.background(Nimbus.Accent, androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 1.dp),
         color = Color.White, fontSize = 10.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black, letterSpacing = 0.3.sp,
     )
+}
+
+/** Shown over a page when the server didn't answer: says so plainly and offers another go. Downloads keep working. */
+@Composable
+fun OfflineBanner(server: String?, modifier: Modifier = Modifier, onRetry: () -> Unit) {
+    Row(
+        modifier.statusBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+            .background(Nimbus.SurfaceHigh).border(1.dp, Nimbus.Line, androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f, fill = false)) {
+            Text("Can't reach ${server?.takeIf { it.isNotBlank() } ?: "the server"}", color = Nimbus.Text, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1)
+            Text("Your downloads still play.", color = Nimbus.Dim, fontSize = 12.sp, maxLines = 1)
+        }
+        Spacer(Modifier.width(10.dp))
+        Text("Try again", color = Nimbus.Sky, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+            modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).clickable(onClick = onRetry).padding(horizontal = 12.dp, vertical = 10.dp))
+    }
 }

@@ -30,7 +30,8 @@ data class Session(
 }
 
 /** One sign-in, kept until the user signs out (DataStore; the token never leaves the device). */
-class SessionStore(private val ctx: Context, private val scope: CoroutineScope) {
+/** `ephemeral`: nothing is read from or written to disk (the debug screen tour runs in its own process with a throw-away session). */
+class SessionStore(private val ctx: Context, private val scope: CoroutineScope, private val ephemeral: Boolean = false) {
     private val _state = MutableStateFlow(Session())
     val state: StateFlow<Session> = _state
     val current get() = _state.value
@@ -38,6 +39,7 @@ class SessionStore(private val ctx: Context, private val scope: CoroutineScope) 
     private fun k(n: String) = stringPreferencesKey(n)
 
     suspend fun load() {
+        if (ephemeral) { if (_state.value.deviceId.isEmpty()) _state.value = _state.value.copy(deviceId = "tour-device"); return }
         val p = ctx.store.data.first()
         var dev = p[k("deviceId")]
         if (dev.isNullOrEmpty()) {
@@ -58,6 +60,7 @@ class SessionStore(private val ctx: Context, private val scope: CoroutineScope) 
     fun update(f: (Session) -> Session) {
         val s = f(_state.value)
         _state.value = s
+        if (ephemeral) return
         scope.launch {
             ctx.store.edit { e ->
                 fun put(n: String, v: String?) { if (v == null) e.remove(k(n)) else e[k(n)] = v }

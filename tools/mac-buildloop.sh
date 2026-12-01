@@ -43,25 +43,62 @@ tools() {
 }
 # Screenshots of every display (a foldable has two: cover and inner) plus the app's own log lines and any crash.
 # Fixed adb commands only; files go through /data/local/tmp + adb pull so warnings never end up inside a PNG.
-capture_phone() {
-  rm -f "$LOGS"/screen*.png
-  { adb shell cmd display get-displays 2>&1; echo "--- wm size"; adb shell wm size 2>&1; echo "--- device state"; adb shell cmd device_state print-state 2>&1; } > "$LOGS/displays.txt"
+# shots <prefix>: one PNG per display, saved as <prefix>_<n>.png
+shots() {
   ids=$(adb shell dumpsys SurfaceFlinger --display-id 2>/dev/null | tr -d '\r' | grep -oE 'Display [0-9]+' | awk '{print $2}')
   n=0
   if [ -z "$ids" ]; then
-    adb shell screencap -p /data/local/tmp/nimbus_screen.png > /dev/null 2>&1 && adb pull /data/local/tmp/nimbus_screen.png "$LOGS/screen_0.png" > /dev/null 2>&1
+    adb shell screencap -p /data/local/tmp/nimbus_screen.png > /dev/null 2>&1 && adb pull /data/local/tmp/nimbus_screen.png "$1_0.png" > /dev/null 2>&1
   else
     for id in $ids; do
-      adb shell screencap -d "$id" -p "/data/local/tmp/nimbus_screen_$n.png" > /dev/null 2>&1 && adb pull "/data/local/tmp/nimbus_screen_$n.png" "$LOGS/screen_$n.png" > /dev/null 2>&1
+      adb shell screencap -d "$id" -p "/data/local/tmp/nimbus_screen_$n.png" > /dev/null 2>&1 && adb pull "/data/local/tmp/nimbus_screen_$n.png" "$1_$n.png" > /dev/null 2>&1
       adb shell rm -f "/data/local/tmp/nimbus_screen_$n.png" > /dev/null 2>&1
       n=$((n + 1))
     done
   fi
   adb shell rm -f /data/local/tmp/nimbus_screen.png > /dev/null 2>&1
+}
+capture_phone() {
+  rm -f "$LOGS"/screen*.png
+  { adb shell cmd display get-displays 2>&1; echo "--- wm size"; adb shell wm size 2>&1; echo "--- wm density"; adb shell wm density 2>&1
+    echo "--- font scale"; adb shell settings get system font_scale 2>&1; echo "--- device state"; adb shell cmd device_state print-state 2>&1; } > "$LOGS/displays.txt"
+  shots "$LOGS/screen"
   pid=$(adb shell pidof "$APP_ID" 2>/dev/null | tr -d '\r')
   if [ -n "$pid" ]; then adb logcat -d -t 400 --pid="$pid" '*:W' > "$LOGS/logcat.txt" 2>&1
   else echo "the app is not running (pidof $APP_ID found nothing): it may have crashed on start" > "$LOGS/logcat.txt"; fi
   adb logcat -d -b crash -t 200 > "$LOGS/logcat_crash.txt" 2>&1
+  adb logcat -d -t 200 -s StrictMode:D > "$LOGS/strictmode.txt" 2>&1      # slow work on the main thread (debug builds log it)
+}
+# The screen tour (debug builds): opens each screen of the app with invented data in a separate "tour" process and
+# photographs it. It never touches the real sign-in on the phone. It only runs when asked: writing a new word into
+# .buildlogs/tour.request starts one tour (optionally followed by the screen names to visit).
+TOUR_ALL="welcome connect signin setup profiles editprofile home search lists downloads you film show request player player_eps player_subs player_quality"
+tour_phone() {
+  adb devices 2>/dev/null | sed 1d | grep -q 'device$' || { status "tour: no phone connected"; return; }
+  set -- $(cat "$LOGS/tour.request" 2>/dev/null); shift
+  screens="$*"; [ -z "$screens" ] && screens="$TOUR_ALL"
+  mkdir -p "$LOGS/tour"; rm -f "$LOGS/tour"/*.png
+  status "tour: started"
+  adb logcat -c 2>/dev/null
+  for s in $screens; do
+    case "$s" in *[!a-z_]*) continue;; esac
+    adb shell am start -n "$APP_ID/$APP_ID.debug.TourActivity" --es screen "$s" > /dev/null 2>&1
+    sleep 3
+    shots "$LOGS/tour/$s"
+  done
+  tpid=$(adb shell pidof "$APP_ID:tour" 2>/dev/null | tr -d '\r')
+  [ -n "$tpid" ] && adb logcat -d -t 600 --pid="$tpid" '*:W' > "$LOGS/tour/logcat.txt" 2>&1
+  adb logcat -d -b crash -t 200 > "$LOGS/tour/logcat_crash.txt" 2>&1
+  { adb shell cmd device_state print-state 2>&1; adb shell wm size 2>&1; adb shell wm density 2>&1; adb shell settings get system font_scale 2>&1; } > "$LOGS/tour/device.txt"
+  adb shell am start -n "$APP_ID/$APP_ID.ui.MainActivity" > /dev/null 2>&1     # hand the phone back to the real app
+  status "tour: done ($(ls "$LOGS/tour"/*.png 2>/dev/null | wc -l | tr -d ' ') pictures)"
+}
+tour_check() {
+  [ -f "$LOGS/tour.request" ] || return
+  want=$(cat "$LOGS/tour.request" 2>/dev/null); [ -n "$want" ] || return
+  [ "$want" = "$(cat "$LOGS/tour.done" 2>/dev/null)" ] && return
+  echo "$want" > "$LOGS/tour.done"
+  tour_phone
 }
 
 build_android() {
@@ -122,5 +159,6 @@ while true; do
     [ -d android ] && build_android
     [ -d server-rs ] && build_rust
   fi
+  tour_check
   sleep 20
 done
