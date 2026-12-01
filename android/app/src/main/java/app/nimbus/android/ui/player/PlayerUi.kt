@@ -272,7 +272,7 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
     LaunchedEffect(hud) { if (hud != null && scrub == null) { delay(700); hud = null } }
     // TV: closing a panel puts focus back on the button it belongs to (also when the Menu key opened it)
     val lastSheet = remember { arrayOf("") }
-    val skipFocus = remember { androidx.compose.ui.focus.FocusRequester() }; val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val skipFocus = remember { androidx.compose.ui.focus.FocusRequester() }; val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }; val seekFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(sheet) {
         val button = when (sheet) { "subs" -> "Subtitles"; "audio" -> "Audio"; "more" -> "Quality"; "eps" -> "Episodes"; else -> null }
         if (button != null) TvFocus.focused("player", button) else if (lastSheet[0].isNotEmpty()) TvFocus.restore("player")
@@ -342,6 +342,7 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                             Modifier.weight(1f).padding(end = if (wideBar) 0.dp else 12.dp)
                                 // TV: the bar takes focus (Left / Right skip). Down from it is Play/Pause; Up is Skip intro when that is offered, else the Back arrow
                                 .then(if (wideBar) Modifier.focusProperties { down = playFocus; if (ui.skipLabel != null && sheet.isEmpty()) up = skipFocus } else Modifier)
+                                .focusRequester(seekFocus)
                                 .tvSeek(ui.seekStep) { act.seekBy(it); poke++ }.testTag("seek"), label = { v -> clock(v * ui.duration) },
                             onScrub = { v -> scrub = v * ui.duration; poke++ }, onDone = { scrub?.let { act.seekTo(it) }; scrub = null },
                         )
@@ -381,7 +382,7 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
             val lift by androidx.compose.animation.core.animateDpAsState(if (shown) (z.barPadV * 2 + 84).dp else 28.dp, androidx.compose.animation.core.tween(220), label = "skip")
             val upright = ui.videoBottom > 0 && ui.tabletopTop == 0
             val below = with(density) { ui.videoBottom.toDp() } + if (shown) 106.dp else 12.dp
-            Text(label, Modifier.focusRequester(skipFocus).then(if (upright) Modifier.align(Alignment.TopEnd).padding(top = below) else Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = lift)).tvPad(end = 24, bottom = 24).padding(end = 24.dp).clip(RoundedCornerShape(10.dp)).background(Color.White)
+            Text(label, Modifier.focusRequester(skipFocus).then(if (shown && !upright) Modifier.focusProperties { down = seekFocus } else Modifier).then(if (upright) Modifier.align(Alignment.TopEnd).padding(top = below) else Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = lift)).tvPad(end = 24, bottom = 24).padding(end = 24.dp).clip(RoundedCornerShape(10.dp)).background(Color.White)
                 .clickable(interactionSource = src, indication = null) { act.skip() }.padding(horizontal = 16.dp, vertical = 10.dp), color = Color(0xFF0F1218), fontWeight = FontWeight.Bold, fontSize = z.skipText.sp)
         }
 
