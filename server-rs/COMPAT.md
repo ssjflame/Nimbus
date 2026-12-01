@@ -3,6 +3,22 @@
 "Ported" means the Python server's HTTP tests for that area pass against the Rust binary in CI
 (workflow "Build server-rs"). Anything else is listed as written-but-unverified or not started.
 
+## Streaming answers: `Resp::stream`
+
+An answer whose size is not known up front (a conversion, a file relayed from another device) is a reader:
+
+```rust
+// src/http.rs
+Resp::stream(reader, "video/mp4")                 // reader: Box<dyn std::io::Read + Send>; 200, chunked, no-store
+    .with_header("X-Example", "1")                // more headers as usual; set `.status` for another code
+```
+
+The connection thread reads the reader in blocks and writes each as one HTTP chunk until it returns 0; a read error
+or a client that went away ends the answer, and the reader is dropped (put clean-up - killing a child process,
+closing an upstream connection - in its `Drop`). Nothing is buffered whole and no `Content-Length` is sent; for a
+known length with ranges keep using `Resp::file`. The parental scrub only rewrites JSON answers, so a stream passes through as it is.
+`src/legacystream.rs` (the old `/api/stream`) is the worked example.
+
 ## Parental filtering: nothing to do in your module
 
 Every JSON answer passes through `parental::filter_resp` (called from `features::after` in `handle_sync`), which
