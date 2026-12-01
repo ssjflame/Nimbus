@@ -37,6 +37,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 rustls-pemfile = "2"
 rcgen = "0.13"
+# linked devices (linkpake.rs): SPAKE2 / Diffie-Hellman over the 2048-bit MODP group, bit-compatible with linkpake.py
+num-bigint = "0.4"
 
 # small debug builds: no debug info, no incremental cache (a dev build of the dependencies is several GB otherwise)
 [profile.dev]
@@ -47,6 +49,10 @@ split-debuginfo = "off"
 [profile.dev.package."*"]
 opt-level = 0
 debug = false
+
+# modular exponentiation is ~50x slower unoptimised: keep it fast in debug builds too
+[profile.dev.package.num-bigint]
+opt-level = 3
 
 [profile.test]
 debug = 0
