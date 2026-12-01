@@ -80,9 +80,9 @@ fun GridBlock(items: List<Title>, layout: Layout, maxRows: Int = 2, progress: (T
 }
 
 @Composable
-fun TitleGrid(items: List<Title>, layout: Layout, modifier: Modifier = Modifier, top: Dp = 8.dp, progress: (Title) -> Float? = { null }, badge: (@Composable BoxScope.(Title) -> Unit)? = null, open: (Title) -> Unit) {
+fun TitleGrid(items: List<Title>, layout: Layout, modifier: Modifier = Modifier, top: Dp = 8.dp, progress: (Title) -> Float? = { null }, badge: (@Composable BoxScope.(Title) -> Unit)? = null, state: androidx.compose.foundation.lazy.grid.LazyGridState? = null, open: (Title) -> Unit) {
     LazyVerticalGrid(
-        columns = GridCells.Fixed(layout.gridCols()), modifier = modifier.fillMaxSize(),
+        columns = GridCells.Fixed(layout.gridCols()), modifier = modifier.fillMaxSize(), state = state ?: androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
         contentPadding = PaddingValues(start = layout.gutter, end = layout.gutter, top = top, bottom = 28.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -112,17 +112,21 @@ private fun HomeTopBar(solid: Boolean, layout: Layout, onProfile: () -> Unit) {
             .statusBarsPadding().padding(horizontal = layout.gutter),
     ) {
         Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (layout.compact) { Wordmark(21); Spacer(Modifier.width(8.dp)); KidsBubble() }
+            if (!layout.tv) { Wordmark(if (layout.compact) 21 else 23); Spacer(Modifier.width(8.dp)); KidsBubble() }      // TV shows it on the rail
             Spacer(Modifier.weight(1f))
             ProfileAvatar(30.dp, Modifier.clickable(onClick = onProfile))
         }
     }
 }
 
-/** Shows / Films / On my server: a centred strip between the hero's buttons and Continue Watching. */
+/** Shows / Films / On my server, between the hero's buttons and Continue Watching: centred under the centred phone hero,
+ *  on wider windows left-aligned on the same edge as the hero's Play / My List buttons. */
 @Composable
-private fun CategoryStrip(filter: String, onFilter: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+private fun CategoryStrip(filter: String, layout: Layout, onFilter: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 14.dp).then(if (layout.compact) Modifier else Modifier.padding(start = layout.gutter + 8.dp)),
+        horizontalArrangement = if (layout.compact) Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally) else Arrangement.spacedBy(8.dp),
+    ) {
         FilterChip("Shows", filter == "show") { onFilter(if (filter == "show") "all" else "show") }
         FilterChip("Films", filter == "movie") { onFilter(if (filter == "movie") "all" else "movie") }
         FilterChip("On my server", filter == "mine") { onFilter(if (filter == "mine") "all" else "mine") }
@@ -168,7 +172,7 @@ fun HomeScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit, onProfil
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = 28.dp)) {
             item("hero") { if (hero != null) Hero(hero, data, layout, open) else Spacer(Modifier.statusBarsPadding().height(64.dp)) }
-            item("filters") { CategoryStrip(filter) { filter = it } }
+            item("filters") { CategoryStrip(filter, layout) { filter = it } }
             if (continuing.isNotEmpty()) item("continue") {
                 RowSection(MediaRow("continue", "Continue Watching for ${app.session.current.profileName ?: "you"}", continuing, false), layout.card, layout.gutter, { progressOf(app, it) }, open)
             }
@@ -193,6 +197,13 @@ fun HomeScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit, onProfil
     }
 }
 
+/** Hero height on wide windows: 16:9 of the width, but never more than about half the window's height. */
+@Composable
+internal fun heroHeight(): Dp {
+    val cfg = androidx.compose.ui.platform.LocalConfiguration.current
+    return minOf(cfg.screenWidthDp * 9f / 16f, cfg.screenHeightDp * 0.48f).coerceAtLeast(220f).dp
+}
+
 @Composable
 private fun Hero(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> Unit) {
     val app = app(); val api = app.api; val ctx = LocalContext.current
@@ -200,9 +211,16 @@ private fun Hero(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     val playable = playableOf(app, t)
     @Suppress("UNUSED_VARIABLE") val v = data.version
     val inList = app.sync?.get("item/mylist/${t0.id}") != null
-    Box(Modifier.fillMaxWidth().then(if (layout.compact) Modifier.aspectRatio(0.74f) else Modifier.height(if (layout.expanded) 440.dp else 380.dp)).clickable { open(t0) }) {
-        AsyncImage(model = api?.abs(if (layout.compact) (t0.poster ?: t0.backdrop ?: t0.wide) else (t0.backdrop ?: t0.wide)), contentDescription = t0.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x33000000), 0.45f to Color.Transparent, 0.82f to Nimbus.Bg.copy(alpha = 0.92f), 1f to Nimbus.Bg)))
+    Box(Modifier.fillMaxWidth().then(if (layout.compact) Modifier.aspectRatio(0.74f) else Modifier.height(heroHeight())).clickable { open(t0) }) {
+        // wide windows: a 16:9-ish crop focused a little above the middle (faces, titles), never a stretched poster
+        AsyncImage(model = api?.abs(if (layout.compact) (t0.poster ?: t0.backdrop ?: t0.wide) else (t0.backdrop ?: t0.wide)), contentDescription = t0.title, contentScale = ContentScale.Crop,
+            alignment = if (layout.compact) Alignment.Center else androidx.compose.ui.BiasAlignment(0f, -0.35f), modifier = Modifier.fillMaxSize())
+        if (layout.compact) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x33000000), 0.45f to Color.Transparent, 0.82f to Nimbus.Bg.copy(alpha = 0.92f), 1f to Nimbus.Bg)))
+        else {
+            // a clean fade into the page at the bottom, and a soft shade on the left behind the title and buttons
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Nimbus.Bg.copy(alpha = 0.75f), 0.5f to Color.Transparent)))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x40000000), 0.25f to Color.Transparent, 0.6f to Color.Transparent, 0.88f to Nimbus.Bg.copy(alpha = 0.85f), 1f to Nimbus.Bg)))
+        }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = layout.gutter + 8.dp, vertical = 6.dp), horizontalAlignment = if (layout.compact) Alignment.CenterHorizontally else Alignment.Start) {
             if (t0.logo != null) AsyncImage(model = api?.abs(t0.logo), contentDescription = t0.title, contentScale = ContentScale.Fit, modifier = Modifier.height(72.dp).widthIn(max = 260.dp))
             else Text(t0.title, color = Color.White, style = MaterialTheme.typography.displaySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = if (layout.compact) TextAlign.Center else TextAlign.Start)
@@ -225,7 +243,7 @@ private fun Hero(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
 @Composable
 fun HomeSkeleton(layout: Layout) {
     Column(Modifier.fillMaxSize().shimmer()) {
-        Box(Modifier.fillMaxWidth().then(if (layout.compact) Modifier.aspectRatio(0.9f) else Modifier.height(380.dp)).background(Nimbus.Surface))
+        Box(Modifier.fillMaxWidth().then(if (layout.compact) Modifier.aspectRatio(0.9f) else Modifier.height(heroHeight())).background(Nimbus.Surface))
         repeat(2) {
             Box(Modifier.padding(start = layout.gutter, top = 22.dp).width(170.dp).height(16.dp).clip(RoundedCornerShape(6.dp)).background(Nimbus.Surface))
             Row(Modifier.padding(start = layout.gutter, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -236,23 +254,26 @@ fun HomeSkeleton(layout: Layout) {
 }
 
 @Composable
-fun SearchScreen(layout: Layout, open: (Title) -> Unit) {
+fun SearchScreen(layout: Layout, open: (Title) -> Unit, st: SearchState = remember { SearchState() }) {
     val app = app()
-    var q by rememberSaveable { mutableStateOf("") }
-    var mode by rememberSaveable { mutableStateOf("titles") }     // people only show under their own tab
-    var results by remember { mutableStateOf<List<Title>>(emptyList()) }
-    var people by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    // kept in BrowseData (outside this page), so the query, results and scroll survive fold / unfold, rotation and tab changes
+    var q by st::q
+    var mode by st::mode     // people only show under their own tab
+    var results by st::results
+    var people by st::people
     var person by remember { mutableStateOf<JsonObject?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(q) {
+        if (q == st.loaded) return@LaunchedEffect      // already have these results (page shown again)
         person = null
-        if (q.trim().length < 2) { results = emptyList(); people = emptyList(); return@LaunchedEffect }
+        if (q.trim().length < 2) { results = emptyList(); people = emptyList(); st.loaded = q; return@LaunchedEffect }
         delay(350); busy = true
         try {
             val o = app.api?.get("/api/catalog/search?q=${enc(q.trim())}&people=1")
             results = o?.get("results").arr().mapNotNull { it.obj()?.let(Title::from) }
             people = o?.get("people").arr().mapNotNull { it.obj() }
+            st.loaded = q
         } catch (e: Exception) { results = emptyList(); people = emptyList() }
         busy = false
     }
@@ -274,7 +295,7 @@ fun SearchScreen(layout: Layout, open: (Title) -> Unit) {
         when {
             busy && results.isEmpty() && people.isEmpty() -> Loading()
             q.trim().length < 2 -> Text("Find anything on your server or in the catalogue.", Modifier.padding(layout.gutter), color = Nimbus.Dim)
-            mode == "titles" -> if (results.isEmpty()) Text("Nothing found for “${q.trim()}”.", Modifier.padding(layout.gutter), color = Nimbus.Dim) else TitleGrid(results, layout, open = open)
+            mode == "titles" -> if (results.isEmpty()) Text("Nothing found for “${q.trim()}”.", Modifier.padding(layout.gutter), color = Nimbus.Dim) else TitleGrid(results, layout, open = open, state = st.grid)
             p != null -> Column {
                 Text(p.s("name") ?: "", Modifier.padding(horizontal = layout.gutter, vertical = 8.dp), style = MaterialTheme.typography.titleLarge, color = Nimbus.Text)
                 TitleGrid((p["knownForCredits"].arr().ifEmpty { p["credits"].arr() }).mapNotNull { it.obj()?.let(Title::from) }.distinctBy { it.id }, layout, open = open)

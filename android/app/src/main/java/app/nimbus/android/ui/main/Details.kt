@@ -96,8 +96,8 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     val cast = remember(extra) { extra?.get("castNames").arr().mapNotNull { it.str() }?.take(4) ?: emptyList() }
 
     Column(Modifier.fillMaxSize().background(Nimbus.Bg).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-        Box(Modifier.fillMaxWidth().then(if (layout.compact) Modifier.aspectRatio(16f / 10.5f) else Modifier.height(if (layout.tv) 230.dp else 320.dp))) {
-            AsyncImage(model = api?.abs(t.backdrop ?: t0.backdrop ?: t.wide), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        Box(Modifier.fillMaxWidth().then(if (layout.compact) Modifier.aspectRatio(16f / 10.5f) else Modifier.height(if (layout.tv) 230.dp else heroHeight()))) {
+            AsyncImage(model = api?.abs(t.backdrop ?: t0.backdrop ?: t.wide), contentDescription = null, contentScale = ContentScale.Crop, alignment = androidx.compose.ui.BiasAlignment(0f, -0.35f), modifier = Modifier.fillMaxSize())
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x66000000), 0.35f to Color.Transparent, 1f to Nimbus.Bg)))
             IconButton(onClick = onBack, modifier = Modifier.statusBarsPadding().padding(8.dp).size(40.dp).background(Color(0x80000000), CircleShape)) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
@@ -107,10 +107,8 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 else Text(t.title, style = MaterialTheme.typography.headlineMedium, color = Nimbus.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        // wide windows (unfolded foldable, tablet): details on the left, More like this fills the right side
-        val twoCol = !layout.compact && !layout.tv && similar.isNotEmpty()
-        Row(Modifier.fillMaxWidth()) {
-        Column(Modifier.weight(1f).padding(horizontal = layout.gutter)) {
+        // one column on every size, like the web: picture → title, facts, buttons, description → collection → More like this
+        Column(Modifier.fillMaxWidth().padding(horizontal = layout.gutter)) {
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 t.year?.let { Text("$it", color = Nimbus.Dim, fontSize = 14.sp) }
@@ -219,8 +217,10 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                     Text("Film ${collection["index"].int() ?: 1} of ${collection["total"].int() ?: 1}", color = Nimbus.Faint, fontSize = 12.sp)
                     Spacer(Modifier.height(10.dp))
                     Row(Modifier.widthIn(max = 560.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        listOf("Previous" to prev, "Next" to nxt).forEach { (label, c) ->
-                            if (c == null) Spacer(Modifier.weight(1f)) else Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Nimbus.Surface).clickable { open(c) }) {
+                        // only the films that exist, from the left: a lone sequel sits on the left, not floating on the right
+                        val films = listOf("Previous" to prev, "Next" to nxt).mapNotNull { (label, c) -> c?.let { label to it } }
+                        films.forEach { (label, c) ->
+                            Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Nimbus.Surface).clickable { open(c) }) {
                                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
                                     AsyncImage(model = api?.abs(c.wide), contentDescription = c.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                     Text(label.uppercase(), Modifier.padding(8.dp).background(Color(0xB3000000), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
@@ -231,6 +231,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                                 }
                             }
                         }
+                        if (films.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -254,19 +255,13 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 }
             }
 
-            if (similar.isNotEmpty() && !twoCol) {
+            if (similar.isNotEmpty()) {
                 Spacer(Modifier.height(24.dp))
                 SectionTitle("More like this")
                 Spacer(Modifier.height(10.dp))
             }
         }
-        if (twoCol) Column(Modifier.weight(0.78f).padding(top = 10.dp, end = layout.gutter)) {
-            SectionTitle("More like this")
-            Spacer(Modifier.height(10.dp))
-            GridBlock(similar, layout.copy(columns = 3, gutter = 0.dp), maxRows = 4, open = open)
-        }
-        }
-        if (similar.isNotEmpty() && !twoCol) GridBlock(similar, layout, maxRows = if (layout.compact) 4 else 2, open = open)
+        if (similar.isNotEmpty()) GridBlock(similar, layout, maxRows = if (layout.compact) 4 else 3, open = open)
         Spacer(Modifier.height(32.dp))
     }
 
