@@ -7857,7 +7857,8 @@ def _request_details(kind, tid):
 
 
 titlerequests.init(DATA, scan=lambda: scan_library(), details=_request_details, profiles=lambda: load_profiles(),
-                   legacy_manage=lambda h: h._can_manage_legacy())
+                   legacy_manage=lambda h: h._can_manage_legacy(),
+                   can_add=lambda user: accounts.has_perm(user, "canAddToServer"))
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
