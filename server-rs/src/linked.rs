@@ -1372,6 +1372,16 @@ pub fn start(app: Arc<App>) {
             std::thread::sleep(Duration::from_secs_f64(poll()));
         })
         .ok();
+    std::thread::Builder::new()
+        .name("request-sync".into())
+        .spawn(|| {
+            let every = std::env::var("NIMBUS_REQ_SYNC").ok().and_then(|v| v.parse::<f64>().ok()).filter(|v| *v > 0.0).unwrap_or(30.0);
+            loop {
+                std::thread::sleep(Duration::from_secs_f64(every));
+                crate::titlerequests::sync_outbox();
+            }
+        })
+        .ok();
 }
 
 // ---------------------------------------------------------------- finding servers on the home network
@@ -2002,7 +2012,8 @@ fn public_peer(p: &Value) -> Value {
     let free = st().target_cache.get(&pid).map(|t| t.1["free"].clone()).unwrap_or(Value::Null);
     let pending = p["status"] == "pending-in" || p["status"] == "pending-out";
     json!({"id": pid, "name": p.get("name"), "status": p.get("status"), "online": on, "via": via,
-           "grants": {"add": truthy(g.get("add")), "delete": truthy(g.get("delete")), "users": strs(&g["users"])},
+           "grants": {"add": truthy(g.get("add")), "delete": truthy(g.get("delete")), "users": strs(&g["users"]),
+                      "requests": g.get("requests") != Some(&Value::Bool(false))},
            "free": free, "films": films, "shows": shows, "lastSeen": p.get("lastSeen"), "added": p.get("added"),
            "check": if pending { p.get("check").cloned().unwrap_or(Value::Null) } else { Value::Null }})
 }
@@ -2206,6 +2217,9 @@ fn set_grant(body: &Value) -> Result<Value, String> {
             g["users"] = json!(seen);
         }
         g["add"] = json!(truthy(g.get("users")));
+        if let Some(b) = body.get("requests").and_then(|v| v.as_bool()) {
+            g["requests"] = json!(b); // may people on that device ask for titles here? (on by default)
+        }
         g["delete"] = json!(false); // linked people can never delete or change files here
         p["grants"] = g;
         save(&s);
@@ -2216,7 +2230,48 @@ fn set_grant(body: &Value) -> Result<Value, String> {
 fn target_info(p: &Value) -> Value {
     let g = p.get("grants").filter(|v| v.is_object()).cloned().unwrap_or(json!({}));
     let nd = settings()["noDownloads"] == true;
-    json!({"name": my_name(), "add": truthy(g.get("users")) && !nd, "delete": false, "users": strs(&g["users"]), "free": free_space(), "noDownloads": nd})
+    json!({"name": my_name(), "add": truthy(g.get("users")) && !nd, "delete": false, "users": strs(&g["users"]), "free": free_space(), "noDownloads": nd,
+           "requests": takes_requests(p)})
+}
+
+/// People on a linked device may ask for titles here unless this device's owner switched that off for it.
+/// A request is only a question: nothing reaches the library until someone here approves it.
+fn takes_requests(p: &Value) -> bool {
+    active(p) && p.get("grants").and_then(|g| g.get("requests")) != Some(&Value::Bool(false))
+}
+
+/// This server's name (for "Send to" lists).
+pub fn server_name() -> String {
+    if app().is_none() {
+        return String::new();
+    }
+    my_name()
+}
+
+/// Linked servers this person may send a title request to. Offline ones are listed too: the request waits.
+pub fn request_targets() -> Vec<Value> {
+    if app().is_none() {
+        return vec![];
+    }
+    let mut out = vec![];
+    for p in peers(Some("active")) {
+        let pid = s_of(&p, "id").to_string();
+        let on = online(&pid);
+        let t = if on { peer_target(&p) } else { st().target_cache.get(&pid).map(|x| x.1.clone()).unwrap_or(json!({"requests": true})) };
+        if t.get("requests") != Some(&Value::Bool(false)) {
+            out.push(json!({"id": pid, "name": if truthy(p.get("name")) { p["name"].clone() } else { json!("Linked server") }, "online": on}));
+        }
+    }
+    out
+}
+
+/// (status, json) from a linked server; (0, {}) when it can't be reached.
+pub fn peer_call(pid: &str, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
+    let p = match peer(pid) {
+        Some(p) if active(&p) => p,
+        _ => return (403, json!({"error": "That device isn't linked any more."})),
+    };
+    call(&p, method, path, body, 10, 1 << 20).unwrap_or((0, json!({})))
 }
 
 fn log(kind: &str, kw: Value) {
@@ -2327,7 +2382,8 @@ fn peer_target(p: &Value) -> Value {
     let ok = code == 200;
     let val = json!({"add": ok && truthy(j.get("add")), "free": if ok { j.get("free").cloned().unwrap_or(Value::Null) } else { Value::Null },
                      "users": if ok { strs(&j["users"]).iter().map(|u| u.to_lowercase()).collect::<Vec<_>>() } else { vec![] },
-                     "delete": ok && truthy(j.get("delete"))});
+                     "delete": ok && truthy(j.get("delete")),
+                     "requests": if ok { j.get("requests") != Some(&Value::Bool(false)) } else { st().target_cache.get(&pid).map(|x| x.1.get("requests") != Some(&Value::Bool(false))).unwrap_or(true) }});
     st().target_cache.insert(pid, (now(), val.clone()));
     val
 }
@@ -2521,6 +2577,22 @@ fn peer_api(req: &Req, p: &Value, method: &str, path: &str) -> Resp {
         let (code, out) = match body_of(req, 8 * 1024 * 1024) {
             Ok(b) => receive_grab(p, &b),
             Err(e) => (400, json!({"error": e})),
+        };
+        return Resp::json(&out, code);
+    }
+    if path == "/api/link/treq" && method == "POST" {
+        // one of their people asks for a title here / takes it back / asks how it's going
+        let b = match body_of(req, 64 * 1024) {
+            Ok(b) if b.is_object() => b,
+            _ => return Resp::error(400, "Bad request."),
+        };
+        if b["action"] == "create" && !takes_requests(p) {
+            log("request-refused", json!({"device": p.get("name"), "user": clean_text(&py_str(b.get("name")), 60), "title": clean_text(&py_str(b.get("title")), 200)}));
+            return Resp::error(403, &format!("{} doesn't take requests from {}.", my_name(), peer_label(p)));
+        }
+        let (code, out) = match app() {
+            Some(a) => crate::titlerequests::peer_receive(a, &pid, &py_str(p.get("name")), &b),
+            None => (503, json!({"error": "Not ready."})),
         };
         return Resp::json(&out, code);
     }
