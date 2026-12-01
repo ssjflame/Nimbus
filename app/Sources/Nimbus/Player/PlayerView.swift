@@ -381,7 +381,7 @@ private struct TrackMenu: View {
     static let maxRows: CGFloat = 5.5
     static let width: CGFloat = 372
 
-    enum Tab: String, CaseIterable { case audio = "Audio", subtitles = "Subtitles", picture = "Picture" }
+    enum Tab: String, CaseIterable { case audio = "Audio", subtitles = "Subtitles", picture = "Picture", quality = "Quality" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -495,6 +495,7 @@ private struct TrackMenu: View {
         case find                       // "Download subtitles…"
         case back                       // finder: back to the track list
         case result(SubSearchResult)    // finder: one online subtitle
+        case quality(StreamQuality)     // convert on the fly while streaming
     }
 
     private var rows: [Row] {
@@ -521,6 +522,8 @@ private struct TrackMenu: View {
             return grouped(model.audioGroups, open: showOtherAudio)
         case .picture:
             return model.availableViewModes.map { .view($0) }
+        case .quality:
+            return StreamQuality.allCases.map { .quality($0) }
         }
     }
 
@@ -540,6 +543,7 @@ private struct TrackMenu: View {
         case .off: return !model.subtitleTracks.contains(where: \.selected)
         case .track(let t): return t.selected
         case .view(let m): return m == model.viewMode
+        case .quality(let q): return q == model.streamQuality
         default: return false
         }
     }
@@ -556,6 +560,7 @@ private struct TrackMenu: View {
                 if tab == .audio { showOtherAudio.toggle() } else { showOtherSubs.toggle() }
             }
         case .view(let m): withAnimation(.easeOut(duration: 0.15)) { model.applyViewMode(m, announce: true) }
+        case .quality(let q): withAnimation(.easeOut(duration: 0.15)) { model.setStreamQuality(q) }
         case .find: withAnimation(.easeOut(duration: 0.15)) { cursor = nil; model.openSubtitleFinder() }
         case .back: withAnimation(.easeOut(duration: 0.15)) { cursor = nil; model.closeSubtitleFinder() }
         case .result(let r):
@@ -633,6 +638,9 @@ private struct TrackMenu: View {
         case .view(let m):
             PanelRow(title: m.label, detail: m.detail, selected: m == model.viewMode, highlighted: highlighted,
                      accent: model.accent) { activate(row) }
+        case .quality(let q):
+            PanelRow(title: q.label, detail: q.detail, selected: q == model.streamQuality, highlighted: highlighted,
+                     accent: model.accent) { activate(row) }
         case .find:
             PanelRow(title: "Download subtitles…", detail: "OpenSubtitles & SubDL · built-in tracks stay", selected: false,
                      highlighted: highlighted, accent: model.accent, leading: "arrow.down.circle", dimmed: true) { activate(row) }
@@ -665,6 +673,12 @@ private struct TrackMenu: View {
             Text(model.viewMode == .original
                  ? "Showing the picture exactly as encoded."
                  : "Z cycles Fit → Zoom → Fill. Cropping is display-only; your file is never changed.")
+                .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55))
+                .fixedSize(horizontal: false, vertical: true)
+        case .quality:
+            Text(model.streamQuality == .original
+                 ? "Playing the file exactly as it is. Pick a smaller size to have the server shrink it as it plays."
+                 : "The server is converting this as it plays. Your file is never changed.")
                 .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55))
                 .fixedSize(horizontal: false, vertical: true)
         }

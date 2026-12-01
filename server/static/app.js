@@ -4725,6 +4725,7 @@ function renderManage(app, tab) {
   if (tab === "settings") window.NimbusLists?.mountSettings(body);   // Settings → Lists · priority lists (lists.js)
   if (tab === "settings") window.NimbusFilters?.mountData(body);   // Settings → Data (filters.js)
   if (tab === "settings") window.NimbusLang?.mountPlayback(body);   // Settings → Playback · audio language (lang.js)
+  if (tab === "settings" && CAN_MANAGE) window.NimbusQuality?.mountSettings(body);   // Settings → Playback · streaming quality (quality.js)
   if (tab === "settings") window.NimbusEncode?.mountDefaults(body);   // Settings → Shrinking · languages & subtitles (encode.js)
   if (tab === "settings") {
     const foot = h(`<p class="set-foot"><button type="button" class="link-btn">Keyboard shortcuts</button> · press <kbd>?</kbd> anywhere</p>`);
