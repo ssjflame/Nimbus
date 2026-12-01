@@ -7,6 +7,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -20,6 +21,7 @@ import okhttp3.OkHttpClient
 interface PlayerEngine {
     fun createView(context: Context): View
     fun load(url: String, startMs: Long)
+    fun seekTo(ms: Long)
     fun play()
     fun pause()
     val isPlaying: Boolean
@@ -34,7 +36,7 @@ interface PlayerEngine {
 @OptIn(UnstableApi::class)
 class ExoEngine(context: Context, http: OkHttpClient) : PlayerEngine {
     private val player: ExoPlayer = ExoPlayer.Builder(context)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(http)))   // same client: pinned TLS + sign-in
+        .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, OkHttpDataSource.Factory(http))))   // same client: pinned TLS + sign-in
         .setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000)
         .build()
 
@@ -66,6 +68,7 @@ class ExoEngine(context: Context, http: OkHttpClient) : PlayerEngine {
         player.playWhenReady = true
     }
 
+    override fun seekTo(ms: Long) { player.seekTo(ms) }
     override fun play() { player.play() }
     override fun pause() { player.pause() }
     override val isPlaying get() = player.isPlaying

@@ -33,6 +33,8 @@ class NimbusApp : Application(), ImageLoaderFactory {
     private var cachedSync: Pair<String, SyncEngine>? = null
     private val syncLock = Mutex()
 
+    val downloads by lazy { app.nimbus.android.downloads.DownloadStore(this) }
+
     /** Titles handed between screens (details/player) without re-fetching. */
     val titles = HashMap<String, Title>()
 
