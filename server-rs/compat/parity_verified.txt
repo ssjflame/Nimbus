@@ -67,3 +67,11 @@
 /api/remote/test	remote
 /api/mediainfo	play
 /api/play	play
+/api/art/candidates	catalog
+/api/art/pin	catalog
+/api/library/filter	catalog
+/api/recs*	catalog
+/api/catalog/	catalog
+/api/p2p/status	p2p
+/api/p2p/settings	p2p
+/api/browse	accounts
