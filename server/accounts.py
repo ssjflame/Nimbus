@@ -19,9 +19,12 @@ import time
 import urllib.parse
 from pathlib import Path
 
-ROLES = ("owner", "coowner", "admin", "member")   # highest rank first
-_RANK = {"owner": 3, "coowner": 2, "admin": 1, "member": 0}
-PERMS = ("canAddToServer", "canDeleteFromServer", "canManageUsers")
+ROLES = ("owner", "admin", "member")   # highest rank first. Admin = everything but the owner-only things.
+_RANK = {"owner": 3, "admin": 2, "member": 0, "coowner": 2}   # "coowner" = the old name of admin (still accepted)
+PERMS = ("canAddToServer", "canDeleteFromServer", "canManageUsers")   # legacy names old clients read
+ROLES_V = 2
+GRANTS = ("download", "upload", "editLibrary", "approveRequests", "convert")   # can be given to a member (per device too)
+FIXED = ("delete", "settings", "users")                                          # owner and admins only
 MAX_PROFILES_PER_ACCOUNT = 10
 TOKEN_COOKIE = "nimbus_token"
 MAX_USERS = 50
@@ -45,9 +48,9 @@ _broken = False           # accounts.json exists but can't be read: other device
 
 
 class AuthError(Exception):
-    def __init__(self, code, msg, retry=None):
+    def __init__(self, code, msg, retry=None, extra=None):
         super().__init__(msg)
-        self.code, self.msg, self.retry = code, msg, retry
+        self.code, self.msg, self.retry, self.extra = code, msg, retry, extra
 
 
 class Auth(object):
@@ -66,8 +69,12 @@ class Auth(object):
         return self.user["role"] if self.user else None
 
     @property
-    def admin(self):   # may add to / edit the library
-        return has_perm(self.user, "canAddToServer")
+    def admin(self):   # may add to / edit the library from THIS device (any of download / upload / editLibrary)
+        return self.perms["canAddToServer"]
+
+    @property
+    def perms(self):   # effective permissions of this request: the person's, on this device
+        return device_perms(self.user, None if self.local else self.device, local=self.local)
 
 
 # ---------------------------------------------------------------- storage
@@ -84,7 +91,8 @@ def init(data_dir, **deps):
 
 
 def _blank():
-    return {"v": 1, "server": {}, "settings": {"requireLocalSignIn": False}, "users": [], "devices": [], "invites": []}
+    return {"v": 1, "server": {}, "settings": {"requireLocalSignIn": False}, "users": [], "devices": [], "invites": [],
+            "rolesV": ROLES_V}
 
 
 def _read(path):
@@ -111,11 +119,38 @@ def _load():
                     _broken = True   # never fall open: a damaged file must not silently turn sign-in off
         if not isinstance(d, dict):
             d = _blank()
+        _migrate_rights(d)   # before the defaults below fill in "rolesV"
         for k, v in _blank().items():
             if not isinstance(d.get(k), type(v)):
                 d[k] = v
         _cache = d
     return _cache
+
+
+def _migrate_rights(d):
+    """Three roles: owner, admin, member. Older files had owner / coowner / admin / member plus per-person switches:
+    coowner -> admin; the old admin -> member with the "can update this server" grant; a member keeps the grant
+    only if the old add switch was on. Returns True when something changed (saved with the next write)."""
+    if d.get("rolesV") == ROLES_V:
+        return False
+    for u in d.get("users") or []:
+        if not isinstance(u, dict):
+            continue
+        p = u.pop("perms", None)
+        add = p.get("canAddToServer") if isinstance(p, dict) else None
+        role = u.get("role")
+        if role == "coowner":
+            u["role"] = "admin"
+        elif role == "admin":
+            u["role"] = "member"
+            if add is not False:
+                u["grants"] = {g: True for g in GRANTS}
+        elif role != "owner":
+            u["role"] = "member"
+            if add is True:
+                u["grants"] = {g: True for g in GRANTS}
+    d["rolesV"] = ROLES_V
+    return True
 
 
 def reload():
@@ -319,27 +354,109 @@ def _token_hash(token):
 
 
 def rank(user):
-    """3 owner, 2 co-owner, 1 admin, 0 member, -1 nobody. A user may only change users of strictly lower rank."""
+    """3 owner, 2 admin, 0 member, -1 nobody. A user may only change users of strictly lower rank."""
     return _RANK.get(user.get("role"), 0) if user else -1
 
 
-def perms(user):
-    """Effective permissions: defaults from the role, then per-user switches set by an owner / co-owner."""
-    if not user:
-        return {k: False for k in PERMS}
-    r = rank(user)
-    out = {"canAddToServer": r >= 1, "canDeleteFromServer": r >= 2, "canManageUsers": r >= 2}
-    if r < 3:   # the owner always has everything
-        for k, v in (user.get("perms") or {}).items():
-            if k in out and isinstance(v, bool):
-                out[k] = v
-        if r < 2:
-            out["canManageUsers"] = False   # managing people is for the owner and co-owners only
+_LEGACY = {"canAddToServer": ("download", "upload", "editLibrary"), "canUpdateServer": ("download", "upload", "editLibrary"),
+           "canDeleteFromServer": ("delete",), "canManageUsers": ("users",)}
+_device_filters = []
+
+
+def add_device_filter(fn):
+    """fn(user, device, perms) -> perms, run last in device_perms: a device's limits may only take rights away."""
+    if fn not in _device_filters:
+        _device_filters.append(fn)
+
+
+def _grants(user):
+    g = user.get("grants") if user else None
+    return g if isinstance(g, dict) else {}
+
+
+def _holds(user, device, perm, any_device=False):
+    if rank(user) >= 2:
+        return True
+    if perm in FIXED:
+        return False
+    g = _grants(user).get(perm)
+    if g is True:
+        return True
+    if isinstance(g, list) and g:
+        return any_device or bool(device) and device.get("id") in g
+    return False
+
+
+def _with_legacy(out):
+    for name, parts in _LEGACY.items():
+        out[name] = any(out[x] for x in parts)
     return out
 
 
-def has_perm(user, perm):
-    return bool(perms(user).get(perm))
+def perms(user):
+    """What the PERSON holds on at least one device: the five grantable permissions plus delete / settings / users
+    (owner and admins only), and the legacy names old clients read."""
+    if not user:
+        return _with_legacy({k: False for k in GRANTS + FIXED})
+    return _with_legacy({k: _holds(user, None, k, any_device=True) for k in GRANTS + FIXED})
+
+
+def device_perms(user, device, local=False):
+    """Effective permissions on one device: the person's grants, narrowed to that device, minus whatever the device filters (limits.py) take away.
+    local = this computer acting as the owner (no device record)."""
+    if not user:
+        return _with_legacy({k: False for k in GRANTS + FIXED})
+    out = {k: _holds(user, device, k, any_device=local) for k in GRANTS + FIXED}
+    for fn in _device_filters:
+        try:
+            got = fn(user, device, dict(out))
+            out = {k: bool(out[k] and got.get(k)) for k in out} if isinstance(got, dict) else out
+        except Exception:
+            pass
+    return _with_legacy(out)
+
+
+def has_perm(user, device, perm=None):
+    """has_perm(user, device, perm): does this person hold perm on that device (device None = on any device)?
+    The old two-argument form has_perm(user, perm) still works."""
+    if perm is None:
+        device, perm = None, device
+    if device is None:
+        return bool(perms(user).get(perm))
+    return bool(device_perms(user, device).get(perm))
+
+
+# Which permission a "manage" route needs. First match wins; other writes need editLibrary, other reads any grant.
+_ROUTE_PERMS = (("/api/prowlarr/grab", "download"), ("/api/link/send", "download"), ("/api/vpn/", "download"),
+                ("/api/upload", "upload"), ("/api/titles/update", "editLibrary"), ("/api/titles", "upload"),
+                ("/api/encode", "convert"), ("/api/requests", "approveRequests"),
+                ("/api/subs/search", "editLibrary"), ("/api/tidy", "editLibrary"))
+
+
+def route_perm(path, method="GET"):
+    for prefix, perm in _ROUTE_PERMS:
+        if path == prefix or path.startswith(prefix if prefix.endswith("/") else prefix + "/"):
+            return perm
+    return "editLibrary" if method not in ("GET", "HEAD") else None
+
+
+def can_device_updates(h, legacy=True):
+    """True unless something narrower says no. limits.py wraps every can_* here, so on a device limited with
+    "can't add to or delete from the server" this answers False."""
+    return True
+
+
+def can(h, perm, legacy=False):
+    """May this request do `perm`? This computer acts as the owner; before accounts are set up the old rule decides.
+    Device limits (limits.py) are honoured through the wrapped can_* functions."""
+    a = getattr(h, "auth", None)
+    if a is None or not a.active:
+        return legacy
+    if not a.perms.get(perm):
+        return False
+    if perm in ("settings", "users"):
+        return bool(can_admin(h, legacy))
+    return bool(can_device_updates(h, True))
 
 
 def current_user(h):
@@ -435,7 +552,8 @@ def filter_json(h, obj):
 
 
 def _public_user(u):
-    return {"id": u["id"], "name": u["name"], "role": u["role"], "rank": rank(u), "perms": perms(u)}
+    return {"id": u["id"], "name": u["name"], "role": "admin" if u["role"] == "coowner" else u["role"], "rank": rank(u),
+            "perms": perms(u), "grants": {k: v for k, v in _grants(u).items() if k in GRANTS and (v is True or v)} if rank(u) < 2 else {}}
 
 
 def _find_user(d, uid=None, name=None):
@@ -477,6 +595,9 @@ def _new_device(d, user, name, platform):
 def _public_device(dev, current=None):
     out = {"id": dev["id"], "name": dev["name"], "platform": dev["platform"], "created": dev.get("created"),
            "lastSeen": dev.get("lastSeen"), "current": bool(current and current["id"] == dev["id"])}
+    with _lock:
+        owner = _find_user(_load(), uid=dev.get("userId"))
+    out["perms"] = device_perms(owner, dev)   # effective on this device
     out.update(_sec("device_extra", dev) or {})   # lastIp + via (lan | tailscale | internet | local)
     return out
 
@@ -578,37 +699,41 @@ def identify(h, url=None):
 
 
 def can_manage(h, legacy):
-    """Library/settings management. Before setup: the old host-only rule. After: this computer (acting as the owner)
-    or a signed-in user with canAddToServer (owner, co-owner, admin by default)."""
+    """Library management. Before setup: the old host-only rule. After: the permission this route needs
+    (route_perm: download / upload / editLibrary / approveRequests / convert), on this device."""
     a = getattr(h, "auth", None)
     if a is None or not a.active:
         return legacy
-    return a.admin
+    need = route_perm(urllib.parse.unquote(urllib.parse.urlparse(h.path).path), h.command)
+    p = a.perms
+    return bool(p[need]) if need else any(p[g] for g in GRANTS)
 
 
 def can_admin(h, legacy):
-    """Server settings (API keys, folders, remote access, backups, encoding, Prowlarr connection).
-    Before setup: the old host-only rule. After: this computer (the owner), or a signed-in owner / co-owner."""
+    """Server settings (API keys, folders, remote access, backups, Prowlarr connection).
+    Before setup: the old host-only rule. After: this computer (the owner), or a signed-in owner / admin."""
     a = getattr(h, "auth", None)
     if a is None or not a.active:
         return legacy
-    return rank(a.user) >= 2
+    return bool(a.perms["settings"])
 
 
 def can_delete(h, legacy):
-    """Deleting from the library. Before setup: the old host-only rule. After: canDeleteFromServer."""
+    """Deleting from the library. Before setup: the old host-only rule. After: the owner and admins only."""
     a = getattr(h, "auth", None)
     if a is None or not a.active:
         return legacy
-    return has_perm(a.user, "canDeleteFromServer")
+    return bool(a.perms["delete"])
 
 
 def can_use_prowlarr(h, legacy):
-    """Prowlarr search / grab. Before setup: this computer only. After: also any signed-in user with canAddToServer."""
+    """Prowlarr SEARCH. Before setup: this computer only. After: any signed-in person (where they may save a result
+    is decided per target: the "download" permission here, a linked device's own grants there).
+    Parental limits are checked by the caller (server.py): a restricted account / profile can't search at all."""
     a = getattr(h, "auth", None)
     if a is None or not a.active:
         return legacy
-    if not a.admin:
+    if not a.user:
         return False
     if a.local or a.loopback:
         return legacy
@@ -942,6 +1067,49 @@ def _need_manager(a):
         raise AuthError(403, "Only the server's owner or a co-owner can do that.")
 
 
+def _apply_grants(user, body, device_ids):
+    """PATCH/POST /api/users: {grants: {perm: true|false|[device ids]}} and the legacy {perms: {canAddToServer: bool}}."""
+    pb = body.get("perms")
+    if pb is not None:
+        if not isinstance(pb, dict) or any(k not in PERMS + ("canUpdateServer",) or not isinstance(v, bool) for k, v in pb.items()):
+            raise AuthError(400, "Unknown permission.")
+        if (pb.get("canDeleteFromServer") is True or pb.get("canManageUsers") is True) and rank(user) < 2:
+            raise AuthError(400, "Deleting, settings and people belong to the owner and admins. Make this person an admin instead.")
+        up = pb.get("canUpdateServer", pb.get("canAddToServer"))
+        if up is not None:
+            if rank(user) >= 2:
+                if up is False:
+                    raise AuthError(400, "An admin holds every permission. Change their role instead.")
+            elif up:
+                user["grants"] = {g: True for g in GRANTS}
+            else:
+                user.pop("grants", None)
+    gb = body.get("grants")
+    if gb is not None:
+        if not isinstance(gb, dict) or any(k not in GRANTS + FIXED for k in gb):
+            raise AuthError(400, "Unknown permission.")
+        if any(k in FIXED and v for k, v in gb.items()):
+            raise AuthError(400, "Deleting, settings and people belong to the owner and admins. Make this person an admin instead.")
+        if rank(user) >= 2:
+            raise AuthError(400, "An admin holds every permission. Change their role instead.")
+        g = dict(_grants(user))
+        for k, v in gb.items():
+            if k in FIXED:
+                continue
+            if v is True:
+                g[k] = True
+            elif v is False or v == []:
+                g.pop(k, None)
+            elif isinstance(v, list) and all(x in device_ids for x in v):
+                g[k] = sorted(set(v))
+            else:
+                raise AuthError(400, "Unknown device.")
+        if g:
+            user["grants"] = g
+        else:
+            user.pop("grants", None)
+
+
 def _lower(a, user):
     if rank(user) >= rank(a.user):
         raise AuthError(403, "You can only change people below your own role.")
@@ -1162,8 +1330,9 @@ def _route(h, a, url, path):
         role = body.get("role") or "member"
         if not name:
             raise AuthError(400, "Give the person a name.")
-        if role not in ("coowner", "admin", "member"):
-            raise AuthError(400, "Role must be coowner, admin or member.")
+        role = "admin" if role == "coowner" else role
+        if role not in ("admin", "member"):
+            raise AuthError(400, "Role must be admin or member.")
         if _RANK[role] >= rank(a.user):
             raise AuthError(403, "You can only add people below your own role.")
         with _lock:
@@ -1174,8 +1343,8 @@ def _route(h, a, url, path):
                 raise AuthError(400, "This server has reached its limit of %d accounts." % MAX_USERS)
             user = {"id": _new_id("u", {u["id"] for u in d["users"]}), "name": name, "role": role,
                     "created": int(time.time()), "pw": None}
-            if isinstance(body.get("perms"), dict):
-                user["perms"] = {k: v for k, v in body["perms"].items() if k in PERMS and isinstance(v, bool)}
+            if role == "member":
+                _apply_grants(user, body, set())
             d["users"].append(user)
             inv = _new_invite(d, user)
             _save()
@@ -1204,18 +1373,16 @@ def _route(h, a, url, path):
             if not sub and m == "PATCH":
                 role = body.get("role")
                 if role is not None:
-                    if role not in ("coowner", "admin", "member"):
-                        raise AuthError(400, "Role must be coowner, admin or member.")
+                    role = "admin" if role == "coowner" else role
+                    if role not in ("admin", "member"):
+                        raise AuthError(400, "Role must be admin or member.")
                     if _RANK[role] >= rank(a.user):
                         raise AuthError(403, "You can only give roles below your own.")
                     user["role"] = role
-                if "perms" in body:
-                    if not isinstance(body["perms"], dict) or any(k not in PERMS or not isinstance(v, bool)
-                                                                 for k, v in body["perms"].items()):
-                        raise AuthError(400, "Unknown permission.")
-                    p = dict(user.get("perms") or {})
-                    p.update(body["perms"])
-                    user["perms"] = p
+                    if role == "admin":
+                        user.pop("grants", None)
+                if "perms" in body or "grants" in body:
+                    _apply_grants(user, body, {x["id"] for x in d["devices"] if x["userId"] == user["id"]})
                 _save()
                 return _send(h, {"user": _public_user(user)})
             if not sub and m == "DELETE":
@@ -1230,13 +1397,78 @@ def _route(h, a, url, path):
 
     # ---- devices
     if path == "/api/devices" and m == "GET":
+        # your own devices. Owner / admins: ?all=1 = every device on the server, ?user=<id> = one person's
         _need_user(a)
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(h.path).query)
+        who, every = q.get("user", [a.uid])[0], q.get("all", [""])[0] == "1"
+        boss = rank(a.user) >= 2
         with _lock:
-            devs = [_public_device(x, a.device) for x in _load()["devices"] if x["userId"] == a.uid]
+            d = _load()
+            if (every or who != a.uid) and not boss:
+                raise AuthError(403, "You can only see your own devices.")
+            if not every and not _find_user(d, uid=who):
+                raise AuthError(404, "Unknown user.")
+            devs = []
+            for x in d["devices"]:
+                if every or x["userId"] == who:
+                    pd = _public_device(x, a.device)
+                    o = _find_user(d, uid=x["userId"])
+                    if (every or who != a.uid) and o:
+                        pd["user"] = {"id": o["id"], "name": o["name"], "role": _public_user(o)["role"]}
+                    pd["canChange"] = bool(boss and o and (o["id"] == a.uid or rank(o) < rank(a.user)))
+                    devs.append(pd)
         devs.sort(key=lambda x: (not x["current"], -(x["lastSeen"] or 0)))
         return _send(h, {"devices": devs})
 
     md = re.fullmatch(r"/api/devices/(d[0-9a-f]{10})", path)
+    if md and m == "PATCH":
+        # {name?} - your own device. {grants: {perm: bool}, password} - the owner / an admin switches a permission
+        # for THIS device of a member (their own password unless on this computer).
+        body = _body(h)
+        _need_user(a)
+        ruling = "grants" in body
+        if ruling:
+            if rank(a.user) < 2:
+                raise AuthError(403, "Only the server's owner or an admin can change what a device may do.")
+            if not a.local:
+                _guard(ip, a.user["name"])
+                if not _verify_pw(body.get("password"), a.user.get("pw")):
+                    if body.get("password"):
+                        _fail("ip", ip)
+                        _fail("user", a.user["name"].casefold())
+                    raise AuthError(403, "Enter your account password to change a device's permissions.", extra={"password": "required"})
+        with _lock:
+            d = _load()
+            dev = next((x for x in d["devices"] if x["id"] == md.group(1)), None)
+            target = _find_user(d, uid=dev["userId"]) if dev else None
+            ok = bool(dev) and dev["userId"] == a.uid
+            if dev and not ok and ruling:
+                ok = bool(target) and rank(target) < rank(a.user)
+            if not ok:
+                raise AuthError(404, "Unknown device.")
+            if ruling:
+                gb = body.get("grants")
+                if rank(target) >= 2:
+                    raise AuthError(400, "An admin holds every permission on all their devices. Use the device's limits instead.")
+                if not isinstance(gb, dict) or any(k not in GRANTS or not isinstance(v, bool) for k, v in gb.items()):
+                    raise AuthError(400, "Unknown permission.")
+                mine_ids = {x["id"] for x in d["devices"] if x["userId"] == target["id"]}
+                g = target.setdefault("grants", {})
+                for k, on in gb.items():
+                    cur = set(mine_ids) if g.get(k) is True else set(g.get(k) or []) & mine_ids
+                    (cur.add if on else cur.discard)(dev["id"])
+                    if cur:
+                        g[k] = sorted(cur)   # set per device: stays a list of devices
+                    else:
+                        g.pop(k, None)
+                if not g:
+                    target.pop("grants", None)
+            if isinstance(body.get("name"), str) and _clean_name(body["name"], 40):
+                dev["name"] = _clean_name(body["name"], 40)
+            _save()
+            out = _public_device(dev, a.device)
+        return _send(h, {"device": out})
+
     if md and m == "DELETE":
         _body(h)
         _need_user(a)

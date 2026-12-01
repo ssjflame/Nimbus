@@ -95,6 +95,8 @@ def init(data_dir, accounts=None, parental=None, activity=None, load_profiles=No
             _save()
     if accounts is not None and not _wrapped:
         _wrap_rights(accounts)
+        if hasattr(accounts, "add_device_filter"):
+            accounts.add_device_filter(perms_filter)
         _wrapped = True
     if accounts is not None:
         try:
@@ -146,7 +148,7 @@ def admin_level(user):
     if role in ("owner", "coowner"):
         return True
     acc = _acc()
-    return role == "admin" and "coowner" not in tuple(getattr(acc, "ROLES", ()) or ())
+    return role == "admin" and "coowner" not in tuple(getattr(acc, "ROLES", ()) or ())   # three roles: admin is the second rank
 
 
 def _rank(user):
@@ -261,6 +263,24 @@ def device_allows(h, what):
         return True
     lim = _limits_of(a)
     return not lim["noSettings"] if what == "settings" else not lim["noUpdate"]
+
+
+def perms_filter(user, device, perms):
+    """accounts.add_device_filter hook: what this device's limits leave of the person's permissions."""
+    if not device or not device.get("id"):
+        return perms
+    with _lock:
+        lim = _norm_limits(_rec(_load(), device))
+    out = dict(perms)
+    if lim["noUpdate"]:
+        for k in ("download", "upload", "editLibrary", "approveRequests", "convert", "delete"):
+            if k in out:
+                out[k] = False
+    if lim["noSettings"]:
+        for k in ("settings", "users"):
+            if k in out:
+                out[k] = False
+    return out
 
 
 def _wrap_rights(acc):

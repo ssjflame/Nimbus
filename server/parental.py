@@ -26,8 +26,8 @@ from pathlib import Path
 LADDER = ("U", "PG", "12", "15", "18")           # what a limit can be set to
 _LEVEL = {"U": 0, "PG": 1, "12A": 2, "12": 2, "15": 3, "18": 4, "R18": 4}
 KIDS_DEFAULT = "PG"                              # a Kids profile with no explicit limit
-RANK = {"owner": 4, "coowner": 3, "admin": 2, "member": 1}
-CONTROLLERS = ("owner", "coowner")
+RANK = {"owner": 4, "admin": 3, "coowner": 3, "member": 1}
+CONTROLLERS = ("owner", "admin", "coowner")
 MAX_LIST = 500                                   # allow / block entries per record
 PIN_TRIES, PIN_WINDOW = 5, 300
 
