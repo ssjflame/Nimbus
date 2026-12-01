@@ -147,7 +147,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
         // one column on every size, like the web: picture → title, facts, buttons, description → collection → More like this
         Column(Modifier.fillMaxWidth().padding(horizontal = layout.gutter).tvEnter(t0.id)) {      // TV: focus starts on Play (or Request)
             Spacer(Modifier.height(10.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {      // wraps on a 360dp phone instead of running off
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {      // wraps on a 360dp phone instead of running off
                 t.year?.let { Text("$it", color = Nimbus.Dim, fontSize = 14.sp) }
                 age?.let { AgeBadge(it) }
                 (if (t.isShow) t.episodes.map { it.season }.filter { it > 0 }.distinct().size.takeIf { it > 0 }?.let { "$it season${if (it == 1) "" else "s"}" } else runtime)?.let { Text(it, color = Nimbus.Dim, fontSize = 14.sp) }
