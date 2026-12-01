@@ -102,7 +102,7 @@ try:
     s,j=req("GET","/api/prowlarr/search?q=Movie&kind=movie&year=2025"); rec("search ok", s==200 and len(j.get("results",[]))>=5, s)
     rows={r["title"].split("-")[-1]: r for r in j.get("results",[])}
     rec("torrent with same-host downloadUrl gets grab id", bool(rows.get("AAA",{}).get("grab")))
-    rec("magnet result keeps magnet, no grab", rows.get("BBB",{}).get("magnet","").startswith("magnet:") and not rows["BBB"].get("grab"))
+    rec("magnet result keeps magnet and gets a grab id too", rows.get("BBB",{}).get("magnet","").startswith("magnet:") and bool(rows["BBB"].get("grab")))   # prowlarr.py _attach: a device can ask a server to open it
     rec("foreign-host downloadUrl gets no grab id", rows.get("FOREIGN",{}).get("grab")=="", rows.get("FOREIGN"))
     rec("usenet result gets no grab id", rows.get("USENET",{}).get("grab")=="", rows.get("USENET"))
     rec("raw downloadUrl never sent to the page", all("_dl" not in r and "downloadUrl" not in r for r in j.get("results",[])))
