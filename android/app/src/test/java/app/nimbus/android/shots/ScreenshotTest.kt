@@ -131,7 +131,7 @@ class ScreenshotTest {
     private fun shot(name: String, content: @Composable () -> Unit) {
         rule.mainClock.autoAdvance = false
         rule.setContent { NimbusTheme { content() } }
-        repeat(14) {      // let fake network answers arrive and animations settle
+        repeat(12) {      // let fake network answers arrive and animations settle (stops short of 3.5 s, when the player hides its controls)
             rule.mainClock.advanceTimeBy(250)
             Thread.sleep(60)
             shadowOf(Looper.getMainLooper()).idle()
