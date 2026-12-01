@@ -4827,7 +4827,7 @@ function renderManage(app, tab) {
   window.NimbusLists?.mountSettings(body);   // Settings → Lists · priority lists (lists.js)
   if (CAN_ADMIN) window.NimbusFilters?.mountData(body);   // Settings → Data · backups (filters.js) — owner / co-owner
   window.NimbusLang?.mountPlayback(body);   // Settings → Playback · audio language (lang.js)
-  if (CAN_ADMIN) window.NimbusQuality?.mountSettings(body);   // Settings → Playback · streaming quality (quality.js)
+  window.NimbusQuality?.mountSettings(body);   // Settings → Playback · quality: everyone's own default; the server's conversion settings for admins (quality.js)
   if (CAN_ADMIN) window.NimbusEncode?.mountDefaults(body);   // Settings → Shrinking · languages & subtitles (encode.js)
   if (CAN_MANAGE) window.NimbusVPN?.mountSettings(body, MANAGE_PARAMS.get("section") === "vpn");   // Settings → Downloads · VPN (vpnguard.js)
   window.NimbusAccount?.mountSettings(body);   // first card: Settings → Account · Devices · People (account.js)

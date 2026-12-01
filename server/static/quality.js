@@ -19,14 +19,19 @@
   // Saved as the profile's Settings choice, prefs["playback.quality"] (auto | highest | 1080p | 720p | 480p | datasaver),
   // which the servers also use when a native player starts without a quality. Inside the player: max / saver.
   const TO_PREF = { max: "highest", saver: "datasaver" }, FROM_PREF = { highest: "max", datasaver: "saver" };
+  // Optional override for this device only (localStorage), e.g. "Data saver" on a phone: beats the profile's choice.
+  const DEVKEY = "nimbus.quality.device";
+  function deviceOverride() { try { const v = localStorage.getItem(DEVKEY); return CHOICES.some((c) => c[0] === v) ? v : null; } catch (e) { return null; } }
+  function setDeviceOverride(v) { try { if (v) localStorage.setItem(DEVKEY, v); else localStorage.removeItem(DEVKEY); } catch (e) { /* private mode */ } }
   const CHOICES = [["auto", "Auto", "Changes with the connection so it never buffers"], ["max", "Highest available", "The file itself when this device can play it"],
     ["1080p", "1080p", "About 7 Mbit/s"], ["720p", "720p", "About 3 Mbit/s"], ["480p", "480p", "About 1.2 Mbit/s"], ["saver", "Data saver", "360p at about 0.7 Mbit/s"]];
-  function deviceDefault() {
+  function profileDefault() {
     let v = null;
     try { v = (typeof STATE !== "undefined" && STATE.prefs && STATE.prefs["playback.quality"]) || null; } catch (e) { v = null; }
     v = FROM_PREF[v] || v;
     return CHOICES.some((c) => c[0] === v) ? v : "auto";
   }
+  function deviceDefault() { return deviceOverride() || profileDefault(); }
   function setDeviceDefault(v) {
     if (typeof STATE === "undefined") return;
     const pv = TO_PREF[v] || v;
@@ -253,7 +258,7 @@
   }
 
   /* ---- Settings → Playback */
-  const NAMES = [["original", "Original (no conversion)"], ["auto", "Auto (fits the connection)"], ["2160p", "4K"], ["1080p", "1080p"], ["720p", "720p"], ["480p", "480p"], ["saver", "Data saver"]];
+  const NAMES = [["auto", "Auto (fits the connection)"], ["highest", "Highest available"], ["original", "Original (no conversion)"], ["2160p", "4K"], ["1080p", "1080p"], ["720p", "720p"], ["480p", "480p"], ["saver", "Data saver"]];
   function mountSettings(body) {
     if (!body || body.querySelector(".q-settings")) return;
     const sec = document.createElement("section");
@@ -262,8 +267,10 @@
     if (after && after.nextSibling) body.insertBefore(sec, after.nextSibling); else body.prepend(sec);
     const sel = (key, val) => `<select data-k="${key}">${NAMES.map(([id, n]) => `<option value="${id}" ${id === val ? "selected" : ""}>${n}</option>`).join("")}</select>`;
     const devRow = () => `
-        <label class="q-row q-dev-row"><span><b>Quality</b><small>${esc((CHOICES.find((c) => c[0] === deviceDefault()) || CHOICES[0])[2])}. Every player's Quality menu changes it for one film.</small></span>
-          <select data-dev-default>${CHOICES.map(([id, n]) => `<option value="${id}" ${id === deviceDefault() ? "selected" : ""}>${n}${id === "auto" ? " (default)" : ""}</option>`).join("")}</select></label>`;
+        <label class="q-row q-dev-row"><span><b>Quality</b><small>${esc((CHOICES.find((c) => c[0] === profileDefault()) || CHOICES[0])[2])}. For this profile on every device; each player's Quality menu changes it for one film.</small></span>
+          <select data-dev-default>${CHOICES.map(([id, n]) => `<option value="${id}" ${id === profileDefault() ? "selected" : ""}>${n}${id === "auto" ? " (default)" : ""}</option>`).join("")}</select></label>
+        <label class="q-row q-dev-row"><span><b>On this device</b><small>${deviceOverride() ? "Used here instead of the profile's choice" : "Follows the profile's choice"}</small></span>
+          <select data-dev-override><option value="">Same as profile</option>${CHOICES.map(([id, n]) => `<option value="${id}" ${id === deviceOverride() ? "selected" : ""}>${n}</option>`).join("")}</select></label>`;
     const draw = (s, msg) => {
       const c = (s && s.caps) || {};
       sec.innerHTML = `
@@ -276,14 +283,17 @@
         <label class="q-row"><span><b>Conversions at once</b><small>More needs a faster server</small></span>
           <select data-k="maxConcurrent">${[1, 2, 3, 4, 6, 8].map((n) => `<option ${n === s.maxConcurrent ? "selected" : ""}>${n}</option>`).join("")}</select></label>
         <label class="q-row q-check"><span><b>Hardware encoding</b><small>${c.h264_videotoolbox ? "Uses the Mac's video chip: fast and cool" : "Not available on this server — the processor does the work"}</small></span>
-          <input type="checkbox" data-k="hardware" ${s.hardware ? "checked" : ""} ${c.h264_videotoolbox ? "" : "disabled"}></label>` : ""}
+          <input type="checkbox" data-k="hardware" ${s.hardware && c.h264_videotoolbox ? "checked" : ""} ${c.h264_videotoolbox ? "" : "disabled"}></label>` : ""}
         <p class="q-msg">${esc(msg || "")}</p>`;
     };
     let last = null;
-    const load = () => fetch("/api/stream/settings", { cache: "no-store" }).then((r) => r.json()).then((s) => { last = s && s.lanDefault ? s : null; draw(last); }).catch(() => draw(null));
+    const admin = typeof CAN_ADMIN !== "undefined" && CAN_ADMIN;   // the server's conversion settings: owner / admins only
+    const load = () => !admin ? Promise.resolve() : fetch("/api/stream/settings", { cache: "no-store" }).then((r) => r.json()).then((s) => { last = s && s.lanDefault ? s : null; draw(last); }).catch(() => draw(null));
     sec.addEventListener("change", (e) => {
       const d = e.target.closest("[data-dev-default]");
       if (d) { setDeviceDefault(d.value); draw(last, "Saved"); return; }
+      const o = e.target.closest("[data-dev-override]");
+      if (o) { setDeviceOverride(o.value || null); draw(last, "Saved for this device"); return; }
       const el = e.target.closest("[data-k]"); if (!el) return;
       const k = el.dataset.k, val = k === "hardware" ? el.checked : k === "maxConcurrent" ? parseInt(el.value, 10) : el.value;
       post("/api/stream/settings", { [k]: val }).then(() => fetch("/api/stream/settings", { cache: "no-store" }).then((r) => r.json()).then((s) => { last = s; draw(s, "Saved"); }))
@@ -292,6 +302,6 @@
     draw(null); load();
   }
 
-  window.NimbusQuality = { mountSettings, choose, prepare, deviceDefault, setDeviceDefault, openMenu, levels, state: ctl };
+  window.NimbusQuality = { mountSettings, choose, prepare, deviceDefault, profileDefault, setDeviceDefault, setDeviceOverride, openMenu, levels, state: ctl };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watch); else watch();
 })();
