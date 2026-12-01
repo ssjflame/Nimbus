@@ -296,6 +296,10 @@ window.NimbusProwlarr = (() => {
       window.NimbusParental?.note("add", null, btn.closest(".prow-links")?.parentElement?.querySelector(".prow-name")?.textContent || "Prowlarr download");
       return typeof toast === "function" ? toast("Sent to your torrent app") : null;
     };
+    if (window.NimbusLinked?.chooseTarget) {   // linked devices: pick where it's saved (linked.js); "local" = here, as before
+      const where = await NimbusLinked.chooseTarget(btn, { magnet: btn.dataset.magnet || "", grab: btn.dataset.grab || "", title: btn.closest(".prow-links")?.parentElement?.querySelector(".prow-name")?.textContent || "" });
+      if (where !== "local") return;
+    }
     // VPN guard (vpnguard.js): check / switch the VPN on first; nothing is sent when the person backs out.
     btn.classList.add("busy"); btn.setAttribute("aria-busy", "true");
     let gate = { go: true };

@@ -138,7 +138,7 @@ def my_info(fresh=False):
     if hit is not None and not fresh and time.time() - _me_cache["at"] < 10:
         return dict(hit)
     info = _ctx["accounts"].server_info()
-    out = {"id": info.get("id", ""), "name": info.get("name") or "Nimbus", "urls": my_urls(), "v": 1}
+    out = {"id": info.get("id", ""), "name": os.environ.get("NIMBUS_LINK_NAME") or info.get("name") or "Nimbus", "urls": my_urls(), "v": 1}
     if info.get("fingerprint"):
         out["fingerprint"] = info["fingerprint"]
     _me_cache.update(at=time.time(), val=out)
@@ -660,6 +660,26 @@ def merge_into(val):
                 for k in ("poster", "backdrop", "logo", "description"):
                     if not home.get(k) and pt.get(k):
                         home[k] = pt[k]
+    rank = {"4K": 4, "1080p": 3, "720p": 2, "480p": 1}
+    for t in titles:
+        src = t.get("sources")
+        if not src or t.get("type") != "movie":
+            continue
+        for v in src:
+            v["label"] = "%s · %s" % (v.get("quality") or "Original", v.get("name") or "")
+            v["here"] = v.get("server") == "local"
+        # the version on this device plays by default; otherwise the best one that's reachable
+        if not any(v["here"] and v.get("video") for v in src):
+            best = max([v for v in src if v.get("online") and v.get("video")] or [None],
+                       key=lambda v: (rank.get(v.get("quality"), 0), v.get("size") or 0) if v else (0, 0))
+            if best and best.get("videoPath") != t.get("videoPath"):
+                for k in ("video", "videoPath", "subtitles", "native"):
+                    t[k] = copy.deepcopy(best.get(k))
+                t["available"] = True
+                t.pop("serverOffline", None)
+        for v in src:
+            v["selected"] = bool(v.get("videoPath")) and v.get("videoPath") == t.get("videoPath")
+        t["versions"] = src
     val["titles"] = titles
     return val
 
@@ -1673,17 +1693,22 @@ def _free():
 
 
 def set_grant(body):
+    """Who on a linked device may save downloads onto THIS device: always named people, never the whole device."""
     body = body if isinstance(body, dict) else {}
     with _lock:
         p = _load()["peers"].get(str(body.get("id") or ""))
         if not p or p.get("status") != "active":
             raise ValueError("That device isn't linked.")
         g = p.get("grants") if isinstance(p.get("grants"), dict) else {}
-        for k in ("add", "delete"):
-            if k in body:
-                g[k] = bool(body[k])
         if isinstance(body.get("users"), list):
-            g["users"] = [str(u).strip()[:60] for u in body["users"] if str(u).strip()][:50]
+            seen = []
+            for u in body["users"]:
+                u = re.sub(r"[\x00-\x1f<>]", "", str(u)).strip()[:60]
+                if u and u.lower() not in [x.lower() for x in seen]:
+                    seen.append(u)
+            g["users"] = seen[:50]
+        g["add"] = bool(g.get("users"))
+        g["delete"] = False          # linked people can never delete or change files here
         p["grants"] = g
         _save()
     return {"ok": True, "peer": public_peer(_peer(body["id"]))}
@@ -1692,7 +1717,7 @@ def set_grant(body):
 def target_info(peer):
     g = peer.get("grants") if isinstance(peer.get("grants"), dict) else {}
     st = settings()
-    return {"name": my_info()["name"], "add": bool(g.get("add")) and not st["noDownloads"], "delete": bool(g.get("delete")),
+    return {"name": my_info()["name"], "add": bool(g.get("users")) and not st["noDownloads"], "delete": False,
             "users": list(g.get("users") or []), "free": _free(), "noDownloads": st["noDownloads"]}
 
 
@@ -1745,13 +1770,13 @@ def receive_grab(peer, body):
     user = body.get("user") if isinstance(body.get("user"), dict) else {}
     uname = re.sub(r"[\x00-\x1f<>]", "", str(user.get("name") or "someone"))[:60]
     title = re.sub(r"[\x00-\x1f<>]", "", str(body.get("title") or ""))[:200]
-    if peer.get("status") != "active" or not g.get("add"):
+    if peer.get("status") != "active" or not g.get("users"):
         _log("add-refused", device=peer.get("name"), user=uname, title=title, why="not allowed")
         return 403, {"error": "%s hasn't allowed downloads from this device." % my_info()["name"]}
     if settings()["noDownloads"]:
         return 403, {"error": "%s doesn't store downloads." % my_info()["name"]}
     allowed = [u.lower() for u in g.get("users") or []]
-    if allowed and uname.lower() not in allowed:
+    if uname.lower() not in allowed:
         _log("add-refused", device=peer.get("name"), user=uname, title=title, why="person not allowed")
         return 403, {"error": "%s only takes downloads from certain people on %s." % (my_info()["name"], peer.get("name"))}
     torrent = None
@@ -1803,7 +1828,7 @@ def targets(h):
         if not online(p["id"]):
             continue
         t = _peer_target(p)
-        if t["add"] and (not t["users"] or who["name"].lower() in t["users"]):
+        if t["add"] and who["name"].lower() in t["users"]:
             out.append({"id": p["id"], "name": p.get("name"), "here": False, "free": t["free"]})
     default = st["defaultTarget"] if any(t["id"] == st["defaultTarget"] for t in out) else (out[0]["id"] if out else "")
     return {"targets": out, "default": default, "noDownloads": st["noDownloads"]}

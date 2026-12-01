@@ -1021,3 +1021,46 @@ to a server (incl. linked servers), call that server's `/api/vpn/ensure {kind:"g
 ## People in search
 `GET /api/catalog/search?q=…&people=1` adds `people: [{id, name, photo, department, knownFor}]` (people who match, from the same
 cached TMDB search; `id` works with `/api/catalog/person?id=`). Without `people=1` the answer is unchanged. Offline / no key: no `people` key.
+## Linked devices (linked.py) — several Nimbus libraries as one
+
+Every Nimbus install is a device; linked devices pool their libraries. The device an app is signed in to is its
+"home" device: it merges its own titles with each linked device's and all apps keep talking only to home.
+
+**Library.** `GET /api/library` (and everything built on it: rows, search, lists, recs, continue watching) already
+contains linked titles. A title that only a linked device has gets `id` / `videoPath` `linked:<deviceId>/<their path>`,
+`linked: <deviceId>`, and URLs under `/linked/<deviceId>/...` (media, subtitles, thumbnails) which the home device
+passes through (Range supported) — play them exactly like local ones, with the same token.
+- `servers: [{id, name, online, here?}]` — which devices have it (chip "On Mac · NAS").
+- Films: `versions: [{server: "local"|deviceId, name, label ("4K · Living-room NAS"), quality, size, here, online, selected, video, videoPath, subtitles}]`.
+  The same film on two devices is ONE title with two versions. Default: the copy on the home device, else the best
+  quality that is reachable. To play another version use that version's `video` / `videoPath` / `subtitles`.
+- Shows: episodes are merged per (season, episode); an episode from a linked device has `server: <deviceId>`.
+- A device that is off: its titles stay with `serverOffline: true`, `available: false` (or are left out with the
+  `hideOffline` setting); episodes of a show you partly have are left out until it is back.
+- Calls about one video (`/api/subs/list`, `/api/markers`, `/api/bars`, `/api/mediainfo`, `/api/subtrack`,
+  `/api/thumb`, `/api/stream/qualities`, `POST /api/stream/start|stop`) accept `linked:` ids and are answered by the
+  device that has the file; URLs in the answers come back under `/linked/<deviceId>/`.
+- Watch progress, ratings and lists stay on the home device only.
+
+**Direct play (Android / apps that can reach the other device).** `GET /api/link/play?video=linked:<id>/<path>` →
+`{server, online, proxy: "/linked/<id>/media/...", direct: [{url: "<base>/media/...?lt=<ticket>", tls, fingerprint}], expires}`.
+Try each `direct` URL (pin `fingerprint` for https), fall back to `proxy`. A ticket opens that one file only, for 6 h.
+
+**People using a device** (owner/co-owner unless noted):
+- `GET /api/link/status` → `{me:{id,name,films,shows,free}, peers:[{id,name,status: active|pending-out, online, via: lan|tailscale|internet|offline, films, shows, free, grants:{users:[..]}}], requests:[...], nearby:[{id,name}], settings, activity}`
+- `POST /api/link/code` → `{code:"482 913", expires, link:"nimbus://link?...", qr:"<svg…>"}` (10 min, single use)
+- `POST /api/link/join {code}` (6 digits, or the pasted link) — finds the other device on the network by itself
+- `POST /api/link/connect {id}` (a `nearby` device) → waits for `POST /api/link/approve {id}` on the other device; `decline`, `remove {id}`
+- `POST /api/link/settings {hideOffline?, noDownloads?, defaultTarget?}`
+- Sharing (what THIS device gives out): `GET /api/link/sharing`; `POST /api/link/sharing {scope: "all"|deviceId, add|remove: titleId|"root:<folderId>", mode: "all"|"only", reset}`.
+  Left-out titles never reach the other device's index and their files / tickets answer 403.
+- Hide (any signed-in person, their own view): `POST /api/link/hide {id|peer, everyone?}`, `POST /api/link/unhide {id|peer|all, everyone?}`, `GET /api/link/hidden`.
+- Saving downloads onto another device: `POST /api/link/grant {id, users:[names]}` on the receiving device (named people
+  only; linked people can never delete or change files). `GET /api/link/targets` → `{targets:[{id:"local"|deviceId,name,here,free}], default}`;
+  `POST /api/link/send {target, magnet | grab (Prowlarr result id), title}`.
+
+**Between devices** (header `X-Nimbus-Link: <fromId>.<unix time>.<nonce>.<HMAC-SHA256(secret, "req|METHOD|path?query|time|nonce")>`):
+`GET /api/link/hello`, `GET /api/link/library?etag=`, `GET /api/link/target`, `POST /api/link/grab`, `POST /api/link/unlink`,
+plus the media/subtitle/thumbnail/marker/bars/conversion paths above. Anything else → 403. Unsigned: `GET /api/link/info`,
+`POST /api/link/claim` (needs a live code), `POST /api/link/request` (home network only; waits for approval).
+Only direct links are merged: a device's index never contains what it got from its own linked devices.
