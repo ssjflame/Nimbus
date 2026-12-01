@@ -1,0 +1,3 @@
+Available network connection services in the current set (*=enabled):
+* (Disconnected)   00000000-AAAA-4AAA-8AAA-000000000001 VPN (ch.protonvpn.mac) "ProtonVPN"                      [VPN:ch.protonvpn.mac]
+* (Connected)      00000000-BBBB-4BBB-8BBB-000000000002 VPN (io.tailscale.ipn.macos) "Tailscale"                      [VPN:io.tailscale.ipn.macos]

@@ -1,8 +1,13 @@
 #!/bin/bash
 echo "scutil $*" >> "$VPNFAKE/calls"
 if [ "$1" = "--nc" ] && [ "$2" = "list" ]; then cat "$VPNFAKE/nc_list" 2>/dev/null; exit 0; fi
+if [ "$1" = "--nc" ] && [ "$2" = "status" ]; then
+  if [ -f "$VPNFAKE/connecting" ]; then echo "Connecting"; else grep -F "\"$3\"" "$VPNFAKE/nc_list" 2>/dev/null | head -1 | sed -E 's/^\* \(([A-Za-z ]+)\).*/\1/'; fi
+  echo "Extended Status <dictionary> {"; echo "}"; exit 0
+fi
 if [ "$1" = "--nc" ] && [ "$2" = "start" ]; then
   [ -f "$VPNFAKE/start_fail" ] && exit 1
+  [ -f "$VPNFAKE/start_connecting" ] && touch "$VPNFAKE/connecting"
   if [ -f "$VPNFAKE/start_connects" ]; then ( sleep 1; sed -i 's/(Disconnected)/(Connected)/' "$VPNFAKE/nc_list"; echo utun7 > "$VPNFAKE/iface" ) >/dev/null 2>&1 & fi
   exit 0
 fi

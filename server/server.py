@@ -8820,6 +8820,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json(nimbus_vpn.set_settings(body))
                 if path == "/api/vpn/connect":
                     return self.send_json(nimbus_vpn.connect())
+                if path == "/api/vpn/open":   # bring the VPN's own app to the front (the person presses Connect there)
+                    try:
+                        return self.send_json(nimbus_vpn.open_app(body.get("app") if isinstance(body.get("app"), str) else None))
+                    except ValueError as e:
+                        return self.send_error_json(400, str(e))
                 if path == "/api/vpn/qbt/bind":
                     try:
                         return self.send_json(nimbus_vpn.qbt_bind(unbind=body.get("unbind") is True))

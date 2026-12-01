@@ -1,0 +1,6 @@
+Network information
+
+IPv4 network interface information
+     en0 : flags      : 0x5 (IPv4,DNS)
+
+Network interfaces: en0
