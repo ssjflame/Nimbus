@@ -7419,7 +7419,9 @@ def get_markers(vid, kick=True):
         out["sources"] = res.get("sources") or {}
     if (res is None or stale) and kick and FFMPEG:
         _kick_markers(vid, is_ep, peers)
-    out["pending"] = det.is_pending(vid) and (res is None or stale)
+    # a partial result (intro published early, credits still being matched) stays pending, or clients stop polling
+    # and never see the credits marker
+    out["pending"] = det.is_pending(vid) and (res is None or stale or bool(res.get("partial")))
     out["queuePosition"] = det.queue_position(vid) if out["pending"] else None
     man = manual_markers().get(vid)
     if man:

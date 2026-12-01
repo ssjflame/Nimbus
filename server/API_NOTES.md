@@ -286,8 +286,21 @@ result's `hashMatch`) to skip it.
 ```
 - `queuePosition` (only while `pending`): 0 = being worked out right now, 1.. = jobs ahead of it + 1.
 - `source` = best source used (manual > chapters > fingerprint > heuristic); `sources` says per marker.
-- `pending: true` = still being worked out in the background → poll again in ~5–10 s (the first call starts the job).
+- `pending: true` = still being worked out in the background → poll again every **2 s while playing** (5 s while paused;
+  the first call starts the job). The intro is usually published within seconds (a quick pass over the first ~3.5 min of
+  the next episodes) while `credits` is still `null` and `pending` stays `true` — keep polling until `pending` is false.
   Starting playback (`/api/play`) also starts it for that episode's season.
+
+### Skip Intro / Next Episode timing (every client: web, Mac, Android, TV — same rule)
+- Evaluate on a clock of **≤ 250 ms** (player position callback or a 250 ms timer), never only on 1 s UI ticks.
+- **Skip Intro**: show while `position >= intro.start - 0.5` and `position < intro.end - 1`; tap → seek to `intro.end`.
+  Same for `recap` ("Skip Recap", takes precedence).
+- **Next Episode card**: show from `credits.start - 0.5` (if `credits.start` is past 50 % of the runtime). No credits
+  marker → `max(duration - 60, duration * 0.92)` for episodes. Never use the old "last 30 s" fallback.
+- Fetch markers as soon as the episode id is known (before the first frame), poll as above, refetch once at 80 % if
+  `credits` is still null, and call `/api/markers/prefetch` when a show's details page opens.
+- Detection error on the synthetic test season (`intros.py` v3): intro start within −1.1…+0.1 s, intro end within
+  ±0.1 s, credits within +0.2 s (negative = early, which is fine for a button).
 - Order: host corrections → container chapters (Intro/Opening/OP, Recap/Previously, Credits/Ending/ED/Outro) →
   audio fingerprints shared by episodes of the same season (intro 15–150 s near the start, credits = shared audio near the end)
   → a second, looser pass that looks for an intro already found in the season inside the episodes no pair matched

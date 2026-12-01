@@ -765,6 +765,7 @@ final class PlayerModel: ObservableObject {
             let mk = self.markers
             func f(_ d: Double?) -> String { d.map { String(format: "%.1f", $0) } ?? "–" }
             lines.append("markers: \(self.markersFetchLog) intro \(f(mk.introStart))–\(f(mk.introEnd)) recap \(f(mk.recapStart))–\(f(mk.recapEnd)) credits \(f(mk.creditsStart)) cue \(f(self.creditsCue))")
+            lines.append(self.markerWhy)
             self.debugLines = lines
         }
     }
@@ -825,7 +826,20 @@ final class PlayerModel: ObservableObject {
 
     var inCredits: Bool {
         guard let start = creditsCue else { return false }
-        return position >= start && position < duration - 0.5
+        return position >= start - 0.5 && position < duration - 0.5
+    }
+
+    /// One HUD line saying why Skip Intro / Next Episode is or isn't on screen right now.
+    var markerWhy: String {
+        let p = String(format: "%.1f", position)
+        if let l = skipLabel { return "skip: showing \(l) at \(p)" }
+        if let r = introRange {
+            if position < r.0 - 0.5 { return String(format: "skip: intro in %.1f s", r.0 - 0.5 - position) }
+            return "skip: intro over (\(p))"
+        }
+        let cue = creditsCue.map { String(format: "%.1f", $0) } ?? "–"
+        let next = !hasNext ? "no next ep" : creditsDismissed ? "dismissed" : inCredits ? "next ep showing" : "next ep at \(cue)"
+        return "skip: no intro marker\(markers.pending ? " yet (server still detecting)" : "") · \(next)"
     }
 
     private func checkMarkers() {
@@ -971,7 +985,7 @@ final class PlayerModel: ObservableObject {
         let id = item.id
         markerTask = Task { [weak self] in
             var failures = 0
-            for attempt in 0..<240 {
+            for attempt in 0..<600 {
                 guard let url = URL(string: "api/markers?id=\(HTTP.queryEscape(id))", relativeTo: baseURL) else { return }
                 let json = await HTTP.getJSON(url)
                 guard let self, !Task.isCancelled, self.item.id == id else { return }
@@ -1003,7 +1017,8 @@ final class PlayerModel: ObservableObject {
                 let src = (json["source"] as? String) ?? "?"
                 self.markersFetchLog = "\(src)\(m.pending ? " (pending, poll \(attempt + 1))" : "")"
                 if !m.pending { return }
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                // 2 s while the server is still detecting: the intro is usually published within seconds of starting
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
         }
     }
