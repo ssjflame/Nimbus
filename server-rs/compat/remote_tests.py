@@ -164,6 +164,9 @@ try:
     check("settings saved in config.json, nothing secret", cfgj["remote"]["mode"] == "off" and "key" not in json.dumps(cfgj["remote"]).lower())
     req("POST", "/api/remote/settings", {"mode": "portforward", "port": TPORT})
     H.stop_all()
+    for _ in range(50):                      # the old process may need a moment to let go of its ports
+        if not port_open(PORT) and not port_open(TPORT): break
+        time.sleep(0.2)
     H.start_server(app, env, PORT, library=lib)
     for _ in range(100):
         if port_open(TPORT): break
