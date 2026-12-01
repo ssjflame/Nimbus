@@ -3327,10 +3327,12 @@ async function fetchPlan(path, opts = {}) {
   const lang = STATE.prefs?.audioLang; if (lang) q.set("lang", lang);
   if (opts.audio != null) q.set("audio", opts.audio);
   if (opts.vt) q.set("vt", "1");
+  if (opts.mse) q.set("mse", "1");   // quality.js: one MediaSource for the whole film, so quality can change without stopping
   try { const r = await fetch("/api/play?" + q); return r.ok ? await r.json() : null; } catch { return null; }
 }
 async function startPlayback(v, path, src, start, opts = {}) {
   const el = $("#player");
+  if (MSClass && window.NimbusQuality && opts.mse == null) opts = { ...opts, mse: true };
   let plan = await fetchPlan(path, opts);
   if (P.video !== v) return;
   if (plan && plan.mode === "stream" && plan.vcopy && MSClass && !MSClass.isTypeSupported(plan.mime)) plan = await fetchPlan(path, { ...opts, vt: true });
@@ -3343,6 +3345,7 @@ async function startPlayback(v, path, src, start, opts = {}) {
       if (p2) plan = p2;
     }
   }
+  if (plan && window.NimbusQuality && NimbusQuality.prepare) plan = NimbusQuality.prepare(plan, opts);   // starting quality (Settings → Playback)
   P.plan = plan;
   if (!opts.keepTracks) {
     (plan?.embeddedSubs || []).forEach((sb) => addTrack(sb, false));
@@ -3379,6 +3382,7 @@ class MseStream {
         try {
           this.ms.duration = this.plan.duration || 36000;
           this.sb = this.ms.addSourceBuffer(this.plan.mime);
+          this.mime = this.plan.mime;
           this.sb.mode = "segments";
         } catch (e) { return reject(e); }
         this.onSeeking = () => this.ensure(this.v.currentTime);
@@ -3433,14 +3437,37 @@ class MseStream {
     this.from = null;
     this.load(t);
   }
-  async load(t, first = false) {
+  /** quality.js: carry on from ~5 s ahead in another rendition (same SourceBuffer, the picture never stops). */
+  async switchLevel(lv) {
+    if (this.dead) return;
+    const t = this.v.currentTime, end = this.loadedTo();
+    const at = this.isBuffered(t) ? Math.min(end, t + 5) : t;
+    const mime = lv.mime || this.plan.mime;
+    Object.assign(this.plan, { q: lv.q || null, vcopy: lv.vcopy, acopy: lv.acopy, mime });
+    this.gen++; try { this.ctrl?.abort(); } catch {}
+    await this.idle();
+    try {
+      if (this.ms.readyState === "open") this.sb.abort();
+      if (end > at + 0.1) { this.sb.remove(at, Infinity); await this.idle(); }
+      if (mime !== this.mime && this.sb.changeType) this.sb.changeType(mime);
+      this.mime = mime;
+    } catch {}
+    this.switches = (this.switches || []).filter((s) => s.at < at).concat([{ at, level: lv.id }]);
+    this.from = null; this.retries = 0;
+    this.load(at, !this.started, true);   // switched before the first picture: that load still owes open() its answer
+  }
+  /** media seconds fetched per wall-clock second while actually downloading (Auto's "can the connection keep up"). */
+  rate() { const m = this.meter; if (!m) return null; const secs = (performance.now() - m.t0 - m.idle) / 1000; const r = this.ranges().find(([a, b]) => m.start >= a - 0.5 && m.start <= b); return secs > 3 && r ? (r[1] - m.start) / secs : null; }
+  levelAt(t) { let id = null; for (const s of this.switches || []) if (s.at <= t + 0.05) id = s.level; return id; }
+  async load(t, first = false, quiet = false) {
     const gen = ++this.gen;
     try { this.ctrl?.abort(); } catch {}
     const ctrl = (this.ctrl = new AbortController());
     this.from = t;
-    $("#player")?.classList.add("loading");
+    if (!quiet) $("#player")?.classList.add("loading");
     const q = new URLSearchParams({ v: this.path, start: Math.max(0, t).toFixed(3), sid: this.sid, vc: this.plan.vcopy ? "1" : "0",
       ac: this.plan.acopy ? "1" : "0", audio: this.audio ?? "" });
+    if (this.plan.q) q.set("q", this.plan.q);   // quality.js: shrink to 1080p / 720p / 480p / saver as it streams
     let res = null;
     for (let attempt = 0; attempt < 2 && !res; attempt++) {
       try {
@@ -3458,17 +3485,19 @@ class MseStream {
     catch (e) { if (first) return this.firstData.reject(e); }
     const reader = res.body.getReader();
     let got = false;
+    this.meter = { t0: performance.now(), idle: 0, start: realStart };
     try {
       while (true) {
         const { value, done } = await reader.read();
         if (gen !== this.gen || this.dead) { reader.cancel().catch(() => {}); return; }
         if (done) break;
+        if (this.meter) this.meter.bytes = (this.meter.bytes || 0) + value.byteLength;
         await this.append(value);
         if (!got && this.loadedTo() > 0) {
           got = true;
-          if (first) { if (t > 0) this.v.currentTime = Math.max(realStart, t); this.firstData.resolve(); }
+          if (first) { if (t > 0) this.v.currentTime = Math.max(realStart, t); this.started = true; this.firstData.resolve(); }
         }
-        while (gen === this.gen && !this.dead && this.ahead() > 100) { await sleep(700); await this.evict(false); }  // stay ~100 s ahead
+        while (gen === this.gen && !this.dead && this.ahead() > 100) { const w = performance.now(); await sleep(700); await this.evict(false); if (this.meter) this.meter.idle += performance.now() - w; }  // stay ~100 s ahead
         if (gen !== this.gen || this.dead) { reader.cancel().catch(() => {}); return; }
       }
     } catch (e) {
@@ -3476,6 +3505,7 @@ class MseStream {
       if (first && !got) return this.firstData.reject(e);
     }
     if (gen !== this.gen || this.dead) return;
+    this.meter = null;   // fetched to the end: nothing left to measure
     const dur = this.plan.duration || 0;
     if (dur && this.loadedTo() < dur - 1.5 && this.retries < 3) { this.retries++; return this.load(this.loadedTo()); }  // stream cut short - carry on
     await this.idle();

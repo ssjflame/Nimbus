@@ -52,3 +52,18 @@
 .pl-btn.on[data-a="eps"] { color: var(--accent); }
 @media (max-height: 420px) { .pl-eps { max-height: calc(100% - 98px); } }
 @media (max-width: 520px) { .pl-eps { top: 8px; right: 8px; width: calc(100vw - 16px); } }
+
+/* Docked panels (Episodes, Subtitles/Audio, Quality): flush with the right edge, between the top bar and the control bar.
+   Wide windows give the picture the rest of the width instead of covering it. */
+.pl-eps { top: 76px; right: 0; bottom: 100px; max-height: none; border-radius: var(--r-xl) 0 0 var(--r-xl); box-shadow: -14px 0 40px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.06) inset; }
+.ple-list { min-height: 0; }
+.pl-menu { right: 0; bottom: 100px; border-radius: var(--r-xl, 16px) 0 0 var(--r-xl, 16px); max-height: calc(100% - 186px);
+  background: rgba(var(--bg-elev-rgb), .92); -webkit-backdrop-filter: blur(22px) saturate(1.2); backdrop-filter: blur(22px) saturate(1.2);
+  box-shadow: -14px 0 40px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.06) inset; }
+.pl-menu.open { animation: pleIn .2s cubic-bezier(.2,.8,.2,1); }
+@media (min-width: 1400px) {
+  .player.eps-open video { width: calc(100% - 336px); transition: width .22s cubic-bezier(.2,.8,.2,1); }
+  .player.eps-open::after { display: none; }
+}
+@media (max-height: 420px) { .pl-eps { top: 60px; bottom: 90px; } }
+@media (max-width: 520px) { .pl-eps { top: 60px; right: 0; width: min(336px, 100vw); } }
