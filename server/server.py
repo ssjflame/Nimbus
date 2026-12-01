@@ -7617,6 +7617,7 @@ import encode as nimbus_encode
 import recs as nimbus_recs
 import sync as nimbus_sync
 import remote as nimbus_remote
+import vpnguard as nimbus_vpn  # noqa: E402  (VPN check before downloads)
 import parental as nimbus_parental   # parental controls: rating limits, allow/block lists, profile PINs
 import activity as nimbus_activity   # who watched / downloaded / added / requested what
 
@@ -8213,6 +8214,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_error_json(502, str(e))
             if path == "/api/ping":   # reachability probe for apps choosing between LAN / direct / Tailscale: the id only
                 return self.send_json({"id": accounts.server_info().get("id", "")})
+            if path in ("/api/vpn/status", "/api/vpn/qbt"):   # VPN guard for downloads (vpnguard.py)
+                if not self.can_use_prowlarr():
+                    return self.send_error_json(403, "The VPN check belongs to people who can add to the server.")
+                if path.endswith("/qbt"):
+                    return self.send_json(nimbus_vpn.qbt_status() if self.is_local_host() else {"configured": False})
+                st = nimbus_vpn.status()
+                if not self.is_local_host():   # other devices: just whether the server's VPN is on
+                    st = {k: st[k] for k in ("active", "mode", "name", "canConnect", "platform") if k in st}
+                return self.send_json(st)
             if path == "/api/remote/status":   # remote access: addresses, HTTPS fingerprint, router rule (host only)
                 if not self.can_admin():
                     return self.send_error_json(403, "Remote access is set up on the computer running Nimbus.")
@@ -8616,6 +8626,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if path == "/api/remote/test":
                     return self.send_json(nimbus_remote.test_reachable())
                 return self.send_error_json(404, "Unknown remote endpoint")
+            if path.startswith("/api/vpn/"):   # VPN guard: check / switch on before a download, settings (vpnguard.py)
+                if not self.can_use_prowlarr() or n > 4096:
+                    self.close_connection = True
+                    return self.send_error_json(403, "The VPN check belongs to people who can add to the server.")
+                body = self.read_body_json() if n else {}
+                if not isinstance(body, dict):
+                    raise ValueError("Expected a JSON object.")
+                local = self.is_local_host()
+                if path == "/api/vpn/ensure":
+                    kind = "magnet" if body.get("kind") == "magnet" else "grab"
+                    st = nimbus_vpn.ensure(kind, local, connect_now=body.get("connect") is True)
+                    if not local:
+                        st = {k: st[k] for k in ("ok", "applies", "ask", "active", "mode", "name", "canConnect", "target", "wait") if k in st}
+                    return self.send_json(st)
+                if not local:   # settings and qBittorrent: only on the computer running Nimbus
+                    return self.send_error_json(403, "VPN settings are changed on the computer running Nimbus.")
+                if path == "/api/vpn/settings":
+                    return self.send_json(nimbus_vpn.set_settings(body))
+                if path == "/api/vpn/connect":
+                    return self.send_json(nimbus_vpn.connect())
+                if path == "/api/vpn/qbt/bind":
+                    try:
+                        return self.send_json(nimbus_vpn.qbt_bind(unbind=body.get("unbind") is True))
+                    except nimbus_vpn.QbtError as e:
+                        return self.send_error_json(502, str(e))
+                return self.send_error_json(404, "Unknown VPN endpoint")
             if path == "/api/prowlarr/grab":   # .torrent via Prowlarr -> default torrent app (host only)
                 if not self.can_use_prowlarr():
                     self.close_connection = True
@@ -8626,6 +8662,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = self.read_body_json()
                 if not isinstance(body, dict) or not isinstance(body.get("id"), str) or len(body["id"]) > 64:
                     raise ValueError("Expected a result id.")
+                if not nimbus_vpn.allow_grab(body.get("anyway") is True):   # the .torrent opens on this computer
+                    return self.send_json({"error": "Your VPN isn't connected.", "vpn": True}, 409)
                 try:
                     return self.send_json(prowlarr.grab(load_config(), body["id"], str(DATA / "torrents")))
                 except prowlarr.ProwlarrError as e:
@@ -9164,6 +9202,7 @@ def main():
             threading.Thread(target=_watch_parent, daemon=True, name="parent-watch").start()
     except Exception:
         pass
+    nimbus_vpn.init({"load_config": load_config, "save_config": lambda c: write_json(CONFIG_FILE, c)})
     try:   # remote access: HTTPS / LAN / Tailscale listeners + local-network discovery (remote.py)
         nimbus_remote.init({"data_dir": DATA, "load_config": load_config, "save_config": lambda c: write_json(CONFIG_FILE, c),
                             "handler_cls": Handler, "server_cls": Server, "port": port, "bound_host": host,

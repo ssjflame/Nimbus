@@ -1,0 +1,36 @@
+/* VPN guard: pill in the Prowlarr sheets, the "VPN isn't connected" sheet, Settings → Downloads · VPN */
+.vpn-pill { display: inline-flex; align-items: center; gap: 6px; margin: 6px 0 0; padding: 3px 11px 3px 8px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
+  color: var(--text-dim); background: rgba(var(--accent-rgb), .10); border: 1px solid var(--border, rgba(255,255,255,.1)); width: fit-content; }
+.vpn-pill[hidden] { display: none; }
+.vpn-pill.on { color: #9fd3a9; border-color: rgba(70, 211, 105, .35); background: rgba(70, 211, 105, .10); }
+.vpn-pill svg { flex: none; }
+
+.vpn-wrap { z-index: 460; place-items: center; }
+.review.vpn-sheet { width: min(460px, 100%); text-align: center; padding: 30px 28px 24px; }
+.vpn-sheet h2 { margin: 10px 0 6px; font-size: 22px; }
+.vpn-sheet .rv-sub { margin: 0 auto 20px; max-width: 36ch; line-height: 1.45; }
+.vpn-icon { width: 46px; height: 46px; margin: 0 auto; border-radius: 50%; display: grid; place-items: center; color: var(--accent); background: rgba(var(--accent-rgb), .14); }
+.vpn-icon svg { width: 22px; height: 22px; }
+.vpn-actions { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.vpn-actions .btn { min-width: 220px; justify-content: center; }
+.vpn-actions .small-btn { padding: 9px 18px; }
+.vpn-actions .link-btn { font-size: 13px; color: var(--text-dim); }
+.vpn-wait { display: inline-flex; align-items: center; gap: 10px; color: var(--text-dim); font-size: 14px; padding: 8px 0; }
+
+.vpn-card .vpn-form { margin: 4px 0 10px; }
+.vpn-card select { width: 100%; }
+.vpn-card [hidden] { display: none !important; }
+.vpn-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 4px 0 6px; }
+.vpn-msg, .vpn-qmsg { font-size: 13.5px; color: var(--text-dim); }
+.vpn-bad { color: var(--danger, #ff8a80); }
+.vpn-qbt { margin-top: 14px; border-top: 1px solid var(--border, rgba(255,255,255,.08)); padding-top: 12px; }
+.vpn-qbt > summary { cursor: pointer; font-weight: 700; font-size: 14.5px; list-style: none; display: flex; align-items: center; gap: 8px; }
+.vpn-qbt > summary::-webkit-details-marker { display: none; }
+.vpn-qbt > summary::before { content: "▸"; color: var(--text-dim); transition: transform .15s; }
+.vpn-qbt[open] > summary::before { transform: rotate(90deg); }
+.vpn-qbt > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+.vpn-qbt > .set-sub { margin: 10px 0 8px; }
+.vpn-steps { margin: 0 0 12px 20px; padding: 0; font-size: 13.5px; line-height: 1.6; color: var(--text); }
+.vpn-keep, .vpn-qbtns { grid-column: 1 / -1; }
+.vpn-keep { margin: 0; }
+.vpn-qbtns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

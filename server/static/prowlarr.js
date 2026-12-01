@@ -296,10 +296,16 @@ window.NimbusProwlarr = (() => {
       window.NimbusParental?.note("add", null, btn.closest(".prow-links")?.parentElement?.querySelector(".prow-name")?.textContent || "Prowlarr download");
       return typeof toast === "function" ? toast("Sent to your torrent app") : null;
     };
+    // VPN guard (vpnguard.js): check / switch the VPN on first; nothing is sent when the person backs out.
+    btn.classList.add("busy"); btn.setAttribute("aria-busy", "true");
+    let gate = { go: true };
+    try { if (window.NimbusVPN) gate = await NimbusVPN.before(btn.dataset.magnet ? "magnet" : "grab"); }
+    finally { btn.classList.remove("busy"); btn.removeAttribute("aria-busy"); }
+    if (!gate.go) return;
     if (btn.dataset.magnet) { openMagnet(btn.dataset.magnet); sent(); return; }
     btn.classList.add("busy"); btn.setAttribute("aria-busy", "true");
     try {
-      const res = await api("/api/prowlarr/grab", { id: btn.dataset.grab });
+      const res = await api("/api/prowlarr/grab", gate.anyway ? { id: btn.dataset.grab, anyway: true } : { id: btn.dataset.grab });
       if (res && res.magnet) openMagnet(res.magnet);
       sent();
     } catch (e) {

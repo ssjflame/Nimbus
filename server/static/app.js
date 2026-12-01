@@ -4732,6 +4732,7 @@ function renderManage(app, tab) {
   if (tab === "settings") window.NimbusLang?.mountPlayback(body);   // Settings → Playback · audio language (lang.js)
   if (tab === "settings" && CAN_MANAGE) window.NimbusQuality?.mountSettings(body);   // Settings → Playback · streaming quality (quality.js)
   if (tab === "settings") window.NimbusEncode?.mountDefaults(body);   // Settings → Shrinking · languages & subtitles (encode.js)
+  if (tab === "settings") window.NimbusVPN?.mountSettings(body, MANAGE_PARAMS.get("section") === "vpn");   // Settings → Downloads · VPN (vpnguard.js)
   if (tab === "settings") window.NimbusAccount?.mountSettings(body);   // first card: Settings → Account · Devices · People (account.js)
   if (tab === "settings") {
     const foot = h(`<p class="set-foot"><button type="button" class="link-btn">Keyboard shortcuts</button> · press <kbd>?</kbd> anywhere</p>`);
