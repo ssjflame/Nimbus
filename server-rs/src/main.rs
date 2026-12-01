@@ -37,6 +37,7 @@ mod state;
 mod subs;
 mod sync;
 mod titlerequests;
+mod titles;
 mod transcode;
 mod unported;
 mod util;
@@ -374,6 +375,28 @@ async fn handler_p2p(State(app): State<Arc<App>>, request: Request) -> Response 
     serve_request(app, None, false, request).await
 }
 
+/// Write a request body to `dest` as it arrives (no size limit; the caller removes the file when done).
+async fn spool_body(mut body: AxBody, dest: &std::path::Path) -> Result<u64, ()> {
+    use axum::body::HttpBody;
+    use tokio::io::AsyncWriteExt;
+    let mut f = tokio::fs::File::create(dest).await.map_err(|_| ())?;
+    let mut n = 0u64;
+    loop {
+        match std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await {
+            None => break,
+            Some(Ok(frame)) => {
+                if let Ok(data) = frame.into_data() {
+                    n += data.len() as u64;
+                    f.write_all(&data).await.map_err(|_| ())?;
+                }
+            }
+            Some(Err(_)) => return Err(()),
+        }
+    }
+    f.flush().await.map_err(|_| ())?;
+    Ok(n)
+}
+
 const P2P_PEER: &str = "192.0.2.1"; // TEST-NET-1: a public-looking address no real device has
 
 async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, request: Request) -> Response {
@@ -413,11 +436,28 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
         r.headers_mut().insert("connection", axum::http::HeaderValue::from_static("close"));
         return r;
     }
-    // a backup to restore is the one large upload
-    let limit = if parts.uri.path() == "/api/backup/import" { backup::MAX_ZIP + 1024 * 1024 } else { MAX_BODY };
-    let bytes = match axum::body::to_bytes(body, limit).await {
-        Ok(b) => b.to_vec(),
-        Err(_) => return plain_error(400, "Request too large.", head),
+    // files added to the library (POST /api/upload) are written to a spool file as they arrive, not held in memory;
+    // the route moves it into place (titles.rs) and whatever is left is removed below
+    headers.remove("x-nimbus-spool");
+    let mut spool: Option<std::path::PathBuf> = None;
+    let bytes = if method == "POST" && parts.uri.path() == "/api/upload" {
+        let dir = app.lib.data_dir().join("uploads");
+        let _ = std::fs::create_dir_all(&dir);
+        let f = dir.join(format!("{}.part", rand::random::<u64>()));
+        if spool_body(body, &f).await.is_err() {
+            let _ = std::fs::remove_file(&f);
+            return plain_error(400, "Upload was interrupted", head);
+        }
+        headers.insert("x-nimbus-spool".into(), f.to_string_lossy().into_owned());
+        spool = Some(f);
+        Vec::new()
+    } else {
+        // a backup to restore is the one large upload
+        let limit = if parts.uri.path() == "/api/backup/import" { backup::MAX_ZIP + 1024 * 1024 } else { MAX_BODY };
+        match axum::body::to_bytes(body, limit).await {
+            Ok(b) => b.to_vec(),
+            Err(_) => return plain_error(400, "Request too large.", head),
+        }
     };
     let range = headers.get("range").cloned();
     let req = Req {
@@ -433,6 +473,9 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
         Ok(r) => r,
         Err(_) => Resp::error(500, "Something went wrong on the server."),
     };
+    if let Some(f) = spool {
+        let _ = std::fs::remove_file(f);
+    }
     if public && resp.status >= 500 {
         resp = Resp::error(resp.status, "Something went wrong on the server."); // no file paths / internals to internet visitors
     }

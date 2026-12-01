@@ -638,6 +638,53 @@ impl Library {
         }
     }
 
+    /// Nimbus's data folder (next to config.json).
+    pub fn data_dir(&self) -> PathBuf {
+        self.inner.data.clone()
+    }
+
+    /// lib_path in server.py: the path an id names, not yet checked to be inside a library folder.
+    pub fn path_of(&self, rel: &str) -> Option<PathBuf> {
+        self.inner.lib_path(&self.inner.roots(), rel)
+    }
+
+    /// root_of_rel in server.py: the folder an id belongs to ("@id/…" or the main library).
+    pub fn root_of_rel(&self, rel: &str) -> Option<Root> {
+        let id = match rel.strip_prefix('@') {
+            Some(rest) => rest.split('/').next().unwrap_or(""),
+            None => "main",
+        };
+        self.inner.roots().into_iter().find(|r| r.id == id)
+    }
+
+    /// A folder with "Tidy & rename files here" off: Nimbus keeps that folder's metadata in its own data folder.
+    pub fn read_only_rel(&self, rel: &str) -> bool {
+        self.root_of_rel(rel).map(|r| !r.main && !r.rename).unwrap_or(false)
+    }
+
+    /// info_path_for in server.py: folder/info.json, File.json beside a loose file, or the overlay in data/overlay.
+    pub fn info_path_for(&self, node: &Path, key: &str) -> PathBuf {
+        if is_virtual(key) || self.read_only_rel(key) {
+            let _ = std::fs::create_dir_all(self.inner.data.join("overlay"));
+            return overlay_path(&self.inner.data, key);
+        }
+        if node.is_dir() {
+            node.join("info.json")
+        } else {
+            node.with_file_name(format!("{}.json", stem_of(node)))
+        }
+    }
+
+    /// A title's info.json with Nimbus's overlay on top (title_info in server.py).
+    pub fn title_info(&self, node: &Path, key: &str) -> Value {
+        self.inner.new_scan().title_info(node, Some(key))
+    }
+
+    /// media_url in server.py.
+    pub fn media_url(&self, p: &Path) -> Value {
+        self.inner.new_scan().media_url(Some(p))
+    }
+
     /// The library id of a file inside one of the folders ("" when outside).
     pub fn rel_of(&self, p: &Path) -> String {
         self.inner.new_scan().rel(p)

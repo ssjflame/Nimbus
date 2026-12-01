@@ -78,7 +78,7 @@ fn bad_int(s: &str) -> CErr {
 }
 
 impl Catalog {
-    fn maturity_of(&self, d: &Value, is_show: bool) -> String {
+    pub fn maturity_of(&self, d: &Value, is_show: bool) -> String {
         let mut rs: Vec<(String, String)> = vec![];
         if is_show {
             let results = match d.get("content_ratings").and_then(|c| c.get("results")).and_then(|r| r.as_array()) {
