@@ -20,7 +20,7 @@ const VIDEO_EXT: [&str; 19] = [".mp4", ".m4v", ".webm", ".mkv", ".mov", ".ogv", 
                                ".flv", ".3gp", ".divx", ".vob", ".ogm", ".asf"];
 const DETAILS: &str = "credits,release_dates,content_ratings";
 
-fn tmdb_msg(e: TmdbError) -> String {
+pub fn tmdb_msg(e: TmdbError) -> String {
     match e {
         TmdbError::NoKey => "No TMDB key".into(),
         TmdbError::Offline => "You're offline".into(),
@@ -223,6 +223,12 @@ fn img(c: &Ctx, d: &Value, k: &str, size: &str) -> Value {
 
 /// apply_tmdb in server.py: TMDB details -> info.json fields (episode names and pictures for shows).
 fn apply_tmdb(c: &Ctx, info: &mut Map<String, Value>, d: &Value, is_show: bool) {
+    apply_tmdb_cat(&c.app.cat, info, d, is_show)
+}
+
+/// apply_tmdb without a request (the tidy runs in the background).
+pub fn apply_tmdb_cat(cat: &crate::catalog::Catalog, info: &mut Map<String, Value>, d: &Value, is_show: bool) {
+    let img = |d: &Value, k: &str, size: &str| cat.img(d.get(k), size);
     let pick = |a: &str, b: &str| -> Option<Value> { [d.get(a), d.get(b)].into_iter().flatten().find(|v| truthy(Some(v))).cloned() };
     let title = pick("title", "name").or_else(|| info.get("title").cloned()).unwrap_or(Value::Null);
     info.insert("title".into(), title);
@@ -241,7 +247,7 @@ fn apply_tmdb(c: &Ctx, info: &mut Map<String, Value>, d: &Value, is_show: bool) 
     if truthy(d.get("runtime")) {
         info.insert("runtime".into(), d["runtime"].clone());
     }
-    let m = c.app.cat.maturity_of(d, is_show);
+    let m = cat.maturity_of(d, is_show);
     if !m.is_empty() {
         info.insert("maturity".into(), json!(m));
     }
@@ -253,10 +259,10 @@ fn apply_tmdb(c: &Ctx, info: &mut Map<String, Value>, d: &Value, is_show: bool) 
     info.insert("rating".into(), rating);
     info.insert("votes".into(), if truthy(d.get("vote_count")) { d["vote_count"].clone() } else { json!(0) });
     if truthy(d.get("poster_path")) {
-        info.insert("poster_url".into(), img(c, d, "poster_path", "w500"));
+        info.insert("poster_url".into(), img(d, "poster_path", "w500"));
     }
     if truthy(d.get("backdrop_path")) {
-        info.insert("backdrop_url".into(), img(c, d, "backdrop_path", "w1280"));
+        info.insert("backdrop_url".into(), img(d, "backdrop_path", "w1280"));
     }
     if is_show {
         let id = d.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -265,7 +271,7 @@ fn apply_tmdb(c: &Ctx, info: &mut Map<String, Value>, d: &Value, is_show: bool) 
         }).unwrap_or_default();
         let mut eps = info.get("episodes").cloned().map(obj).unwrap_or_default();
         for s in seasons {
-            let sd = match c.app.cat.tmdb.cached(&format!("/tv/{}/season/{}", id, s), &[], 3.0 * 86400.0) {
+            let sd = match cat.tmdb.cached(&format!("/tv/{}/season/{}", id, s), &[], 3.0 * 86400.0) {
                 Ok(v) => v,
                 Err(_) => continue,
             };
@@ -275,7 +281,7 @@ fn apply_tmdb(c: &Ctx, info: &mut Map<String, Value>, d: &Value, is_show: bool) 
                 cur.entry("title").or_insert_with(|| e.get("name").cloned().unwrap_or(Value::Null));
                 cur.entry("description").or_insert_with(|| e.get("overview").cloned().unwrap_or(json!("")));
                 if truthy(e.get("still_path")) {
-                    cur.insert("still".into(), img(c, &e, "still_path", "w780"));
+                    cur.insert("still".into(), img(&e, "still_path", "w780"));
                 }
                 if truthy(e.get("runtime")) {
                     cur.entry("runtime").or_insert_with(|| e["runtime"].clone());
@@ -747,7 +753,7 @@ fn autothumb(c: &Ctx) -> Result<Value, String> {
 
 // ---------------------------------------------------------------- matching a name to TMDB (tidy search)
 
-fn norm_title(t: &str) -> Vec<String> {
+pub fn norm_title(t: &str) -> Vec<String> {
     static R: OnceLock<[Regex; 3]> = OnceLock::new();
     let r = R.get_or_init(|| [Regex::new(r"[’'`]").expect("re"), Regex::new(r"[^a-z0-9]+").expect("re"), Regex::new(r"\b(the|a|an)\b").expect("re")]);
     let t = t.to_lowercase().replace('&', "and");
@@ -838,6 +844,11 @@ fn round3(x: f64) -> f64 {
 
 /// tmdb_candidates in server.py: up to six TMDB results for a parsed name, best first. Err only for a missing key.
 pub fn tmdb_candidates(c: &Ctx, show: bool, title: &str, year: Option<i64>, hint: Option<&str>) -> Result<Vec<Value>, TmdbError> {
+    tmdb_candidates_cat(&c.app.cat, show, title, year, hint)
+}
+
+/// tmdb_candidates without a request (the tidy runs in the background).
+pub fn tmdb_candidates_cat(cat: &crate::catalog::Catalog, show: bool, title: &str, year: Option<i64>, hint: Option<&str>) -> Result<Vec<Value>, TmdbError> {
     let kind = if show { "tv" } else { "movie" };
     let mut queries: Vec<String> = vec![];
     for q in [Some(title), hint].into_iter().flatten() {
@@ -854,7 +865,7 @@ pub fn tmdb_candidates(c: &Ctx, show: bool, title: &str, year: Option<i64>, hint
         attempts.push(vec![("query".into(), json!(q))]);
         for mut params in attempts {
             params.push(("include_adult".into(), json!("false")));
-            let res = match c.app.cat.tmdb.cached(&format!("/search/{}", kind), &params, 7.0 * 86400.0) {
+            let res = match cat.tmdb.cached(&format!("/search/{}", kind), &params, 7.0 * 86400.0) {
                 Ok(v) => v.get("results").and_then(|v| v.as_array()).cloned().unwrap_or_default(),
                 Err(TmdbError::NoKey) => return Err(TmdbError::NoKey),
                 Err(_) => vec![],
@@ -900,7 +911,7 @@ pub fn tmdb_candidates(c: &Ctx, show: bool, title: &str, year: Option<i64>, hint
         let score = (sim * 0.88 + yb + pop * 0.06).clamp(0.0, 1.0);
         let overview: String = py_str(r.get("overview")).chars().take(220).collect();
         out.push(json!({"tmdb_id": id, "kind": if show { "show" } else { "movie" }, "title": name, "year": ryear, "overview": overview,
-                        "poster": img(c, &r, "poster_path", "w185"), "score": round3(score), "sim": round3(sim), "votes": votes}));
+                        "poster": cat.img(r.get("poster_path"), "w185"), "score": round3(score), "sim": round3(sim), "votes": votes}));
     }
     out.sort_by(|a, b| b["score"].as_f64().unwrap_or(0.0).partial_cmp(&a["score"].as_f64().unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal));
     out.truncate(6);

@@ -39,6 +39,7 @@ mod subs;
 mod subsync;
 mod sync;
 mod titlerequests;
+mod tidy;
 mod titles;
 mod transcode;
 mod unported;

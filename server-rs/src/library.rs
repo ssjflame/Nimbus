@@ -242,6 +242,73 @@ pub fn parse_media_name(path: &str) -> Parsed {
     Parsed { episode: false, title, hint: show_hint }
 }
 
+/// parse_media_name in server.py, the whole answer (what the tidy keeps in its review queue):
+/// {"kind": "movie"|"episode", "title", "year", "season", "episode", "hint"}.
+pub fn parse_media_full(path: &str) -> Value {
+    let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let file = parts.last().copied().unwrap_or("");
+    let stem = split_ext(file).0;
+    let dirs = &parts[..parts.len().saturating_sub(1)];
+    let mut parents: Vec<&str> = dirs.iter().rev().copied().collect();
+    parents.push("");
+    parents.truncate(3);
+    let mut se: Option<(i64, i64, usize)> = None;
+    for rx in season_ep() {
+        if let Some(c) = caps(rx, stem) {
+            let start = c.get(0).map(|m| m.start()).unwrap_or(0);
+            se = Some((grp_i(&c, 1, 0).unwrap_or(0), grp_i(&c, 2, 0).unwrap_or(0), start));
+            break;
+        }
+    }
+    let mut show_hint: Option<String> = None;
+    let mut season_hint: Option<i64> = None;
+    for par in &parents {
+        if matches!(*par, "movies" | "shows" | "library" | "") || par.starts_with('@') {
+            break;
+        }
+        if let Some(c) = caps(season_only(), par) {
+            let n = grp_i(&c, 1, 2).filter(|n| *n != 0);
+            if !is_match(re!(r"(?i)^\s*season"), par) {
+                let start = c.get(0).map(|m| m.start()).unwrap_or(0);
+                let t = clean_title(&par[..start]).0;
+                if !t.is_empty() {
+                    show_hint = Some(t);
+                }
+            }
+            season_hint = n;
+        } else if show_hint.is_none() && !is_match(re!(r"(?i)^\s*(season|series|s\d)"), par) {
+            let t = clean_title(par).0;
+            show_hint = if t.is_empty() { None } else { Some(t) };
+        }
+    }
+    let in_shows = dirs.iter().any(|d| *d == "shows");
+    let or_hint = |t: String| if t.is_empty() { show_hint.clone().unwrap_or_default() } else { t };
+    if let Some((s, e, pos)) = se {
+        let (t, y) = clean_title(&stem[..pos]);
+        return json!({"kind": "episode", "title": or_hint(t), "year": y, "season": s, "episode": e, "hint": show_hint});
+    }
+    if in_shows || season_hint.is_some() {
+        if let Some(c) = caps(anime_ep(), stem) {
+            let start = c.get(0).map(|m| m.start()).unwrap_or(0);
+            let (t, y) = clean_title(&stem[..start]);
+            return json!({"kind": "episode", "title": or_hint(t), "year": y, "season": season_hint.unwrap_or(1),
+                          "episode": grp_i(&c, 1, 0).unwrap_or(0), "hint": show_hint});
+        }
+        if let Some(c) = caps(re!(r"(?:^|\D)(\d{1,3})(?:\D|$)"), stem) {
+            let t = show_hint.clone().filter(|h| !h.is_empty()).unwrap_or_else(|| clean_title(stem).0);
+            return json!({"kind": "episode", "title": t, "year": null, "season": season_hint.unwrap_or(1),
+                          "episode": grp_i(&c, 1, 0).unwrap_or(0), "hint": show_hint});
+        }
+    }
+    let (mut title, mut year) = clean_title(stem);
+    if (title.is_empty() || matches!(title.to_lowercase().as_str(), "movie" | "film" | "video")) && show_hint.as_deref().map(|h| !h.is_empty()).unwrap_or(false) {
+        let (t, y) = clean_title(parents[0]);
+        title = t;
+        year = y;
+    }
+    json!({"kind": "movie", "title": title, "year": year, "season": null, "episode": null, "hint": show_hint})
+}
+
 pub fn nkey(t: &str) -> String {
     let t = t.to_lowercase().replace('&', "and");
     let t = sub(re!(r"[’'`]"), &t, "");
@@ -1491,8 +1558,10 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
                     .map(|f| json!({"id": f["id"], "name": f["name"], "status": f["status"], "main": f["main"], "remote": f["remote"]})).collect();
                 lib["folders"] = json!(slim);
             } else {
-                lib["reviewCount"] = json!(0);
-                lib["reviewFiles"] = json!(0);
+                crate::tidy::maybe_auto_tidy(c, &lib);
+                let (groups, files) = crate::tidy::review_counts(c);
+                lib["reviewCount"] = json!(groups);
+                lib["reviewFiles"] = json!(files);
             }
             return Ok(Resp::json(&lib, 200));
         }
