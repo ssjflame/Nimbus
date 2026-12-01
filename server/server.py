@@ -8583,6 +8583,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
             if titlerequests.handles(path):
                 return self.title_requests(url)
+            if path.startswith("/api/stream/") and n <= 65536 and stream_post(self, path):   # on-the-fly conversion (transcode.py): any viewer
+                return
             if path.startswith("/api/remote/"):   # remote access settings: only ever from this computer itself
                 if not self.is_this_computer() or not self.can_admin() or n > 4096:
                     self.close_connection = True
