@@ -2,3 +2,4 @@
 /compat/env
 __pycache__/
 /compat/linked/env
+/bench/work-mem

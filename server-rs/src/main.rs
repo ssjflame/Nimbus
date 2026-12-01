@@ -23,6 +23,7 @@ mod linked;
 #[allow(dead_code)]
 mod linkpake;
 mod markers;
+mod memtune;
 mod media;
 mod tmdb;
 mod p2p;
@@ -493,10 +494,12 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
         body: bytes,
     };
     let app2 = app.clone();
+    let up_len = req.body.len();
     let mut resp = match tokio::task::spawn_blocking(move || handle_sync(&app2, &req)).await {
         Ok(r) => r,
         Err(_) => Resp::error(500, "Something went wrong on the server."),
     };
+    memtune::note(up_len.max(match &resp.body { Body::Bytes(b) => b.len(), _ => 0 }));
     if let Some(f) = spool {
         let _ = std::fs::remove_file(f);
     }
@@ -600,8 +603,13 @@ fn send_stream(status: u16, headers: Vec<(String, String)>, reader: Box<dyn std:
     b.body(AxBody::from_stream(tokio_util::io::ReaderStream::with_capacity(rx, 256 * 1024))).unwrap_or_default()
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
+    // allocator settings must be in place before tokio starts its threads (memtune.rs)
+    memtune::init();
+    tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime").block_on(async_main());
+}
+
+async fn async_main() {
     let args: Vec<String> = std::env::args().collect();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let (data, mut config) = match env_path("NIMBUS_DATA_DIR") {
