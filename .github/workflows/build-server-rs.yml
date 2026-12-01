@@ -55,6 +55,14 @@ jobs:
           set -o pipefail
           cd compat
           NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 state_diff.py 2>&1 | tee -a ../compat.log
+      - name: Sync tests (the Python server's HTTP test, then the same random traffic sent to both servers)
+        run: |
+          set -o pipefail
+          cd compat
+          NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 sync_http.py 2>&1 | tee -a ../compat.log
+          for seed in 1 2 3; do
+            NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 sync_diff.py $seed 400 2>&1 | tail -n 40 | tee -a ../compat.log
+          done
       - name: Show the server log when something failed
         if: failure()
         run: tail -n 80 compat/env/acct/qa_server.log || true

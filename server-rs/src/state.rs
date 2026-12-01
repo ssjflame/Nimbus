@@ -283,6 +283,15 @@ pub fn get_state(data: &Path, pid: &str) -> Value {
     get_state_raw(data, pid)
 }
 
+/// Write back a state that sync.rs merged device changes into (caller holds the lock).
+pub fn save_synced_state(data: &Path, pid: &str, st: &mut Value) -> std::io::Result<()> {
+    let f = state_file(data, pid).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Unknown profile"))?;
+    let lists = norm_lists(st.get("lists"), None);
+    st["mylist"] = Value::Array(list_keys(&lists[0]));
+    st["lists"] = Value::Array(lists);
+    write_json(&f, st)
+}
+
 fn known_profile(data: &Path, pid: &str) -> bool {
     load_profiles(data).iter().any(|p| p.get("id").and_then(|v| v.as_str()) == Some(pid))
 }
