@@ -269,7 +269,7 @@ private fun SheetToggle(text: String, on: Boolean, onClick: () -> Unit) {
     val focused by src.collectIsFocusedAsState()
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (focused) Color(0x33FFFFFF) else Color.Transparent).clickable(interactionSource = src, indication = null, onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp).testTag("rememberQuality"), verticalAlignment = Alignment.CenterVertically) {
         Text(text, Modifier.weight(1f), color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        androidx.compose.material3.Switch(on, null, Modifier.focusProperties { canFocus = false }, colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Nimbus.Accent))
+        androidx.compose.material3.Switch(on, null, Modifier.focusProperties { canFocus = false }, colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Nimbus.Sky))
     }
 }
 
