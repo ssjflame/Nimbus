@@ -122,6 +122,13 @@ class NimbusApp : Application(), ImageLoaderFactory {
         cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
     } catch (e: Exception) { false }
 
+    /** Not on the server's own network: on mobile data, or reaching it over the internet / Tailscale. "Quality away from home" applies. */
+    val awayFromHome: Boolean get() {
+        val host = api?.host ?: return false
+        val lan = host.endsWith(".local") || host.startsWith("192.168.") || host.startsWith("10.") || Regex("""172\.(1[6-9]|2\d|3[01])\..*""").matches(host)
+        return !lan || !onUnmetered
+    }
+
     /** True on Wi-Fi / ethernet (not metered mobile data): used by "Download on Wi-Fi only". */
     val onUnmetered: Boolean get() = try {
         val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager

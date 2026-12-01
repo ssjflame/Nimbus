@@ -149,7 +149,16 @@ fun HomeScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit, onProfil
     if (rows == null) { HomeSkeleton(layout); return }
     var filter by rememberSaveable { mutableStateOf("all") }
     fun keep(t: Title) = when (filter) { "show" -> t.isShow; "movie" -> !t.isShow; "mine" -> t.available; else -> true }
-    val shown = remember(rows, filter) { rows.map { it.copy(items = it.items.filter(::keep)) }.filter { it.items.isNotEmpty() } }
+    val prefs = app.session.state.collectAsState().value
+    val mineFirst = prefs.flag("mineFirst", false); val hideUpcoming = prefs.flag("hideUpcoming", false)
+    val shown = remember(rows, filter, mineFirst, hideUpcoming) {
+        rows.map { r ->
+            var items = r.items.filter(::keep)
+            if (hideUpcoming) items = items.filter { it.released }
+            if (mineFirst && !r.top10) items = items.sortedByDescending { it.available }      // stable: keeps the row's own order inside each half
+            r.copy(items = items)
+        }.filter { it.items.isNotEmpty() }
+    }
     val library = remember(data.library, filter) { data.library.filter(::keep) }
     val continuing = remember(library, data.version) { library.filter { progressOf(app, it) != null } }
     val recent = remember(library) { library.filter { it.available }.sortedByDescending { it.year ?: 0 } }
@@ -242,7 +251,7 @@ fun SearchScreen(layout: Layout, open: (Title) -> Unit) {
         if (q.trim().length < 2) { results = emptyList(); people = emptyList(); return@LaunchedEffect }
         delay(350); busy = true
         try {
-            val o = app.api?.get("/api/catalog/search?q=${enc(q.trim())}")
+            val o = app.api?.get("/api/catalog/search?q=${enc(q.trim())}&people=1")
             results = o?.get("results").arr().mapNotNull { it.obj()?.let(Title::from) }
             people = o?.get("people").arr().mapNotNull { it.obj() }
         } catch (e: Exception) { results = emptyList(); people = emptyList() }

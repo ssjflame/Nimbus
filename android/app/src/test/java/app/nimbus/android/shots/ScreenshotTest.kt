@@ -37,7 +37,10 @@ import app.nimbus.android.ui.theme.NimbusTheme
 import app.nimbus.android.ui.player.PlayerActions
 import app.nimbus.android.ui.player.PlayerOverlay
 import app.nimbus.android.ui.player.PlayerUiState
-import app.nimbus.android.ui.player.Quality
+import app.nimbus.android.data.QualityOption
+import app.nimbus.android.ui.main.NumberPad
+import app.nimbus.android.ui.main.PinDialog
+import app.nimbus.android.ui.onboarding.Onboarding
 import app.nimbus.android.ui.player.TrackOption
 import coil.Coil
 import coil.ImageLoader
@@ -92,6 +95,9 @@ class ScreenshotTest {
                     p.startsWith("/api/catalog/rows") -> """{"rows":[{"key":"trending","title":"Trending Now","items":[${list(1..10)}]},{"key":"top10","title":"Top 10 Films Today","top10":true,"items":[${list(4..13)}]},{"key":"acclaimed","title":"Critically Acclaimed","items":[${list(6..15)}]},{"key":"scifi","title":"Sci-Fi & Fantasy","items":[${list(8..17)}]}]}"""
                     p.startsWith("/api/catalog/details") -> """{"description":"A small crew, one impossible job, and a city that never quite sleeps.","castNames":["Ada Voss","Idris Kane","Mei Tanaka","Sol Reyes"],"runtime":118,"recommendations":[${list(5..13) { title(it, mine = false) }}],"collection":{"name":"The Orbit Collection","index":2,"total":3,"prev":${title(3, show = false, mine = false)},"next":${title(7, show = false, mine = false)}}}"""
                     p.startsWith("/api/requests") -> """{"requests":[{"tmdbId":5,"title":"Quiet Engines","year":2021,"status":"approved","poster":"/img/poster/5"},{"tmdbId":9,"title":"Static Bloom","year":2024,"status":"pending","poster":"/img/poster/9"}]}"""
+                    p.startsWith("/api/avatars") -> """{"categories":[{"id":"warm","name":"Warm"},{"id":"cool","name":"Cool"},{"id":"pink","name":"Pink & purple"},{"id":"green","name":"Green"}],"avatars":[""" +
+                        (0 until 40).joinToString(",") { i -> """{"id":"c${i % 8}-f${i / 8}","cat":"${listOf("warm", "cool", "pink", "green")[i % 4]}","url":"/avatars/c${i % 8}-f${i / 8}.svg","color":${i % 8},"face":${i / 8}}""" } + "]}"
+                    p.startsWith("/api/profiles") -> """{"profiles":[{"id":"p1","name":"Capybara","color":3,"face":1,"kids":false,"avatar":""}]}"""
                     p.startsWith("/api/sync") -> """{"cursor":"1","changes":[],"more":false}"""
                     p.startsWith("/api/devices") -> """{"devices":[{"id":"a","name":"This phone","platform":"android","current":true},{"id":"b","name":"Albert's MacBook Pro","platform":"mac"}]}"""
                     else -> "{}"
@@ -161,7 +167,7 @@ class ScreenshotTest {
     private val noActions = object : PlayerActions {
         override fun back() {} ; override fun toggle() {} ; override fun seekBy(seconds: Int) {} ; override fun seekTo(seconds: Double) {} ; override fun skip() {} ; override fun next() {}
         override fun pickAudio(id: String) {} ; override fun pickSubtitle(id: String?) {} ; override fun setSubSize(v: String) {} ; override fun setSubPos(v: String) {}
-        override fun setSpeed(v: Float) {} ; override fun setFill(v: Boolean) {} ; override fun setQuality(q: Quality) {}
+        override fun setSpeed(v: Float) {} ; override fun setFill(v: Boolean) {} ; override fun setQuality(id: String) {}
         override fun brightness(delta: Float) = 0.5f ; override fun volume(delta: Float) = 0.5f
         override fun playEpisode(path: String) {} ; override fun downloadEpisode(e: Episode) {}
     }
@@ -188,4 +194,24 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w840dp-h900dp-420dpi") fun fold_02_profiles() = shot("fold_02_profiles_unfolded") { WhoIsWatching(profiles, null, { null }, { }, { }, { }) }
     @Test @Config(qualifiers = "w1280dp-h800dp-land-240dpi") fun tablet_01_home() = shot("tablet_01_home") { MainShell(WindowSizeClass.calculateFromSize(DpSize(1280.dp, 800.dp))) }
     @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi") fun tv_01_home() = shot("tv_01_home") { MainShell(WindowSizeClass.calculateFromSize(DpSize(960.dp, 540.dp))) }
+
+    // ---- onboarding at three widths (small phone, large phone, unfolded): buttons and code boxes must look composed on all of them
+    @Test @Config(qualifiers = "w360dp-h800dp-420dpi") fun phone_12_connect_small() = shot("phone_12_connect_360") { Onboarding(null, { }, startAt = 1) }
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_13_connect() = shot("phone_13_connect") { Onboarding(null, { }, startAt = 1) }
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_14_sign_in() = shot("phone_14_sign_in") { Onboarding(null, { }, startAt = 2) }
+    @Test @Config(qualifiers = "w840dp-h900dp-420dpi") fun fold_04_connect() = shot("fold_04_connect_unfolded") { Onboarding(null, { }, startAt = 1) }
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_15_pin() = shot("phone_15_pin") {
+        WhoIsWatching(profiles, null, { null }, { }, { }, { })
+        PinDialog("Enter the PIN", "This device is locked to a profile with a PIN. Enter it to switch to Mara.", null, false, { }, { })
+    }
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_16_edit_profile() = shot("phone_16_edit_profile") { app.nimbus.android.ui.main.ProfileEditPreview() }
+    @Test @Config(qualifiers = "w915dp-h412dp-land-420dpi") fun phone_17_player_quality() = shot("phone_17_player_quality") {
+        FakeVideo { PlayerOverlay(playerState.apply {
+            qualities = listOf(QualityOption("original", "Original", "", true), QualityOption("1080p", "1080p", "6.2 Mbit/s", false), QualityOption("720p", "720p", "3.1 Mbit/s", false), QualityOption("480p", "480p", "1.3 Mbit/s", false), QualityOption("saver", "Data saver", "1.4 Mbit/s", false))
+            qualityId = "720p"; sheet = "more"
+        }, noActions) }
+    }
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi") fun tv_04_number_pad() = shot("tv_04_number_pad") {
+        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF0B0E14)), contentAlignment = androidx.compose.ui.Alignment.Center) { NumberPad({ }, { }, { }) }
+    }
 }

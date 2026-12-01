@@ -4347,6 +4347,22 @@ def catalog_search(q):
     return norm_list(res, None, 40, released=None)
 
 
+def catalog_search_people(q, limit=20):
+    """People matching a search (the phone app's People tab): [{id, name, photo, knownFor}] from the same cached
+    /search/multi answer the title search uses, so asking for both costs one TMDB call."""
+    res = tmdb_cached("/search/multi", {"query": q, "include_adult": "false"}, ttl=86400).get("results") or []
+    out = []
+    for p in res:
+        if not isinstance(p, dict) or p.get("media_type") != "person" or not p.get("id") or not p.get("name"):
+            continue
+        known = [k.get("title") or k.get("name") for k in (p.get("known_for") or []) if isinstance(k, dict)]
+        out.append({"id": p["id"], "name": p["name"], "photo": img(p.get("profile_path"), "w185") if p.get("profile_path") else None,
+                    "department": p.get("known_for_department") or "", "knownFor": ", ".join([k for k in known if k][:3])})
+        if len(out) >= limit:
+            break
+    return out
+
+
 def apply_tmdb(info, d, is_show):
     info["title"] = d.get("title") or d.get("name") or info.get("title")
     date = d.get("release_date") or d.get("first_air_date") or ""
@@ -8452,7 +8468,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self.send_json({"ids": franchise_match(qs.get("key", ""), [x for x in qs.get("ids", "").split(",") if x])})
                     if what == "search":
                         res_ = catalog_search(qs.get("q", ""))
-                        return self.send_json({"results": res_, "ratingPending": meta_pending(), "artPending": art_pending()})
+                        out_ = {"results": res_, "ratingPending": meta_pending(), "artPending": art_pending()}
+                        if qs.get("people") == "1":      # opt-in, so existing clients get the same answer as before
+                            out_["people"] = catalog_search_people(qs.get("q", ""))
+                        return self.send_json(out_)
                     if what == "art":   # older name for /api/art
                         return self.send_json({"art": batch_art([x for x in qs.get("ids", "").split(",") if x])})
                 except NoKey:

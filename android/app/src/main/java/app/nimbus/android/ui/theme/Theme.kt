@@ -68,7 +68,7 @@ private val Type = Typography().let {
         headlineMedium = it.headlineMedium.copy(fontWeight = FontWeight.Bold),
         titleLarge = it.titleLarge.copy(fontWeight = FontWeight.Bold),
         titleMedium = it.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        labelLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
+        labelLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 16.sp),
     )
 }
 
