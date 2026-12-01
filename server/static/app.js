@@ -2930,7 +2930,7 @@ async function renderCatalogEpisodes(t, d, season) {
   list.innerHTML = "";
   (j.episodes || []).forEach((ep) => list.append(h(`<div class="episode unavailable">
       <div class="ep-num">${ep.episode}</div>
-      <div class="ep-thumb">${ep.thumb ? `<img loading="lazy" src="${esc(ep.thumb)}" alt="">` : `<div class="poster-fallback" style="background:#2a2a2a"></div>`}</div>
+      <div class="ep-thumb">${ep.thumb ? `<img loading="lazy" src="${esc(ep.thumb)}" alt="">` : `<div class="poster-fallback" style="background:var(--surface)"></div>`}</div>
       <div class="ep-main"><div class="ep-top"><span>${esc(ep.title)}</span><span class="ep-rt">${ep.runtime ? fmtMins(ep.runtime) : ""}</span></div>
       <div class="ep-desc">${esc(ep.description || "")}</div></div></div>`)));
   if (!j.episodes?.length) list.innerHTML = `<p class="search-empty" style="padding:0">No episode info yet.</p>`;
@@ -2950,7 +2950,7 @@ function renderEpisodes(t, season) {
     const thumb = ep.thumb || autoThumbs.get(ep.videoPath);
     const row = h(`<div class="episode${cur && cur.id === ep.id ? " current" : ""}">
       <div class="ep-num">${ep.episode}</div>
-      <div class="ep-thumb">${thumb ? `<img loading="lazy" src="${esc(thumb)}" alt="">` : `<div class="ep-fallback poster-fallback" style="font-size:12px;background:#2a2a2a"></div>`}
+      <div class="ep-thumb">${thumb ? `<img loading="lazy" src="${esc(thumb)}" alt="">` : `<div class="ep-fallback poster-fallback" style="font-size:12px;background:var(--surface)"></div>`}
         <div class="ep-play">${I.play}</div>
         ${p && p.d ? `<div class="progress${p.done ? " done" : ""}" ${p.done ? 'title="Watched"' : ""}><i style="width:${p.done ? 100 : Math.min(100, (p.t / p.d) * 100)}%"></i></div>` : ""}</div>
       <div class="ep-main"><div class="ep-top"><span>${esc(ep.title)}</span><span class="ep-rt">${ep.runtime ? fmtMins(ep.runtime) : p ? fmtMins(Math.round(p.d / 60)) : ""}</span></div>
