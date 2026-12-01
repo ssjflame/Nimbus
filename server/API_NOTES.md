@@ -611,6 +611,9 @@ Keys are the same title ids the front end already stores (`movie:123`, `tv:456`,
   `null` clears. Ratings ≥ 8 also set `likes[id]=true` (the old "liked" row keeps working); lower/cleared unset it.
 - Existing 👍 likes are migrated once as rating 8 (`ratingsMigrated: true` in state).
 - Ratings live in the state file, so backups include them.
+- **Ratings page (`#/ratings`, ratings.js)** is client-only: the "Rate what you've finished" row = library titles whose
+  every file is watched (Continue Watching rules) with no rating; "Not now" is saved as `prefs.rateSkip: {<title id>: ms}`
+  via `POST /api/state`. The grid is built from `ratings` + `ratedAt` (sort "Recently rated"; migrated likes have no `ratedAt`).
 
 **Recommendations.**
 - `GET /api/recs?p=&row=<rowKey>&count=20&exclude=<id,id,...>` →
