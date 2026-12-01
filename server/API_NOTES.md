@@ -857,3 +857,30 @@ thisDevice, new}], unseen}` (30 days, newest first; `new` = this device hasn't a
 - `/api/library`: when walking the library takes longer than 0.25 s (thousands of files, cloud mounts) requests are answered
   from the last scan at once and a background scan refreshes it (edits still invalidate and rescan immediately).
 - `GET /api/perf` (host only): recent TMDB calls with timings (new vs reused connection), warm-up state, last library scan time.
+## On-the-fly conversion while streaming (`transcode.py`)
+
+Any player can ask the server to shrink a film as it streams (HLS: H.264 + AAC in ~4 s MPEG-TS segments).
+Auth is the normal gate (header, cookie or `?t=`); a `?t=` on a playlist request is copied onto every URL inside it.
+
+- `GET /api/stream/qualities?video=<rel>` → `{height, width, canConvert, settings, options:[{id,label,detail,kbps?,direct?}]}`
+  ids: `original` (the file itself), `2160p`, `1080p`, `720p`, `480p`, `saver` (720p ≈ 1.4 Mbit/s), `auto`. Steps above the source are left out.
+- `POST /api/stream/start` `{video, quality, start?, audio?, channels?, subs?, kbps?, client?}`
+  - `quality`: an id above, or `default` (server setting: Original on this computer / home network, `remoteDefault` otherwise).
+    `auto` uses `kbps` (the player's measured download speed) and picks the best step that fits in 70% of it.
+  - `audio`: audio track index (as in `/api/media-info`); `channels: 6` keeps 5.1 when the source has it, otherwise stereo.
+  - `subs: {"burn": <embedded subtitle index>}` draws that track into the picture (text or image subs). Text subtitles are
+    normally NOT burned: keep using `/api/embedded-sub` / `/subs/…` (WebVTT) next to the stream.
+  - `client`: any stable id for this player; starting again with the same id replaces its previous stream (quality switch).
+  - → `{session, url, quality, label, width, height, kbps, duration, segment: 4, direct, start}`. For `original`,
+    `direct: true`, `session: null` and `url` is the `/media/…` file. Otherwise play `url` (`/api/stream/<id>/master.m3u8`)
+    and seek to `start`. The playlist is VOD for the whole film, so seeking anywhere works (the server restarts ffmpeg there).
+  - 503 `{error}` when `maxConcurrent` conversions are already being watched; 400 unknown video/quality; 403 refused.
+- `GET /api/stream/<id>/master.m3u8 | video.m3u8 | seg-<n>.ts` (segment n covers n·4 s … n·4+4 s; a request may take a few seconds
+  right after a seek). 404 `{error}` = the stream ended (idle 10 min, stopped, or the server restarted): call start again.
+- `POST /api/stream/stop` `{session}`.
+- `GET /api/stream/settings` → `{lanDefault, remoteDefault, maxConcurrent, hardware, maxTempMB, caps}`; `POST` (host / manage) saves any of them.
+- `GET /api/stream/status` (manage) → sessions, temp size.
+
+ExoPlayer: `HlsMediaSource` on the master URL with the bearer header on the data source (or `?t=`); to change quality call
+start again with the same `client` and `start` = current position. Idle streams stop converting after 45 s and resume on the next request.
+HDR sources are tone-mapped to SDR (needs an ffmpeg with zscale; without it colours are flat). `hardware` uses VideoToolbox on macOS.
