@@ -2590,3 +2590,4 @@ kbd { display: inline-block; min-width: 22px; padding: 2px 7px; border-radius: v
 .avail-chip[data-mode="have"] .ac-dot, .avail-chip[data-mode="rec"] .ac-dot { background: #2fbf71; opacity: 1; }
 .avail-note { margin: 4px var(--pad) 14px; font-size: 13px; color: var(--text-dim, #aaa); }
 .avail-note .link-btn { background: none; border: 0; padding: 0; color: #54b9c5; font: inherit; cursor: pointer; text-decoration: underline; }
+.track:not(.loop-moved) > .clone-head { visibility: hidden; }
