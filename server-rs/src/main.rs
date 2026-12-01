@@ -6,6 +6,7 @@
 mod accounts;
 mod activity;
 mod avatars;
+mod backup;
 mod bars;
 mod catalog;
 mod episodes;
@@ -354,7 +355,9 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, request: Request
             P2P_PEER.to_string()
         }
     };
-    let bytes = match axum::body::to_bytes(body, MAX_BODY).await {
+    // a backup to restore is the one large upload
+    let limit = if parts.uri.path() == "/api/backup/import" { backup::MAX_ZIP + 1024 * 1024 } else { MAX_BODY };
+    let bytes = match axum::body::to_bytes(body, limit).await {
         Ok(b) => b.to_vec(),
         Err(_) => return plain_error(400, "Request too large.", head),
     };
@@ -409,6 +412,7 @@ async fn main() {
     security::init(&data, BRAND);
     let app = Arc::new(App { cat: catalog::Catalog::new(data.clone(), config.clone()), accounts: Accounts::new(&data, BRAND, APP_VERSION, port), lib: library::Library::new(lib.clone(), data.clone(), config.clone()), data: data.clone(), config: config.clone(), static_dir: static_dir.clone() });
     features::init(&data, &static_dir);
+    backup::start_scheduler(data.clone(), config.clone(), APP_VERSION);
     println!("{} (Rust port, experimental) on http://{}:{}", BRAND, host, port);
     println!("  data:    {}", data.display());
     println!("  library: {}", lib.display());

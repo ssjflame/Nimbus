@@ -39,6 +39,13 @@ fn lock() -> Option<MutexGuard<'static, Store>> {
     STORE.get().map(|m| m.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
+/// After a backup was restored: read security.json again.
+pub fn reload() {
+    if let Some(mut s) = lock() {
+        s.cache = None;
+    }
+}
+
 fn blank() -> Value {
     json!({"v": 1, "policy": {"requireInternet2fa": false}, "totp": {}, "notices": {}, "seen": {}})
 }

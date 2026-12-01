@@ -1455,6 +1455,19 @@ impl Accounts {
         self.load(&mut g).users.iter().map(|u| json!({"id": u.id, "name": u.name, "role": u.role})).collect()
     }
 
+    /// After a backup was restored: read accounts.json again and give profiles nobody owns to the owner.
+    pub fn reload(&self) {
+        let owner = {
+            let mut g = self.lock();
+            g.cache = None;
+            let d = self.load(&mut g);
+            d.users.iter().find(|u| u.role == "owner" && u.pw.is_some()).map(|u| u.id.clone())
+        };
+        if let Some(uid) = owner {
+            self.adopt_profiles(&uid);
+        }
+    }
+
     pub fn verify_password(&self, uid: &str, pw: Option<&Value>) -> bool {
         let rec = match self.user_by_id(uid) {
             Some(u) => u.pw,
