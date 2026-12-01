@@ -197,12 +197,13 @@ window.NimbusPeople = (() => {
       ${d.current ? `<span class="acct-chip on">this device</span>` : `<button type="button" class="acct-ghost sm" data-a="remove">Remove</button>`}</div>`);
     const paint = () => {
       const words = limitWords(d), tight = d.limited || d.mode === "listed";
-      row.querySelector("div > span").textContent = [d.current ? "In use now" : "Last used " + ago(d.lastSeen), words].filter(Boolean).join(" · ");
+      row.querySelector(":scope > div > span").textContent = [d.current ? "In use now" : "Last used " + ago(d.lastSeen), words].filter(Boolean).join(" · ");
       row.querySelector(".ppl-tags").innerHTML = (tight ? `<span class="ppl-lock" title="${esc(words)}">${ICON.lock}Limited</span>` : "") + (d.trusted ? `<span class="acct-chip" title="Profiles open here without a PIN">personal</span>` : "");
     };
     paint();
     row.querySelector('[data-a="limits"]').addEventListener("click", () => limitsSheet(d, myProfiles, me, paint));
     row.querySelector('[data-a="remove"]')?.addEventListener("click", async () => {
+      if (!(await P().sure(`Sign out ${d.name || "this device"}?`, "It stops working until someone signs it in again with a password or a pairing code.", "Sign it out"))) return;
       const r = await api("DELETE", "/api/devices/" + encodeURIComponent(d.id));
       if (r.ok) { row.remove(); say(`${d.name || "Device"} signed out`); redraw && redraw(); } else say(r.status === 404 ? "You can only remove devices of people ranked below you." : r.j.error || "Couldn't remove it.");
     });

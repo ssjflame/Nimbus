@@ -207,7 +207,7 @@
       };
       const addrField = (val) => local ? `<label class="acct-field"><span>Server address</span>
           <input name="addr" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="192.168.1.20:8000 or nimbus.example.com" value="${esc(val || "")}" required>
-          <small>Shown on the server under Settings → Devices → Add one of my devices.</small></label>` : "";
+          <small>Shown on the server under Settings → Devices &amp; sharing → Add one of my devices.</small></label>` : "";
       // Joining another server from this copy of Nimbus: the app switches server natively; a browser just goes there.
       const jump = (addr, hash) => {
         const b = bridge();
@@ -260,7 +260,7 @@
           const canScan = !!(bridge() && window.NimbusApp && (window.NimbusApp.canScanQR || window.NimbusApp.camera));
           const el = h(`<section class="acct-card acct-connect"><button type="button" class="acct-back" aria-label="Back">${ICON.back}<span>Back</span></button>
             <p class="acct-kicker">${local ? "Connect" : esc((AUTH && AUTH.server && AUTH.server.name) || "Nimbus")}</p><h2>Enter your pairing code</h2>
-            <p class="acct-sub">${data.note ? esc(data.note) : "On a device that's already signed in, open <b>Settings → Devices → Add one of my devices</b>."}</p>
+            <p class="acct-sub">${data.note ? esc(data.note) : "On a device that's already signed in, open <b>Settings → Devices &amp; sharing → Add one of my devices</b>."}</p>
             <form novalidate>
               ${addrField(data.addr)}
               <div class="acct-code" role="group" aria-label="6-digit pairing code">${[0, 1, 2, 3, 4, 5].map((i) =>
@@ -375,7 +375,7 @@
           const el = h(`<section class="acct-card acct-done"><div class="acct-tick">${ICON.check}</div>
             <h2>${data.made ? "Your server is ready" : "You're in"}</h2>
             <p class="acct-sub">${data.made
-              ? `<b>${esc(data.server.name || "This device")}</b> is now a Nimbus server. To watch on another device, open <b>Settings → Devices → Add one of my devices</b>.`
+              ? `<b>${esc(data.server.name || "This device")}</b> is now a Nimbus server. To watch on another device, open <b>Settings → Devices &amp; sharing → Add one of my devices</b>.`
               : `Signed in${data.user.name ? ` as <b>${esc(data.user.name)}</b>` : ""}${data.server.name ? ` on <b>${esc(data.server.name)}</b>` : ""}. This device stays signed in.`}</p>
             <button type="button" class="acct-primary" autofocus>Start watching${ICON.arrow}</button></section>`);
           el.querySelector("button").onclick = () => data.finish(true);
@@ -701,6 +701,7 @@
           <div><b>${esc(d.name || "Device")}</b><span>${[d.current ? "This device" : "Last used " + ago(d.lastSeen), VIA_NAME[d.via] || "", d.lastIp || ""].filter(Boolean).map(esc).join(" · ")}</span></div>
           ${d.current ? `<span class="acct-chip on">current</span>` : `<button type="button" class="acct-ghost sm">Remove</button>`}</div>`);
         row.querySelector("button")?.addEventListener("click", async () => {
+          if (window.NimbusPin?.sure && !(await window.NimbusPin.sure(`Sign out ${d.name || "this device"}?`, "It stops working until it's signed in again with your password or a pairing code.", "Sign it out"))) return;
           const r = await api("DELETE", "/api/devices/" + encodeURIComponent(d.id));
           if (r.ok) { row.remove(); say(`${d.name || "Device"} signed out`); } else say(errText(r, "Couldn't remove it."));
         });

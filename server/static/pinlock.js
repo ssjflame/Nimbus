@@ -341,5 +341,16 @@ window.NimbusPin = (() => {
   wrap();
   document.addEventListener("DOMContentLoaded", wrap);
 
-  return { pad, open, reopen, dialog, requirementRow, riskScreen, trust, state, askPassword, _api: api };
+  /* "Are you sure?" for actions that can't be undone in one click: resolves true / false */
+  function sure(title, text, button) {
+    return new Promise((resolve) => {
+      const w = dialog(title, `<p class="ppl-note">${esc(text)}</p>
+        <div class="ppl-foot"><button type="button" class="acct-ghost" data-a="cancel">Cancel</button><button type="button" class="acct-primary" data-a="ok" autofocus>${esc(button || "OK")}</button></div>`);
+      let v = false;
+      w._onclose = () => resolve(v);
+      w.querySelector('[data-a="cancel"]').onclick = w.close;
+      w.querySelector('[data-a="ok"]').onclick = () => { v = true; w.close(); };
+    });
+  }
+  return { pad, open, reopen, dialog, requirementRow, riskScreen, trust, state, askPassword, sure, _api: api };
 })();
