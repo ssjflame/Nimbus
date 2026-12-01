@@ -690,7 +690,7 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
         Some(b) => b,
         None => return Some(Resp::error(400, "Expected a JSON object.")),
     };
-    let may = if c.a.active { crate::accounts::has_perm(c.a.user.as_ref(), "canDeleteFromServer") } else { crate::features::legacy_manage(c.app, c.req) };
+    let may = if c.a.active { c.a.can("delete") } else { crate::features::legacy_manage(c.app, c.req) };
     if !may {
         return Some(Resp::error(403, "Your account isn't allowed to delete from the server."));
     }

@@ -15,6 +15,7 @@ mod features;
 mod http;
 mod legacystream;
 mod libmeta;
+mod limits;
 mod libdelete;
 mod library;
 #[allow(dead_code)]
@@ -54,7 +55,7 @@ use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use util::*;
 
-const BRAND: &str = "Nimbus";
+pub const BRAND: &str = "Nimbus";
 const APP_VERSION: i64 = 12;
 const MAX_BODY: usize = 4_100_000;
 
@@ -150,7 +151,7 @@ fn body_json(req: &Req, limit: usize) -> Result<Value, String> {
 fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
     let path = req.path.as_str();
     let m = if req.method == "HEAD" { "GET" } else { req.method.as_str() };
-    let can_manage = app.accounts.can_manage(a, legacy_local(req));
+    let can_manage = app.accounts.can_manage(a, req, legacy_local(req));
     let owner = app.accounts.profile_owner(a);
     let p = qs_first(&req.query, "p");
     let _ = (&owner, &p);
@@ -178,7 +179,7 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
         }
         if path == "/api/browse" {
             // folder picker for server settings: this computer before accounts exist, then owner / co-owner only
-            let settings_ok = if a.active { accounts::rank(a.user.as_ref()) >= 2 } else { legacy_local(req) };
+            let settings_ok = if a.active { a.can("settings") } else { legacy_local(req) };
             if !settings_ok {
                 return Ok(Resp::error(403, &format!("Only on the computer running {}", BRAND)));
             }
@@ -236,6 +237,12 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
 }
 
 fn handle_sync(app: &App, req: &Req) -> Resp {
+    // profile PINs and device limits (limits.rs) come first; they may fill in X-Nimbus-Profile on a limited device
+    let filled = match limits::pre(&app.accounts, req) {
+        limits::Pre::Done(r) => return r,
+        limits::Pre::Pass(r) => r,
+    };
+    let req = filled.as_ref().unwrap_or(req);
     let a = match app.accounts.gate(req) {
         Gate::Done(r) => return r,
         Gate::Pass(a) => a,
@@ -250,7 +257,8 @@ fn handle_sync(app: &App, req: &Req) -> Resp {
             Err(e) => Resp::error(400, &e),
         },
     };
-    features::after(app, &ctx, resp)
+    let resp = features::after(app, &ctx, resp);
+    limits::filter_profiles(req, &a, resp)
 }
 
 fn parse_range(header: &str, size: u64) -> Result<Option<(u64, u64)>, ()> {
@@ -508,6 +516,7 @@ async fn main() {
     security::init(&data, BRAND);
     let app = Arc::new(App { cat: catalog::Catalog::new(data.clone(), config.clone()), accounts: Accounts::new(&data, BRAND, APP_VERSION, port), lib: library::Library::new(lib.clone(), data.clone(), config.clone()), data: data.clone(), config: config.clone(), static_dir: static_dir.clone() });
     features::init(&data, &static_dir);
+    limits::init(&data, &app.accounts);
     if !util::readonly() {
         backup::start_scheduler(data.clone(), config.clone(), APP_VERSION);
     } else {

@@ -175,6 +175,7 @@ pub fn profile_action(data: &Path, body: &Value, owner: Option<&str>) -> Result<
     if action == "delete" {
         if let Some(id) = body.get("id").and_then(|v| v.as_str()) {
             crate::parental::forget_profile(id);
+            crate::limits::forget_profile(id);
         }
     }
     Ok(json!({"ok": true, "profiles": profiles}))
