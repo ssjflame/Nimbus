@@ -29,6 +29,9 @@ pub enum Body {
     Bytes(Vec<u8>),
     /// stream a file, honouring Range
     File { path: PathBuf, cache: bool },
+    /// bytes produced as we go (an ffmpeg pipe, another server's answer): sent chunked, read only as fast as the
+    /// client takes them; the reader is dropped as soon as the client hangs up, so a `Drop` on it can stop the source
+    Stream(Box<dyn std::io::Read + Send>),
 }
 
 pub struct Resp {
@@ -56,6 +59,13 @@ impl Resp {
     }
     pub fn file(path: PathBuf, cache: bool) -> Resp {
         Resp { status: 200, headers: vec![], body: Body::File { path, cache } }
+    }
+    pub fn stream(reader: Box<dyn std::io::Read + Send>, ctype: &str) -> Resp {
+        Resp {
+            status: 200,
+            headers: vec![("Content-Type".into(), ctype.into()), ("Cache-Control".into(), "no-store".into())],
+            body: Body::Stream(reader),
+        }
     }
     pub fn with_header(mut self, k: &str, v: &str) -> Resp {
         self.headers.push((k.into(), v.into()));

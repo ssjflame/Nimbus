@@ -13,6 +13,7 @@ mod catalog;
 mod episodes;
 mod features;
 mod http;
+mod legacystream;
 mod libmeta;
 mod libdelete;
 mod library;
@@ -152,7 +153,7 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
         if path == "/api/status" {
             let cfg = load_config(&app.config);
             let key = cfg.get("tmdb_api_key").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-            let mut out = json!({"online": true, "tmdb": !key.is_empty(), "ffmpeg": false, "fanart": false, "version": APP_VERSION,
+            let mut out = json!({"online": true, "tmdb": !key.is_empty(), "ffmpeg": app.lib.has_ffmpeg(), "fanart": false, "version": APP_VERSION,
                                  "imgProxy": false, "server": "rust"});
             if can_manage {
                 out["dataDir"] = json!(app.data.to_string_lossy());
@@ -323,7 +324,7 @@ fn plain_error(status: u16, msg: &str, head: bool) -> Response {
     let r = Resp::error(status, msg);
     match r.body {
         Body::Bytes(d) => plain(r.status, r.headers, d, head),
-        Body::File { .. } => plain(500, vec![], vec![], head),
+        Body::File { .. } | Body::Stream(_) => plain(500, vec![], vec![], head),
     }
 }
 
@@ -418,7 +419,43 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
     match resp.body {
         Body::File { path, cache } => send_file(path, cache, range, head, resp.headers).await,
         Body::Bytes(data) => plain(resp.status, resp.headers, data, head),
+        Body::Stream(reader) => send_stream(resp.status, resp.headers, reader, head),
     }
+}
+
+/// A body that is produced as we go. A blocking thread reads the source and writes into a 1 MB in-memory pipe; the
+/// response reads the other end. A slow client fills the pipe and the thread waits (so ffmpeg / the upstream server is
+/// read no faster than the client takes it); a client that hangs up drops the read end, the next write fails, and the
+/// reader is dropped - whatever `Drop` it has stops the source.
+fn send_stream(status: u16, headers: Vec<(String, String)>, reader: Box<dyn std::io::Read + Send>, head: bool) -> Response {
+    let mut b = Response::builder().status(status);
+    for (k, v) in headers {
+        b = b.header(k, v);
+    }
+    if head {
+        drop(reader);
+        return b.body(AxBody::empty()).unwrap_or_default();
+    }
+    let (mut tx, rx) = tokio::io::duplex(1024 * 1024);
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        use tokio::io::AsyncWriteExt;
+        let mut reader = reader;
+        let mut buf = vec![0u8; 256 * 1024];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if handle.block_on(tx.write_all(&buf[..n])).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = handle.block_on(tx.shutdown());
+    });
+    b.body(AxBody::from_stream(tokio_util::io::ReaderStream::with_capacity(rx, 256 * 1024))).unwrap_or_default()
 }
 
 #[tokio::main]

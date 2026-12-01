@@ -547,6 +547,11 @@ impl Library {
         Library { inner: Arc::new(Inner { root, data, config, ffmpeg, ffmpeg_bin: find_bin("ffmpeg"), ffprobe_bin: find_bin("ffprobe"), cache: Mutex::new(Cache::default()) }) }
     }
 
+    /// ffmpeg was found on this computer (what /api/status reports)
+    pub fn has_ffmpeg(&self) -> bool {
+        self.inner.ffmpeg_bin.is_some()
+    }
+
     /// The whole library. Reused for 3 s; when a walk is slow (big or cloud-mounted library) requests get the last
     /// result at once and a background scan brings it up to date (same rules as scan_library in server.py).
     pub fn scan(&self) -> Value {
