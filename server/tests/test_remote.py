@@ -117,6 +117,10 @@ try:
     check("TLS handshake works (%s)" % ver, ver in ("TLSv1.2", "TLSv1.3"))
     check("served certificate matches the advertised fingerprint", hashlib.sha256(der).hexdigest() == fp)
     pin = ssl.create_default_context(cafile=os.path.join(data, "tls", "cert.pem"))
+    if "LibreSSL" in ssl.OPENSSL_VERSION:
+        # LibreSSL (the Mac's own Python) won't take a non-CA self-signed certificate as a trust anchor. The apps pin
+        # by fingerprint (checked just above), so on LibreSSL the test client does the same.
+        pin = c
     st, j2 = req("GET", "/api/status", port=TPORT, host="localhost", tls_ctx=pin)
     check("pinned client (cert as CA, SAN localhost) gets /api/status over HTTPS", st == 200 and "version" in j2, (st, j2))
     try:

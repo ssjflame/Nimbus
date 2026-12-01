@@ -14,9 +14,14 @@ import socket
 def _lan_ip():
     k = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        return os.popen("hostname -I").read().split()[0]
+        k.connect(("192.0.2.1", 9))            # no packet is sent; works on Linux and macOS alike
+        ip = k.getsockname()[0]
+        return ip if ip and not ip.startswith("127.") else "127.0.0.1"
     except Exception:
-        return "127.0.0.1"
+        try:
+            return os.popen("hostname -I 2>/dev/null").read().split()[0]
+        except Exception:
+            return "127.0.0.1"
     finally:
         k.close()
 LAN = _lan_ip()
