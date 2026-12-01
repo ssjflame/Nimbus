@@ -55,12 +55,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 alert.addButton(withTitle: "Keep Encoding")
                 NSApp.activate()
                 if alert.runModal() != .alertFirstButtonReturn {
-                    NSApp.reply(toApplicationShouldTerminate: false)
+                    QuitGate.shared.cancelled()
                     return
                 }
             }
-            AppModel.shared.shutdown { NSApp.reply(toApplicationShouldTerminate: true) }
+            // From here the quit is certain. Tidy up, but never let a stuck step (a network mount that won't
+            // unmount, a server that won't stop) keep the app open: answer after 12 s regardless, and if even the
+            // main thread is stuck, leave after 25 s. The server stops by itself when the app disappears.
+            QuitGate.shared.confirmed()
+            AppModel.shared.shutdown { QuitGate.shared.finish("clean shutdown") }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
+                QuitGate.shared.finish("shutdown took over 12 s; quitting anyway")
+            }
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 25) {
+                UpdaterLog.write("quit: main thread still busy after 25 s; exiting")
+                exit(0)
+            }
         }
         return .terminateLater
+    }
+}
+
+/// Answers macOS's "may I quit?" exactly once, whichever of the clean path or the time limit gets there first.
+@MainActor
+final class QuitGate {
+    static let shared = QuitGate()
+    private(set) var confirmedAt: Date?
+    private var answered = false
+
+    func confirmed() { confirmedAt = Date(); answered = false }
+
+    func cancelled() {
+        confirmedAt = nil
+        NSApp.reply(toApplicationShouldTerminate: false)
+    }
+
+    func finish(_ why: String) {
+        guard confirmedAt != nil, !answered else { return }
+        answered = true
+        UpdaterLog.write("quit: \(why)")
+        NSApp.reply(toApplicationShouldTerminate: true)
     }
 }
