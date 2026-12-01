@@ -162,7 +162,7 @@ final class PlayerModel: ObservableObject {
             player.set("sub-margin-y", String(subMargin))
             loadCurrent(start: request.start)
             progressTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.reportProgress("tick") }
+                Task { @MainActor in self?.reportProgress("tick"); self?.pingBarsScanner() }
             }
         } catch {
             errorText = error.localizedDescription
@@ -197,6 +197,7 @@ final class PlayerModel: ObservableObject {
         if lastSubPos != 100 { lastSubPos = 100; mpv?.set("sub-pos", "100") }
         if !lastStyleOverrides.isEmpty { lastStyleOverrides = ""; mpv?.set("sub-ass-style-overrides", "") }
         encodedCrop = nil
+        pixelAspect = 1; videoRotation = 0; videoSize = (0, 0)
         currentFile = nil
         barsTask?.cancel(); barsTask = nil
         BarDetector.cancelAll()
@@ -274,6 +275,7 @@ final class PlayerModel: ObservableObject {
             if let v = value as? Double { subDelay = v }
         case "video-params/primaries":
             updateHDRLabel()
+            readVideoGeometry()
             refreshVideoAspect()
             applyViewMode(Self.savedViewMode(for: request.titleId), announce: false, remember: false)
         default:
@@ -292,6 +294,7 @@ final class PlayerModel: ObservableObject {
             refreshTracks()
             updateHDRLabel()
             refreshVideoAspect()
+            readVideoGeometry()
             scheduleBarDetection()
         case .tracksChanged:
             refreshTracks()
@@ -1135,7 +1138,10 @@ final class PlayerModel: ObservableObject {
     /// The view-mode menu lists these (Original framing only when bars were detected).
     var availableViewModes: [ViewMode] { encodedCrop != nil ? ViewMode.allCases : [.fit, .zoom, .fill] }
 
-    func applyViewMode(_ mode: ViewMode, announce: Bool, remember: Bool = true) {
+    func applyViewMode(_ requested: ViewMode, announce: Bool, remember: Bool = true) {
+        // "Original framing" only exists once bars were found (a title saved as Original shows Fit until then;
+        // applyDetectedCrop switches it back).
+        let mode: ViewMode = requested == .original && encodedCrop == nil ? .fit : requested
         viewMode = mode
         mpv?.set("panscan", double: mode.panscan)
         if remember { Self.saveViewMode(mode, for: request.titleId) }
@@ -1148,7 +1154,8 @@ final class PlayerModel: ObservableObject {
     private func applyCrop() {
         if let crop = encodedCrop, viewMode != .original {
             mpv?.set("video-crop", crop.mpvValue)
-            videoAspect = Double(crop.w) / Double(max(crop.h, 1))
+            // Crop sizes are in stored pixels; anamorphic video shows each pixel `pixelAspect` wide.
+            videoAspect = Double(crop.w) * pixelAspect / Double(max(crop.h, 1))
         } else {
             mpv?.set("video-crop", "")
             if encodedCrop != nil { videoAspect = nil; refreshVideoAspect() }
@@ -1195,10 +1202,30 @@ final class PlayerModel: ObservableObject {
             if let hit = await BarDetector.cached(path: file.path) {
                 guard let self, !Task.isCancelled, self.item.id == itemId else { return }
                 self.barsStatus = hit == nil ? "cached: none" : "cached: \(hit!.mpvValue)"
-                if let crop = hit { self.applyDetectedCrop(crop, announce: false) }
+                if let crop = hit, self.cropAllowed(crop) { self.applyDetectedCrop(crop, announce: false) }
                 return
             }
-            if isRemote { self?.barsStatus = "skipped (Drive, not cached)"; return }
+            if isRemote {
+                // Drive file: never scanned during playback. The Nimbus server scans it in the background while
+                // nothing is playing (server/bars.py) — use its answer if it has one, else it's queued for next time.
+                guard let self else { return }
+                guard let baseURL = self.baseURL,
+                      let url = URL(string: "api/bars?video=\(HTTP.queryEscape(itemId))", relativeTo: baseURL) else {
+                    self.barsStatus = "skipped (Drive, no server)"; return
+                }
+                let json = await HTTP.getJSON(url)
+                guard !Task.isCancelled, !self.closed, self.item.id == itemId else { return }
+                guard let json, json["known"] as? Bool == true else {
+                    self.barsStatus = json == nil ? "Drive: server unreachable" : "Drive: queued on the server (next time)"
+                    return
+                }
+                let crop = (json["crop"] as? String).flatMap(BarDetector.parseMPV)
+                await BarDetector.store(path: file.path, crop: crop)
+                guard !Task.isCancelled, !self.closed, self.item.id == itemId else { return }
+                self.barsStatus = "Drive (server scan): \(crop?.mpvValue ?? "none")"
+                if let crop, self.cropAllowed(crop) { self.applyDetectedCrop(crop, announce: false) }
+                return
+            }
             // Wait for ~10 s of smooth playback (playing, not buffering/seeking); any hiccup restarts the count.
             var stable = 0
             while stable < 10 {
@@ -1219,15 +1246,61 @@ final class PlayerModel: ObservableObject {
             let crop = await BarDetector.cachedOrDetect(path: file.path, width: w, height: h, duration: dur, isRemote: false)
             guard !Task.isCancelled, !self.closed, self.item.id == itemId else { return }
             self.barsStatus = String(format: "scanned in %.0f s: %@", Date().timeIntervalSince(started), crop?.mpvValue ?? "none / gave up")
-            if let crop { self.applyDetectedCrop(crop, announce: true) }
+            if let crop, self.cropAllowed(crop) { self.applyDetectedCrop(crop, announce: true) }
         }
+    }
+
+    /// Pixel aspect (anamorphic DVDs etc.) and rotation of the current video, read when the file loads.
+    private var pixelAspect: Double = 1
+    private var videoRotation = 0
+    private var videoSize: (w: Int, h: Int) = (0, 0)
+
+    private func readVideoGeometry() {
+        mpv?.readStrings(["video-params/par", "video-params/rotate", "video-params/w", "video-params/h"]) { [weak self] v in
+            guard let self else { return }
+            if let par = Double(v["video-params/par"] ?? ""), par > 0.2, par < 5 { self.pixelAspect = par }
+            self.videoRotation = Int(v["video-params/rotate"] ?? "") ?? 0
+            self.videoSize = (Int(v["video-params/w"] ?? "") ?? 0, Int(v["video-params/h"] ?? "") ?? 0)
+            if let c = self.encodedCrop {
+                if self.cropAllowed(c) { self.applyCrop() } else {
+                    self.encodedCrop = nil
+                    self.applyCrop()
+                    self.videoAspect = nil; self.refreshVideoAspect()
+                    if self.viewMode == .original { self.applyViewMode(.fit, announce: false, remember: false) }
+                }
+                self.updateSubtitlePosition()
+            }
+        }
+    }
+
+    /// A cached / scanned crop must fit this file as mpv decodes it (a re-encoded or re-muxed file at the same
+    /// path and size is rare, but a crop outside the frame makes mpv show garbage), and rotated video is never
+    /// cropped (the coordinates would be sideways).
+    private func cropAllowed(_ c: BarDetector.Crop) -> Bool {
+        if videoRotation % 180 != 0 { barsStatus += " (rotated: not cropped)"; return false }
+        let (w, h) = videoSize
+        if w > 0, h > 0, c.x + c.w > w || c.y + c.h > h { barsStatus += " (doesn't fit \(w)×\(h))"; return false }
+        return true
     }
 
     private func applyDetectedCrop(_ crop: BarDetector.Crop, announce: Bool) {
         encodedCrop = crop
+        if Self.savedViewMode(for: request.titleId) == .original, viewMode != .original {
+            applyViewMode(.original, announce: false, remember: false)
+            return
+        }
         applyCrop()
         updateSubtitlePosition()
         if announce, viewMode != .original { showOSD("Black bars hidden — Z to change") }
+    }
+
+    /// While a video plays, the server's background bar scans (Drive files) wait — they'd compete for the network.
+    private func pingBarsScanner() {
+        guard !closed, !paused, let baseURL, let url = URL(string: "api/bars/playing", relativeTo: baseURL) else { return }
+        var req = URLRequest(url: url.absoluteURL)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 3
+        URLSession.shared.dataTask(with: req).resume()
     }
 
     // MARK: progress (→ Nimbus web page → server, exactly like the web player)
