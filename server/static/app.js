@@ -2814,6 +2814,7 @@ function mdToolsMenu(t) {
   const items = [];
   if (t.available) items.push(`<button type="button" data-a="watched">${watchedToolLabel(t)}</button>`);
   if (window.NimbusRecs?.notIntItem(t)) items.push(NimbusRecs.notIntItem(t));
+  if (window.NimbusLinked?.menuItem(t)) items.push(NimbusLinked.menuItem(t));   // Play from… / Hide from my library (linked.js)
   if (CAN_MANAGE) {
     if (items.length) items.push("<hr>");
     items.push(`<button type="button" data-a="edit">${I.edit}<span>Edit details</span></button>`);
@@ -2866,6 +2867,7 @@ function openModal(t, keepScroll, scrollTo) {
     onImg: (src) => samplePalette(src, (pal) => modalTitle === t && setPalette(m, "--mamb", pal)) });
   setPalette(m, "--mamb", null);
   renderModalBody(t, null);
+  window.NimbusLinked?.decorateModal(t, m);   // "On Mac · NAS" (linked.js)
   m.onclick = (e) => {
     const btn = e.target.closest("[data-a]");
     const a = btn?.dataset.a;
@@ -2873,6 +2875,7 @@ function openModal(t, keepScroll, scrollTo) {
     if (a === "tools") { e.stopPropagation(); moreWrap?.classList.toggle("open"); return; }
     if (moreWrap && !e.target.closest(".md-tools")) moreWrap.classList.remove("open");
     if (e.target.closest(".md-tools button")) moreWrap?.classList.remove("open");
+    if (a && window.NimbusLinked?.handle(a, t, btn)) return;
     if (a === "play") playTitle(t);
     if (a === "addfile") addFileFlow(t, btn);
     if (a === "remind") { const on = toggleList(t); btn.innerHTML = `${on ? I.check : BELL()}<span>${on ? "Reminder set" : "Remind me"}</span>`; refreshListRow(); }
@@ -5804,6 +5807,7 @@ function manageSettings(body) {
   window.NimbusRemote?.mountSettings(body.querySelector(".set-card:last-of-type"));
   window.NimbusSecurity?.mountSettings(body);   // two-factor, sessions, recent sign-ins (security.js)
   window.NimbusParental?.mountSettings(body.querySelector(".set-card:last-of-type"));
+  window.NimbusLinked?.mountSettings(body);     // linked devices: pooled libraries (linked.js)
   const faState = (j) => {
     faChip.innerHTML = j.fanart ? `<span class="chip-ok">● fanart.tv on</span>` : `<span class="chip-na">off</span>`;
     fa.querySelectorAll(".fa-k").forEach((s) => { s.innerHTML = j[s.dataset.k] ? `<span class="chip-ok">saved</span>` : ""; });
