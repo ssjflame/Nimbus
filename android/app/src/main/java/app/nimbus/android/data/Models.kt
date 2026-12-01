@@ -76,7 +76,7 @@ data class Title(
 
 data class Row(val key: String, val title: String, val items: List<Title>, val top10: Boolean)
 
-data class Profile(val id: String, val name: String, val color: Int, val face: Int, val kids: Boolean)
+data class Profile(val id: String, val name: String, val color: Int, val face: Int, val kids: Boolean, val avatar: String? = null, val locked: Boolean = false)
 
 data class ServerInfo(val id: String, val name: String, val fingerprint: String?)
 

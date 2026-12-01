@@ -34,6 +34,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             NimbusTheme {
                 val session by app.session.state.collectAsState()
+                androidx.compose.runtime.LaunchedEffect(session.prefs) { app.nimbus.android.ui.theme.Nimbus.apply(session.pref("accent", "nimbus"), session.pref("bg", "navy")) }
                 val size = calculateWindowSizeClass(this)     // recalculated on fold / unfold / rotate / resize
                 when {
                     !loaded -> Loading()

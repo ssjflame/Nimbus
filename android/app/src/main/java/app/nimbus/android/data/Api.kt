@@ -131,7 +131,7 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
     // ---- browse
     suspend fun profiles(): List<Profile> = get("/api/profiles")["profiles"].arr().mapNotNull {
         val o = it.obj() ?: return@mapNotNull null
-        Profile(o.s("id") ?: return@mapNotNull null, o.s("name") ?: "Profile", o["color"].int() ?: 0, o["face"].int() ?: 0, o["kids"].bool())
+        Profile(o.s("id") ?: return@mapNotNull null, o.s("name") ?: "Profile", o["color"].int() ?: 0, o["face"].int() ?: 0, o["kids"].bool(), o.s("avatar"), o["pin"].bool() || o["locked"].bool())
     }
 
     suspend fun createProfile(name: String): JsonObject = post("/api/profiles", buildJsonObject { put("action", "create"); put("name", name.take(20)); put("color", (0..5).random()) })
@@ -153,6 +153,17 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
     suspend fun listAction(profile: String, body: JsonObject): JsonObject = post("/api/lists?p=${enc(profile)}", body)
     suspend fun rate(profile: String, id: String, rating: Int?): JsonObject =
         post("/api/recs/rate?p=${enc(profile)}", buildJsonObject { put("id", id); if (rating == null) put("rating", null as String?) else put("rating", rating) })
+
+    suspend fun person(id: Int): JsonObject = get("/api/catalog/person?id=$id")
+    suspend fun missing(titleId: String): JsonObject = get("/api/shows/missing?id=${enc(titleId)}")
+    suspend fun requests(): List<JsonObject> = get("/api/requests")["requests"].arr().mapNotNull { it.obj() }
+    suspend fun request(tmdbId: Int, kind: String): JsonObject = post("/api/requests", buildJsonObject { put("tmdbId", tmdbId); put("kind", kind) })
+    suspend fun delete(path: String): JsonObject = call(Request.Builder().url(baseUrl + path).delete().build())
+    suspend fun deleteWithBody(path: String, body: JsonObject): JsonObject = call(Request.Builder().url(baseUrl + path).delete(Http.body(body)).build())
+    /** Built-in avatar artwork: id -> absolute url (empty when the server has no avatar library yet). */
+    suspend fun avatars(): List<Pair<String, String>> = try {
+        get("/api/avatars")["avatars"].arr().mapNotNull { a -> val o = a.obj() ?: return@mapNotNull null; (o.s("id") ?: return@mapNotNull null) to (abs(o.s("url")) ?: return@mapNotNull null) }
+    } catch (e: Exception) { emptyList() }
 
     // ---- sync
     suspend fun syncPull(profile: String, since: String?): JsonObject =

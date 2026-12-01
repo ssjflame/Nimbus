@@ -18,7 +18,11 @@ data class Session(
     val serverName: String? = null, val serverId: String? = null, val userName: String? = null, val role: String? = null,
     val profileId: String? = null, val profileName: String? = null, val deviceId: String = "",
     val profileKids: Boolean = false, val gridColumns: Int = 0,   // 0 = automatic (3 on phones)
+    val profileAvatar: String? = null,
+    val prefs: Map<String, String> = emptyMap(),   // appearance + advanced settings, e.g. accent, bar, gridCard, subSize
 ) {
+    fun pref(key: String, default: String): String = prefs[key] ?: default
+    fun flag(key: String, default: Boolean): Boolean = prefs[key]?.let { it == "1" } ?: default
     val signedIn get() = !baseUrl.isNullOrEmpty() && !token.isNullOrEmpty()
 }
 
@@ -42,6 +46,8 @@ class SessionStore(private val ctx: Context, private val scope: CoroutineScope) 
             serverName = p[k("serverName")], serverId = p[k("serverId")], userName = p[k("userName")], role = p[k("role")],
             profileId = p[k("profileId")], profileName = p[k("profileName")], deviceId = dev,
             profileKids = p[k("profileKids")] == "1", gridColumns = p[k("gridColumns")]?.toIntOrNull() ?: 0,
+            profileAvatar = p[k("profileAvatar")],
+            prefs = (p[k("prefs")] ?: "").split('\n').mapNotNull { l -> l.indexOf('=').takeIf { it > 0 }?.let { l.substring(0, it) to l.substring(it + 1) } }.toMap(),
         )
     }
 
@@ -55,9 +61,13 @@ class SessionStore(private val ctx: Context, private val scope: CoroutineScope) 
                 put("serverName", s.serverName); put("serverId", s.serverId); put("userName", s.userName); put("role", s.role)
                 put("profileId", s.profileId); put("profileName", s.profileName); put("deviceId", s.deviceId)
                 put("profileKids", if (s.profileKids) "1" else null); put("gridColumns", s.gridColumns.toString())
+                put("profileAvatar", s.profileAvatar)
+                put("prefs", s.prefs.entries.joinToString("\n") { it.key + "=" + it.value.replace("\n", " ") })
             }
         }
     }
 
-    fun signOut() = update { Session(deviceId = it.deviceId, gridColumns = it.gridColumns) }
+    fun signOut() = update { Session(deviceId = it.deviceId, gridColumns = it.gridColumns, prefs = it.prefs) }
+    fun setPref(key: String, value: String) = update { it.copy(prefs = it.prefs + (key to value)) }
+    fun resetPrefs() = update { it.copy(prefs = emptyMap(), gridColumns = 0) }
 }

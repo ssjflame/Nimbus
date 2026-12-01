@@ -46,6 +46,18 @@ android {
         checkReleaseBuilds = false
     }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.systemProperty("roborazzi.test.record", "true")
+                it.systemProperty("robolectric.graphicsMode", "NATIVE")
+                it.maxHeapSize = "2g"
+                // screenshot tests are slow: plain unit tests run with -PnoShots
+                if (project.hasProperty("noShots")) it.exclude("**/shots/**") else if (project.hasProperty("onlyShots")) it.include("**/shots/**")
+            }
+        }
+    }
 }
 
 dependencies {
@@ -77,4 +89,12 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    // real renders of the app's screens on the JVM (Robolectric + Roborazzi), uploaded by CI as PNGs
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.32.2")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.32.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

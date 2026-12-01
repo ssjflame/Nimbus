@@ -33,11 +33,23 @@ jobs:
         run: |
           chmod +x gradlew
           set -o pipefail
-          ./gradlew --no-daemon --stacktrace assembleDebug testDebugUnitTest 2>&1 | tee build.log | grep -E '^e: |error:|warning:.*deprecat|FAILED|BUILD|Test.*FAILED|> Task :app:(compile|test)' || true
+          ./gradlew --no-daemon --stacktrace assembleDebug testDebugUnitTest -PnoShots 2>&1 | tee build.log | grep -E '^e: |error:|warning:.*deprecat|FAILED|BUILD|Test.*FAILED|> Task :app:(compile|test)' || true
           grep -q 'BUILD SUCCESSFUL' build.log || { echo "::error::Android build failed"; grep -E '^e: ' build.log | head -60 | while read -r l; do echo "::error::$l"; done; tail -60 build.log; exit 1; }
 
-      - name: Lint (report only)
-        run: ./gradlew --no-daemon lintDebug || true
+      - name: Render screenshots of the real screens (Robolectric + Roborazzi)
+        continue-on-error: true
+        run: |
+          ./gradlew --no-daemon testDebugUnitTest -PonlyShots 2>&1 | tee shots.log | grep -E 'ScreenshotTest|FAILED|BUILD|Exception' | head -80 || true
+          ls -la app/build/outputs/roborazzi 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-screenshots
+          path: |
+            android/app/build/outputs/roborazzi/
+            android/shots.log
+          if-no-files-found: ignore
 
       - name: Name the APK
         run: cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/Nimbus-android.apk"
