@@ -6,6 +6,7 @@
 mod accounts;
 mod activity;
 mod avatars;
+mod bars;
 mod catalog;
 mod episodes;
 mod features;
@@ -21,6 +22,7 @@ mod security;
 mod state;
 mod sync;
 mod titlerequests;
+mod transcode;
 mod util;
 
 use accounts::{Accounts, Auth, Gate};

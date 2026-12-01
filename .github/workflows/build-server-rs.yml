@@ -75,6 +75,20 @@ jobs:
           set -o pipefail
           cd compat
           NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 cat_diff.py 2>&1 | tee -a ../compat.log
+      - name: On-the-fly conversion (the Python server's own stream tests, run against the Rust binary; needs ffmpeg)
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          cd compat
+          NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 stream_test.py 2>&1 | tee -a ../compat.log
+          NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 stream_extra_test.py 2>&1 | tee -a ../compat.log
+      - name: Black-bar scan (the Python server's HTTP test against the Rust binary; waits out the 90 s idle rule)
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          cd compat
+          NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 bars_test.py 2>&1 | tee -a ../compat.log
       - name: Zero-setup remote access (iroh) - server and client proxy on this runner, real relay servers
         run: |
           set -o pipefail
@@ -84,7 +98,9 @@ jobs:
         run: cargo check -p nimbus-p2p --features android
       - name: Show the server log when something failed
         if: failure()
-        run: tail -n 60 compat/env/*/qa_server.log || true
+        run: |
+          tail -n 60 compat/env/*/qa_server.log || true
+          tail -n 40 compat/env/stream*/server.log compat/env/bars/server.log || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
