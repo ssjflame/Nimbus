@@ -57,6 +57,8 @@ def start_server(app, env, port, library=None, extra_env=None):
         cmd = [str(Path(BIN).resolve())]
     else:
         cmd = [PY, "server.py", "--no-browser"]
+    if os.environ.get("QA_LAN"):   # tests that reach the server from another address on this machine
+        cmd.append("--lan")
     p = subprocess.Popen(cmd, cwd=str(app), env=e, stdout=log, stderr=subprocess.STDOUT)
     PROCS.append(p); wait_url(f"http://127.0.0.1:{port}/api/status", 30); return p
 def stop_all():
