@@ -1,0 +1,26 @@
+[package]
+name = "nimbus-server"
+version = "0.1.0"
+edition = "2021"
+description = "Experimental Rust port of the Nimbus server (the Python server in ../server stays the real one)"
+license = "GPL-3.0-or-later"
+
+[[bin]]
+name = "nimbus-server"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "time"] }
+tokio-util = { version = "0.7", features = ["io"] }
+axum = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+scrypt = { version = "0.11", default-features = false }
+sha2 = "0.10"
+rand = "0.8"
+regex = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
