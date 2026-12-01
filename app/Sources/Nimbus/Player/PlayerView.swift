@@ -13,7 +13,12 @@ struct PlayerView: View {
                 .onTapGesture(count: 2) { model.toggleFullScreen() }
                 .onTapGesture { model.togglePause() }
 
-            if model.buffering && model.errorText == nil {
+            if model.loading && model.errorText == nil {
+                LoadingOverlay(art: model.request.backdrop ?? model.item.thumb,
+                               title: model.request.title, subtitle: model.item.subtitle, stage: model.loadStage)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            } else if model.buffering && model.errorText == nil {
                 VStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.large)
@@ -28,7 +33,7 @@ struct PlayerView: View {
             }
 
             if let error = model.errorText {
-                ErrorOverlay(message: error) { model.close() }
+                ErrorOverlay(message: error, retry: model.canRetry ? { model.retry() } : nil) { model.close() }
             }
 
             if let osd = model.osdText {
@@ -852,15 +857,58 @@ private struct NextEpisodeCard: View {
 
 private struct ErrorOverlay: View {
     let message: String
+    var retry: (() -> Void)?
     let back: () -> Void
     var body: some View {
         VStack(spacing: 16) {
-            Text("This file can't be played").font(.system(size: 24, weight: .bold))
+            Text(retry == nil ? "This file can't be played" : "Still loading…").font(.system(size: 24, weight: .bold))
             Text(message).font(.system(size: 14)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).frame(maxWidth: 520)
-            Button("Go back", action: back).buttonStyle(NimbusButtonStyle(primary: true))
+            HStack(spacing: 12) {
+                if let retry {
+                    Button("Try again", action: retry).buttonStyle(NimbusButtonStyle(primary: true))
+                }
+                Button("Go back", action: back).buttonStyle(NimbusButtonStyle(primary: retry == nil))
+            }
         }
         .foregroundStyle(.white)
         .padding(40)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.55)))
+    }
+}
+
+/// Shown from opening an episode until its first frame: the title art, dimmed, with "Loading…" and what's
+/// happening right now (finding the file, opening from Google Drive, starting).
+private struct LoadingOverlay: View {
+    let art: URL?
+    let title: String
+    let subtitle: String
+    let stage: String
+    var body: some View {
+        ZStack {
+            Color.black
+            if let art {
+                AsyncImage(url: art) { phase in
+                    if let image = phase.image {
+                        image.resizable().aspectRatio(contentMode: .fill)
+                    } else {
+                        Color.black
+                    }
+                }
+                .overlay(LinearGradient(colors: [.black.opacity(0.45), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom))
+                .clipped()
+            }
+            VStack(spacing: 14) {
+                Text(title).font(.system(size: 30, weight: .bold)).multilineTextAlignment(.center)
+                if !subtitle.isEmpty {
+                    Text(subtitle).font(.system(size: 15, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+                }
+                ProgressView().controlSize(.large).tint(.white).padding(.top, 8)
+                Text(stage).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
+            }
+            .foregroundStyle(.white)
+            .padding(40)
+        }
+        .ignoresSafeArea()
     }
 }
 
