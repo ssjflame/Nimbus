@@ -119,6 +119,8 @@ jobs:
     name: p2p client library for Android
     runs-on: ubuntu-latest
     continue-on-error: true
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: server-rs
@@ -138,12 +140,22 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           cargo ndk -t arm64-v8a -t x86_64 -o "$PWD/jniLibs" build --release -p nimbus-p2p --features android --lib
+          "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded jniLibs/*/*.so || true
           ls -lR jniLibs
       - uses: actions/upload-artifact@v4
         with:
           name: nimbus-p2p-android-jniLibs
           path: server-rs/jniLibs
           if-no-files-found: error
+      # The Android app's builds (CI and the Mac build loop) take the library from here: tools/fetch-p2p-libs.sh
+      - name: Publish to the ci/android-p2p branch
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          tmp=$(mktemp -d); cp -R jniLibs/. "$tmp"/; cd "$tmp"
+          echo "libnimbus_p2p.so for the Android app, built by build-server-rs.yml from ${GITHUB_SHA}. See tools/fetch-p2p-libs.sh." > README.md
+          git init -q -b ci/android-p2p .
+          git add -A && git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "libnimbus_p2p.so for ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" HEAD:ci/android-p2p
 
   macos:
     runs-on: macos-latest
