@@ -14,7 +14,22 @@ def ok(n, c, x=""):
     global PASS, FAIL
     if c: PASS += 1
     else:
-        FAIL += 1; print("  FAIL", n, str(x)[:1500])
+        FAIL += 1; print("  FAIL", n, str(x)[:4000])
+def dd(a, b, path=""):
+    """Short description of where two JSON values differ."""
+    if a == b: return []
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = []
+        for k in sorted(set(a) | set(b), key=str):
+            if k not in a: out.append(f"{path}/{k}: only rs = {json.dumps(b[k], ensure_ascii=False)[:200]}")
+            elif k not in b: out.append(f"{path}/{k}: only py = {json.dumps(a[k], ensure_ascii=False)[:200]}")
+            else: out += dd(a[k], b[k], f"{path}/{k}")
+        return out[:12]
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        out = []
+        for i, (x, y) in enumerate(zip(a, b)): out += dd(x, y, f"{path}[{i}]")
+        return out[:12]
+    return [f"{path}: py = {json.dumps(a, ensure_ascii=False)[:300]} | rs = {json.dumps(b, ensure_ascii=False)[:300]}"]
 def norm_state(s):
     out = {"progress": s.get("progress"), "ratings": s.get("ratings"), "prefs": s.get("prefs"), "likes": s.get("likes"), "mylist": s.get("mylist"),
            "lists": [{"id": l["id"], "title": l.get("title"), "subtitle": l.get("subtitle"), "showOnHome": l.get("showOnHome"), "prioList": l.get("prioList"),
@@ -112,7 +127,7 @@ try:
             body = {"device": dev, "changes": chs}
             if rnd.random() < 0.1: body["clientTime"] = int(time.time() * 1000) - 7200000; body["changes"] = [dict(x, t=x["t"] - 7200000) if isinstance(x.get("t"), int) else x for x in chs]
             res = [norm_push(c.post(f"/api/sync?p={p}", body)[1]) for c, p in zip(S, pids)]
-            ok(f"step {step}: push answers agree", res[0] == res[1], json.dumps({"body": body, "py": res[0], "rs": res[1]}, ensure_ascii=False))
+            ok(f"step {step}: push answers agree", res[0] == res[1], json.dumps({"body": body, "diff": dd(res[0], res[1])}, ensure_ascii=False))
         elif r < 0.7:
             v = rnd.choice(videos); t = ts()
             patch = rnd.choice([{"progress": {v: {"t": rnd.randrange(0, 6000), "d": 6000, "at": t, "title": "x"}}}, {"ratings": {rnd.choice(titles): rnd.choice([3, 9, None])}}, {"prefs": {"theme": {"scheme": rnd.choice("xyz")}}}])
@@ -128,12 +143,12 @@ try:
                 st, j = c.get(f"/api/sync?p={p}&since={cursors[i].get(dev, '')}" + (f"&limit={lim}" if lim else ""))
                 if isinstance(j, dict) and j.get("cursor"): cursors[i][dev] = j["cursor"]
                 res.append(norm_pull(j))
-            ok(f"step {step}: pulls agree", res[0] == res[1], json.dumps({"py": res[0], "rs": res[1]}, ensure_ascii=False))
-        if step % 20 == 19 or step == STEPS - 1:
+            ok(f"step {step}: pulls agree", res[0] == res[1], json.dumps(dd(res[0], res[1]), ensure_ascii=False))
+        if True:
             res = [norm_state(c.get(f"/api/state?p={p}")[1]) for c, p in zip(S, pids)]
-            ok(f"step {step}: states agree", res[0] == res[1], json.dumps({"py": res[0], "rs": res[1]}, ensure_ascii=False))
+            ok(f"step {step}: states agree", res[0] == res[1], json.dumps(dd(res[0], res[1]), ensure_ascii=False))
             full = [norm_pull(c.get(f"/api/sync?p={p}")[1]) for c, p in zip(S, pids)]
-            ok(f"step {step}: full pulls agree", full[0] == full[1], json.dumps({"py": full[0], "rs": full[1]}, ensure_ascii=False))
+            ok(f"step {step}: full pulls agree", full[0] == full[1], json.dumps(dd(full[0], full[1]), ensure_ascii=False))
         if FAIL >= 5: break
     # the two servers can take over each other's sidecar: hashes must match, so nothing looks changed
     H.stop_all(); time.sleep(0.5)
