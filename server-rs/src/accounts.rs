@@ -149,10 +149,12 @@ pub struct AuthError {
     pub code: u16,
     pub msg: String,
     pub retry: Option<i64>,
+    /// extra fields for the client, e.g. {"twoFactor": "required"}
+    pub extra: Option<Value>,
 }
 
-fn err<T>(code: u16, msg: &str) -> Result<T, AuthError> {
-    Err(AuthError { code, msg: msg.to_string(), retry: None })
+pub(crate) fn err<T>(code: u16, msg: &str) -> Result<T, AuthError> {
+    Err(AuthError { code, msg: msg.to_string(), retry: None, extra: None })
 }
 
 pub enum Gate {
@@ -236,7 +238,7 @@ fn clean_name(v: Option<&Value>, limit: usize) -> String {
     truncate_chars(&collapsed, limit)
 }
 
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     s.to_lowercase()
 }
 
@@ -265,7 +267,7 @@ fn hash_pw(pw: &str) -> Pw {
     Pw { alg: "scrypt".into(), n: 1u64 << SCRYPT_LOG_N, r: SCRYPT_R, p: SCRYPT_P, salt: hex(&salt), hash: hex(&h) }
 }
 
-fn verify_pw(pw: Option<&Value>, rec: Option<&Pw>) -> bool {
+pub(crate) fn verify_pw(pw: Option<&Value>, rec: Option<&Pw>) -> bool {
     let (pw, rec) = match (pw.and_then(|v| v.as_str()), rec) {
         (Some(p), Some(r)) if r.alg == "scrypt" => (p, r),
         _ => {
@@ -368,7 +370,7 @@ fn send(v: Value, code: u16, headers: Vec<(String, String)>) -> Resp {
     r
 }
 
-fn body(req: &Req) -> Result<Map<String, Value>, AuthError> {
+pub(crate) fn body(req: &Req) -> Result<Map<String, Value>, AuthError> {
     if req.body.len() > 4096 {
         return err(400, "Request too large.");
     }
@@ -529,6 +531,12 @@ impl Accounts {
         out
     }
 
+    /// ids of the devices signed in to this account
+    pub(crate) fn device_ids(&self, uid: &str) -> Vec<String> {
+        let mut g = self.lock();
+        self.load(&mut g).devices.iter().filter(|d| d.user_id == uid).map(|d| d.id.clone()).collect()
+    }
+
     pub fn is_setup(&self) -> bool {
         let mut g = self.lock();
         self.load(&mut g).users.iter().any(|u| u.role == "owner" && u.pw.is_some())
@@ -554,7 +562,7 @@ impl Accounts {
         wait
     }
 
-    fn fail(&self, kind: &str, key: &str) {
+    pub(crate) fn fail(&self, kind: &str, key: &str) {
         let mut g = self.lock();
         g.fails.entry((kind.to_string(), key.to_string())).or_default().push(now());
         if g.fails.len() > 5000 {
@@ -567,13 +575,13 @@ impl Accounts {
         self.lock().fails.remove(&(kind.to_string(), key.to_string()));
     }
 
-    fn guard(&self, ip: &str, name: Option<&str>) -> Result<(), AuthError> {
+    pub(crate) fn guard(&self, ip: &str, name: Option<&str>) -> Result<(), AuthError> {
         let mut wait = self.limited("ip", ip);
         if let Some(n) = name {
             wait = std::cmp::max(wait, self.limited("user", &fold(n)));
         }
         if wait > 0 {
-            return Err(AuthError { code: 429, msg: "Too many attempts. Try again in a few minutes.".into(), retry: Some(wait) });
+            return Err(AuthError { code: 429, msg: "Too many attempts. Try again in a few minutes.".into(), retry: Some(wait), extra: None });
         }
         Ok(())
     }
@@ -641,6 +649,7 @@ impl Accounts {
                             d.devices[i].last_seen = Some(now);
                             touch = true;
                         }
+                        crate::security::on_seen(&req.peer, &d.devices[i].id);
                         found = Some(Auth { active: true, local: false, user: Some(user), device: Some(d.devices[i].clone()), loopback: lp });
                     }
                 }
@@ -820,7 +829,7 @@ impl Accounts {
         let ip = req.peer.as_str();
         let wait = self.limited("pair", ip);
         if wait > 0 {
-            return Err(AuthError { code: 429, msg: "Too many wrong codes. Try again in a few minutes.".into(), retry: Some(wait) });
+            return Err(AuthError { code: 429, msg: "Too many wrong codes. Try again in a few minutes.".into(), retry: Some(wait), extra: None });
         }
         let code: String = py_str(b.get("code")).chars().filter(|c| c.is_ascii_digit()).collect();
         let now = now();
@@ -847,6 +856,7 @@ impl Accounts {
                 None => return err(403, invalid),
             };
             let (token, dev) = new_device(d, &user.id, b.get("deviceName"), b.get("platform"));
+            crate::security::on_new_device(req.peer.as_str(), &user.id, &dev.id, &dev.name, &dev.platform, "code");
             self.save(&mut g);
             (token, user, dev)
         };
@@ -864,6 +874,11 @@ impl Accounts {
                 Ok(r) => r,
                 Err(e) => {
                     let mut out = json!({ "error": e.msg });
+                    if let Some(Value::Object(x)) = &e.extra {
+                        for (k, v) in x {
+                            out[k.as_str()] = v.clone();
+                        }
+                    }
                     let mut hd = vec![];
                     if let Some(r) = e.retry {
                         out["retryAfter"] = json!(r);
@@ -893,7 +908,7 @@ impl Accounts {
         Gate::Pass(a)
     }
 
-    fn need_user<'a>(&self, a: &'a Auth) -> Result<&'a User, AuthError> {
+    pub(crate) fn need_user<'a>(&self, a: &'a Auth) -> Result<&'a User, AuthError> {
         if !a.active {
             return err(409, "Set up an account on the computer running this server first.");
         }
@@ -943,6 +958,9 @@ impl Accounts {
         let path = req.path.as_str();
         let ip = req.peer.as_str();
         let owner_exists = "This server already has an owner. Sign in instead.";
+        if crate::security::handles(path) {
+            return crate::security::route(self, req, a);
+        }
 
         if path == "/api/auth/state" && m == "GET" {
             return Ok(send(self.state(a), 200, vec![]));
@@ -986,6 +1004,7 @@ impl Accounts {
                 let dn = if truthy(b.get("deviceName")) { b.get("deviceName").cloned() } else { Some(json!("This computer")) };
                 let pf = if truthy(b.get("platform")) { b.get("platform").cloned() } else { Some(json!("server")) };
                 let (token, dev) = new_device(d, &user.id, dn.as_ref(), pf.as_ref());
+                crate::security::on_new_device(req.peer.as_str(), &user.id, &dev.id, &dev.name, &dev.platform, "setup");
                 self.save(&mut g);
                 (user, token, dev)
             };
@@ -1020,6 +1039,13 @@ impl Accounts {
                     return err(401, "Wrong name or password.");
                 }
             };
+            if let Err(r) = crate::security::second_factor(ip, &user.id, &b) {
+                if r.count {
+                    self.fail("ip", ip);
+                    self.fail("user", &fold(&user.name));
+                }
+                return Err(AuthError { code: r.code, msg: r.msg, retry: None, extra: Some(r.extra) });
+            }
             self.clear("user", &fold(&name));
             let (token, dev, user) = {
                 let mut g = self.lock();
@@ -1029,6 +1055,7 @@ impl Accounts {
                     None => return err(401, "Wrong name or password."),
                 };
                 let (token, dev) = new_device(d, &user.id, b.get("deviceName"), b.get("platform"));
+                crate::security::on_new_device(req.peer.as_str(), &user.id, &dev.id, &dev.name, &dev.platform, "password");
                 self.save(&mut g);
                 (token, dev, user)
             };
@@ -1138,7 +1165,7 @@ impl Accounts {
             }
             let wait = self.limited("ip", ip);
             if wait > 0 {
-                return Err(AuthError { code: 429, msg: "Too many attempts. Try again in a few minutes.".into(), retry: Some(wait) });
+                return Err(AuthError { code: 429, msg: "Too many attempts. Try again in a few minutes.".into(), retry: Some(wait), extra: None });
             }
             let code: String = py_str(b.get("code")).to_uppercase().chars().filter(|c| c.is_ascii_uppercase() || c.is_ascii_digit()).collect();
             let pw = check_password(b.get("password"))?;
@@ -1174,6 +1201,7 @@ impl Accounts {
                 d.invites.retain(|i| i.code != inv.code);
                 let user = d.users[ui].clone();
                 let (token, dev) = new_device(d, &uid, b.get("deviceName"), b.get("platform"));
+                crate::security::on_new_device(req.peer.as_str(), &uid, &dev.id, &dev.name, &dev.platform, "invite");
                 self.save(&mut g);
                 (token, dev, user)
             };
@@ -1311,7 +1339,17 @@ impl Accounts {
             let mut devs: Vec<&Device> = d.devices.iter().filter(|x| x.user_id == me.id).collect();
             let cur = a.device.as_ref();
             devs.sort_by_key(|x| (cur.map(|c| c.id != x.id).unwrap_or(true), -(x.last_seen.unwrap_or(0))));
-            let out: Vec<Value> = devs.iter().map(|x| public_device(x, cur)).collect();
+            let out: Vec<Value> = devs
+                .iter()
+                .map(|x| {
+                    let mut v = public_device(x, cur);
+                    if let Some((ip, via)) = crate::security::device_extra(&x.id) {
+                        v["lastIp"] = json!(ip);
+                        v["via"] = json!(via);
+                    }
+                    v
+                })
+                .collect();
             return Ok(send(json!({ "devices": out }), 200, vec![]));
         }
 
