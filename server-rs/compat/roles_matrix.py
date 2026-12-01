@@ -48,11 +48,16 @@ RUST_SKIP = {("GET", "/api/link/info"), ("POST", "/api/vpn/settings"), ("POST", 
 # level: open < user < add < delete/admin ; local = this computer only (and an owner)
 G, P = "GET", "POST"
 ROUTES = [
- (G, "/api/link/info", None, "open"), (G, "/api/link/status", None, "admin"), (G, "/api/link/sharing", None, "admin"),
+ # handoff.py: profiles on devices, hand-off codes, roaming profiles
+ (G, "/api/handoff/me", None, "user"), (G, "/api/handoff/pending", None, "user"), (G, "/api/handoff/request?id=x", None, "user"),
+ (G, "/api/handoff/devices", None, "admin"), (G, "/api/profiles/find?uuid=x", None, "user"), (G, "/api/profiles/export?p={P}", None, "user"),
+ (P, "/api/handoff/request", {"profile": "p0"}, "user"), (P, "/api/handoff/approve", {}, "user"), (P, "/api/handoff/deny", {}, "user"),
+ (P, "/api/handoff/settings", {}, "admin"), (P, "/api/handoff/devices/x", {}, "admin"), (P, "/api/profiles/import", {}, "user"),
+ (G, "/api/link/info", None, "open"), (G, "/api/link/status", None, "admin"), (G, "/api/link/sharing", None, "admin"), (G, "/api/link/selftest", None, "admin"),
  (G, "/api/link/hidden", None, "user"), (G, "/api/link/targets", None, "user"), (G, "/api/link/play?video=x", None, "user"),
  (G, "/linked/nobody/media/x.mkv", None, "user"),
  (P, "/api/link/code", {}, "admin"), (P, "/api/link/join", {"code": "1"}, "admin"), (P, "/api/link/connect", {"id": "x"}, "admin"),
- (P, "/api/link/approve", {"id": "x"}, "admin"), (P, "/api/link/remove", {"id": "x"}, "admin"), (P, "/api/link/settings", {}, "admin"),
+ (P, "/api/link/approve", {"id": "x"}, "admin"), (P, "/api/link/rekey", {"id": "x"}, "admin"), (P, "/api/link/remove", {"id": "x"}, "admin"), (P, "/api/link/settings", {}, "admin"),
  (P, "/api/link/sharing", {}, "admin"), (P, "/api/link/grant", {"id": "x"}, "admin"),
  (P, "/api/link/hide", {"id": "linked:x/y"}, "user"), (P, "/api/link/unhide", {"id": "linked:x/y"}, "user"), (P, "/api/link/send", {"target": "x"}, "user"),
  (G, "/", None, "open"), (G, "/api/status", None, "open"), (G, "/api/ping", None, "open"), (G, "/api/auth/state", None, "open"),
@@ -68,14 +73,14 @@ ROUTES = [
  (G, "/api/subtrack?v=nope&i=0", None, "user"), (G, "/api/sync?p={P}", None, "user"), (G, "/api/thumb?v=nope", None, "user"),
  (G, "/api/tidy/status", None, "user"), (G, "/img?u=x", None, "open"), (G, "/media/" + FILM, None, "user"), (G, "/subs/" + SRT, None, "user"),
  (G, "/api/no-such-endpoint", None, "user"), (G, "/api/devices", None, "user"), (G, "/api/auth/2fa", None, "user"), (G, "/api/auth/notices", None, "open"),
- (G, "/api/library/sizes", None, "add"), (G, "/api/folders", None, "user"), (G, "/api/prowlarr/config", None, "add"),
- (G, "/api/prowlarr/search?q=x&kind=movie", None, "add"), (G, "/api/prowlarr/indexers", None, "add"),
- (G, "/api/prowlarr/episode?id=x", None, "add"), (G, "/api/prowlarr/complete?id=x", None, "add"),
- (G, "/api/subs/search?video=" + FILM, None, "add"), (G, "/api/tidy/search?q=dune&kind=movie", None, "add"),
- (G, "/api/browse", None, "admin"), (G, "/api/backup", None, "admin"), (G, "/api/backups", None, "admin"), (G, "/api/remote/status", None, "admin"), (G, "/api/presence", None, "admin"), (G, "/api/selfcheck", None, "local"), (G, "/api/awake", None, "local"),
- (G, "/api/encode/caps", None, "admin"), (G, "/api/encode/queue", None, "admin"), (G, "/api/encode/defaults", None, "admin"),
- (G, "/api/encode/estimate?id=x", None, "admin"), (G, "/api/encode/log?id=x", None, "admin"), (G, "/api/encode/tracks?id=x", None, "admin"),
- (G, "/api/users", None, "admin"), (G, "/api/stream/status", None, "admin"), (G, "/api/perf", None, "local"),
+ (G, "/api/library/sizes", None, "anygrant"), (G, "/api/folders", None, "user"), (G, "/api/prowlarr/config", None, "user"),
+ (G, "/api/prowlarr/search?q=x&kind=movie", None, "user"), (G, "/api/prowlarr/indexers", None, "user"),
+ (G, "/api/prowlarr/episode?id=x", None, "user"), (G, "/api/prowlarr/complete?id=x", None, "user"),   # search: everyone signed in (perm2)
+ (G, "/api/subs/search?video=" + FILM, None, "editLibrary"), (G, "/api/tidy/search?q=dune&kind=movie", None, "editLibrary"),
+ (G, "/api/browse", None, "admin"), (G, "/api/backup", None, "admin"), (G, "/api/backups", None, "admin"), (G, "/api/remote/status", None, "admin"), (G, "/api/presence", None, "admin"),
+ (G, "/api/encode/caps", None, "convert"), (G, "/api/encode/queue", None, "convert"), (G, "/api/encode/defaults", None, "convert"),
+ (G, "/api/encode/estimate?id=x", None, "convert"), (G, "/api/encode/log?id=x", None, "convert"), (G, "/api/encode/tracks?id=x", None, "convert"),
+ (G, "/api/users", None, "admin"), (G, "/api/stream/status", None, "admin"), (G, "/api/perf", None, "local"), (G, "/api/awake", None, "local"),
  (G, "/api/activity", None, "admin"), (G, "/api/activity?kind=watch", None, "admin"), (G, "/api/parental", None, "user"),
  (G, "/api/avatars", None, "user"), (G, "/api/avatars/u/nope.png", None, "user"), (G, "/api/stream/qualities?video=" + FILM, None, "user"),
  (G, "/api/stream/settings", None, "user"), (G, "/api/stream/aaaaaaaaaaaaaaaaaaaa/master.m3u8", None, "user"),
@@ -85,28 +90,33 @@ ROUTES = [
  (P, "/api/recs/rate?p={P}", {}, "user"), (P, "/api/recs/feedback?p={P}", {}, "user"), (P, "/api/recs/settings?p={P}", {}, "user"),
  (P, "/api/state?p={P}", {}, "user"), (P, "/api/subs/autosync", {}, "user"), (P, "/api/subs/offset", {}, "user"),
  (P, "/api/sync?p={P}", {"changes": []}, "user"), (P, "/api/pair/start", {}, "user"),
- (P, "/api/art/pin", {}, "add"), (P, "/api/autothumb", {}, "add"), (P, "/api/episodes", {}, "add"), (P, "/api/episodes/tmdb", {"id": "x"}, "add"),
- (P, "/api/markers", {}, "add"), (P, "/api/prowlarr/grab", {"id": "x"}, "add"), (P, "/api/subs/auto", {"video": "x"}, "add"),
- (P, "/api/subs/delete", {"path": "x"}, "add"), (P, "/api/subs/download", {"video": "x", "id": "x"}, "add"),
- (P, "/api/tidy", {}, "add"), (P, "/api/tidy/apply", {}, "add"), (P, "/api/tidy/undo", {}, "add"), (P, "/api/titles", {}, "add"),
- (P, "/api/titles/update", {}, "add"), (P, "/api/tmdb", {"id": "x"}, "add"), (P, "/api/upload", {}, "add"),
+ (P, "/api/art/pin", {}, "editLibrary"), (P, "/api/autothumb", {}, "editLibrary"), (P, "/api/episodes", {}, "editLibrary"), (P, "/api/episodes/tmdb", {"id": "x"}, "editLibrary"),
+ (P, "/api/markers", {}, "editLibrary"), (P, "/api/prowlarr/grab", {"id": "x"}, "download"), (P, "/api/subs/auto", {"video": "x"}, "editLibrary"),
+ (P, "/api/subs/delete", {"path": "x"}, "editLibrary"), (P, "/api/subs/download", {"video": "x", "id": "x"}, "editLibrary"),
+ (P, "/api/tidy", {}, "editLibrary"), (P, "/api/tidy/apply", {}, "editLibrary"), (P, "/api/tidy/undo", {}, "editLibrary"), (P, "/api/titles", {}, "upload"),
+ (P, "/api/titles/update", {}, "editLibrary"), (P, "/api/tmdb", {"id": "x"}, "editLibrary"), (P, "/api/upload", {}, "upload"),
  (P, "/api/library/delete", {"items": []}, "delete"),
- (P, "/api/backup/import", {}, "admin"), (P, "/api/config", {}, "admin"), (P, "/api/encode/control", {}, "admin"),
- (P, "/api/encode/defaults", {}, "admin"), (P, "/api/encode/estimate", {}, "admin"), (P, "/api/encode/queue", {}, "admin"),
- (P, "/api/encode/tracks", {}, "admin"), (P, "/api/fanart/config", {}, "admin"), (P, "/api/folders", {}, "admin"),
+ (P, "/api/backup/import", {}, "admin"), (P, "/api/config", {}, "admin"), (P, "/api/encode/control", {}, "convert"),
+ (P, "/api/encode/defaults", {}, "admin"), (P, "/api/encode/estimate", {}, "convert"), (P, "/api/encode/queue", {}, "convert"),
+ (P, "/api/encode/tracks", {}, "convert"), (P, "/api/fanart/config", {}, "admin"), (P, "/api/folders", {}, "admin"),
  (P, "/api/prowlarr/config", {"url": "x"}, "admin"), (P, "/api/prowlarr/indexers", {"ids": []}, "admin"),
  (P, "/api/subs/config", {"sub_langs": "en"}, "admin"), (P, "/api/tidy/config", {}, "admin"),
  (P, "/api/users", {"name": ""}, "admin"),
  (P, "/api/remote/automap", {}, "local"), (P, "/api/remote/cert", {}, "local"), (P, "/api/remote/publicip", {}, "local"),
- (P, "/api/remote/test", {}, "local"), (P, "/api/awake/settings", {}, "local"), (P, "/api/awake/release", {}, "local"), (P, "/api/reveal", {"path": "x"}, "local"), (P, "/api/remote/settings", {}, "local"),
- (G, "/api/vpn/status", None, "add"), (G, "/api/vpn/qbt", None, "add"), (P, "/api/vpn/ensure", {}, "add"),
- # the Python server lets these through for any loopback PEER who may add (is_local_host, not is_this_computer), so
- # behind a proxy on the same machine they are "add", not "local"; the Rust port refuses everyone but this computer
- (P, "/api/vpn/settings", {}, "add"), (P, "/api/vpn/qbt/bind", {"unbind": True}, "add"), (P, "/api/vpn/connect", {}, "add"),
+ (G, "/api/vpn/status", None, "user"), (G, "/api/vpn/qbt", None, "user"), (P, "/api/vpn/ensure", {}, "user"),
+ (P, "/api/requests/r999999/download", {}, "approve+download"),
+ (G, "/api/selfcheck", None, "local"), (P, "/api/profiles/import", {}, "user"), (G, "/api/profiles/p1/export", None, "user"),
+ (G, "/api/profiles/attach", None, "user"), (G, "/api/devices?all=1", None, "admin"),
+ (P, "/api/awake/settings", {}, "local"), (P, "/api/awake/release", {}, "local"), (P, "/api/vpn/settings", {}, "local"), (P, "/api/vpn/connect", {}, "local"), (P, "/api/vpn/qbt/bind", {}, "local"),
+ (P, "/api/remote/test", {}, "local"), (P, "/api/reveal", {"path": "x"}, "local"), (P, "/api/remote/settings", {}, "local"),
 ]
 # who may do what
-CAN = {"owner": {"user", "add", "delete", "admin"}, "coowner": {"user", "add", "delete", "admin"}, "admin": {"user", "add"},
-       "member": {"user"}, "admin-noadd": {"user"}, "member-add": {"user", "add"}, "admin-del": {"user", "add", "delete"}}
+# who may do what: three roles; a member holds only what was granted (perm2, ACCOUNTS_API.md "UPDATE 21:30")
+G5 = ("download", "upload", "editLibrary", "approveRequests", "convert")
+ALL = {"user", "delete", "admin", "anygrant", "approve+download"} | set(G5)
+CAN = {"owner": ALL, "admin": ALL, "member": {"user"}, "member-all": {"user", "anygrant", "approve+download"} | set(G5)}
+for _g in G5:
+    CAN["member-" + _g] = {"user", "anygrant", _g}
 
 def coverage():
     """Every route literal in server.py's do_GET / do_POST must be in the table (new routes need a row)."""
@@ -153,7 +163,8 @@ def main():
         st, j = req(P, "/api/auth/setup", {"name": "Owner", "password": "correct horse", "serverName": "QA"})
         ok("setup", st == 200 and j.get("token"), (st, j))
         st, j = req(G, "/api/profiles"); p_local = j["profiles"][0]["id"]
-        req(P, "/api/handoff/settings", {"newDevices": "all"})   # roles only: paired devices see their profiles (default "ask" = none)
+        # this matrix is about roles: let freshly paired devices see their account's profiles (default is "ask" = none)
+        req(P, "/api/handoff/settings", {"newDevices": "all"})
         toks, pids = {}, {}
         st, j = req(P, "/api/pair/start", {}); st, j = req(P, "/api/pair/claim", {"code": j["code"], "deviceName": "phone", "platform": "android"}, headers=LAN)
         toks["owner"] = j["token"]; pids["owner"] = p_local
@@ -168,12 +179,21 @@ def main():
             st, j = req(P, "/api/profiles", {"action": "create", "name": name[:8], "color": 1, "face": 1}, token=toks[key], headers=LAN)
             assert st == 200, (st, j)
             pids[key] = j["profiles"][-1]["id"]
-        invite("coowner", "Co", "coowner"); invite("admin", "Adm", "admin"); invite("member", "Mem", "member")
-        invite("admin-noadd", "AdmNo", "admin", {"canAddToServer": False}); invite("member-add", "MemAdd", "member", {"canAddToServer": True})
-        invite("admin-del", "AdmDel", "admin", {"canDeleteFromServer": True})
+        invite("admin", "Adm", "coowner")   # the old name is still accepted and means admin
+        invite("member", "Mem", "member"); invite("member-all", "MemAll", "member", {"canAddToServer": True})
+        invite("gone", "Gone", "member")
+        st, j2 = req("GET", "/api/users"); U = {u["name"]: u for u in j2["users"]}
+        ok("'coowner' in -> admin out", U["Adm"]["role"] == "admin", U["Adm"])
+        for g in G5:
+            invite("member-" + g, "M" + g, "member")
+            st, j2 = req("GET", "/api/users"); uid = next(u["id"] for u in j2["users"] if u["name"] == "M" + g)
+            st, j2 = req("PATCH", "/api/users/" + uid, {"grants": {g: True}}); assert st == 200, (st, j2)
+        for bad in ("delete", "settings", "users"):
+            st, j2 = req("PATCH", "/api/users/" + U["Mem"]["id"], {"grants": {bad: True}})
+            ok("%s can't be granted to a member" % bad, st == 400, (st, j2))
 
         print("== signed-in devices on the home network")
-        for key in ("owner", "coowner", "admin", "member", "admin-noadd", "member-add", "admin-del"):
+        for key in ["owner", "admin", "member", "member-all"] + ["member-" + g for g in G5]:
             check(key, toks[key], LAN, CAN[key], 403, pids[key])
         print("== nobody signed in")
         check("anon-lan", None, LAN, set(), 401)
@@ -188,8 +208,8 @@ def main():
         for path in ("/api/state?p=", "/api/lists?p=", "/api/sync?p=", "/api/recs?p="):
             st, j = req(G, path + pids["owner"], token=toks["member"], headers=LAN)
             ok("member can't read the owner's profile via " + path, st == 403, (st, j))
-        st, j = req(P, "/api/auth/logout", {}, token=toks["admin-noadd"], headers=LAN)
-        st, j = req(G, "/api/library", token=toks["admin-noadd"], headers=LAN)
+        st, j = req(P, "/api/auth/logout", {}, token=toks["gone"], headers=LAN)
+        st, j = req(G, "/api/library", token=toks["gone"], headers=LAN)
         ok("signed-out token is dead", st == 401, st)
         st, j = req(G, "/media/" + FILM + "?t=" + toks["member"], headers=LAN)
         ok("member streams with ?t=", st in (200, 206), st)
@@ -198,7 +218,7 @@ def main():
         st, j = req(P, "/api/state?p=" + pids["member"] + "&t=" + toks["member"], {}, headers=LAN)
         ok("?t= is not accepted on POST", st == 401, st)
         print("== this computer (acts as the owner) - last, it changes settings")
-        check("local", None, None, {"user", "add", "delete", "admin", "local"}, 403, p_local)
+        check("local", None, None, ALL | {"local"}, 403, p_local)
         for meth, path, body, level in ROUTES:
             if level == "local":
                 st, j = req(meth, path, body, token=toks["owner"], headers=LAN)
