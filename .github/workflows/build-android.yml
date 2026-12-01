@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '25'   # same major as Android Studio's bundled JDK, so CI catches what the Mac build would hit
 
       - uses: gradle/actions/setup-gradle@v4
 
