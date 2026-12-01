@@ -477,7 +477,7 @@ fn create(app: &App, req: &Req, a: &Auth, pid: &str, body: &Value) -> Result<Val
     let (local, out_peers) = targets_arg(req, a, body)?;
     let mut res: Option<Value> = None;
     if local {
-        res = Some(create_local(app, &who_key, &name, approver, kind, tid, seasons.clone(), &note, &title, year, poster.clone())?);
+        res = Some(create_local(app, &who_key, &name, approver, kind, tid, seasons.clone(), &note, &title, year, poster.clone(), release_arg(body, &name))?);
     }
     let mut sent = json!({});
     if !out_peers.is_empty() {
@@ -507,7 +507,45 @@ fn create(app: &App, req: &Req, a: &Auth, pid: &str, body: &Value) -> Result<Val
     Ok(res)
 }
 
-fn create_local(app: &App, who_key: &str, name: &str, approver: bool, kind: &str, tid: i64, seasons: Option<Vec<i64>>, note: &str, title: &str, year: Option<i64>, poster: Option<String>) -> Result<Value, RequestError> {
+/// The Prowlarr result a requester attached: {title, size, seeders, indexer, magnet?, grab?}. The grab id is swapped
+/// for the download address it stands for (kept server-side, never shown) so it outlives the search.
+fn release_arg(body: &Value, name: &str) -> Option<Value> {
+    static MAGNET: OnceLock<Regex> = OnceLock::new();
+    let rel = body.get("release").filter(|r| r.is_object())?;
+    let title = text(rel.get("title"), 300);
+    if title.is_empty() {
+        return None;
+    }
+    let num = |v: Option<&Value>| -> Value {
+        match v.and_then(|x| if x.is_boolean() { None } else { x.as_i64() }) {
+            Some(i) if (0..1_000_000_000_000_000).contains(&i) => json!(i),
+            _ => Value::Null,
+        }
+    };
+    let mut out = json!({"title": title, "size": num(rel.get("size")), "seeders": num(rel.get("seeders")),
+                         "indexer": text(rel.get("indexer"), 80), "by": name, "t": now_ms()});
+    if let Some(m) = rel.get("magnet").and_then(|m| m.as_str()) {
+        let re = MAGNET.get_or_init(|| Regex::new(r#"(?i)^magnet:\?xt=urn:bt(?:ih|mh):[a-z0-9]+(?:&[^\s"'<>]*)?$"#).expect("regex"));
+        if m.chars().count() <= 4000 && re.is_match(m) && !m.ends_with('\n') {
+            out["magnet"] = json!(m);
+        }
+    }
+    if let Some(g) = rel.get("grab").and_then(|g| g.as_str()) {
+        if !g.is_empty() && g.chars().count() <= 64 {
+            if let Some(dl) = crate::prowlarr::peek(g) {
+                out["dl"] = json!(dl);
+            }
+        }
+    }
+    if out.get("magnet").is_some() || out.get("dl").is_some() {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_local(app: &App, who_key: &str, name: &str, approver: bool, kind: &str, tid: i64, seasons: Option<Vec<i64>>, note: &str, title: &str, year: Option<i64>, poster: Option<String>, release: Option<Value>) -> Result<Value, RequestError> {
     let (who_key, name, note) = (who_key.to_string(), name.to_string(), note.to_string());
     let own = owned(&library_titles(app));
     if fulfilled(&json!({"kind": kind, "tmdbId": tid, "seasons": seasons}), &own) {
@@ -544,6 +582,10 @@ fn create_local(app: &App, who_key: &str, name: &str, approver: bool, kind: &str
                         r["seasons"] = json!(merged);
                         changed = true;
                     }
+                }
+                if let Some(rel) = &release {
+                    r["release"] = rel.clone();
+                    changed = true;
                 }
                 if changed {
                     r["updated"] = json!(t);
@@ -584,6 +626,9 @@ fn create_local(app: &App, who_key: &str, name: &str, approver: bool, kind: &str
                 r["prevReason"] = prev;
                 r["decidedBy"] = Value::Null;
             }
+            if let Some(rel) = &release {
+                r["release"] = rel.clone();
+            }
             r["updated"] = json!(t);
         }
         save(&mut s);
@@ -594,8 +639,11 @@ fn create_local(app: &App, who_key: &str, name: &str, approver: bool, kind: &str
         let d = load(&mut s);
         let seq = d.get("seq").and_then(|x| x.as_i64()).unwrap_or(0) + 1;
         d["seq"] = json!(seq);
-        let r = json!({"id": format!("r{}", seq), "kind": kind, "tmdbId": tid, "title": title, "year": year, "poster": poster,
+        let mut r = json!({"id": format!("r{}", seq), "kind": kind, "tmdbId": tid, "title": title, "year": year, "poster": poster,
                        "seasons": seasons, "status": "pending", "by": [entry], "created": t, "updated": t});
+        if let Some(rel) = &release {
+            r["release"] = rel.clone();
+        }
         if let Some(arr) = d["requests"].as_array_mut() {
             arr.push(r.clone());
         }
@@ -640,9 +688,10 @@ fn decide(app: &App, req: &Req, a: &Auth, pid: &str, rid: &str, body: &Value) ->
 }
 
 /// Approver, one click: approve the request and send its attached release on (Python titlerequests.download).
-/// A magnet link goes back to the approver's own device; a .torrent link needs this server's torrent hand-off,
-/// which the Rust server doesn't do yet (501, like a Python server with no torrent app set up).
-fn download(app: &App, req: &Req, a: &Auth, pid: &str, rid: &str, _body: &Value) -> Result<Value, RequestError> {
+/// A magnet link goes back to the approver's own device; a .torrent link is fetched through Prowlarr and opened in this
+/// server's torrent app (download right here, VPN guard), as Python's _request_grab_url.
+fn download(c: &crate::routes::Ctx, pid: &str, rid: &str, body: &Value) -> Result<(u16, Value), RequestError> {
+    let (app, req, a) = (c.app, c.req, c.a);
     if !can_approve(app, req, a) {
         return fail(403, "Only people who can approve requests can do that.");
     }
@@ -659,11 +708,59 @@ fn download(app: &App, req: &Req, a: &Auth, pid: &str, rid: &str, _body: &Value)
     if magnet.is_empty() && dl.is_empty() {
         return fail(409, "This request has no release attached. Use Find with Prowlarr.");
     }
-    if magnet.is_empty() {
-        return fail(501, "Downloads aren't available on this server.");
+    let mut out = json!({});
+    if !magnet.is_empty() {
+        out["magnet"] = json!(magnet);
+    } else {
+        if !crate::prowlarr::can_grab_here(c) {
+            return fail(403, "You can't add downloads to this server.");
+        }
+        if !crate::vpnguard::allow_grab(app, body.get("anyway") == Some(&Value::Bool(true))) {
+            return Ok((409, json!({"error": "Your VPN isn't connected.", "vpn": true, "request": null})));
+        }
+        let gid = crate::prowlarr::regrab(&dl);
+        match crate::prowlarr::grab(&read_json(&app.config), &gid, &app.data.join("torrents")) {
+            Ok(Value::Object(m)) => {
+                for (k, v) in m {
+                    out[k] = v;
+                }
+            }
+            Ok(_) => {}
+            Err(crate::prowlarr::PErr::Value(m)) | Err(crate::prowlarr::PErr::Upstream(m)) => {
+                return fail(502, if m.is_empty() { "Couldn't fetch that release. Use Find with Prowlarr." } else { &m });
+            }
+        }
     }
     let dec = decide(app, req, a, pid, rid, &json!({"status": "approved"}))?;
-    Ok(json!({"magnet": magnet, "request": dec["request"]}))
+    out["request"] = dec["request"].clone();
+    out["ok"] = json!(true);
+    Ok((200, out))
+}
+
+/// POST /api/requests/<id>/download needs the whole request context (download rights, VPN guard); the rest is route().
+pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
+    let path = c.req.path.as_str();
+    if c.req.method == "POST" && path.starts_with("/api/requests/") && path.trim_end_matches('/').ends_with("/download") {
+        if c.req.body.len() > 8192 {
+            return Some(Resp::error(413, "Too much data."));
+        }
+        let body: Value = if c.req.body.is_empty() {
+            json!({})
+        } else {
+            match serde_json::from_slice::<Value>(&c.req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(Resp::json(&json!({"error": "Expected JSON."}), 400)),
+            }
+        };
+        let rest = path["/api/requests/".len()..].trim_end_matches('/');
+        let rid = rest[..rest.len() - "download".len()].trim_matches('/').to_string();
+        let pid = qs_first(&c.req.query, "p");
+        return Some(match download(c, &pid, &rid, &body) {
+            Ok((code, v)) => Resp::json(&v, code),
+            Err(e) => Resp::json(&json!({ "error": e.msg }), e.code),
+        });
+    }
+    route(c.app, c.req, c.a)
 }
 
 /// Requester takes their own ask back (the request goes when nobody wants it any more); approvers can remove it.
@@ -1154,7 +1251,7 @@ pub fn peer_receive(app: &App, peer_id: &str, peer_name: &str, body: &Value) -> 
     let who_name = text(body.get("name"), 60);
     let pn = text(Some(&json!(peer_name)), 60);
     let name = format!("{} ({})", if who_name.is_empty() { "Someone".to_string() } else { who_name }, if pn.is_empty() { "linked server".to_string() } else { pn });
-    match create_local(app, &who_key, &name, false, kind, tid, seasons, &text(body.get("note"), 280), &title, year, poster) {
+    match create_local(app, &who_key, &name, false, kind, tid, seasons, &text(body.get("note"), 280), &title, year, poster, None) {
         Ok(r) => (200, json!({"rid": r["request"]["id"], "status": r["request"]["status"]})),
         Err(e) => (e.code, json!({"error": e.msg})),
     }
@@ -1203,9 +1300,6 @@ pub fn route(app: &App, req: &Req, a: &Auth) -> Option<Resp> {
             }
             if rest == "settings" {
                 return set_settings(app, req, a, &body);
-            }
-            if let Some(rid) = rest.strip_suffix("/download") {
-                return download(app, req, a, &pid, rid.trim_matches('/'), &body);
             }
             if let Some(id) = rest.strip_suffix("/cancel") {
                 // requester: take it back here and / or on linked servers
