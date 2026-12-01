@@ -98,6 +98,10 @@ import app.nimbus.android.ui.theme.Nimbus
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.text.style.TextOverflow
+import app.nimbus.android.ui.pressScale
 
 private enum class Step { Welcome, Connect, SignIn, Local }
 
@@ -314,13 +318,41 @@ private fun Connect(
     val ctx = LocalContext.current
     var code by rememberSaveable { mutableStateOf("") }
     var picked by remember { mutableStateOf<FoundServer?>(null) }
+    var checking by remember { mutableStateOf<String?>(null) }      // key of the server being tried right now
+    val appRef = app()
+    val pickScope = rememberCoroutineScope()
+
+    /** Tapping a server found on the Wi-Fi: make sure it really answers, then it becomes the one the code is sent to. */
+    fun pick(s: FoundServer) {
+        if (checking != null) return
+        if (s.problem != null) { onError(s.problem); return }
+        checking = s.key; onError(null)
+        pickScope.launch {
+            var good: String? = null; var why = "it didn't answer"
+            for (u in s.urls.filter { it.startsWith("http://") }) {
+                val id = try { kotlinx.coroutines.withTimeoutOrNull(4000) { appRef.clientFor(u, null, 3) { null }.ping() } } catch (e: Exception) { why = e.message ?: why; null }
+                android.util.Log.w(Discovery.TAG, "ping $u -> ${id ?: "no answer"}")
+                if (id != null && (s.id == null || id == s.id)) { good = u; break }
+                if (id != null) why = "a different Nimbus answered at that address"
+            }
+            checking = null
+            if (good != null) { picked = s.copy(urls = listOf(good) + s.urls.filter { it != good }); onAddress(good) }
+            else if (s.urls.none { it.startsWith("http://") }) { picked = s; onError("${s.name} only accepts secure connections. Scan the QR code shown on it to connect.") }
+            else { picked = null; onError("Found ${s.name}, but $why. On that computer open Nimbus → Settings → Remote access and switch on \"Home Wi-Fi\", then tap it again.") }
+        }
+    }
     val found by remember { Discovery.servers(ctx) }.collectAsState(initial = emptyList())
     val hasCamera = remember { ctx.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY) }
     val scanner = rememberLauncherForActivityResult(ScanContract()) { res ->
         val link = res.contents?.let { PairLink.parse(it) }
         if (res.contents != null && link == null) onError("That isn't a Nimbus pairing code") else if (link != null) onClaim(link)
     }
-    LaunchedEffect(found) { if (picked == null && found.size == 1) picked = found[0] }
+    // the only server on the Wi-Fi is tried straight away; an address that changed since is picked up too
+    LaunchedEffect(found) {
+        val p = picked
+        if (p == null && checking == null && found.size == 1 && found[0].problem == null) pick(found[0])
+        else if (p != null) found.firstOrNull { it.key == p.key }?.let { now -> if (now.urls.none { it == p.urls.firstOrNull() }) picked = null }
+    }
 
     fun submit() {
         val c = PairLink.normalizeCode(code) ?: return onError("Enter the 6-digit code shown on the server")
@@ -329,14 +361,37 @@ private fun Connect(
         onClaim(PairLink(urls, c, picked?.id, null))
     }
 
-    Header("Connect to your server", "On the server open Settings → Account → Add a device. Scan its QR code or type the 6-digit code.", onBack)
-    if (hasCamera) {
-        PrimaryButton("Scan QR code", Modifier.fillMaxWidth(), busy = busy) {
-            scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Point at the QR code on your server").setBeepEnabled(false).setOrientationLocked(false))
+    val p = picked
+    Header(
+        if (p != null) "Connect to ${p.name}" else "Connect to your server",
+        if (p != null) "On ${p.name} open Settings → Account → Add a device, then type the 6-digit code it shows."
+        else "On the server open Settings → Account → Add a device. Scan its QR code or type the 6-digit code.", onBack,
+    )
+    if (found.isNotEmpty()) {
+        Text("ON THIS WI-FI", Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 8.dp), color = Nimbus.Faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        found.forEach { s ->
+            val sel = p?.key == s.key
+            val busyHere = checking == s.key
+            val src = remember(s.key) { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 8.dp).pressScale(src, 0.98f).clip(RoundedCornerShape(14.dp)).background(if (sel) Nimbus.SurfaceHigh else Nimbus.Surface)
+                    .border(if (sel) 2.dp else 1.dp, if (sel) Nimbus.Blue else Nimbus.Line, RoundedCornerShape(14.dp))
+                    .clickable(interactionSource = src, indication = androidx.compose.material3.ripple(), enabled = checking == null) { pick(s) }.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Wifi, null, tint = if (sel) Nimbus.Sky else Nimbus.Dim)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(s.name, color = Nimbus.Text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(when { busyHere -> "Connecting…"; sel -> "Ready. Type the code below"; s.problem != null -> "Needs its address typed in"; else -> "Tap to connect" }, color = if (sel) Nimbus.Sky else Nimbus.Dim, fontSize = 13.sp)
+                }
+                when {
+                    busyHere -> CircularProgressIndicator(Modifier.size(20.dp), color = Nimbus.Sky, strokeWidth = 2.dp)
+                    sel -> Icon(Icons.Filled.Check, "Selected", tint = Nimbus.Sky)
+                }
+            }
         }
-        Spacer(Modifier.height(22.dp))
-        Text("or type the code", color = Nimbus.Dim, fontSize = 14.sp)
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
     }
     CodeBoxes(code, { code = it; onError(null) }, ::submit)
     if (remember { ctx.packageManager.hasSystemFeature("android.software.leanback") }) {
@@ -344,29 +399,21 @@ private fun Connect(
         Spacer(Modifier.height(18.dp))
         NumberPad(onDigit = { d -> if (code.length < 6) { code += d; onError(null) } }, onDelete = { code = code.dropLast(1) }, onDone = if (code.length == 6) ::submit else null, keySize = 46)
     }
-    Spacer(Modifier.height(22.dp))
-    if (found.isNotEmpty()) {
-        found.forEach { s ->
-            val sel = picked == s
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(14.dp)).background(Nimbus.Surface)
-                    .border(if (sel) 2.dp else 1.dp, if (sel) Nimbus.Blue else Nimbus.Line, RoundedCornerShape(14.dp))
-                    .clickable { picked = s }.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Filled.Wifi, null, tint = if (sel) Nimbus.Sky else Nimbus.Dim)
-                Spacer(Modifier.width(12.dp))
-                Column { Text(s.name, color = Nimbus.Text, fontWeight = FontWeight.SemiBold); Text("Found on this Wi-Fi", color = Nimbus.Dim, fontSize = 13.sp) }
-            }
-        }
-    } else {
+    Spacer(Modifier.height(18.dp))
+    if (p == null) {
         Field(address, { onAddress(it); onError(null) }, "Server address (e.g. 192.168.1.20)", keyboard = KeyboardType.Uri, imeAction = ImeAction.Done, onDone = ::submit)
         Spacer(Modifier.height(6.dp))
-        Text("Looking for servers on this Wi-Fi…", color = Nimbus.Dim, fontSize = 13.sp)
+        if (found.isEmpty()) Text("Looking for servers on this Wi-Fi…", color = Nimbus.Dim, fontSize = 13.sp)
     }
     ErrorText(error)
-    Spacer(Modifier.height(18.dp))
-    if (!hasCamera || code.length == 6) PrimaryButton("Connect", Modifier.fillMaxWidth(), busy = busy, onClick = ::submit)
+    Spacer(Modifier.height(16.dp))
+    PrimaryButton("Connect", Modifier.fillMaxWidth(), enabled = code.length == 6, busy = busy, onClick = ::submit)
+    if (hasCamera) {
+        Spacer(Modifier.height(10.dp))
+        QuietButton("Scan the QR code instead", Modifier.fillMaxWidth()) {
+            scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Point at the QR code on your server").setBeepEnabled(false).setOrientationLocked(false))
+        }
+    }
     TextButton(onClick = onSignIn) { Text("Sign in with a name and password instead", color = Nimbus.Sky, fontSize = 14.sp) }
 }
 
