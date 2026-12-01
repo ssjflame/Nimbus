@@ -5940,6 +5940,7 @@ async function selectProfile(p, quiet) {
   STATE.lists = Array.isArray(STATE.lists) ? STATE.lists : [];
   try { sweepFinished(); } catch (e) { console.warn("sweep", e); }
   $(".avatar").innerHTML = avatarSVG(p);
+  window.NimbusAccount?.paint(p);   // "kids" bubble by the logo (account.js)
   $("#gate")?.classList.add("leaving");
   setTimeout(() => $("#gate")?.remove(), 450);
   document.body.classList.remove("gated");
@@ -5958,13 +5959,13 @@ function showProfileGate(manage = false) {
     ${PROFILES.length ? `<button class="pill-btn ${manage ? "on" : ""}" data-a="manage">${manage ? "Done" : "Manage Profiles"}</button>` : ""}
   </div></div>`);
   const box = g.querySelector(".profiles");
-  box.classList.toggle("many", PROFILES.length > 5); box.classList.toggle("lots", PROFILES.length > 9);   // up to 15: smaller tiles, tidy centred rows
+  box.classList.toggle("many", PROFILES.length > 4);   // up to 10 (+ Add): tidy centred rows
   PROFILES.forEach((p, i) => {
     const el = h(`<button class="profile" style="animation-delay:${Math.min(i, 8) * 60}ms"><div class="av">${avatarSVG(p)}${manage ? `<div class="edit-ov"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></div>` : ""}</div><span>${esc(p.name)}</span></button>`);
     el.onclick = () => (manage ? profileEditor(p) : selectProfile(p));
     box.append(el);
   });
-  if (PROFILES.length < 15) {
+  if (PROFILES.length < 10) {
     const add = h(`<button class="profile add" style="animation-delay:${PROFILES.length * 70}ms"><div class="av"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></div><span>Add Profile</span></button>`);
     add.onclick = () => profileEditor(null);
     box.append(add);
@@ -5983,6 +5984,7 @@ function profileEditor(p) {
         <input class="ed-name" maxlength="20" placeholder="Name" value="${esc(draft.name)}">
         <div class="ed-label">Colour</div><div class="swatches"></div>
         <div class="ed-label">Face</div><div class="faces"></div>
+        <div class="ed-avatar-mount" data-avatar-mount></div>
       </div></div>
     <div class="ed-btns">
       <button class="pill-btn solid" data-a="save">Save</button>
@@ -5997,6 +5999,7 @@ function profileEditor(p) {
     g.querySelector(".faces").innerHTML = AV_FACES.map((_, i) => `<button class="fc ${i === draft.face ? "on" : ""}" data-f="${i}">${avatarSVG({ color: draft.color, face: i })}</button>`).join("");
   };
   draw();
+  document.dispatchEvent(new CustomEvent("nimbus:profile-editor", { detail: { root: g, draft, profile: p, redraw: draw } }));   // avatar library / photo upload mount here
   g.onclick = async (e) => {
     const c = e.target.closest("[data-c]"), f = e.target.closest("[data-f]"), a = e.target.closest("[data-a]")?.dataset.a;
     if (c) { draft.color = +c.dataset.c; draw(); }
