@@ -7914,7 +7914,8 @@ def _acct_check_pw(uid, pw):
 
 
 nimbus_parental.init(DATA)
-nimbus_limits.init(DATA, accounts=accounts, parental=nimbus_parental, activity=nimbus_activity, load_profiles=load_profiles)
+nimbus_limits.init(DATA, accounts=accounts, parental=nimbus_parental, activity=nimbus_activity, load_profiles=load_profiles,
+                   handoff=nimbus_handoff)
 nimbus_activity.init(DATA)
 nimbus_parental.wire(
     meta_cached=lambda kind, tid: meta_cached(kind, tid), fetch_meta=lambda kind, tid: fetch_meta(kind, tid),

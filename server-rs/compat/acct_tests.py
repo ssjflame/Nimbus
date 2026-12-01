@@ -306,7 +306,7 @@ def main():
         pm = j["profiles"][0]["id"]
         ok("member creates own profile", s == 200 and len(j["profiles"]) == 1 and j["profiles"][0]["owner"] == mum_id)
         s, j, _ = R("GET", "/api/profiles", token=phone_tok)
-        ok("owner doesn't see member's profile", [p["id"] for p in j["profiles"]] == [p0], j)
+        ok("owner doesn't see member's profile", pm not in [p["id"] for p in j["profiles"]], j)   # owner's phone may be empty (new devices start with no profiles)
         s, j, _ = R("GET", "/api/state?p=" + p0, token=mum_tok)
         ok("member can't read owner's state", s == 403, (s, j))
         s, j, _ = R("POST", "/api/state?p=" + p0, {"progress": {"movies/x": {"t": 99, "d": 100}}}, token=mum_tok)
