@@ -17,6 +17,8 @@ mod legacystream;
 mod libmeta;
 mod libdelete;
 mod library;
+#[allow(dead_code)]
+mod linkpake;
 mod media;
 mod tmdb;
 mod p2p;
