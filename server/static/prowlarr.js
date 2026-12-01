@@ -2,14 +2,14 @@
 window.NimbusProwlarr = (() => {
   const tags = {
     resolution: { "2160p / 4K": /\b(?:2160p|4k)\b/i, "1080p": /\b1080[pi]\b/i, "720p": /\b720p\b/i, "SD": /\b(?:480[pi]|576[pi])\b/i },
-    source: { "Blu-ray": /\b(?:blu[ ._-]?ray|uhd[ ._-]?bd|bd[ ._-]?rip|brrip|bdrmx)\b|^(?!.*\b(?:web|hdtv|dvd)).*\bremux\b/i, "WEB-DL": /\bweb[ ._-]?dl\b/i, "WEBRip": /\bweb[ ._-]?rip\b/i, "WEB (unspecified)": /\bweb\b(?![ ._-]*(?:dl|rip)\b)/i, "HDTV": /\bhdtv\b/i, "DVD": /\b(?:dvd|dvdrip|dvdr)\b/i },
+    source: { "Blu-ray": /\b(?:blu[ ._-]?ray|uhd[ ._-]?bd|bd[ ._-]?(?:rip|remux)|brrip|bdrmx)\b|^(?!.*\b(?:web|hdtv|dvd)).*\bremux\b/i, "WEB-DL": /\bweb[ ._-]?dl\b/i, "WEBRip": /\bweb[ ._-]?rip\b/i, "WEB (unspecified)": /\bweb\b(?![ ._-]*(?:dl|rip)\b)/i, "HDTV": /\bhdtv\b/i, "DVD": /\b(?:dvd|dvdrip|dvdr)\b/i },
     codec: { "HEVC / H.265": /\b(?:hevc|[hx][ ._-]?265)\b/i, "AV1": /\bav1\b/i, "AVC / H.264": /\b(?:avc|[hx][ ._-]?264)\b/i, "VP9": /\bvp9\b/i },
     range: { "Any HDR": /\b(?:hdr(?:10)?\+?|hdr10plus|dv(?:he)?\d*|dovi|dolby[ ._-]?vision|hlg)\b/i, "HDR10": /\bhdr10\b(?!\+|plus)/i, "HDR10+": /\bhdr10(?:\+|plus)/i, "Dolby Vision": /\b(?:dv(?:he)?\d*|dovi|dolby[ ._-]?vision)\b/i, "SDR": /\bsdr\b/i },
-    audio: { "Atmos": /\batmos\b/i, "TrueHD": /\btrue[ ._-]?hd\b/i, "DD+ / E-AC-3": /\b(?:ddp|dd\+|e[ ._-]?ac[ ._-]?3|dolby[ ._-]?digital[ ._-]?plus)(?=\b|\d)/i, "AC-3": /\b(?:ac[ ._-]?3|dd(?![+p])|dolby[ ._-]?digital(?![ ._-]?plus))(?=\b|\d)/i, "DTS": /\bdts(?=\b|\d)/i, "AAC": /\baac(?=\b|\d)/i, "FLAC": /\bflac\b/i },
+    audio: { "Atmos": /\batmos\b/i, "TrueHD": /\btrue[ ._-]?hd\b/i, "DD+ / E-AC-3": /\b(?:ddp|dd\+|e[ ._-]?ac[ ._-]?3|dolby[ ._-]?digital[ ._-]?plus)(?=\b|\d)/i, "AC-3": /\b(?:(?<!\be[ ._-])ac[ ._-]?3|dd(?![+p])|dolby[ ._-]?digital(?![ ._-]?plus))(?=\b|\d)/i, "DTS": /\bdts(?=\b|\d)/i, "AAC": /\baac(?=\b|\d)/i, "FLAC": /\bflac\b/i },
     channels: { "7.1": /(?:^|[^0-9])7[ ._-]1\b/i, "5.1": /(?:^|[^0-9])5[ ._-]1\b/i, "Stereo": /\bstereo\b|(?:^|[^0-9])2[ ._-]0\b/i },
     language: { "English": /\b(?:eng|english)\b/i, "French": /\b(?:fre|fra|french|vf[2fq]?)\b/i, "Spanish": /\b(?:spa|spanish|latino|castellano)\b/i, "Italian": /\b(?:ita|italian)\b/i, "German": /\b(?:ger|deu|german)\b/i, "Japanese": /\b(?:jpn|jap|japanese)\b/i, "Multilingual": /\b(?:dual|multi|multilingual)\b/i },
   };
-  const remux = /\b(?:remux|bdrmx)\b/i;
+  const remux = /\b(?:(?:bd[ ._-]?)?remux|bdrmx)\b/i;
 
   function matches(row, filter) {
     const title = row.title.replace(/_/g, ".");
