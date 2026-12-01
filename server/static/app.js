@@ -2312,7 +2312,7 @@ function renderDownloads(app) {
   const fill = () => {
     body.innerHTML = "";
     if (!AVAIL().length) {
-      body.append(h(`<div class="empty-filter"><p>No downloads yet. ${CAN_MANAGE ? "Open any title and press <b>Add your file</b>, or drop files in on the Add page." : ""}</p>
+      body.append(h(`<div class="empty-filter"><p>No downloads yet. ${CAN_MANAGE ? "Open any title and press <b>Add your file</b>, or add files from the Library page." : ""}</p>
         ${CAN_MANAGE ? `<a class="btn btn-white" href="#/manage">${I.plus} Add files</a>` : ""}</div>`));
       return suggestionsRow(body, "Popular titles you could add");
     }
@@ -3548,7 +3548,7 @@ async function subsOnline(menu) {
   };
   if (!SUBCFG.os && !SUBCFG.subdl) await loadSubsConfig();
   if (!SUBCFG.os && !SUBCFG.subdl) {
-    box.innerHTML = `<p class="pl-note">Add a free <b>OpenSubtitles</b> or <b>SubDL</b> key in <b>Add → Settings &amp; Help</b> and subtitles are one click away.</p>`;
+    box.innerHTML = `<p class="pl-note">Add a free <b>OpenSubtitles</b> or <b>SubDL</b> key in <b>Library → Settings</b> and subtitles are one click away.</p>`;
     return;
   }
   draw();
@@ -4281,6 +4281,38 @@ const VIDEO_ACCEPT = "video/*,.mkv,.m4v,.webm,.mov,.mp4,.avi,.wmv,.ts,.m2ts,.mts
 const IMAGE_ACCEPT = ".jpg,.jpeg,.png,.webp";
 const list = (s) => s.split(",").map((x) => x.trim()).filter(Boolean);
 
+/* Keyboard shortcuts overlay — press ? anywhere (or Settings → Keyboard shortcuts). */
+const SHORTCUTS = [
+  ["Browsing", [["Esc", "Close a window or menu"], ["?", "Show this list"]]],
+  ["Player", [["Space / K", "Play · pause"], ["← / →", "Back · forward 10 s"], ["↑ / ↓", "Volume"], ["F", "Full screen"], ["M", "Mute"],
+    ["S", "Skip intro"], ["N", "Next episode"], ["Z", "Fit · Zoom · Fill (app)"], ["Esc", "Close the player"]]],
+];
+function showShortcuts() {
+  if (document.querySelector(".kb-overlay")) return;
+  const o = h(`<div class="kb-overlay" role="dialog" aria-label="Keyboard shortcuts"><div class="kb-card">
+      <div class="kb-head"><h3>Keyboard shortcuts</h3><button class="round-btn kb-x" aria-label="Close">${I.x}</button></div>
+      ${SHORTCUTS.map(([g, rows]) => `<div class="kb-group"><h4>${g}</h4>${rows.map(([k, d]) => `<div class="kb-row"><span>${d}</span><span>${k.split(" / ").map((x) => `<kbd>${esc(x)}</kbd>`).join(" ")}</span></div>`).join("")}</div>`).join("")}
+    </div></div>`);
+  const close = () => { o.remove(); document.removeEventListener("keydown", onKey, true); };
+  const onKey = (e) => { if (e.key === "Escape" || e.key === "?") { e.preventDefault(); e.stopPropagation(); close(); } };
+  o.addEventListener("click", (e) => { if (e.target === o || e.target.closest(".kb-x")) close(); });
+  document.addEventListener("keydown", onKey, true);
+  document.body.append(o);
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "?" || e.metaKey || e.ctrlKey || e.altKey) return;
+  const t = e.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  if (document.querySelector(".kb-overlay")) return;
+  e.preventDefault(); showShortcuts();
+});
+
+/* Shared "Advanced ▸" disclosure: <details class="disc"> with a round chevron button (styles in style.css). */
+const DISC_CHEV = '<svg viewBox="0 0 24 24"><path d="M9 5.5l6.5 6.5L9 18.5"/></svg>';
+function discHTML(label, inner, { open = false, hint = "", cls = "" } = {}) {
+  return `<details class="disc ${cls}"${open ? " open" : ""}><summary><span class="disc-chev" aria-hidden="true">${DISC_CHEV}</span>${label}${hint ? ` <span class="disc-hint">${hint}</span>` : ""}</summary><div class="disc-body">${inner}</div></details>`;
+}
+window.NimbusDisc = { html: discHTML, chev: DISC_CHEV };
+
 function renderManage(app, tab) {
   if (!CAN_MANAGE) {
     app.append(h(`<section class="hero empty"><div class="empty-state fade-in"><h1>Hosts only 🔒</h1>
@@ -4288,12 +4320,15 @@ function renderManage(app, tab) {
       <a class="btn btn-white" href="#/">${I.play} Back to browsing</a></div></section>`));
     return;
   }
+  // Two tabs now: Library (folders, matching, every title, and "Add custom" under Advanced) and Settings.
+  // Old links (#/manage?tab=movie / show) open Library with "Add custom" expanded on that type.
+  const addType = tab === "movie" || tab === "show" ? tab : (MANAGE_PARAMS.get("add") || "");
+  if (tab !== "settings") tab = "library";
   const page = h(`<div class="manage fade-in">
-    <h1>Add &amp; Manage</h1>
-    <p class="sub">Add films and shows, edit their details and choose which folders ${BRAND} plays from. Files you copy into a library folder yourself show up after a refresh.</p>
+    <h1>${tab === "settings" ? "Settings" : "Library"}</h1>
+    <p class="sub">${tab === "settings" ? "Keys, matching, subtitles and appearance." : `The folders ${esc(BRAND)} plays from, and everything in them.`}</p>
     <div class="tabs">
-      <button data-tab="movie">Add Movies</button><button data-tab="show">Add a Show / Episodes</button>
-      <button data-tab="library">Library</button><button data-tab="settings">Settings &amp; Help</button>
+      <button data-tab="library">Library</button><button data-tab="settings">Settings</button>
     </div>
     <div class="tab-body"></div></div>`);
   app.append(page);
@@ -4301,39 +4336,39 @@ function renderManage(app, tab) {
     b.classList.toggle("on", b.dataset.tab === tab);
     b.onclick = () => { history.replaceState(null, "", "#/manage?tab=" + b.dataset.tab); lastHash = location.hash; renderedHash = location.hash; MANAGE_PARAMS = new URLSearchParams(); page.remove(); renderManage(app, b.dataset.tab); };
   });
-  const onTab = page.querySelector(".tabs button.on"), tabs = page.querySelector(".tabs");
-  if (onTab && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft = onTab.offsetLeft - (tabs.clientWidth - onTab.offsetWidth) / 2;
   const body = page.querySelector(".tab-body");
-  ({ movie: manageMovie, show: manageShow, library: manageLibrary, settings: manageSettings }[tab] || manageMovie)(body);
+  if (tab === "settings") manageSettings(body);
+  else manageLibrary(body, { addType });
   if (tab === "settings") window.NimbusTheme?.mountSettings(body);   // Settings → Appearance (theme.js)
   if (tab === "settings") window.NimbusRecs?.mountSettings(body);   // Settings → Recommendations ▸ (recs.js)
   if (tab === "settings") window.NimbusFilters?.mountData(body);   // Settings → Data (filters.js)
   if (tab === "settings") window.NimbusLang?.mountPlayback(body);   // Settings → Playback · audio language (lang.js)
   if (tab === "settings") window.NimbusEncode?.mountDefaults(body);   // Settings → Shrinking · languages & subtitles (encode.js)
+  if (tab === "settings") {
+    const foot = h(`<p class="set-foot"><button type="button" class="link-btn">Keyboard shortcuts</button> · press <kbd>?</kbd> anywhere</p>`);
+    foot.querySelector("button").onclick = () => showShortcuts();
+    body.append(foot);
+  }
 }
 
 function manageMovie(body) {
   body.innerHTML = `
-    <div class="save-to-row">${saveToSelect("quickRoot")}</div>
-    <h3 style="margin-bottom:10px">Quick add</h3>
-    <div class="drop" id="quickDrop"><input type="file"><div><b>Drop one or more movie files here</b><br>or click to choose — each file becomes its own movie, named from the file name${TMDB ? ", with poster &amp; details fetched from TMDB" : ""}.</div></div>
-    <div class="upl-list" id="quickList"></div>
-    <h3 style="margin:40px 0 14px">Add one movie with details</h3>
-    <form class="form" id="movieForm" autocomplete="off">
+    <form class="form ac-form" id="movieForm" autocomplete="off">
       <div class="field"><label>Title *</label><input name="title" required></div>
+      <div class="field"><label>Save to</label>${saveToSelect("quickRoot", true)}</div>
+      <div class="field full"><label>Video file *</label><div class="drop" data-role="video"><input type="file"><div><b>Drop the video</b> or click to choose</div></div></div>
       <div class="field"><label>Year</label><input name="year" inputmode="numeric" maxlength="4"></div>
-      <div class="field"><label>Genres (comma separated)</label><input name="genres" placeholder="Action, Sci-Fi"></div>
-      <div class="field"><label>Maturity rating</label><input name="maturity" placeholder="12A, 15, PG-13…"></div>
-      <div class="field"><label>Runtime (minutes)</label><input name="runtime" inputmode="numeric"></div>
-      <div class="field"><label>Cast (comma separated)</label><input name="cast"></div>
+      <div class="field"><label>Runtime (min)</label><input name="runtime" inputmode="numeric"></div>
+      <div class="field"><label>Genres</label><input name="genres" placeholder="Action, Sci-Fi"></div>
+      <div class="field"><label>Age rating</label><input name="maturity" placeholder="12A, 15…"></div>
+      <div class="field full"><label>Cast</label><input name="cast" placeholder="Comma separated"></div>
       <div class="field full"><label>Description</label><textarea name="description"></textarea></div>
-      <div class="field"><label>Video file *</label><div class="drop" data-role="video"><input type="file"><div><b>Drop video</b><br>MP4 recommended</div></div></div>
-      <div class="field"><label>Subtitles (optional)</label><div class="drop" data-role="subtitle"><input type="file"><div><b>Drop .srt / .vtt</b></div></div></div>
-      <div class="field"><label>Poster — tall (optional)</label><div class="drop" data-role="poster"><input type="file"><div><b>Drop image</b><br>2:3 ratio</div></div></div>
-      <div class="field"><label>Backdrop — wide (optional)</label><div class="drop" data-role="backdrop"><input type="file"><div><b>Drop image</b><br>16:9 ratio — used on cards &amp; banner</div></div></div>
-      <label class="check full"><input type="checkbox" name="featured"> Feature this on the home page banner</label>
-      ${TMDB ? `<label class="check full"><input type="checkbox" name="tmdb" checked> Fill in missing details &amp; artwork from TMDB</label>` : ""}
-      <div class="full"><button class="btn btn-accent" type="submit">${I.plus} Add movie</button></div>
+      <div class="field"><label>Subtitles</label><div class="drop" data-role="subtitle"><input type="file"><div><b>.srt / .vtt</b></div></div></div>
+      <div class="field"><label>Poster</label><div class="drop" data-role="poster"><input type="file"><div><b>Tall image</b></div></div></div>
+      <div class="field"><label>Backdrop</label><div class="drop" data-role="backdrop"><input type="file"><div><b>Wide image</b></div></div></div>
+      <label class="check full"><input type="checkbox" name="featured"> Feature on the home banner</label>
+      ${TMDB ? `<label class="check full"><input type="checkbox" name="tmdb" checked> Fill in missing details from TMDB</label>` : ""}
+      <div class="full"><button class="btn btn-accent" type="submit">${I.plus} Add film</button></div>
     </form>
     <div class="upl-list" id="movieList"></div>`;
 
@@ -4396,7 +4431,7 @@ function manageMovie(body) {
     }
   };
 
-  dropZone($("#quickDrop"), {
+  if ($("#quickDrop")) dropZone($("#quickDrop"), {
     accept: VIDEO_ACCEPT, multiple: true,
     onFiles: async (fs) => {
       const lst = $("#quickList");
@@ -4421,22 +4456,22 @@ function manageMovie(body) {
 function manageShow(body) {
   const shows = LIB.filter((t) => t.type === "show").sort((a, b) => a.title.localeCompare(b.title));
   body.innerHTML = `
-    <form class="form" id="showForm" autocomplete="off">
+    <form class="form ac-form" id="showForm" autocomplete="off">
       <div class="field full"><label>Show</label>
         <select name="existing"><option value="">➕ New show…</option>${shows.map((s) => `<option value="${esc(s.id)}">${esc(s.title)} (${s.episodes.length ? s.episodes.length + " episodes" : "no episodes yet"})</option>`).join("")}</select></div>
       <div class="new-only field"><label>Show title *</label><input name="title"></div>
       <div class="new-only field"><label>Save to</label>${saveToSelect("showRoot", true)}</div>
-      <div class="new-only field"><label>First aired (year)</label><input name="year" inputmode="numeric" maxlength="4"></div>
-      <div class="new-only field"><label>Genres (comma separated)</label><input name="genres"></div>
-      <div class="new-only field"><label>Maturity rating</label><input name="maturity"></div>
+      <div class="new-only field"><label>Year</label><input name="year" inputmode="numeric" maxlength="4"></div>
+      <div class="new-only field"><label>Genres</label><input name="genres" placeholder="Drama, Comedy"></div>
+      <div class="new-only field"><label>Age rating</label><input name="maturity" placeholder="12, 15…"></div>
       <div class="new-only field full"><label>Description</label><textarea name="description"></textarea></div>
-      <div class="new-only field"><label>Poster (optional)</label><div class="drop" data-role="poster"><input type="file"><div><b>Drop image</b></div></div></div>
-      <div class="new-only field"><label>Backdrop (optional)</label><div class="drop" data-role="backdrop"><input type="file"><div><b>Drop image</b></div></div></div>
+      <div class="new-only field"><label>Poster</label><div class="drop" data-role="poster"><input type="file"><div><b>Drop image</b></div></div></div>
+      <div class="new-only field"><label>Backdrop</label><div class="drop" data-role="backdrop"><input type="file"><div><b>Drop image</b></div></div></div>
       <div class="field full"><label>Episodes *</label>
-        <div class="drop" id="epDrop"><input type="file"><div><b>Drop episode files</b><br>Season &amp; episode numbers are read from names like <code>S01E03</code> or <code>1x03</code> — you can fix them below.</div></div></div>
+        <div class="drop" id="epDrop"><input type="file"><div><b>Drop episode files</b> — season &amp; episode are read from the names; fix them below if needed.</div></div></div>
       <div class="field full ep-rows" id="epRows"></div>
-      ${TMDB ? `<label class="check full"><input type="checkbox" name="tmdb" checked> Fetch show details, artwork &amp; episode names from TMDB</label>` : ""}
-      <div class="full"><button class="btn btn-accent" type="submit">${I.plus} Upload episodes</button></div>
+      ${TMDB ? `<label class="check full"><input type="checkbox" name="tmdb" checked> Fill in details &amp; episode names from TMDB</label>` : ""}
+      <div class="full"><button class="btn btn-accent" type="submit">${I.plus} Add episodes</button></div>
     </form>
     <div class="upl-list" id="showList"></div>`;
   const f = $("#showForm");
@@ -4499,9 +4534,13 @@ function manageShow(body) {
   };
 }
 
-function manageLibrary(body) {
+function manageLibrary(body, opts = {}) {
   const items = [...LIB].sort((a, b) => (b.available - a.available) || a.title.localeCompare(b.title));
-  body.innerHTML = `<div style="display:flex;gap:10px;margin-bottom:18px;align-items:center">
+  body.innerHTML = `<section class="set-card lib-folders-card"><h3>Folders</h3>
+      <p class="set-sub">Local folders, external drives or your Google Drive mount.</p>
+      <div id="libFolders" class="lf-list"><div class="sk-ep"></div></div></section>
+    <h3 class="lib-h">Titles</h3>
+    <div style="display:flex;gap:10px;margin-bottom:18px;align-items:center">
       <button class="small-btn" id="rescan">↻ Rescan folders</button>
       <span style="color:#888;font-size:13px">${AVAIL().filter((t) => t.type === "movie").length} films · ${AVAIL().filter((t) => t.type === "show").length} shows ready to watch${LIB.length > AVAIL().length ? ` · ${LIB.length - AVAIL().length} saved without a file` : ""}</span></div>
     <div class="lib-list"></div>`;
@@ -4569,6 +4608,29 @@ function manageLibrary(body) {
       setTimeout(() => { el.scrollIntoView({ behavior: "smooth", block: "center" }); titleEditor(t); }, 100);
     }
   });
+  renderFolders($("#libFolders"));
+  mountAddCustom(body, opts.addType || "");
+}
+
+/* Library → Advanced ▸ → Add custom: one form, Film or Show first, then only that type's fields.
+   Everything is optional except the title and the video file(s). */
+function mountAddCustom(body, addType) {
+  const wrap = h(discHTML("Advanced", `<section class="set-card add-custom">
+      <h3>Add custom</h3>
+      <p class="set-sub">Add a film or show by hand. Only the title and the video file(s) are required.</p>
+      <div class="seg ac-type" role="tablist">
+        <button type="button" data-type="movie">Film</button><button type="button" data-type="show">Show</button>
+      </div>
+      <div class="ac-body"></div></section>`, { open: !!addType, hint: "Add custom" }));
+  body.append(wrap);
+  const acBody = wrap.querySelector(".ac-body");
+  const pick = (type) => {
+    wrap.querySelectorAll(".ac-type button").forEach((b) => b.classList.toggle("on", b.dataset.type === type));
+    (type === "show" ? manageShow : manageMovie)(acBody);
+  };
+  wrap.querySelectorAll(".ac-type button").forEach((b) => b.onclick = () => pick(b.dataset.type));
+  pick(addType === "show" ? "show" : "movie");
+  if (addType) setTimeout(() => wrap.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
 }
 /* ---------------------------------------------------------------- library folders */
 let FOLDERS = [];
@@ -5301,88 +5363,43 @@ function editPanel(t, body) {
 
 function manageSettings(body) {
   body.innerHTML = `
-    <h3 style="margin-bottom:10px">Library folders</h3>
-    <p class="sub" style="margin-bottom:14px">${BRAND} plays films and shows straight from any folder on this Mac — Downloads, an external drive, your Google Drive mount. Add as many as you like — every title shows which folder it comes from, and a title that's in two folders shows twice.</p>
-    <div id="libFolders" class="lf-list"><div class="sk-ep"></div></div>
-    <h3 style="margin:40px 0 10px">Film &amp; TV catalogue (TMDB)</h3>
-    <p class="sub" style="margin-bottom:14px">Paste a free API key from <b>themoviedb.org</b> (Settings → API). ${BRAND} then shows every film and show to browse — posters, trailers, cast, episode lists — and fills in details for your own files. Without it, only your own files show, using a frame from each video as artwork.</p>
-    <form id="cfg" style="display:flex;gap:10px;max-width:700px" autocomplete="off">
-      <div class="field" style="flex:1;margin:0"><input name="key" placeholder="${TMDB ? "A key is saved — paste a new one to replace it" : "TMDB API key or read-access token"}"></div>
-      <button class="btn btn-accent" type="submit">Save</button>
-    </form>
-    <h3 style="margin:40px 0 10px">Artwork (optional)</h3>
-    <p class="sub" style="margin-bottom:14px">From <b>fanart.tv</b> (free). It gives Netflix-style card thumbnails with the title painted in. Without it ${BRAND} uses TMDB stills with the title logo on top — that already looks right; fanart.tv just adds more designed thumbnails.<br>
-      fanart.tv has two kinds of key: a <b>project API key</b> (required) and an optional <b>personal key</b>. New accounts often only get a personal key — request a project key at <a href="https://fanart.tv/get-an-api-key/" target="_blank" rel="noopener">fanart.tv/get-an-api-key</a>.</p>
-    <form id="fanartCfg" class="fa-form" autocomplete="off">
-      <div class="field"><label>Project API key <span class="fa-k" data-k="apiKey"></span></label><input name="apiKey" placeholder="Project API key"></div>
-      <div class="field"><label>Personal key (optional) <span class="fa-k" data-k="clientKey"></span></label><input name="clientKey" placeholder="Personal API key"></div>
-      <div class="fa-btns"><button class="btn btn-accent" type="submit">Test &amp; save</button><button class="small-btn ghost" type="button" data-a="fa-clear">Remove keys</button><span class="fa-chip"></span></div>
-    </form>
-    <p class="fa-msg sub" style="margin-top:8px"></p>
-    <h3 style="margin:40px 0 10px">Auto-match &amp; tidy</h3>
-    <p class="sub" style="margin-bottom:14px">When you add files, ${BRAND} identifies each one on TMDB from its file name and files it as <code>Title (Year)/Title (Year).mkv</code> or <code>Show/Season 1/Show - S01E02 - Episode.mkv</code>. Anything it isn't sure about waits for you in <b>Needs review</b>. Every rename can be undone.</p>
-    <form id="tidyCfg" class="form" autocomplete="off" style="max-width:700px">
-      <label class="check full"><input type="checkbox" name="auto" checked> Automatically rename files to match TMDB</label>
-      <div class="field"><label>How sure before renaming by itself</label><select name="level">
-        <option value="high">Very sure (recommended)</option><option value="medium">Fairly sure</option><option value="low">Somewhat sure</option></select></div>
-      <div class="field" style="align-self:end"><button class="btn btn-accent" type="submit">Save</button></div>
-    </form>
-    <h3 style="margin:40px 0 10px">Playing MKV, AVI &amp; other formats</h3>
-    <p class="sub ff-status" style="margin-bottom:14px">Checking…</p>
-    <h3 style="margin:40px 0 10px">Subtitles (optional)</h3>
-    <p class="sub" style="margin-bottom:14px">Add a free key and the player's 💬 menu gets <b>Find subtitles online</b> (English unless you change the language below), saved next to the video so it's there next time.
-      <b>OpenSubtitles</b>: make a free account at opensubtitles.com → <i>API consumers</i> → New consumer. Without logging in you get 5 downloads a day; add your username &amp; password for 20.
-      <b>SubDL</b>: free key at subdl.com → your account → API. Use either or both.</p>
-    <form id="subsCfg" class="form subs-form" autocomplete="off">
-      <div class="field"><label>OpenSubtitles API key ${SUBCFG.os ? "<span class='chip-ok'>● saved</span>" : ""}</label><input name="os_api_key" placeholder="${SUBCFG.os ? "Saved — paste a new one to replace it" : "Paste your API key"}"></div>
-      <div class="field"><label>SubDL API key ${SUBCFG.subdl ? "<span class='chip-ok'>● saved</span>" : ""}</label><input name="subdl_api_key" placeholder="${SUBCFG.subdl ? "Saved — paste a new one to replace it" : "Paste your API key"}"></div>
-      <div class="field"><label>OpenSubtitles username (optional) ${SUBCFG.osUser ? "<span class='chip-ok'>● connected</span>" : ""}</label><input name="os_username" autocomplete="off"></div>
-      <div class="field"><label>OpenSubtitles password (optional)</label><input name="os_password" type="password" autocomplete="new-password"></div>
-      <div class="field full"><label>Preferred subtitle languages (first one is used for auto-download)</label><div class="sub-langs"></div></div>
-      <label class="check full"><input type="checkbox" name="sub_auto" ${SUBCFG.auto ? "checked" : ""}> Automatically download subtitles in my first language when I play something that has none</label>
-      <label class="check full"><input type="checkbox" name="sub_single" ${SUBCFG.single !== false ? "checked" : ""}> Keep only one subtitle per video — a new download replaces the previous one (subtitles inside MKV files are never touched)</label>
-      <p class="full" style="color:#777;font-size:12px;margin-top:-6px">Keys and the optional password are stored only on this computer, in <code>config.json</code>.</p>
-      <div class="full"><button class="btn btn-accent" type="submit">Save subtitle settings</button> <span class="subs-msg"></span></div>
-    </form>
-    <h3 style="margin:40px 0 12px">Adding files by hand</h3>
-    <div class="help">Copy files into the <b>library</b> folder next to <code>server.py</code>, then refresh the page. Any of these work:
-<pre>library/
-  movies/
-    Inception (2010).mp4                 ← a single file is enough
-    The Matrix (1999)/                   ← or a folder with extras
-      The Matrix.mp4
-      The Matrix.en.srt                  ← subtitles (same name + language)
-      poster.jpg                         ← tall artwork
-      backdrop.jpg                       ← wide artwork (cards + banner)
-      logo.png                           ← optional title logo
-      info.json                          ← optional details (see below)
-  shows/
-    Breaking Point/
-      poster.jpg   backdrop.jpg   info.json
-      Season 1/
-        S01E01 - Pilot.mp4
-        S01E02 - The Next One.mp4</pre>
-      <b>info.json</b> (every field optional):
-<pre>{
-  "title": "The Matrix",
-  "year": 1999,
-  "description": "A hacker learns the truth about his reality.",
-  "genres": ["Sci-Fi", "Action"],
-  "maturity": "15",
-  "runtime": 136,
-  "cast": ["Keanu Reeves", "Carrie-Anne Moss"],
-  "featured": true,
-  "skipIntro": { "start": 30, "end": 95 }
-}</pre>
-      For shows, you can also add <code>"episodes": { "S01E01": { "title": "Pilot", "description": "…" } }</code>.
-    </div>
-    <h3 style="margin:40px 0 12px">Which files play?</h3>
-    <div class="help"><b>MP4 (H.264 video + AAC audio)</b> plays everywhere. <b>WebM</b> plays in Chrome/Firefox/Edge. <b>MKV</b> plays in Chrome/Edge only if the video is H.264 and audio is AAC/Opus — not in Safari. AVI won't play. To convert anything to MP4:
-<pre>ffmpeg -i "input.mkv" -c:v libx264 -crf 20 -c:a aac -b:a 192k "output.mp4"</pre>
-      or use HandBrake with the “Fast 1080p30” preset. If the video is already H.264, this is much faster and lossless:
-<pre>ffmpeg -i "input.mkv" -c:v copy -c:a aac "output.mp4"</pre></div>
-    <h3 style="margin:40px 0 12px">Keyboard shortcuts in the player</h3>
-    <div class="help">Space / K — play/pause · ← / → — 10 seconds · ↑ / ↓ — volume · F — full screen · M — mute · N — next episode · S — skip intro · Esc — back</div>`;
+    <section class="set-card"><h3>Catalogue · TMDB</h3>
+      <p class="set-sub">A free themoviedb.org key shows every film and show, with posters, trailers and cast.</p>
+      <form id="cfg" class="set-row" autocomplete="off">
+        <div class="field"><input name="key" placeholder="${TMDB ? "Saved — paste a new key to replace it" : "TMDB API key or read-access token"}"></div>
+        <button class="btn btn-accent" type="submit">Save</button>
+      </form></section>
+    <section class="set-card"><h3>Artwork · fanart.tv <span class="set-opt">optional</span></h3>
+      <p class="set-sub">Adds designed thumbnails. Needs a project key; a personal key is optional. <a href="https://fanart.tv/get-an-api-key/" target="_blank" rel="noopener">Get keys</a></p>
+      <form id="fanartCfg" class="fa-form" autocomplete="off">
+        <div class="field"><label>Project key <span class="fa-k" data-k="apiKey"></span></label><input name="apiKey" placeholder="Project API key"></div>
+        <div class="field"><label>Personal key <span class="fa-k" data-k="clientKey"></span></label><input name="clientKey" placeholder="Personal API key"></div>
+        <div class="fa-btns"><button class="btn btn-accent" type="submit">Test &amp; save</button><button class="small-btn ghost" type="button" data-a="fa-clear">Remove keys</button><span class="fa-chip"></span></div>
+      </form>
+      <p class="fa-msg set-sub"></p></section>
+    <section class="set-card"><h3>Matching &amp; renaming</h3>
+      <p class="set-sub">New files are identified on TMDB and renamed neatly. Every rename can be undone.</p>
+      <form id="tidyCfg" class="form" autocomplete="off">
+        <label class="check full"><input type="checkbox" name="auto" checked> Rename files automatically</label>
+        <div class="field"><label>Rename on its own when</label><select name="level">
+          <option value="high">Very sure (recommended)</option><option value="medium">Fairly sure</option><option value="low">Somewhat sure</option></select></div>
+        <div class="field" style="align-self:end"><button class="btn btn-accent" type="submit">Save</button></div>
+      </form></section>
+    <section class="set-card"><h3>Playback engine</h3>
+      <p class="set-sub ff-status">Checking…</p></section>
+    <section class="set-card"><h3>Subtitles <span class="set-opt">optional</span></h3>
+      <p class="set-sub">Free keys from opensubtitles.com (API consumers) and/or subdl.com add “Find subtitles online”.</p>
+      <form id="subsCfg" class="form subs-form" autocomplete="off">
+        <div class="field"><label>OpenSubtitles key ${SUBCFG.os ? "<span class='chip-ok'>● saved</span>" : ""}</label><input name="os_api_key" placeholder="${SUBCFG.os ? "Saved — paste a new one to replace it" : "API key"}"></div>
+        <div class="field"><label>SubDL key ${SUBCFG.subdl ? "<span class='chip-ok'>● saved</span>" : ""}</label><input name="subdl_api_key" placeholder="${SUBCFG.subdl ? "Saved — paste a new one to replace it" : "API key"}"></div>
+        <div class="field"><label>OpenSubtitles username ${SUBCFG.osUser ? "<span class='chip-ok'>● connected</span>" : ""}</label><input name="os_username" autocomplete="off" placeholder="Optional — 20 downloads/day instead of 5"></div>
+        <div class="field"><label>OpenSubtitles password</label><input name="os_password" type="password" autocomplete="new-password" placeholder="Optional"></div>
+        <div class="field full"><label>Languages (first is used for auto-download)</label><div class="sub-langs"></div></div>
+        <label class="check full"><input type="checkbox" name="sub_auto" ${SUBCFG.auto ? "checked" : ""}> Auto-download when a video has none</label>
+        <label class="check full"><input type="checkbox" name="sub_single" ${SUBCFG.single !== false ? "checked" : ""}> Keep one downloaded subtitle per video</label>
+        <div class="full"><button class="btn btn-accent" type="submit">Save</button> <span class="subs-msg"></span></div>
+      </form></section>
+`;
   const fa = body.querySelector("#fanartCfg"), faChip = body.querySelector(".fa-chip"), faMsg = body.querySelector(".fa-msg");
   const faState = (j) => {
     faChip.innerHTML = j.fanart ? `<span class="chip-ok">● fanart.tv on</span>` : `<span class="chip-na">off</span>`;
@@ -5461,10 +5478,9 @@ function manageSettings(body) {
   };
   fetch("/api/media-info").then((r) => r.json()).then((m) => {
     const el = body.querySelector(".ff-status"); if (!el) return;
-    el.innerHTML = m.ffmpeg ? `<span class="chip-ok">● ffmpeg is installed</span> — MKV, AVI, HEVC, AC3/DTS and friends are converted on the fly while you watch${m.hw ? " (hardware accelerated)" : ""}.`
-      : `<span class="chip-na">ffmpeg isn't installed</span> — only MP4/WebM files will play. Open Terminal, run <code>brew install ffmpeg</code>, then restart ${esc(BRAND)}.`;
+    el.innerHTML = m.ffmpeg ? `<span class="chip-ok">● ffmpeg ready</span> Every format plays${m.hw ? " · hardware accelerated" : ""}.`
+      : `<span class="chip-na">ffmpeg missing</span> Only MP4/WebM play — run <code>brew install ffmpeg</code> and restart.`;
   }).catch(() => {});
-  renderFolders($("#libFolders"));
   $("#cfg").onsubmit = async (e) => {
     e.preventDefault();
     try {
@@ -5625,7 +5641,7 @@ function profileEditor(p) {
     const items = [["Manage Profiles", () => showProfileGate(true)], ["Switch Profile", () => showProfileGate(false)]];
     if (window.NimbusTheme) items.push(["Appearance", () => NimbusTheme.openPanel()]);
     if (window.NimbusRecs) items.push(["Recommendations", () => NimbusRecs.openPanel()]);
-    if (CAN_MANAGE) items.push(["Add & Manage Titles", () => (location.hash = "#/manage")]);
+    if (CAN_MANAGE) items.push(["Library", () => (location.hash = "#/manage?tab=library")]);
     if (m.children.length) m.append(h(`<hr>`));
     items.forEach(([label, fn]) => { const b = h(`<button>${label}</button>`); b.onclick = () => { m.remove(); fn(); }; m.append(b); });
     $(".nav-right").append(m);
