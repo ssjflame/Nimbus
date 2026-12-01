@@ -48,9 +48,10 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # sibling modules (filters.py) when run from elsewhere
 import filters  # noqa: E402
+import prowlarr  # noqa: E402
 
 BRAND = "Nimbus"  # <- rename the site here (and BRAND at the top of static/app.js)
-APP_VERSION = 10  # bump with static/app.js APP_VERSION so the page can spot an outdated server
+APP_VERSION = 11  # bump with static/app.js APP_VERSION so the page can spot an outdated server
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
 
@@ -7324,6 +7325,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return False
         return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
+    def can_use_prowlarr(self):
+        # A loopback peer alone is insufficient when this server is exposed through a proxy.
+        host = self.headers.get("Host", "")
+        if not self.is_local_host() or not re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?", host, re.I):
+            return False
+        origin = self.headers.get("Origin")
+        return not origin or origin.lower() in ("http://" + host.lower(), "https://" + host.lower())
+
     def can_manage(self):
         """Uploads/edits are only allowed from the host computer (or your own Tailscale devices),
         never from public visitors coming in through Tailscale Funnel or the LAN."""
@@ -7363,6 +7372,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(data)
                 return
+            if path in ("/api/prowlarr/config", "/api/prowlarr/search"):
+                if not self.can_use_prowlarr():
+                    return self.send_error_json(403, "Prowlarr is available on the computer running Nimbus.")
+                cfg = load_config()
+                if path.endswith("/config"):
+                    return self.send_json({"url": cfg.get("prowlarr_url", ""), "configured": bool(cfg.get("prowlarr_api_key"))})
+                try:
+                    return self.send_json(prowlarr.search(cfg, qs_get(url, "q").strip(), qs_get(url, "kind")))
+                except prowlarr.ProwlarrError as e:
+                    return self.send_error_json(502, str(e))
             if path == "/api/fanart/config":
                 return self.send_json(fanart_status())
             if path == "/api/backup":   # download a backup zip (host only; keys only when asked)
@@ -7696,6 +7715,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         try:
             n = int(self.headers.get("Content-Length") or 0)
+            if path == "/api/prowlarr/config":
+                if not self.can_use_prowlarr():
+                    self.close_connection = True
+                    return self.send_error_json(403, "Prowlarr is available on the computer running Nimbus.")
+                if n <= 0 or n > 4096 or self.headers.get_content_type() != "application/json":
+                    self.close_connection = True
+                    return self.send_error_json(400, "Expected a JSON connection configuration.")
+                body = self.read_body_json()
+                if not isinstance(body, dict):
+                    raise ValueError("Expected a JSON connection configuration.")
+                if body.get("clear") is True:
+                    cfg = load_config()
+                    cfg.pop("prowlarr_url", None)
+                    cfg.pop("prowlarr_api_key", None)
+                    save_config(cfg)
+                    return self.send_json({"url": "", "configured": False})
+                try:
+                    base, key = prowlarr.connection(body, load_config())
+                except prowlarr.ProwlarrError as e:
+                    return self.send_error_json(502, str(e))
+                cfg = load_config()
+                cfg.update(prowlarr_url=base, prowlarr_api_key=key)
+                save_config(cfg)
+                return self.send_json({"url": base, "configured": True})
             if path == "/api/bars/playing":   # native player heartbeat: background bar scans wait while a video plays
                 if n:
                     self.rfile.read(min(n, 4096))
