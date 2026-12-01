@@ -1064,3 +1064,14 @@ Try each `direct` URL (pin `fingerprint` for https), fall back to `proxy`. A tic
 plus the media/subtitle/thumbnail/marker/bars/conversion paths above. Anything else → 403. Unsigned: `GET /api/link/info`,
 `POST /api/link/claim` (needs a live code), `POST /api/link/request` (home network only; waits for approval).
 Only direct links are merged: a device's index never contains what it got from its own linked devices.
+
+## Diagnostics (diag.py)
+- `GET /api/status` now also returns `build`: 16 hex characters, SHA-256 over the server's `*.py` as loaded. `run.json` has it too.
+  The Mac app computes the same hash over its bundled files and replaces any running server whose `build` differs;
+  a server started by the app also exits by itself when its files change on disk (an update). The web page shows
+  "Nimbus is restarting its server…" and reloads when it meets a server without `build`.
+- `GET /api/selfcheck` (this computer, owner/co-owner): `{build, stale, python, os, tls{library,libressl,tls13,minimumVersion},
+  features{scrypt,pbkdf2,sendfile}, openssl{path,version}, tools{…}, ffmpeg, ffprobe, dataDir, log, recentErrors[], problems[]}`.
+- Unexpected errors answer 500 `{error: plain words, details: "Type: message", ref: "E12345"}` (internet callers get no details);
+  the traceback is in `DATA/logs/server.log` (rotated, tokens removed). Passwords: scrypt, or `pbkdf2-sha256` where Python has no scrypt.
+- Tests that must pass on the Mac's own Python: `server/tests/run_all.sh` (`--shim` imitates it on Linux). CI: `test-server.yml`.

@@ -734,7 +734,13 @@ def gate(h):
         return True
     except Exception as e:   # never let an accounts bug take the request down with a stack trace
         try:
-            _send(h, {"error": "Accounts error: " + str(e)}, 500)
+            try:
+                import diag
+                ref = diag.log_exception("accounts %s" % getattr(h, "path", ""), e)
+                body = {"error": diag.friendly(e), "details": "Accounts error: %s: %s" % (type(e).__name__, e), "ref": ref}
+            except Exception:
+                body = {"error": "Accounts error: " + str(e)}
+            _send(h, body, 500)
         except Exception:
             pass
         return True

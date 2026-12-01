@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import CryptoKit
 
 /// Starts / watches / stops `python3 server.py` from the Nimbus folder.
 /// If a Nimbus is already running (e.g. from Terminal) it simply uses that one instead.
@@ -106,21 +107,32 @@ final class ServerController: @unchecked Sendable {
 
         if let port = Self.findRunningNimbus(runFile: runFile) {
             let bundled = Self.serverVersion(in: folder)
-            let running = Self.runningVersion(port: port)
+            let status = Self.runningStatus(port: port)
+            let running = status.version
             let ours = Self.runFilePort(runFile) == port
             // Ours, but started before this copy of server.py was installed (an app update while it kept running).
             let stale = ours && (Self.runFileStarted(runFile).map { started in
                 Self.modified(folder.appendingPathComponent("server.py")).map { $0.timeIntervalSince1970 > started + 1 } ?? false
             } ?? false)
-            if let bundled, let running, running < bundled || stale {
-                // An older server is still answering — typically one left behind when Nimbus crashed or was
-                // force-quit before an update. Using it would run the old version against your data, so stop it if
-                // it's ours (same data folder), otherwise say what's going on.
-                if ours, let pid = Self.runFilePid(runFile), Self.isPython(pid: pid) {
-                    log("Stopping an older Nimbus (server v\(running), pid \(pid)) left running — this app has v\(bundled).")
+            // The exact code check: the running server reports a hash of the files it loaded; ours is the hash of the
+            // files in this app. Any difference (or a server too old to report one) means it is not this version.
+            let bundledBuild = Self.buildID(in: folder)
+            let differentCode = bundledBuild != nil && status.answered && status.build != bundledBuild
+            let older = (bundled != nil && running != nil && running! < bundled!)
+            if older || stale || differentCode {
+                // Another version is still answering — typically left behind by an update, a crash or a force quit.
+                // Using it would run old code against your data (pages then fail with "Unknown endpoint"), so stop it.
+                var pids: [Int32] = []
+                if ours, let pid = Self.runFilePid(runFile) { pids.append(pid) }
+                for pid in Self.listeners(port: port) where !pids.contains(pid) { pids.append(pid) }
+                var stopped = false
+                for pid in pids where Self.isNimbusServer(pid: pid) {
+                    log("Stopping another Nimbus server (pid \(pid), build \(status.build ?? "none"), v\(running.map(String.init) ?? "?")) — this app has build \(bundledBuild ?? "?").")
                     Self.terminate(pid: pid)
-                } else {
-                    set(.failed("An older Nimbus is still running on port \(port) (probably in a Terminal window). Close that window, then choose “Restart Server”."))
+                    stopped = true
+                }
+                if !stopped || Self.isNimbus(port: port) {
+                    set(.failed("Another version of Nimbus is still running on port \(port) (probably in a Terminal window). Close it, then choose “Restart Server”."))
                     return
                 }
             } else {
@@ -273,6 +285,48 @@ final class ServerController: @unchecked Sendable {
         guard let url = URL(string: "http://127.0.0.1:\(port)/api/status"),
               let obj = HTTP.getJSONBlocking(url, timeout: 1.5) else { return nil }
         return (obj["version"] as? NSNumber)?.intValue
+    }
+
+    /// What a running server says about itself: API version and the hash of the code it loaded (nil on old servers).
+    static func runningStatus(port: Int) -> (answered: Bool, version: Int?, build: String?) {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/api/status"),
+              let obj = HTTP.getJSONBlocking(url, timeout: 2.5) else { return (false, nil, nil) }
+        return (true, (obj["version"] as? NSNumber)?.intValue, obj["build"] as? String)
+    }
+
+    /// Same recipe as server/diag.py build_id(): SHA-256 over every *.py in the server folder, sorted by name,
+    /// as name + NUL + bytes + NUL; first 16 hex characters.
+    static func buildID(in folder: URL) -> String? {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return nil }
+        let py = names.filter { $0.hasSuffix(".py") }.sorted { Array($0.utf8).lexicographicallyPrecedes(Array($1.utf8)) }
+        guard py.contains("server.py"), py.contains("diag.py") else { return nil }   // older bundles: no build check
+        var hasher = SHA256()
+        for name in py {
+            var isDir: ObjCBool = false
+            let path = folder.appendingPathComponent(name).path
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue,
+                  let data = FileManager.default.contents(atPath: path) else { continue }
+            hasher.update(data: Data(name.utf8))
+            hasher.update(data: Data([0]))
+            hasher.update(data: data)
+            hasher.update(data: Data([0]))
+        }
+        let hex = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return String(hex.prefix(16))
+    }
+
+    /// Processes listening on a local TCP port.
+    static func listeners(port: Int) -> [Int32] {
+        let r = Shell.run("/usr/sbin/lsof", ["-nP", "-tiTCP:\(port)", "-sTCP:LISTEN"], timeout: 5)
+        guard r.ok else { return [] }
+        return r.output.split(whereSeparator: { $0 == "\n" || $0 == " " }).compactMap { Int32($0) }.filter { $0 > 1 }
+    }
+
+    /// A Python running a Nimbus server.py (never signal anything else).
+    static func isNimbusServer(pid: Int32) -> Bool {
+        guard isPython(pid: pid) else { return false }
+        let r = Shell.run("/bin/ps", ["-p", String(pid), "-o", "command="], timeout: 5)
+        return r.ok && r.output.contains("server.py")
     }
 
     /// Only ever signal a process that really is a Python (a stale run.json pid may belong to something else now).
