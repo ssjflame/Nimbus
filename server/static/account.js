@@ -473,7 +473,7 @@
     if (ok) { say("Account created"); refreshMounted(); }
   }
 
-  /* ------------------------------------------------------------ SERVER pill beside/under the logo */
+  /* ------------------------------------------------------------ the Kids bubble by the logo */
   let kidsOn = false;
   function paintPill(profile) {
     if (profile !== undefined) kidsOn = !!(profile && profile.kids);
@@ -484,9 +484,9 @@
     const logo = document.getElementById("navLogo");
     if (!logo) return;
     let box = logo.querySelector(".nav-pills");
-    if (!on && !kidsOn) { box?.remove(); return; }
+    if (!kidsOn) { box?.remove(); return; }   // only the small Kids bubble; every device can share, so no "server" label
     if (!box) { box = h(`<span class="nav-pills"></span>`); logo.append(box); }
-    box.innerHTML = (on ? `<span class="srv-pill" title="This device is the server"><i></i>Server</span>` : "") + (kidsOn ? `<span class="srv-pill kids-pill" title="Kids profile">Kids</span>` : "");
+    box.innerHTML = `<span class="srv-pill kids-pill" title="Kids profile">Kids</span>`;
   }
 
   /* ------------------------------------------------------------ dialogs */
@@ -652,7 +652,7 @@
     }
     const u = AUTH.user || {}, srv = AUTH.server || {}, boss = perm(u, "canManageUsers"), admin = boss;   // People (/api/users) is for the owner / co-owner
     const hasToken = AUTH.signedIn && (!AUTH.local || !!AUTH.requireLocalSignIn);
-    el.innerHTML = `<section class="set-card acct-set"><h3>Account ${AUTH.local ? `<span class="set-opt acct-chip">this device is the server</span>` : ""}</h3>
+    el.innerHTML = `<section class="set-card acct-set"><h3>Account</h3>
         <div class="acct-me">
           <div><b>${esc(u.name || "")}</b><span>${esc(roleName[u.role] || "")}${srv.name ? ` · ${esc(srv.name)}` : ""}</span></div>
           <div class="acct-me-btns"><button type="button" class="acct-ghost sm" data-a="pw">Change password</button>

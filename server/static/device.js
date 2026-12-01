@@ -23,7 +23,7 @@
   function card() {
     const c = app().client || { mode: "server" };
     if (c.mode === "client") {
-      const el = h(`<section class="set-card acct-set dev-card" id="thisDevice"><h3>This device <span class="set-opt dev-chip">connected</span></h3>
+      const el = h(`<section class="set-card acct-set dev-card" id="thisDevice"><h3>This device</h3>
         <p class="hint">This Mac is showing <b>${esc(c.server || "another server")}</b>'s library${c.url ? ` at <span class="dev-url">${esc(c.url)}</span>` : ""}.${c.pinned ? " The secure connection is locked to that server." : ""}</p>
         <label class="dev-row"><input type="checkbox" class="dev-also"${app().alsoServe ? " checked" : ""}><span><b>Also use this Mac as a server</b><small>Keeps this Mac's own library running in the background for other devices.</small></span></label>
         <div class="dev-actions">
@@ -35,8 +35,8 @@
       el.querySelector(".dev-out").onclick = () => { if (confirm(`Sign this Mac out of ${c.server || "the server"}? It will be removed from the server's device list.`)) post({ action: "signOutDevice" }); };
       return el;
     }
-    const el = h(`<section class="set-card acct-set dev-card" id="thisDevice"><h3>This device <span class="set-opt dev-chip">server</span></h3>
-      <p class="hint">This Mac runs the library other devices connect to. To use this Mac with a different Nimbus server instead, enter that server's address.</p>
+    const el = h(`<section class="set-card acct-set dev-card" id="thisDevice"><h3>This device</h3>
+      <p class="hint">This device shares its library with the devices you connect. To use it with another Nimbus library instead, enter that device's address.</p>
       <form class="dev-connect" novalidate>
         <input name="addr" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="192.168.1.20:8000" aria-label="Server address">
         <button type="submit" class="acct-primary sm">Connect to that server</button>
