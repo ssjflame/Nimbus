@@ -6638,6 +6638,17 @@ def marker_detector():
     return _markers["det"]
 
 
+_bars = {"sc": None}
+
+
+def bars_scanner():
+    """Background black-bar scans for Drive files (bars.py); None without ffmpeg."""
+    if _bars["sc"] is None and FFMPEG:
+        import bars
+        _bars["sc"] = bars.Scanner(DATA, FFMPEG, FFPROBE, busy=lambda: any(pr.poll() is None for pr in list(_streams.values())))
+    return _bars["sc"]
+
+
 def _marker_video(vid):
     f = lib_path(vid)
     if not inside_lib(f) or not is_video(f) or not f.is_file():
@@ -7463,6 +7474,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json(get_markers(qs_get(url, "id")))
                 except ValueError as e:
                     return self.send_error_json(404, str(e))
+            if path == "/api/bars":   # burned-in black bars for the native player (see bars.py): cached answer, else queued
+                try:
+                    vf = _marker_video(qs_get(url, "video") or "")
+                except ValueError as e:
+                    return self.send_error_json(404, str(e))
+                sc = bars_scanner()
+                hit = sc.cached(vf) if sc else None
+                if hit is None and sc and FFMPEG:
+                    sc.enqueue(vf)
+                return self.send_json({"crop": None if hit in (None, "none") else hit, "known": hit is not None,
+                                       "status": sc.status(vf) if sc else {"state": "unavailable"}})
             if path == "/api/markers/status":
                 st = marker_detector().status() if FFMPEG else {"queue": 0, "running": False, "paused": False}
                 return self.send_json(dict(st, ffmpeg=bool(FFMPEG)))
@@ -7543,6 +7565,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         try:
             n = int(self.headers.get("Content-Length") or 0)
+            if path == "/api/bars/playing":   # native player heartbeat: background bar scans wait while a video plays
+                if n:
+                    self.rfile.read(min(n, 4096))
+                sc = bars_scanner()
+                if sc:
+                    sc.playing()
+                return self.send_json({"ok": True})
             if path == "/api/backup/import":   # restore a backup zip (raw zip body or a multipart upload)
                 if not self.can_manage():
                     return self.send_error_json(403, "Only the host can import a backup")

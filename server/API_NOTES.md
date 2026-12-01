@@ -248,6 +248,15 @@ Applied (saved) when confidence ≥ 0.15; otherwise `method: "none"`, offset 0, 
 (`measured` still shows what it found). `method` is `"fps"` when a frame-rate factor was needed.
 Results are cached per video version + subtitle text (`data/subsync_cache.json`), so pressing it again is instant.
 
+### GET /api/bars?video=<video id>
+Burned-in black bars (see bars.py) for the native player's display-only crop of Drive files. Returns
+`{"crop": "WxH+X+Y" | null, "known": bool, "status": {"queue", "state", "queued"}}`. When unknown the file is queued
+for a background scan, which runs only while nothing plays (no server stream and no `/api/bars/playing` ping for
+90 s) and is cached in `<data>/bars.json` per real path + size. 404 for ids outside the library.
+
+### POST /api/bars/playing
+Native player heartbeat (every 5 s while a video plays): background bar scans wait. `{"ok": true}`.
+
 ### GET /api/subs/list?video=<video id>
 `{"subtitles": [...]}` — the subtitle files kept next to that video (same shape as `subtitles` in the library / bridge
 play request). The native player calls it on every load so subtitles downloaded since the page loaded show up too.
