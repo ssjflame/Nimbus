@@ -277,13 +277,14 @@ class Session(object):
             chain.append("setpts=PTS+%.3f/TB" % start)
             chain.append("subtitles=filename='%s':si=%d" % (esc, burn))
             chain.append("setpts=PTS-STARTPTS")
+        # shrink first: tone-mapping a 4K frame in floating point is far slower than doing it at the target size
+        chain.append("scale=%d:%d:flags=bicubic" % (self.w, self.h))
         if _is_hdr(self.f):
             c = caps()
             if c["zscale"] and c["tonemap"]:
                 chain.append("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
                              "tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv")
             # else: no zscale in this ffmpeg -> colours come out flat (documented fallback)
-        chain.append("scale=%d:%d:flags=bicubic" % (self.w, self.h))
         chain.append("format=yuv420p")
         return ",".join(chain)
 
@@ -299,6 +300,8 @@ class Session(object):
         burn = (self.opts.get("subs") or {}).get("burn") if isinstance(self.opts.get("subs"), dict) else None
         image_burn = isinstance(burn, int) and 0 <= burn < len(subs) and not subs[burn].get("text")
         cmd = [ff, "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
+        if enc == "h264_videotoolbox":        # on a Mac, let the video chip decode too (4K HEVC is heavy in software)
+            cmd += ["-hwaccel", "videotoolbox"]
         if start > 0:
             cmd += ["-ss", "%.3f" % start]
         cmd += ["-i", str(self.f)]
