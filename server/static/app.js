@@ -2626,6 +2626,7 @@ function renderDownloads(app) {
   wrap.append(filterBar("downloads", { avail: false }, fill), body);
   app.append(wrap);
   fill();
+  window.NimbusLibDelete?.mountDownloads(wrap, body, fill);   // Select → Delete… (libdelete.js)
 }
 let MANAGE_PARAMS = new URLSearchParams();
 let searchAbort = null;
@@ -4939,6 +4940,7 @@ function manageLibrary(body, opts = {}) {
         ${TMDB ? `<button class="small-btn" data-a="tmdb">Fetch from TMDB</button>` : ""}
         <button class="small-btn accent" data-a="edit">Edit</button>
       </div></div>`);
+    el.dataset.id = t.id;
     if (!img) needThumb(el.querySelector(".li-img"), t);
     el.querySelector('[data-a="play"]')?.addEventListener("click", () => playTitle(t));
     el.querySelector('[data-a="addfile"]')?.addEventListener("click", (e) => addFileFlow(t, e.currentTarget));
@@ -4956,6 +4958,7 @@ function manageLibrary(body, opts = {}) {
   });
   renderFolders($("#libFolders"));
   mountAddCustom(body, opts.addType || "");
+  window.NimbusLibDelete?.mountLibrary(body, async () => { await loadLibrary(); manageLibrary(body); });   // Select → Delete… (libdelete.js)
 }
 
 /* Library → Advanced ▸ → Add custom: one form, Film or Show first, then only that type's fields.

@@ -793,3 +793,22 @@ Settings live in `config.json` → `remote: {mode: off|tailscale|portforward, la
   Non-loopback peers get a 20 s header deadline and a 300 s stall timeout; extra listeners cap at 200 connections.
 - Discovery: `_nimbus._tcp` announced with the system tool (`dns-sd` on macOS, `avahi-publish` on Linux) while a non-loopback
   listener exists. TXT: `id, name, v, tls=<https port>, fp=<first 16 hex of fingerprint>, http=<plain port>`.
+## Bulk delete (libdelete.py) — host only (`can_manage`; owner/admin once accounts land)
+Always two steps: ask for the plan, show it, then send it back with the typed phrase.
+- `GET /api/library/sizes` → `{sizes: {<title id>: {bytes, files: {<videoPath>: bytes}|null, remote}}}` (cached 20 s; for the Select totals).
+- `POST /api/library/delete {scope: "server", items, dryRun?: true}` → the plan (nothing is touched; `dryRun` defaults to true):
+  `{scope, items: [{id, title, year, type, what: "title"|"season"|"episodes", label, episodes, files, bytes,
+    locations: [{root, name, remote, mode: "trash"|"delete", files, bytes, folder, paths}]}],
+   totals: {titles, episodes, files, bytes, trash: {files, bytes}, permanent: {files, bytes}}, phrase, token, note}`.
+  - `items`: `{id}` = whole title (all its copies/merged folders) · `{id, season: N}` · `{id, episode: "<videoPath>"}` · `{id, episodes: [...]}`.
+    Selecting every episode of a show becomes the whole title.
+  - `phrase`: `"I am sure"`, or `"delete 12 titles"` / `"delete 2 titles and 3 episodes"` when more than 5 titles, more than 25 episodes,
+    or anything would be deleted for good. Compared case- and whitespace-insensitively.
+- `POST /api/library/delete {scope, items, dryRun: false, confirm: "<phrase>", token}` →
+  `{ok, deleted: [{id, title, what, label}], failed: [{title, path, error}], freed, trashed, removed}`.
+  `409 {changed: true, plan}` when the files no longer match `token` (show the new plan again); `400` on a wrong phrase.
+- Local folders go to the Trash (macOS: `NSFileManager.trashItem` via JXA, so Put Back works; override with `NIMBUS_TRASH_DIR`);
+  folders marked remote (Google Drive mounts) are deleted for good. Sidecar subtitles/art/info go with the title, emptied folders are pruned,
+  library folders and their `movies/` `shows/` are never removed, symlinks are unlinked and never followed, state (history, ratings, lists) is kept.
+- `scope: "device"` is refused by the server (400): a client app deletes only its own offline copy and reuses the same sheet through
+  `NimbusLibDelete.openSheet({scope: "device", items, getPlan, run})` with a plan of the same shape.
