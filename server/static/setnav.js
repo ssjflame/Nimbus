@@ -7,11 +7,11 @@ window.NimbusSetNav = (() => {
   const el = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
   const title = (n) => (n.querySelector(":scope > h3, :scope > summary")?.textContent || "").trim();
   function groupOf(n) {
-    if (n.matches("#remoteSettings, #linkedSettings, #thisDevice, #linkedHidden") || n.querySelector(":scope > .acct-devs")) return "devices";
+    if (n.matches("#remoteSettings, #linkedSettings, #thisDevice, #alwaysOn") || n.querySelector(":scope > .acct-devs")) return "devices";
     if (n.matches(".acct-sections, #securitySettings, #parentalSettings")) return "account";
     if (n.matches(".th-section")) return "appearance";
     if (n.matches(".nl-audio, .q-settings, .enc-defaults") || /^Playback/.test(title(n))) return "playback";
-    if (n.matches(".fx-data, .set-foot")) return "advanced";
+    if (n.matches(".fx-data, .set-foot, #diagSettings")) return "advanced";
     return "library";
   }
   const keyOf = (n) => n.id || (n.querySelector(":scope > .acct-devs") ? "acct-devices" : "");
@@ -54,7 +54,7 @@ window.NimbusSetNav = (() => {
       try {
         [...body.children].forEach(file);                                                             // late arrivals appended to the page
         for (const [g] of GROUPS) [...box[g].children].forEach((c) => { if (isBlock(c) && groupOf(c) !== g) file(c); });   // …or dropped next to another card
-        body.querySelectorAll(".acct-sections > section, .acct-sections > #thisDevice, .acct-sections > #linkedHidden").forEach((c) => { if (groupOf(c) === "devices") file(c); });
+        body.querySelectorAll(".acct-sections > section").forEach((c) => { if (groupOf(c) === "devices") file(c); });
         tidy();
       } finally { filing = false; }
     };
