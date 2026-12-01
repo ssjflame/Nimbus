@@ -137,6 +137,35 @@ Each item gains `backdropClean` (text-free 16:9 still) when its art is already c
     `genre-tv-<id>` x6.
 - Themed rows: Hidden Gems (vote ≥7.3, 300–2000 votes), Award-Winning Films (vote ≥7.8, ≥2000 votes), Feel-Good Films
   (comedy|family, no horror/thriller/crime, vote ≥6.8), Korean TV Dramas, British Crime TV, Films Under 90 Minutes.
+- **New in Cinemas (`now-playing`) is gone**; New on Nimbus is the only "new" row in normal browsing.
+- **Rows are longer and loop (web).** A catalogue row starts with its ~20 titles and fetches more with
+  `/api/catalog/row?key=&page=2…` as you scroll (up to ~60, never repeating a title from another row on the page);
+  once complete it loops seamlessly (clone-based carousel: drag, trackpad, arrows, hover cards and Tab focus all work).
+  Top 10 rows loop too (no paging). Continue Watching doesn't loop.
+
+## "Available" chip (web filter bar) + `GET /api/catalog/available-rows`
+- The old All / Downloaded / Not downloaded segment is one chip that cycles **All → Available → Available +
+  Recommended**. Stored per profile in `prefs.availMode` (`"all" | "have" | "rec"`); Home/logo clears filters but
+  keeps the mode. It isn't a "filter" (no Clear filters button); with real filters on, the grid is library-only.
+  - **Available**: Home/Shows/Movies show only your titles — Recently Added + themed rows. Other pages: library only.
+  - **Available + Recommended**: themed rows merging films and shows (Popular, Critically Acclaimed, Hidden Gems,
+    Comedies, Action & Adventure, Sci-Fi & Fantasy, Thrillers & Mysteries, Dramas, Anime, Feel-Good, Crime,
+    Animation, Korean, Horror, Romance, Documentaries, Family). No Top 10 / New / Coming Soon / TV-only rows. Each row
+    = your matching titles (all, or `ownTitlesPerRow` from the recs settings), then topped up to ~18 from
+    `GET /api/recs?row=<key>` (falls back to the server's own fill if recs is unavailable). Recommended cards carry a
+    small "Recommended" corner tag; the hover card shows the reason. A pick shows in at most 2 rows; library and
+    list titles are excluded. Rows are cached ~10 min and rebuilt sooner when library/lists/ratings change (or on a
+    `nimbus:recs` / `nimbus:recs-changed` / `nimbus:ratings` window event).
+- `GET /api/catalog/available-rows?page=home|movies|shows&own=N&recommend=1|0&exclude=<id,...>` →
+  `{rows: [{key, title, own: [library ids], fill: [catalog items + {recommended: true, reason}], recs: [recs row keys]}],
+  libraryPlaced, libraryTotal}`. `own` caps your titles per row (0 = all). Library titles are placed from cached TMDB
+  details (needs a tmdbId). `recs` names the `/api/recs` row keys that feed that theme (films first, then shows).
+  `exclude` takes `tmdb:movie:1` / `show:2` / `tv:2` ids. Rows with < 6 titles (recommend=1) or none (recommend=0) are dropped.
+
+## "Downloaded (on this device)" — More filters → Availability (web)
+- Library titles whose files are on this computer's own drives, i.e. `available` and not in a remote/cloud library
+  folder (`folders[].remote`, e.g. Google Drive). Decided client-side (`filters.onDisk`, not sent to the server);
+  the result grid is library-only.
 - `data/run.json` = `{pid, port, version, started}` while a server runs (removed on exit) — used by nimbus.sh.
 
 ## Starting when Nimbus is already running (server.py main)

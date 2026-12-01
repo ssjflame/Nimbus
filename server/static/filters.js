@@ -53,10 +53,13 @@
   const subName = (k) => { const n = SUBS.find((x) => x.key === k)?.name || k; return n.startsWith("Mystery / ") ? n.slice(10) : n; };
 
   /* ---------- state hooks */
-  const blank = () => ({ certs: [], subs: [], subsEx: [], yFrom: "", yTo: "", runtime: "", lang: "", country: "", score: 0, status: [] });
+  const blank = () => ({ certs: [], subs: [], subsEx: [], yFrom: "", yTo: "", runtime: "", lang: "", country: "", score: 0, status: [], onDisk: false });
   const STATUSES = [["released", "Released"], ["upcoming", "Coming soon"], ["ongoing", "Ongoing series"], ["ended", "Ended series"]];
   const active = (f) => !!f && ((f.certs || []).length > 0 || (f.subs || []).length > 0 || (f.subsEx || []).length > 0 ||
-    !!f.yFrom || !!f.yTo || !!f.runtime || !!f.lang || !!f.country || !!f.score || (f.status || []).length > 0);
+    !!f.yFrom || !!f.yTo || !!f.runtime || !!f.lang || !!f.country || !!f.score || (f.status || []).length > 0 || !!f.onDisk);
+  /* "Downloaded (on this device)": library titles whose files sit on this computer's own disks — not titles streamed
+     from a remote/cloud library folder (Google Drive etc.). Library-only, decided locally (app.js folderOf). */
+  const onThisDevice = (t) => !!t.available && !(typeof folderOf === "function" && folderOf(t)?.remote);   // eslint-disable-line no-undef
   const normCert = (c) => {
     c = String(c || "").toUpperCase().trim();
     if (!c) return "";
@@ -73,6 +76,7 @@
     // lenient: only reject on data we actually have (the server has already filtered catalogue pages,
     // and library titles are narrowed precisely by refineLocal)
     if (f.certs.length) { const c = itemCert(t); if (c && !f.certs.includes(c)) return false; }
+    if (f.onDisk && !onThisDevice(t)) return false;
     if ((f.status || []).length) {
       const d = t.releaseDate || t.release_date || t.first_air_date || "";
       const upcoming = !t.available && (t.released === false || (t.released !== true && !!d && d > new Date().toISOString().slice(0, 10)));
@@ -139,6 +143,7 @@
         <div class="fx-chips fx-run-row"><span class="fx-lbl">Episodes</span>${RUNTIMES.filter((r) => r.kind === "tv").map((r) => `<button type="button" class="fx-pill" data-run="${r.k}">${r.label}</button>`).join("")}</div></section>
       <section class="fx-sec"><h4>Language</h4><div class="fx-chips fx-langs"></div></section>
       <section class="fx-sec"><h4>Country</h4><div class="fx-chips fx-countries"></div></section>
+      <section class="fx-sec"><h4>Availability</h4><div class="fx-chips"><button type="button" class="fx-pill" data-ondisk title="Titles whose files are on this computer's own drives — not streamed from a cloud folder">Downloaded (on this device)</button></div></section>
       <section class="fx-sec"><h4>Status</h4><div class="fx-chips">${STATUSES.map(([k, n]) => `<button type="button" class="fx-pill" data-status="${k}">${n}</button>`).join("")}</div></section>
       <section class="fx-sec"><h4>Score</h4><div class="fx-chips">${SCORES.map((s) => `<button type="button" class="fx-pill" data-score="${s}">${s ? `★ ${s}+` : "Any"}</button>`).join("")}</div></section>
     </div>`);
@@ -228,6 +233,7 @@
       const co = e.target.closest("[data-country]"); if (co) { f.country = f.country === co.dataset.country ? "" : co.dataset.country; return changed(); }
       const stb = e.target.closest("[data-status]");
       if (stb) { const v = stb.dataset.status; f.status = (f.status || []).includes(v) ? f.status.filter((z) => z !== v) : [...(f.status || []), v]; return changed(); }
+      if (e.target.closest("[data-ondisk]")) { f.onDisk = !f.onDisk; return changed(); }
       const sc = e.target.closest("[data-score]"); if (sc) { f.score = +sc.dataset.score; return changed(); }
       const rm = e.target.closest("[data-rm]");
       if (rm) {
@@ -239,6 +245,7 @@
         else if (k === "franchise") f.franchise = "";
         else if (k === "score") f.score = 0;
         else if (k === "status") f.status = (f.status || []).filter((z) => z !== v);
+        else if (k === "onDisk") f.onDisk = false;
         else f[k] = "";
         return changed();
       }
@@ -273,10 +280,11 @@
       bar.querySelectorAll("[data-country]").forEach((b) => b.classList.toggle("on", f.country === b.dataset.country));
       bar.querySelectorAll("[data-score]").forEach((b) => b.classList.toggle("on", (f.score || 0) === +b.dataset.score));
       bar.querySelectorAll("[data-status]").forEach((b) => b.classList.toggle("on", (f.status || []).includes(b.dataset.status)));
+      bar.querySelectorAll("[data-ondisk]").forEach((b) => b.classList.toggle("on", !!f.onDisk));
       morePanel.querySelectorAll("[data-y]").forEach((inp) => { if (document.activeElement !== inp) inp.value = f[inp.dataset.y] || ""; });
       drawSubs();
       const nAge = f.certs.length;
-      const nMore = (f.yFrom || f.yTo ? 1 : 0) + (f.runtime ? 1 : 0) + (f.lang ? 1 : 0) + (f.country ? 1 : 0) + (f.score ? 1 : 0) + (f.status || []).length;
+      const nMore = (f.yFrom || f.yTo ? 1 : 0) + (f.runtime ? 1 : 0) + (f.lang ? 1 : 0) + (f.country ? 1 : 0) + (f.score ? 1 : 0) + (f.status || []).length + (f.onDisk ? 1 : 0);
       ageBtn.querySelector(".fx-c-age").textContent = nAge ? `· ${nAge}` : "";
       ageBtn.classList.toggle("on", nAge > 0);
       moreBtn.querySelector(".fx-c-more").textContent = nMore ? `· ${nMore}` : "";
@@ -299,6 +307,7 @@
       if (f.lang) chip("lang:", LANGS.find(([k]) => k === f.lang)?.[1] || f.lang);
       if (f.country) chip("country:", COUNTRIES.find(([k]) => k === f.country)?.[1] || f.country);
       if (f.score) chip("score:", `★ ${f.score}+`);
+      if (f.onDisk) chip("onDisk:", "Downloaded (on this device)");
       (f.status || []).forEach((v) => chip(`status:${v}`, STATUSES.find(([k]) => k === v)?.[1] || v));
       if (f.franchise) chip("franchise:", typeof franchiseName === "function" ? franchiseName(f.franchise) : f.franchise);   // eslint-disable-line no-undef
       chips.innerHTML = list.length ? list.join("") + `<button type="button" class="fx-clearall" data-clearall>Clear all</button>` : "";

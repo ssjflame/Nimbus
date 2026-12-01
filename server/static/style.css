@@ -2577,3 +2577,16 @@ kbd { display: inline-block; min-width: 22px; padding: 2px 7px; border-radius: v
 .enc-defaults > .enc-muted:first-of-type { margin-bottom: 12px; }
 .manage .tab-body > .rc-section { background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 14px 20px; max-width: 920px; margin: 0 0 16px; }
 .manage .tab-body > .rc-section > summary { font-size: 17px; }
+/* "Available + Recommended" rows: a small corner tag on titles you don't have yet (top-left, clear of the logo) */
+.card-rec { position: absolute; top: 6px; left: 6px; z-index: 2; padding: 2px 6px; border-radius: 4px; pointer-events: none;
+  background: rgba(10,12,16,.72); color: #9fd8e0; font-size: clamp(9px, .62vw, 11px); font-weight: 700; letter-spacing: .03em;
+  text-transform: uppercase; backdrop-filter: blur(4px); }
+.card-rec.sm { position: static; display: inline-block; margin-right: 8px; }
+.pv-rec { display: flex; align-items: center; margin-top: 10px; font-size: 13px; color: var(--text-dim, #bbb); }
+/* Available chip in the filter bar: shows which of the three modes is on */
+.avail-chip { display: inline-flex; align-items: center; gap: 6px; }
+.avail-chip[data-mode="have"], .avail-chip[data-mode="rec"] { background: #fff; color: #111; border-color: #fff; }
+.avail-chip .ac-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .35; }
+.avail-chip[data-mode="have"] .ac-dot, .avail-chip[data-mode="rec"] .ac-dot { background: #2fbf71; opacity: 1; }
+.avail-note { margin: 4px var(--pad) 14px; font-size: 13px; color: var(--text-dim, #aaa); }
+.avail-note .link-btn { background: none; border: 0; padding: 0; color: #54b9c5; font: inherit; cursor: pointer; text-decoration: underline; }
