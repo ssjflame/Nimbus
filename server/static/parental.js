@@ -302,10 +302,10 @@ window.NimbusParental = (() => {
     const draw = async () => {
       let j;
       try { j = await call("/api/parental?user=" + encodeURIComponent(user.id)); } catch { host.innerHTML = ""; return; }
-      host.innerHTML = `<div class="pc-line"><span class="pc-who">${esc(j.user.name)}</span>${limitChip(j.user.rules)}
+      host.innerHTML = `<div class="pc-line"><span class="pc-who">Whole account <small>every profile of ${esc(j.user.name)}</small></span>${limitChip(j.user.rules)}
           ${j.canEditAccount ? `<button class="pc-btn sm" type="button" data-a="acct">Parental controls</button>` : ""}
           ${opts.activity === false ? "" : `<button class="pc-btn sm ghost" type="button" data-a="act">Activity</button>`}</div>
-        ${j.profiles.map((p) => `<div class="pc-line sub"><span class="pc-who">${esc(p.name)}${p.kids ? ` <em>Kids</em>` : ""}</span>${limitChip(p.rules)}${p.rules.hasPin ? `<span class="pc-lim txt">PIN</span>` : ""}
+        ${j.profiles.map((p) => `<div class="pc-line sub"><span class="pc-who"><small class="pc-k">Profile</small> ${esc(p.name)}${p.kids ? ` <em>Kids</em>` : ""}</span>${limitChip(p.rules)}${p.rules.hasPin ? `<span class="pc-lim txt">PIN</span>` : ""}
           <button class="pc-btn sm ghost" type="button" data-p="${esc(p.id)}">Edit</button></div>`).join("")}`;
       host.querySelector('[data-a="acct"]')?.addEventListener("click", () => openControls({ user: j.user }, draw));
       host.querySelector('[data-a="act"]')?.addEventListener("click", () => openActivity({ user: user.id }));
