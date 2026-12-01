@@ -34,6 +34,7 @@ mod qr;
 mod remote;
 mod routes;
 mod security;
+mod selfcheck;
 mod state;
 mod subs;
 mod subsync;
