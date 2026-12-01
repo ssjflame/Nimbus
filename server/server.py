@@ -7468,6 +7468,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(dict(st, ffmpeg=bool(FFMPEG)))
             if path == "/api/markers/prefetch":   # the details window opened a show: ?title=<id>[&season=N]
                 return self.send_json(prefetch_title_markers(qs_get(url, "title"), qs_get(url, "season")))
+            if path == "/api/subs/list":  # subtitle files kept next to a video (the native player's fresh copy)
+                vf = lib_path(qs_get(url, "video") or "")
+                return self.send_json({"subtitles": subtitles_for(vf) if inside_lib(vf) and is_video(vf) else []})
             if path == "/api/subs/syncstatus":
                 qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
                 sp = qs.get("path", "")
