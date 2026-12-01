@@ -490,6 +490,11 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    /// Forget artwork held in memory (after the fanart.tv keys change, like `_art_mem.clear()` in server.py).
+    pub fn clear_art_mem(&self) {
+        self.art_mem.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
     pub fn new(data: PathBuf, config: PathBuf) -> Arc<Catalog> {
         let env = |k: &str, d: &str| std::env::var(k).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| d.to_string());
         Arc::new(Catalog {
