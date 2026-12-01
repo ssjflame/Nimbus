@@ -1744,6 +1744,7 @@ body, button, input, textarea, select { font-family: var(--font); }
 .md-hero-info h2.has-logo .ht-text { display: none; }
 .md-actions .round-btn { width: 42px; height: 42px; padding: 10px; }
 .md-media-btns { margin-left: auto; display: flex; gap: 10px; }
+.md-actions .round-btn, .md-actions .md-play { flex: none; }   /* never squash the circle buttons into empty ovals */
 #modal:not(.media-ok) .md-media-btns { display: none; }
 .md-body { color: var(--text-soft); }
 .md-grid .desc { font-size: 15px; line-height: 1.55; }
@@ -2649,3 +2650,18 @@ html.in-mac-app { --pad: max(16px, 2.2vw); }
 .set-group[hidden] { display: none; }
 .set-gh { font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); margin: 0 0 12px; padding-top: 6px; }
 .set-group > .th-section > h3:first-child, .set-group > .fx-data > h3:first-child { margin-top: 8px !important; }
+/* phones: the title window's Play + four circles + trailer controls fit on one 390px row */
+@media (max-width: 480px) {
+  .md-actions { gap: 8px; }
+  .md-actions .round-btn { width: 38px; height: 38px; padding: 9px; }
+  .md-media-btns { gap: 6px; }
+  .md-actions .md-play { padding: 0 18px 0 14px; }
+  #modal .md-media-btns .pp-toggle { display: none !important; }   /* sound stays; there's no room for both trailer buttons */
+}
+/* phones: the top bar ran off the right edge for owners (review pill + search + encode + Library + Settings + profile).
+   Library and Settings are both in the profile menu, so they step aside here. */
+@media (max-width: 560px) {
+  .nav-right { gap: 10px; }
+  #nav .lib-btn, #nav .set-btn { display: none !important; }
+}
+@media (max-width: 400px) { #nav .nav-nudge { display: none; } }   /* Library → "Needs review" still lists them */
