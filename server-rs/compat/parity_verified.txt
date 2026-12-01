@@ -35,3 +35,7 @@
 /api/genres	catalog
 /api/stream*	stream
 /api/bars*	bars
+/api/parental*	features
+/api/activity*	features
+/api/requests*	features
+/api/avatars*	features
