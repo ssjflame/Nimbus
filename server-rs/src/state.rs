@@ -540,6 +540,55 @@ pub fn list_action(data: &Path, pid: &str, body: &Value) -> Result<Value, String
     Ok(result)
 }
 
+
+// ---- HTTP endpoints (plugged in through routes.rs) ----
+
+pub fn endpoints(c: &crate::routes::Ctx) -> Option<crate::http::Resp> {
+    if !(matches!(c.path, "/api/profiles" | "/api/state" | "/api/lists") && (c.get() || c.post())) {
+        return None;
+    }
+    Some(crate::routes::ok(endpoints_inner(c)))
+}
+
+#[allow(unused_variables, clippy::all)]
+fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> {
+    #[allow(unused_imports)]
+    use crate::util::*;
+    #[allow(unused_imports)]
+    use serde_json::{json, Value};
+    use crate::http::Resp;
+    let (app, req, a, path, can_manage) = (c.app, c.req, c.a, c.path, c.can_manage);
+    let (owner, p) = (c.owner.clone(), c.p.clone());
+    if c.get() {
+        if path == "/api/profiles" {
+            let profiles: Vec<Value> = load_profiles(&app.data).into_iter().filter(|p| owner.is_none() || p.get("owner").and_then(|v| v.as_str()) == owner.as_deref()).collect();
+            return Ok(Resp::json(&json!({ "profiles": profiles }), 200));
+        }
+        if path == "/api/state" {
+            return Ok(Resp::json(&get_state(&app.data, &p), 200));
+        }
+        if path == "/api/lists" {
+            return Ok(Resp::json(&json!({"lists": get_state(&app.data, &p)["lists"]}), 200));
+        }
+    }
+    if c.post() {
+        if path == "/api/profiles" {
+            let body = crate::body_json(req, 10_000)?;
+            if body.get("action").and_then(|v| v.as_str()) == Some("delete") && owner.is_none() && !can_manage {
+                return Ok(Resp::error(403, &format!("Profiles can only be deleted on the computer running {}", crate::BRAND)));
+            }
+            return Ok(Resp::json(&profile_action(&app.data, &body, owner.as_deref())?, 200));
+        }
+        if path == "/api/state" {
+            return Ok(Resp::json(&patch_state(&app.data, &p, &crate::body_json(req, 2_000_000)?)?, 200));
+        }
+        if path == "/api/lists" {
+            return Ok(Resp::json(&list_action(&app.data, &p, &crate::body_json(req, 100_000)?)?, 200));
+        }
+    }
+    Err("Unknown endpoint".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
