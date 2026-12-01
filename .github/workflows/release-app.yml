@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Version to release, e.g. v0.2.0 (the tag is created if it does not exist)'
+        description: 'Version to release, e.g. v0.2.0 (push the tag first if this release changes .github/workflows; otherwise it is created)'
         required: true
 
 permissions:
@@ -182,7 +182,13 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $FILES --clobber
           else
-            gh release create "$TAG" $FILES --title "Nimbus $TAG" --generate-notes --target "$GITHUB_SHA"
+            # GITHUB_TOKEN can't create a tag on a commit that changes .github/workflows (403 "Resource not
+            # accessible by integration"), so when the tag was pushed by a person, use it as-is.
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+              gh release create "$TAG" $FILES --title "Nimbus $TAG" --generate-notes --verify-tag
+            else
+              gh release create "$TAG" $FILES --title "Nimbus $TAG" --generate-notes --target "$GITHUB_SHA"
+            fi
           fi
 
       - uses: actions/upload-artifact@v4
@@ -221,7 +227,11 @@ jobs:
             if gh release view "$TAG" >/dev/null 2>&1; then gh release upload "$TAG" Nimbus-android.apk --clobber && exit 0; fi
             sleep 30
           done
-          gh release create "$TAG" Nimbus-android.apk --title "Nimbus $TAG" --generate-notes --target "$GITHUB_SHA"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" Nimbus-android.apk --title "Nimbus $TAG" --generate-notes --verify-tag
+          else
+            gh release create "$TAG" Nimbus-android.apk --title "Nimbus $TAG" --generate-notes --target "$GITHUB_SHA"
+          fi
 
   # Windows and Linux installers (desktop/, Tauri): started as their own workflow run once the release exists, so
   # nothing here can fail the Mac app or the Android APK. They attach themselves to the release when they finish.
