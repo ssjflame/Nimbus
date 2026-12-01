@@ -36,6 +36,7 @@ mod routes;
 mod security;
 mod state;
 mod subs;
+mod subsync;
 mod sync;
 mod titlerequests;
 mod titles;

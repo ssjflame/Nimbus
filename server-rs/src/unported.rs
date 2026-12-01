@@ -31,24 +31,23 @@ const GET_USER: &[&str] = &[
     "/api/recs", "/api/recs/profile", "/api/shows/missing", "/api/tidy/status",
 ];
 const GET_ADD: &[&str] = &[
-    "/api/prowlarr/complete", "/api/prowlarr/episode", "/api/prowlarr/indexers", "/api/prowlarr/search", "/api/subs/search",
+    "/api/prowlarr/complete", "/api/prowlarr/episode", "/api/prowlarr/indexers", "/api/prowlarr/search",
     "/api/tidy/search", "/api/vpn/qbt", "/api/vpn/status",
 ];
 const GET_ADMIN: &[&str] = &["/api/backup", "/api/backups", "/api/link/sharing", "/api/link/status", "/api/remote/status"];
 const GET_LOCAL: &[&str] = &["/api/selfcheck"];
 const POST_USER: &[&str] = &[
     "/api/link/hide", "/api/link/send", "/api/link/unhide", "/api/recs/feedback", "/api/recs/rate", "/api/recs/settings",
-    "/api/subs/autosync",
 ];
 const POST_ADD: &[&str] = &[
     "/api/art/pin", "/api/autothumb", "/api/episodes", "/api/episodes/tmdb", "/api/markers", "/api/prowlarr/grab",
-    "/api/subs/auto", "/api/subs/download", "/api/tidy", "/api/tidy/apply", "/api/tidy/undo",
+    "/api/tidy", "/api/tidy/apply", "/api/tidy/undo",
     "/api/titles", "/api/titles/update", "/api/tmdb", "/api/upload", "/api/vpn/ensure",
 ];
 const POST_ADMIN: &[&str] = &[
     "/api/backup/import", "/api/fanart/config", "/api/folders", "/api/link/approve", "/api/link/code", "/api/link/connect",
     "/api/link/grant", "/api/link/join", "/api/link/remove", "/api/link/settings", "/api/link/sharing",
-    "/api/prowlarr/config", "/api/prowlarr/indexers", "/api/subs/config",
+    "/api/prowlarr/config", "/api/prowlarr/indexers",
 ];
 const POST_LOCAL: &[&str] = &[
     "/api/remote/automap", "/api/remote/cert", "/api/remote/publicip", "/api/remote/settings",

@@ -77,7 +77,7 @@ fn run(mut cmd: Command, limit: Duration) -> Option<(bool, Vec<u8>)> {
     }
 }
 
-fn duration(ffprobe: Option<&Path>, data: &Path, f: &Path) -> f64 {
+pub fn duration(ffprobe: Option<&Path>, data: &Path, f: &Path) -> f64 {
     if let Some(k) = file_key(f, "") {
         let cached = read_json(&data.join("probe").join(format!("{}.json", k)));
         if let Some(d) = cached.get("duration").and_then(|v| v.as_f64()) {
