@@ -184,7 +184,14 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
         if path == "/api/subtrack" {
             let v = crate::util::qs_first(&req.query, "v");
             let i = crate::util::qs_first(&req.query, "i");
-            let idx: i64 = if i.is_empty() { 0 } else { i.trim().parse().map_err(|_| "Unknown video".to_string())? };
+            let idx: i64 = if i.is_empty() {
+                0
+            } else {
+                match i.trim().parse() {
+                    Ok(n) => n,
+                    Err(_) => return Ok(Resp::error(404, "Unknown subtitle track")), // the Python server answers 404 here too
+                }
+            };
             return Ok(match app.lib.extract_sub(&v, idx) {
                 Ok(f) => {
                     let raw = std::fs::read(&f).map_err(|e| e.to_string())?;

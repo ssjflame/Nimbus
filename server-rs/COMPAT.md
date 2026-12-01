@@ -31,8 +31,8 @@ for restricted profiles. `crate::parental::note(..)` / `crate::activity::log(..)
 | Profiles, state, ratings, lists | `/api/profiles`, `/api/state`, `/api/lists` | **ported** — `compat/state_diff.py` sends the same 84 requests (list actions incl. priority flags, ratings, progress, prefs, old-client patches, profile create/update/delete, bad input) to both servers; every answer and the saved state file match in CI |
 | Web UI files | `/`, `/app.js`, … | written; checked for the page and one script |
 | Library scan | `/api/library` | **ported** — full scanner: main library plus extra folders (`@id/…`, movies / shows / auto kinds), overlays, info.json, sidecar art and subtitles, twin copies, season packs, specials, anime numbering, loose episodes grouped into shows, merging. `cargo test` checks it against the Python scanner's answer for a 150-file tree (`compat/lib_golden.json`), and `compat/lib_diff.py` compares `/api/library` from both running servers in CI (39 titles, 0 differences). Not ported: the TMDB art fields the Python server layers on top (`cardImage`, `tags`, `ageRating`, …), tidy/review counts, background marker scans |
-| Media | `/media/*` (Range), `/subs/*` | Range streaming with a token is checked by the accounts tests (buffered reads, not sendfile). `/subs/*` applies the saved frame-rate fix (unit-tested against subsync.scale_text) |
-| Thumbnails, embedded subtitles | `/api/thumb`, `/api/subtrack`, `/api/subs/list` | written, sharing the Python caches (data/thumbs, data/subcache); no HTTP test yet, so not counted as ported |
+| Media | `/media/*` (Range), `/subs/*` | **ported** — `compat/media_diff.py`: whole file, HEAD and 16 kinds of Range answered byte-for-byte and header-for-header like the Python server, a 48 MB file intact, 24 seeks at once checked against the bytes on disk, a client hanging up mid-file, path escapes; `/subs/*` srt→vtt and the saved frame-rate fix. Streaming is chunked async reads (hyper can't `sendfile`); the test prints MB/s for both servers |
+| Thumbnails, embedded subtitles | `/api/thumb`, `/api/subtrack`, `/api/subs/list` | **ported** — sharing the Python caches (data/thumbs, data/subcache); `compat/media_diff.py` sends the same requests to both servers (embedded track to WebVTT incl. the saved frame-rate fix, missing track / video, thumbnails at every width rule) |
 | Gates only | `/api/library/sizes`, `/api/browse`, `GET /api/prowlarr/config` | who-may-call rules ported and tested; Prowlarr search itself is not |
 | Two-factor sign-in, recovery codes, sign-in notices, where each device connects from | `/api/auth/2fa*`, `/api/auth/notices*`, `lastIp`/`via` on `/api/devices` | **ported** — `compat/sec_tests.py` 30/30 (the same test passes against the Python server); same `security.json`. "Where from" uses a built-in address check (this computer / LAN / Tailscale range / internet), not the Python server's remote.py rules |
 | Remote access (HTTPS, fingerprint, port mapping, candidate urls) | `/api/remote/*` | not started |
@@ -50,3 +50,222 @@ for restricted profiles. `crate::parental::note(..)` / `crate::activity::log(..)
 | File details, the old browser conversion, shrinking, skip-intro markers, online subtitles and auto-sync | `/api/mediainfo`, `/api/play`, `/api/stream` (no slash), `/api/encode/*`, `/api/markers*`, `/api/subs/search`, `download`, `autosync`, `offset` | not started |
 | Tidy/rename, review, folder settings, backups, bulk delete | | not started (extra folders are read from config, but can't be added or edited through the Rust server) |
 | iroh (zero-setup remote connections) | `server.p2p` in `/api/auth/state`, `n=` in the pairing link, `/api/p2p/status`, `/api/p2p/settings`; client crate `p2p-client/` (Rust API, C API, JNI, `nimbus-p2p-proxy`) | **working, Rust only** (the Python server has no equivalent) — `compat/p2p_test.py` 17/17 in CI: a real server and client proxy on one runner through iroh's public relays; the tunnel is never treated as "this computer", needs the normal sign-in, and carries ranged video intact. Not yet tried between two different networks or on a phone. See `P2P.md` |
+
+## Working in server-rs (every agent)
+
+- **Endpoints** go in your own module as `pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp>` plus ONE line in
+  `routes::dispatch` (`src/routes.rs` explains the rules). Don't add `if path == …` blocks to `main.rs`.
+- **Tests** are suites: one file `compat/suites/<name>.sh` (see `compat/run_suite.sh`). CI runs each suite as its own
+  job, discovered automatically, so nobody needs to edit the workflow. Prefer differential tests (the same requests
+  to the Python and the Rust server) like `lib_diff.py`, `state_diff.py`, `media_diff.py`.
+- **This file**: the table above is prose kept by hand; the table below is generated. After adding endpoints run
+  `make parity` (in `server-rs/`) and commit COMPAT.md. A route only counts as verified when it is listed in
+  `compat/parity_verified.txt` with the suite that proves it.
+- **Before every push**: `git fetch && git rebase origin/main`, then `git diff --stat origin/main...HEAD` must show
+  only `server-rs/` and its workflow.
+- `Cargo.lock` is committed. The Mac build loop and CI may update it; commit the updated file when you add a crate.
+
+## Route by route
+
+<!-- parity:start (generated by compat/parity.py --write; don't edit by hand) -->
+**Parity: 45 of 176 Python routes written in Rust (25%), 40 verified by a CI suite (22%).**
+
+| Owner | Routes | Written | Verified |
+|---|---|---|---|
+| core | 3 | 3 | 2 |
+| core (accounts) | 17 | 17 | 17 |
+| rust-catalog | 25 | 3 | 1 |
+| rust-features | 32 | 1 | 0 |
+| rust-integrate | 3 | 3 | 3 |
+| rust-lib | 8 | 7 | 6 |
+| rust-media | 33 | 0 | 0 |
+| rust-net | 11 | 11 | 11 |
+| rust-net2 | 7 | 0 | 0 |
+| unassigned | 36 | 0 | 0 |
+| unassigned (Python feature still landing) | 1 | 0 | 0 |
+
+<details><summary>Every route</summary>
+
+| Route | Python file | Owner | Rust | Verified by |
+|---|---|---|---|---|
+| `/api/activity` | parental.py | rust-features | — | — |
+| `/api/activity/` | parental.py | rust-features | — | — |
+| `/api/activity/log` | parental.py | rust-features | — | — |
+| `/api/art` | server.py | rust-catalog | — | — |
+| `/api/art/candidates` | server.py | rust-catalog | — | — |
+| `/api/art/pin` | server.py | rust-catalog | — | — |
+| `/api/auth/` | accounts.py | core (accounts) | written | accounts |
+| `/api/auth/2fa` | security.py | rust-net | written | sec |
+| `/api/auth/2fa/` | security.py | rust-net | written | sec |
+| `/api/auth/2fa/begin` | security.py | rust-net | written | sec |
+| `/api/auth/2fa/disable` | security.py | rust-net | written | sec |
+| `/api/auth/2fa/enable` | security.py | rust-net | written | sec |
+| `/api/auth/2fa/policy` | security.py | rust-net | written | sec |
+| `/api/auth/2fa/recovery` | security.py | rust-net | written | sec |
+| `/api/auth/account` | accounts.py | core (accounts) | written | accounts |
+| `/api/auth/invite/accept` | accounts.py | core (accounts) | written | accounts |
+| `/api/auth/login` | accounts.py | core (accounts) | written | accounts |
+| `/api/auth/logout` | accounts.py | core (accounts) | written | accounts |
+| `/api/auth/notices` | security.py | rust-net | written | sec |
+| `/api/auth/notices/` | security.py | rust-net | written | sec |
+| `/api/auth/notices/seen` | security.py | rust-net | written | sec |
+| `/api/auth/password` | accounts.py | core (accounts) | written | accounts |
+| `/api/auth/settings` | accounts.py | core (accounts) | written | accounts |
+| `/api/auth/setup` | accounts.py | core (accounts) | written | accounts |
+| `/api/auth/state` | accounts.py | core (accounts) | written | accounts |
+| `/api/autothumb` | server.py | rust-media | — | — |
+| `/api/avatars` | server.py | rust-features | — | — |
+| `/api/avatars/u/` | server.py | rust-features | — | — |
+| `/api/backup` | server.py | rust-features | — | — |
+| `/api/backup/import` | parental.py, server.py | rust-features | — | — |
+| `/api/backups` | server.py | rust-features | — | — |
+| `/api/bars` | linked.py, parental.py, server.py | rust-media | — | — |
+| `/api/bars/playing` | linked.py, server.py | rust-media | — | — |
+| `/api/browse` | server.py | core | written | — |
+| `/api/catalog/` | server.py | rust-catalog | written | — |
+| `/api/catalog/art` | server.py | rust-catalog | — | — |
+| `/api/catalog/details` | parental.py, server.py | rust-catalog | — | — |
+| `/api/catalog/person` | server.py | rust-catalog | — | — |
+| `/api/catalog/season` | parental.py | rust-catalog | — | — |
+| `/api/config` | parental.py, server.py | unassigned | — | — |
+| `/api/devices` | accounts.py | core (accounts) | written | accounts |
+| `/api/devices/` | accounts.py | core (accounts) | written | accounts |
+| `/api/encode/` | server.py | rust-media | — | — |
+| `/api/encode/caps` | server.py | rust-media | — | — |
+| `/api/encode/control` | server.py | rust-media | — | — |
+| `/api/encode/defaults` | server.py | rust-media | — | — |
+| `/api/encode/estimate` | server.py | rust-media | — | — |
+| `/api/encode/log` | server.py | rust-media | — | — |
+| `/api/encode/queue` | server.py | rust-media | — | — |
+| `/api/encode/tracks` | parental.py, server.py | rust-media | — | — |
+| `/api/episodes` | server.py | rust-catalog | — | — |
+| `/api/episodes/tmdb` | server.py | rust-catalog | — | — |
+| `/api/epthumb` | linked.py, server.py | rust-media | — | — |
+| `/api/fanart/config` | server.py | rust-catalog | — | — |
+| `/api/folders` | server.py | unassigned | — | — |
+| `/api/franchises` | server.py | rust-catalog | — | — |
+| `/api/franchises/search` | server.py | rust-catalog | — | — |
+| `/api/genres` | server.py | rust-catalog | — | — |
+| `/api/library` | server.py | rust-lib | written | library |
+| `/api/library/delete` | server.py | rust-features | — | — |
+| `/api/library/filter` | server.py | rust-lib | — | — |
+| `/api/library/sizes` | server.py | rust-lib | written | — |
+| `/api/link/` | linked.py | unassigned | — | — |
+| `/api/link/approve` | linked.py | unassigned | — | — |
+| `/api/link/claim` | linked.py | unassigned | — | — |
+| `/api/link/code` | linked.py | unassigned | — | — |
+| `/api/link/connect` | linked.py | unassigned | — | — |
+| `/api/link/decline` | linked.py | unassigned | — | — |
+| `/api/link/grab` | linked.py | unassigned | — | — |
+| `/api/link/grant` | linked.py | unassigned | — | — |
+| `/api/link/hello` | linked.py | unassigned | — | — |
+| `/api/link/hidden` | linked.py | unassigned | — | — |
+| `/api/link/hide` | linked.py | unassigned | — | — |
+| `/api/link/info` | linked.py | unassigned | — | — |
+| `/api/link/join` | linked.py | unassigned | — | — |
+| `/api/link/library` | linked.py | unassigned | — | — |
+| `/api/link/play` | linked.py | unassigned | — | — |
+| `/api/link/refresh` | linked.py | unassigned | — | — |
+| `/api/link/remove` | linked.py | unassigned | — | — |
+| `/api/link/request` | linked.py | unassigned | — | — |
+| `/api/link/send` | linked.py | unassigned | — | — |
+| `/api/link/settings` | linked.py | unassigned | — | — |
+| `/api/link/sharing` | linked.py | unassigned | — | — |
+| `/api/link/status` | linked.py | unassigned | — | — |
+| `/api/link/target` | linked.py | unassigned | — | — |
+| `/api/link/targets` | linked.py | unassigned | — | — |
+| `/api/link/unhide` | linked.py | unassigned | — | — |
+| `/api/link/unlink` | linked.py | unassigned | — | — |
+| `/api/lists` | server.py | rust-lib | written | state |
+| `/api/markers` | linked.py, parental.py, server.py | rust-media | — | — |
+| `/api/markers/prefetch` | parental.py, server.py | rust-media | — | — |
+| `/api/markers/status` | server.py | rust-media | — | — |
+| `/api/media-info` | server.py | rust-media | — | — |
+| `/api/mediainfo` | linked.py, parental.py, server.py | rust-media | — | — |
+| `/api/pair/` | accounts.py, security.py | core (accounts) | written | accounts |
+| `/api/pair/claim` | accounts.py | core (accounts) | written | accounts |
+| `/api/pair/qr.svg` | accounts.py | core (accounts) | written | accounts |
+| `/api/pair/start` | accounts.py | core (accounts) | written | accounts |
+| `/api/parental` | parental.py | rust-features | — | — |
+| `/api/parental/` | parental.py | rust-features | — | — |
+| `/api/parental/enter` | parental.py | rust-features | — | — |
+| `/api/parental/leave` | parental.py | rust-features | — | — |
+| `/api/parental/me` | parental.py | rust-features | — | — |
+| `/api/parental/profile` | parental.py | rust-features | — | — |
+| `/api/parental/user` | parental.py | rust-features | — | — |
+| `/api/perf` | server.py | rust-catalog | written | — |
+| `/api/ping` | accounts.py, linked.py, server.py | core | written | accounts |
+| `/api/play` | parental.py, server.py | rust-media | — | — |
+| `/api/profiles` | parental.py, server.py | rust-lib | written | state |
+| `/api/prowlarr/complete` | parental.py, server.py | rust-features | — | — |
+| `/api/prowlarr/config` | server.py | rust-features | written | — |
+| `/api/prowlarr/episode` | parental.py, server.py | rust-features | — | — |
+| `/api/prowlarr/grab` | server.py | rust-features | — | — |
+| `/api/prowlarr/indexers` | server.py | rust-features | — | — |
+| `/api/prowlarr/search` | server.py | rust-features | — | — |
+| `/api/ratings` | server.py | rust-catalog | written | catalog |
+| `/api/recs` | server.py | rust-catalog | — | — |
+| `/api/recs/feedback` | server.py | rust-catalog | — | — |
+| `/api/recs/profile` | server.py | rust-catalog | — | — |
+| `/api/recs/rate` | server.py | rust-catalog | — | — |
+| `/api/recs/settings` | server.py | rust-catalog | — | — |
+| `/api/remote/` | server.py | rust-net2 | — | — |
+| `/api/remote/automap` | server.py | rust-net2 | — | — |
+| `/api/remote/cert` | server.py | rust-net2 | — | — |
+| `/api/remote/publicip` | server.py | rust-net2 | — | — |
+| `/api/remote/settings` | server.py | rust-net2 | — | — |
+| `/api/remote/status` | server.py | rust-net2 | — | — |
+| `/api/remote/test` | server.py | rust-net2 | — | — |
+| `/api/requests` | titlerequests.py | rust-features | — | — |
+| `/api/requests/` | titlerequests.py | rust-features | — | — |
+| `/api/reveal` | server.py | unassigned | — | — |
+| `/api/shows/missing` | parental.py, server.py | rust-features | — | — |
+| `/api/state` | server.py | rust-lib | written | state |
+| `/api/status` | accounts.py, server.py | core | written | accounts |
+| `/api/stream` | parental.py, server.py | rust-media | — | — |
+| `/api/stream/` | linked.py, server.py | rust-media | — | — |
+| `/api/stream/qualities` | linked.py, server.py | rust-media | — | — |
+| `/api/stream/settings` | server.py | rust-media | — | — |
+| `/api/stream/start` | linked.py, server.py | rust-media | — | — |
+| `/api/stream/status` | server.py | rust-media | — | — |
+| `/api/stream/stop` | linked.py, server.py | rust-media | — | — |
+| `/api/subs/auto` | server.py | rust-media | — | — |
+| `/api/subs/autosync` | server.py | rust-media | — | — |
+| `/api/subs/config` | server.py | rust-media | — | — |
+| `/api/subs/delete` | server.py | rust-media | — | — |
+| `/api/subs/download` | server.py | rust-media | — | — |
+| `/api/subs/list` | linked.py, parental.py, server.py | rust-integrate | written | media |
+| `/api/subs/offset` | server.py | rust-media | — | — |
+| `/api/subs/search` | parental.py, server.py | rust-media | — | — |
+| `/api/subs/syncstatus` | linked.py, parental.py, server.py | rust-media | — | — |
+| `/api/subtrack` | linked.py, parental.py, server.py | rust-integrate | written | media |
+| `/api/sync` | server.py | rust-net | written | sync |
+| `/api/thumb` | linked.py, parental.py, server.py | rust-integrate | written | media |
+| `/api/tidy` | server.py | unassigned | — | — |
+| `/api/tidy/apply` | server.py | unassigned | — | — |
+| `/api/tidy/config` | server.py | unassigned | — | — |
+| `/api/tidy/search` | server.py | unassigned | — | — |
+| `/api/tidy/status` | server.py | unassigned | — | — |
+| `/api/tidy/undo` | server.py | unassigned | — | — |
+| `/api/titles` | server.py | rust-catalog | — | — |
+| `/api/titles/update` | server.py | rust-catalog | — | — |
+| `/api/tmdb` | server.py | rust-catalog | — | — |
+| `/api/upload` | server.py | unassigned | — | — |
+| `/api/users` | accounts.py | core (accounts) | written | accounts |
+| `/api/users/` | accounts.py | core (accounts) | written | accounts |
+| `/api/vpn/` | server.py | rust-features | — | — |
+| `/api/vpn/connect` | server.py | rust-features | — | — |
+| `/api/vpn/ensure` | server.py | rust-features | — | — |
+| `/api/vpn/qbt` | server.py | rust-features | — | — |
+| `/api/vpn/qbt/bind` | server.py | rust-features | — | — |
+| `/api/vpn/settings` | server.py | rust-features | — | — |
+| `/api/vpn/status` | server.py | rust-features | — | — |
+| `/img/` | server.py | rust-catalog | — | — |
+| `/linked/` | linked.py | unassigned (Python feature still landing) | — | — |
+| `/media/` | accounts.py, linked.py, parental.py, server.py | rust-lib | written | accounts (ranged streaming with a token) + media |
+| `/subs/` | accounts.py, linked.py, parental.py, server.py | rust-lib | written | media |
+
+Rust only (no Python equivalent): `/api/p2p/settings`, `/api/p2p/status`, `/media/{}`, `/subs/{}{}`
+
+</details>
+<!-- parity:end -->

@@ -1,5 +1,8 @@
 name: Build server-rs (experimental Rust server)
 
+# One build, then every compatibility suite as its own job, so one failing (or flaky) suite never hides the others.
+# To add a suite: drop a file in server-rs/compat/suites/<name>.sh (see server-rs/compat/run_suite.sh). Nothing in
+# this workflow needs editing for that. Headers a suite may carry: `# needs: ffmpeg`, `# apt: …`, `# pip: …`, `# retry: N`.
 on:
   push:
     branches: [main]
@@ -8,16 +11,21 @@ on:
     paths: ["server-rs/**"]
   workflow_dispatch:
 
+# main: never cancel a run that is already going (results for every landed commit range; at most one run waits).
+# other branches: a newer push replaces the older run.
 concurrency:
   group: server-rs-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  linux:
+  build:
+    name: build + unit tests
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: server-rs
+    outputs:
+      suites: ${{ steps.suites.outputs.list }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -34,81 +42,75 @@ jobs:
       - name: Clippy (report only)
         continue-on-error: true
         run: cargo clippy --release 2>&1 | tail -n 60
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - name: Compatibility tests (the Python server's own HTTP tests, run against the Rust binary)
-        run: |
-          set -o pipefail
-          pip install --quiet opencv-python-headless numpy
-          cd compat
-          NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 acct_tests.py 2>&1 | tee ../compat.log
-      - name: Library scan - the Rust server against the Python server on the same folders
-        if: success() || failure()
-        run: |
-          set -o pipefail
-          cd compat
-          python3 lib_fixture.py golden && git diff --exit-code -- lib_golden.json lib_manifest.json
-          NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 lib_diff.py 2>&1 | tee -a ../compat.log
-      - name: Profiles, state, ratings and lists - the same requests to both servers
-        if: success() || failure()
-        run: |
-          set -o pipefail
-          cd compat
-          NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 state_diff.py 2>&1 | tee -a ../compat.log
-      - name: Sync tests (the Python server's HTTP test, then the same random traffic sent to both servers)
-        run: |
-          set -o pipefail
-          cd compat
-          NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 sync_http.py 2>&1 | tee -a ../compat.log
-          for seed in 2 1 3 4 5; do
-            NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 sync_diff.py $seed 400 2>&1 | tail -n 12 | cut -c1-6000 | tee -a ../compat.log
-          done
-      - name: Two-factor sign-in, recovery codes, new-device notices
-        run: |
-          set -o pipefail
-          cd compat
-          NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 sec_tests.py 2>&1 | tee -a ../compat.log
-      - name: TMDB catalogue (rows, search, people, ratings, artwork, details, hero) - the same requests to both servers
-        if: success() || failure()
-        run: |
-          set -o pipefail
-          cd compat
-          NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 cat_diff.py 2>&1 | tee -a ../compat.log
-      - name: On-the-fly conversion (the Python server's own stream tests, run against the Rust binary; needs ffmpeg)
-        if: success() || failure()
-        run: |
-          set -o pipefail
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
-          cd compat
-          NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 stream_test.py 2>&1 | tee -a ../compat.log
-          NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 stream_extra_test.py 2>&1 | tee -a ../compat.log
-      - name: Black-bar scan (the Python server's HTTP test against the Rust binary; waits out the 90 s idle rule)
-        if: success() || failure()
-        run: |
-          set -o pipefail
-          cd compat
-          NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 bars_test.py 2>&1 | tee -a ../compat.log
-      - name: Zero-setup remote access (iroh) - server and client proxy on this runner, real relay servers
-        run: |
-          set -o pipefail
-          cd compat
-          NIMBUS_SERVER_BIN=../target/release/nimbus-server NIMBUS_P2P_PROXY=../target/release/nimbus-p2p-proxy python3 p2p_test.py 2>&1 | tee -a ../compat.log
       - name: The Android entry points compile (JNI feature)
         run: cargo check -p nimbus-p2p --features android
-      - name: Show the server log when something failed
-        if: failure()
-        run: |
-          tail -n 60 compat/env/*/qa_server.log || true
-          tail -n 40 compat/env/stream*/server.log compat/env/bars/server.log || true
+      - name: How much of the Python server is covered (COMPAT.md table; report only)
+        continue-on-error: true
+        run: python3 compat/parity.py --check && python3 compat/parity.py --quiet
+      - name: List the compatibility suites
+        id: suites
+        run: echo "list=$(ls compat/suites/*.sh | xargs -n1 basename | sed 's/\.sh$//' | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read().split()))')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: nimbus-server-linux-x86_64
           path: |
             server-rs/target/release/nimbus-server
             server-rs/target/release/nimbus-p2p-proxy
-            server-rs/compat.log
+          if-no-files-found: error
+
+  compat:
+    name: compat / ${{ matrix.suite }}
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJson(needs.build.outputs.suites) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: nimbus-server-linux-x86_64
+          path: server-rs/target/release
+      - name: What this suite needs
+        working-directory: server-rs/compat
+        run: |
+          chmod +x ../target/release/nimbus-server ../target/release/nimbus-p2p-proxy
+          f="suites/${{ matrix.suite }}.sh"
+          needs=$(sed -n 's/^# needs: *//p' "$f" | tr '\n' ' ')
+          apt=$(sed -n 's/^# apt: *//p' "$f" | tr '\n' ' ')
+          pip=$(sed -n 's/^# pip: *//p' "$f" | tr '\n' ' ')
+          if echo " $needs " | grep -q " ffmpeg "; then
+            # a static build (ffmpeg + ffprobe) in seconds; installing the Ubuntu package took 14 minutes on a runner
+            mkdir -p "$HOME/ffmpeg"
+            if curl -fsSL --retry 3 https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz \
+                 | tar -xJ --strip-components=2 -C "$HOME/ffmpeg" --wildcards '*/bin/ffmpeg' '*/bin/ffprobe'; then
+              echo "$HOME/ffmpeg" >> "$GITHUB_PATH"; "$HOME/ffmpeg/ffmpeg" -version | head -n 1
+            else
+              apt="$apt ffmpeg"
+            fi
+          fi
+          if [ -n "${apt// }" ]; then
+            sudo rm -f /var/lib/man-db/auto-update
+            sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $apt
+          fi
+          if [ -n "${pip// }" ]; then pip install --quiet $pip; fi
+      - name: Run it against the Rust binary
+        working-directory: server-rs/compat
+        run: |
+          set -o pipefail
+          ./run_suite.sh "${{ matrix.suite }}" 2>&1 | tee "../compat-${{ matrix.suite }}.log"
+      - name: Server logs when it failed
+        if: failure()
+        run: for f in $(find server-rs/compat/env -name '*.log' 2>/dev/null | head -n 14); do echo "---- $f"; tail -n 40 "$f"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compat-log-${{ matrix.suite }}
+          path: server-rs/compat-${{ matrix.suite }}.log
           if-no-files-found: ignore
 
   macos:
