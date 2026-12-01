@@ -161,7 +161,7 @@ html.in-mac-app .acct-top { padding-top: 34px; }
 body.gated .acct-nudge, body.acct-open .acct-nudge, .acct-nudge.tucked,
 body:has(.player.open) .acct-nudge, body:has(.modal-wrap.open) .acct-nudge { display: none; }
 
-/* ------------------------------------------------------------ SERVER pill (under the wordmark) */
+/* ------------------------------------------------------------ Kids bubble (under the wordmark) */
 #nav .logo { position: relative; }
 .nav-pills { position: absolute; left: 0; top: calc(100% + 3px); display: flex; gap: 4px; pointer-events: auto; filter: none; }
 .srv-pill { display: inline-flex; align-items: center; gap: 4px; height: 14px; padding: 0 7px 0 6px; border-radius: 999px;
@@ -169,7 +169,7 @@ body:has(.player.open) .acct-nudge, body:has(.modal-wrap.open) .acct-nudge { dis
   color: var(--accent); background: rgba(var(--accent-rgb), .14); border: 1px solid rgba(var(--accent-rgb), .32); }
 .srv-pill i { width: 5px; height: 5px; border-radius: 50%; background: #3fcf8e; box-shadow: 0 0 6px #3fcf8e; }
 .kids-pill { padding: 0 8px; letter-spacing: .1em; text-transform: lowercase; font-size: 9.5px; color: var(--on-accent, #000); background: var(--accent-grad, var(--accent)); border-color: transparent; }
-body.is-server #nav .logo .wordmark, body.is-kids #nav .logo .wordmark { transform: translateY(-5px); }
+body.is-kids #nav .logo .wordmark { transform: translateY(-5px); }
 body.srv-beside .nav-pills { left: calc(100% + 10px); top: 50%; margin-top: -8px; }
 body.srv-beside .srv-pill { height: 16px; }
 body.srv-beside #nav .logo .wordmark { transform: none; }
@@ -241,7 +241,8 @@ body.srv-beside #nav .logo { margin-right: 62px; }
 .acct-person > .acct-row { border-top: 0; flex-wrap: wrap; }
 .acct-row code { font-size: 12.5px; color: var(--text-soft); letter-spacing: .04em; }
 .acct-mount:empty { display: none; }
-.acct-row-extra { padding: 0 0 12px 48px; }
+.acct-row-extra { padding: 0 0 12px 0; }
+.ppl-holder { padding-bottom: 8px; }
 .acct-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-dim); cursor: pointer; white-space: nowrap; }
 .acct-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
 .acct-switch i { position: relative; width: 34px; height: 20px; border-radius: 999px; background: rgba(var(--text-rgb, 255,255,255), .18); transition: background .2s; flex: none; }
