@@ -1,24 +1,37 @@
-# Nimbus for Android — design spec (v0, for review)
+# Nimbus for Android — design spec (v1, for review)
 
-Mockups: `sheets/sheet_phone_1..3.png`, `sheet_foldable.png`, `sheet_tablet_tv.png`. Regenerate with `python3 mock/build.py <outdir>`
+Mockups: `sheets/sheet_phone_1..4.png`, `sheet_foldable.png`, `sheet_tablet_tv.png`. Regenerate with `python3 mock/build.py <outdir>`
 (static HTML → PNG; artwork and titles are invented placeholders). Implement in Kotlin + Jetpack Compose, Material 3, dark only.
 
-## Principles
-- Same Nimbus feel (dark navy, sky→violet gradient accent, W5 wordmark, rounded artwork), re-thought for touch — not a squeezed website.
-- Every touch target ≥ 48dp. One primary action per screen (white pill = play/resume; gradient pill = confirm/continue; red = destructive).
-- The server is the account: Welcome → Connect (QR / 6-digit code / LAN discovery) → Sign in once → Profile picker.
-- Offline first: Downloads tab works with no server; changes queue and sync later (`/api/sync`).
+## Principles (v1, after Albert's review)
+- Clean and modern: almost no boxes or borders. Structure comes from spacing, type weight and small uppercase captions.
+- Same Nimbus feel (dark navy, sky-to-violet accent, W5 wordmark), re-thought for touch. Every touch target is at least 48dp.
+- One primary action per screen: white button = play / continue; gradient = request; red = destructive. Buttons are 50dp high with 12dp corners. Chips are outlined pills.
+- Collections of titles are grids by default (3 columns on phones; user-settable 1-4): More like this, Search, My Lists, Ratings, Recently Added, on every form factor. Rows stay for Continue Watching, Trending and Top 10.
+- Kids profiles look identical to normal ones. The only marker is a small gradient "kids" bubble next to the wordmark and the profile name. Colours change only if that profile's own theme is changed.
+
+## Motion
+- Welcome (three keyframes on sheet 1): 0.0s poster wall fades in and drifts slowly (columns move about 28dp over 20s, looping); 0.6s wordmark fades in and scales 0.92 to 1.0 (400ms, decelerate); 1.2s tagline fades in (300ms) and the two buttons rise 24dp while fading in (350ms, spring, 60ms stagger).
+- Top bar: transparent over the hero, cross-fades to solid bg after 80dp of scroll; the chips collapse away on scroll.
+- Shared-element transition from a tile to its details backdrop. Sheets slide up over a scrim. Respect Animations: Reduced/Off in Advanced.
 
 ## Navigation map
-- First run: Welcome → Connect (scan QR | 6-digit code | found on Wi-Fi | address) → Sign in / Invite → Who's watching (≤15, wrapping grid, PIN lock badge).
-- Bottom navigation (compact width): **Home · Search · My Lists · Downloads · You**.
-  - Home: filter chips (All/Shows/Films/Available/Genres) → hero → Continue Watching for <profile> → rows (View more → grid). Top 10 has no View more.
-  - Title details: backdrop, title, meta, new-episodes banner (shows), Resume/Play, actions (Download, My List, Rate, More), tabs Episodes / More like this / Details; films: 1–10 rating strip, Previous/Next in collection, More like this.
-  - You: profile card (Switch), Ratings, Requests, New episodes, Parental controls, server + devices (Add another device → QR + code), download prefs, Sign out, Delete account.
-- Player: full-screen; landscape by default, portrait supported. Gestures: double-tap sides ±10s, horizontal drag = seek, left edge vertical = brightness, right edge vertical = volume, pinch = Fit/Zoom/Fill, lock button. Sheets: Subtitles (file tracks first, Download subtitles…, Position slider, File's own/Nimbus style), Audio, Picture, Speed. Skip intro, Next episode.
-- Downloads: storage bar, Select mode → bottom bar "N selected · size · Delete…" → sheet lists items, says "this phone only", type **I am sure** to enable Delete.
-- Requests: Mine / Everyone's (admins), status chips (Waiting, Approved · downloading, Ready, Declined + reason), Request a title.
-- Kids profile: warm accent (#FFD166→#FF8FAB), bigger rounder tiles, KIDS chip, PIN to leave, server-enforced rating limits.
+- First run: Welcome -> Connect (scan QR | 6-digit code | found nearby | address) -> Sign in / Invite -> Who's watching.
+- Who's watching: max 10 profiles, 3 per row centred, 92dp rounded-square avatars, name underneath, lock icon for PIN, "kids" bubble; Edit and Manage profiles.
+- Avatars: our own flat character set (animals, characters, things; see sheet 1) in many colours, plus Upload a photo.
+- Top bar: small wordmark left; Cast and Search right; on Home, outlined chips Shows / Films / Categories under it.
+- Bottom bar: Home, Search, My Lists, Downloads, You (profile avatar). Thin, blurred, no pill indicator. Two options are drawn for Albert to pick: A = icons + tiny labels, active is white; B = icons only, active is white with an accent dot.
+- Home: full-bleed hero -> Continue Watching for <profile> -> Recently Added (3-col grid block) -> Trending row -> Top 10 row -> more grid blocks and rows alternating.
+- Show details: full-bleed backdrop -> title logo -> one meta line -> wide Play/Resume -> wide Download -> synopsis -> icon row (My List, Rate, Share) -> Episodes (season picker, new-episodes line, per-episode download).
+- Film details: same head, then Your rating (1-10 strip, TMDB beside it), Collection (Previous / Next), More like this (grid).
+- Not on the server: the primary button becomes Request this show/film (gradient) plus "Tell me when it's added"; the request sheet picks seasons and an optional note.
+- Search: field + chips (All, On the server, Films, Shows, People). Results are a grid; people appear only under the People chip. Tiles not on the server carry a REQUEST badge.
+- You: large avatar header (name, account and role, Switch profile, Edit), then a plain grouped list: Your stuff (Ratings, Requests), This phone (Downloads, Appearance, Devices), Account (Parental controls, Account).
+- Appearance: theme presets, accent, grid columns (1-4, live preview), card style, corners -> Advanced (searchable list of every setting: Home rows and order, hero, tiles, badges, text size, font, animations, haptics, bottom bar style and tabs).
+- Player: gestures (double-tap 10s, drag to seek, left edge brightness, right edge volume, pinch Fit/Zoom/Fill, lock). Subtitles sheet: file tracks first, Download subtitles, Size, Position, File's own / Nimbus style.
+- Subtitle size per screen at "Medium" (scales with the Size slider; always inside the picture, 6% above its bottom edge, lifted above controls when they show): phone portrait 15sp, phone landscape 19sp, unfolded 17sp, tabletop 20sp (top half only), tablet 22sp, TV 24sp.
+- Downloads: thin storage bar, Select -> bottom bar "N selected, size, Delete" -> sheet lists items, says "this phone only", type "I am sure".
+- Requests (under You): Mine / Everyone's, one status line per item, Request a title.
 
 ## Window size classes
 | Class | Width | Layout |
@@ -30,16 +43,17 @@ Mockups: `sheets/sheet_phone_1..3.png`, `sheet_foldable.png`, `sheet_tablet_tv.p
 - Foldables: use Jetpack WindowManager. Fold/unfold keeps playback position and screen state (no restart). Half-opened horizontal hinge (tabletop) → video on top half, controls on bottom half; never put content across the hinge.
 
 ## Tokens
-- Colours: bg #0F1218 · surface1 #171B23 · surface2 #1F2530 · surface3 #2A3140 · line 9% white · text #FFFFFF · muted #AAB2C0 · dim #7B8494 · accent #5AB8FF · accent2 #8F8CFF (gradient 135°) · danger #E5484D · ok #4CD98A · age badge #F5A623. Follow the user's Nimbus theme when synced (accent/accent2/bg).
-- Type (sp): Display 30/800 Montserrat · H1 24–26/800 · Section 17/700 · Body 14–15/400 Roboto · Label 13/500 · Caption 11–12. Titles on art use the title logo image when available.
-- Shape (dp): artwork 10 · cards 16 · sheets 24 top · hero 22 · buttons full pill (52 high; small 40) · chips 34 high · fields 56 high / 14 radius.
-- Spacing: screen gutter 16 · row gap 20 · tile gap 8 · list item min height 60.
+- Colours: bg #0C0F14, surface1 #151920, surface2 #1D222B, surface3 #2A303B, hairline 7% white (rare), text #FFFFFF, body-muted #C9CFD9, muted #A4ACB9, dim #6F7785, accent #5AB8FF, accent2 #8F8CFF (gradient 135 deg), danger #E5484D, ok #4CD98A, age badge #F5A623. Follow the profile's synced Nimbus theme (accent/accent2/bg).
+- Type (sp): H1 22-26/800 Montserrat (-0.025em); Section 16/700 Montserrat; Body 14/400 Roboto; Label 12.5/500; Caption 11/700 uppercase +0.1em; bottom-bar label 10/500. Title logos use the title's logo image when available.
+- Shape (dp): artwork 8; hero full-bleed on phones, 18 on tablet/unfolded; sheets 22 top; buttons 12 (50 high; small 38/10); chips 32 high pill; fields 56 high / 12; avatars 18% radius.
+- Spacing: screen gutter 18; section gap 26; tile gap 8; list row min height 58; bottom bar 56 + gesture inset.
+- TV: focus = 3dp white outline, 3dp offset, scale 1.05. Details has tabs Episodes / More like this / Details; More like this is a 6-column grid with the Collection (Previous / Next) beside it; the action buttons are one evenly spaced row (Resume, My List, Rate, Request more).
 
 ## Components
-StatusBar-aware scaffold · BottomNav / NavRail · Chip (filter, status) · ArtTile (landscape/poster; badges: Recommended, Recently Added, progress, rating, ★ priority) · Row (title + View more + lazy strip) · Hero · EpisodeRow (thumb, title, runtime, state icon: download/progress/done) · RatingStrip 1–10 · CollectionCards (Previous/Next) · CodeBoxes (6 digits, paste, auto-advance) · QR scanner view · ConfirmSheet (type-to-confirm) · PlayerControls · SettingsList.
+Scaffold (edge-to-edge), TopBar (transparent to solid), BottomBar A/B, NavRail, Chip, ArtTile (poster/wide; badges NEW, REQUEST, RECOMMENDED, star, rating, progress), TitleGrid (1-4 cols), Row, Hero, EpisodeRow, RatingStrip 1-10, CollectionCards, CodeBoxes, QR scanner, AvatarPicker, ConfirmSheet (type-to-confirm), RequestSheet, PlayerControls, SegmentedControl, SettingsList.
 
 ## Open questions for Albert
-1. Bottom tabs: Home · Search · My Lists · Downloads · You — or swap My Lists for Ratings?
-2. Phone hero: tall artwork card (as drawn) or full-bleed to the top edge like Netflix?
-3. Kids look: warm yellow/pink accent OK?
-4. TV: Android TV / Google TV / Fire TV come from the same app; Samsung/LG TVs would be a separate web app later.
+1. Bottom bar A (icons + labels) or B (icons + dot)?
+2. Is the avatar style right (flat friendly characters)? More or different characters?
+3. Home mix: grid block after Continue Watching, then rows. Right balance?
+4. TV: Android TV / Google TV / Fire TV come from this app; Samsung/LG would be a separate web app later.
