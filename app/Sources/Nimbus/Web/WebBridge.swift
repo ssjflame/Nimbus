@@ -64,6 +64,18 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             AppModel.shared.alsoServeLocally = (msg["on"] as? Bool) ?? false
         case "browseServers":
             ClientMode.shared.startBrowsing()
+        case "getLoginItem", "getBackgroundMode":
+            pushAlwaysOn()
+        case "setLoginItem":
+            // Only this Mac's own pages may change what this Mac does at login (never a server it is connected to).
+            guard !RemoteAuth.isClient, let on = msg["on"] as? Bool else { return }
+            AlwaysOn.shared.setLoginItem(on)
+        case "setBackgroundMode":
+            guard !RemoteAuth.isClient else { return }
+            if let v = msg["keepSharing"] as? Bool { AlwaysOn.shared.keepSharing = v }
+            if let v = msg["stayAwake"] as? Bool { AlwaysOn.shared.stayAwake = v }
+            if (msg["asked"] as? Bool) == true { AlwaysOn.shared.markAsked() }
+            pushAlwaysOn()
         case "log":
             NSLog("Nimbus page: %@", String(describing: msg["message"] ?? ""))
         default:
@@ -107,6 +119,16 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// `window.NimbusApp.client` (server / connected to …), servers found on the Wi-Fi, and an event for the page.
     func pushClient() {
         evaluate("window.NimbusApp && (Object.assign(window.NimbusApp, \(BridgeScripts.jsJSON(ClientMode.shared.pageInfo))), document.dispatchEvent(new CustomEvent('nimbus:device')));")
+    }
+
+    /// `window.NimbusApp.alwaysOn` (open at login, keep sharing, stay awake) and an event for the page.
+    func pushAlwaysOn() {
+        evaluate("window.NimbusApp && (Object.assign(window.NimbusApp, \(BridgeScripts.jsJSON(AlwaysOn.shared.pageInfo))), document.dispatchEvent(new CustomEvent('nimbus:alwayson')));")
+    }
+
+    static func broadcastAlwaysOn() {
+        all = all.filter { $0.bridge != nil }
+        all.forEach { $0.bridge?.pushAlwaysOn() }
     }
 
     static func broadcastClient() {
@@ -169,6 +191,7 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         PlaybackSleepGuard.shared.set(.web, playing: false)   // a freshly loaded page isn't playing anything yet
         pushSettings()
         pushClient()
+        pushAlwaysOn()
         ClientMode.shared.syncToken()
         evaluate("window.NimbusTheme && window.NimbusTheme.postNative && window.NimbusTheme.postNative();")
     }

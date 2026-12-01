@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             EscapeGuard.install()
             AppModel.shared.start()
+            AlwaysOn.shared.start()
             Updater.shared.checkOnLaunch()
         }
 
@@ -26,7 +27,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let visible = NSApp.windows.contains { w in
                     w !== closing && w.isVisible && w.styleMask.contains(.titled)
                 }
-                if !visible { NSApp.setActivationPolicy(.accessory) }
+                guard !visible else { return }
+                // "Keep sharing when the window is closed" turned off: closing the main window quits Nimbus.
+                let keep = UserDefaults.standard.object(forKey: AlwaysOnKeys.keepSharing) as? Bool ?? true
+                if !keep, closing?.identifier?.rawValue.hasPrefix("main") == true {
+                    NSApp.terminate(nil)
+                    return
+                }
+                NSApp.setActivationPolicy(.accessory)
             }
         }
         NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { note in
@@ -44,6 +52,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task { @MainActor in
+            // Other devices are using this Mac's library: say so before cutting them off (never during an update).
+            if Updater.shared.phase != .installing, let warning = AlwaysOn.shared.quitWarning {
+                let alert = NSAlert()
+                alert.messageText = "Quit Nimbus?"
+                alert.informativeText = warning
+                alert.addButton(withTitle: "Quit")
+                alert.addButton(withTitle: "Keep Running")
+                NSApp.activate()
+                if alert.runModal() != .alertFirstButtonReturn {
+                    QuitGate.shared.cancelled()
+                    return
+                }
+            }
             let encode = EncodeMonitor.shared
             if encode.isEncoding {
                 // Quitting stops the server (and ffmpeg). Finished chunks are on disk, so the job carries on from the
@@ -63,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // unmount, a server that won't stop) keep the app open: answer after 12 s regardless, and if even the
             // main thread is stuck, leave after 25 s. The server stops by itself when the app disappears.
             QuitGate.shared.confirmed()
+            AlwaysOn.shared.stop()
             AppModel.shared.shutdown { QuitGate.shared.finish("clean shutdown") }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 12_000_000_000)

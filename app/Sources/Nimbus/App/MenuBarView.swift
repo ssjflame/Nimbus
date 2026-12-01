@@ -5,6 +5,7 @@ import AppKit
 struct MenuBarView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var client = ClientMode.shared
+    @ObservedObject private var always = AlwaysOn.shared
 
     var body: some View {
         Button("Open Nimbus") { model.showMainWindow() }
@@ -26,6 +27,7 @@ struct MenuBarView: View {
 
         if !client.isClient || model.alsoServeLocally {
             Text(client.isClient ? model.ownServerLine : model.statusLine)
+            if !always.summary.isEmpty { Text(always.summary) }
         }
         Text(model.driveStatus)
         if let folder = model.folder {
@@ -41,6 +43,8 @@ struct MenuBarView: View {
         Toggle("Spatial Audio", isOn: $model.spatialAudio)
         Toggle("Connect Google Drive at Launch", isOn: $model.connectDrive)
         Toggle("Open at Login", isOn: $model.launchAtLogin)
+        Toggle("Keep Sharing When the Window Is Closed", isOn: $always.keepSharing)
+        Toggle("Stay Awake While Another Device Is Watching", isOn: $always.stayAwake)
         Divider()
 
         Button("Restart Server") { model.restartServer() }

@@ -63,6 +63,22 @@ If `url` is missing the app builds `<origin>/media/<path>`.
 | `revealInFinder` | `path` (absolute) | shows the file in Finder |
 | `log` | `message` | written to the app log (Console.app, "Nimbus page") |
 
+### Keep Nimbus available (`alwayson.js`)
+`window.NimbusApp.alwaysOn = {available, loginItem, loginItemStatus: "enabled"|"needsApproval"|"off", keepSharing, stayAwake, asked}`,
+refreshed with the `nimbus:alwayson` event (on every page load and after each change).
+- `{action: "getLoginItem"}` / `{action: "getBackgroundMode"}` → the app pushes `alwaysOn` again.
+- `{action: "setLoginItem", on}` → `SMAppService.mainApp` register / unregister ("Open at Login"). Marks `asked`.
+- `{action: "setBackgroundMode", keepSharing?, stayAwake?, asked?}` → "Keep sharing when the window is closed"
+  (off = closing the main window quits Nimbus), "Stay awake while another device is watching", and "the one-time
+  step was answered".
+The two setters are ignored while this Mac is connected to another server (only this Mac's own pages may change what
+this Mac does at login). Like every message they are accepted from the main frame of a Nimbus page only.
+
+Native side (`AlwaysOn.swift`): polls this Mac's own `GET /api/presence` every 20 s → menu bar line
+("Sharing · 2 devices connected"), a "Quit Nimbus?" warning naming connected devices (skipped during an update), and an
+idle-system-sleep assertion held only while `busy` is true. Launched as a login item, Nimbus starts in the menu bar
+with no window (unless "Keep sharing when the window is closed" is off).
+
 ## App → page
 
 The app calls these if they exist (define them on `window.NimbusNative`):

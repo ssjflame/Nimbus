@@ -1075,3 +1075,43 @@ Only direct links are merged: a device's index never contains what it got from i
 - Unexpected errors answer 500 `{error: plain words, details: "Type: message", ref: "E12345"}` (internet callers get no details);
   the traceback is in `DATA/logs/server.log` (rotated, tokens removed). Passwords: scrypt, or `pbkdf2-sha256` where Python has no scrypt.
 - Tests that must pass on the Mac's own Python: `server/tests/run_all.sh` (`--shim` imitates it on Linux). CI: `test-server.yml`.
+
+## Staying connected (what a signed-in device can rely on) + presence
+Checked by `resilience_test.py` (kill -9, restart, new port, backup restore) against this server.
+
+**The contract for client apps (Mac client mode, Android, TV):**
+- **A device token never expires by itself.** It stops working only when that device is removed (`DELETE /api/devices/<id>`,
+  Sign out, "Not me"), its account is deleted, or the server's accounts are wiped. It survives: the server being killed
+  or restarted, the app being updated, the Mac sleeping, the server's address or port changing, switching between Wi-Fi,
+  mobile data and Tailscale, and restoring a backup that includes accounts on the same machine.
+  `accounts.json` is written atomically (temp file + rename) with a `.bak` copy, so a crash can't leave it half written.
+- **Recognise the server by `server.id`, not by address.** Keep every address from `server.urls` (LAN → direct → Tailscale;
+  plus `server.p2p` on the Rust server). `GET /api/ping` → `{id}` needs no sign-in: probe each address, accept the first
+  whose id matches, and pin `server.fingerprint` for https. Re-probe on network change and when a request fails.
+- **Server unreachable ≠ signed out.** On a connection error or timeout keep the token, the cached library, queued sync
+  changes and offline downloads; show "Can't reach <name>" and retry with backoff (2 s, 4 s, 8 s … up to 60 s, and at
+  once on a network change or when the app comes to the front). Only a **401** from the server itself means the device
+  was removed: then drop the token and ask to sign in again (keep offline downloads until the user chooses).
+- **Sync continues where it stopped.** Cursors stay valid across restarts; `reset: true` on a pull only appears when the
+  server's data was replaced (a restore that changed the profile's state, or history older than the compaction point).
+  Pushes are idempotent by change `id`, so replay the whole queue after an outage.
+- **Away from home** a device reaches the server only if Remote access is on (Tailscale, port forwarding, or p2p on the
+  Rust server). With "home Wi-Fi only" the device stays signed in while away and reconnects when it is back.
+- The server must be running: the Mac app offers "Open at login" + "Keep sharing when the window is closed" during setup
+  (see `app/BRIDGE.md`), and holds the Mac awake only while a device is streaming.
+
+**Presence** (`presence.py`, memory only, empty after a restart):
+- `GET /api/presence` (owner / co-owner, or this computer) → `{devices:[{name, user, platform, via: lan|tailscale|public,
+  idle: seconds, streaming: bool, activity: ""|"stream"|"download"}], connected, streaming, converting, busy,
+  reach: none|lan|internet, mode, accounts, summary: "Sharing · 2 devices connected · 1 watching"}`.
+  "Connected" = a signed-in device (or, before accounts, a non-local address) that made a request in the last 5 minutes;
+  "streaming" = asked for video bytes (`/media/`, `/linked/`, `/api/stream/<id>/…`) in the last 75 s.
+  A client that is downloading for offline can send the header `X-Nimbus-Download: 1` on its `/media/` requests so the
+  owner sees "downloading" instead of "watching".
+
+**A phone or TV box as the device that shares (future, no code yet).** The same contract needs, on Android:
+a foreground service with an ongoing notification ("Nimbus is sharing — 1 device connected", with Stop) holding the
+embedded server (the Rust core) and a partial wake lock + Wi-Fi lock ONLY while `busy` is true; `RECEIVE_BOOT_COMPLETED`
+to start it after a reboot when the user ticked "Start sharing when the phone starts"; a battery-optimisation exemption
+request explained in plain words; "Only share while charging / on Wi-Fi" switches; and the same `/api/presence` data for
+its notification. TV boxes: same service, default "Don't store downloads here", no wake locks needed (always powered).

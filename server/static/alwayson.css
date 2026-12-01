@@ -1,0 +1,39 @@
+/* "Keep Nimbus available" (alwayson.js): the Account-page card and the one-time step. Theme tokens only. */
+.ao-card .ao-row, .ao-ask-row { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; cursor: pointer; }
+.ao-card .ao-row + .ao-row { border-top: 1px solid var(--border, rgba(255,255,255,.08)); }
+.ao-row input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent); }
+.ao-row span { min-width: 0; }
+.ao-row b { display: block; font-size: 14.5px; font-weight: 650; color: var(--text); }
+.ao-row small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.4; color: var(--text-dim); }
+.ao-warn { margin: 2px 0 8px 30px; padding: 8px 12px; font-size: 13px; line-height: 1.4; color: var(--text);
+  background: rgba(var(--accent-rgb), .1); border: 1px solid rgba(var(--accent-rgb), .4); border-radius: var(--r-md, 10px); }
+.ao-note { margin: 10px 0 0; font-size: 13px; line-height: 1.45; color: var(--text-faint); }
+.ao-h { margin: 18px 0 8px; font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--text-dim); }
+.ao-none { margin: 0 0 6px; font-size: 13.5px; color: var(--text-dim); }
+.ao-none:empty { display: none; }
+.ao-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ao-dev { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--border, rgba(255,255,255,.08));
+  border-radius: var(--r-md, 10px); background: rgba(var(--text-rgb, 255,255,255), .03); }
+.ao-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); }
+.ao-dev.on .ao-dot { background: var(--accent); box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .18); }
+.ao-dev-main { min-width: 0; font-size: 14px; color: var(--text); }
+.ao-dev-main em { font-style: normal; font-size: 12.5px; color: var(--text-faint); margin-left: 6px; }
+.ao-dev-main small { display: block; margin-top: 1px; font-size: 12.5px; color: var(--text-dim); }
+
+.ao-ask { position: fixed; inset: 0; z-index: 4000; display: grid; place-items: center; padding: 24px;
+  background: rgba(var(--bg-deep-rgb, 0,0,0), .62); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  opacity: 0; transition: opacity .18s ease; }
+.ao-ask.in { opacity: 1; }
+.ao-ask.out { opacity: 0; }
+.ao-ask-card { width: min(460px, 100%); padding: clamp(22px, 3vw, 34px); border-radius: var(--r-xl, 16px);
+  background: var(--bg-elev, #1a1a1a); border: 1px solid var(--border, rgba(255,255,255,.1)); box-shadow: 0 30px 80px rgba(0,0,0,.5);
+  transform: translateY(10px) scale(.985); transition: transform .22s cubic-bezier(.2,.8,.2,1); }
+.ao-ask.in .ao-ask-card { transform: none; }
+.ao-kicker { margin: 0 0 8px; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--text-dim); }
+.ao-ask-card h2 { margin: 0 0 8px; font-size: clamp(22px, 2.3vw, 28px); font-weight: 800; letter-spacing: -.02em; color: var(--text); }
+.ao-ask-sub { margin: 0 0 14px; font-size: 14.5px; line-height: 1.5; color: var(--text-dim); }
+.ao-ask-row { padding: 14px; border: 1px solid var(--border, rgba(255,255,255,.1)); border-radius: var(--r-lg, 12px);
+  background: rgba(var(--text-rgb, 255,255,255), .03); }
+.ao-ask-btns { margin-top: 18px; }
+.ao-ask-foot { margin: 14px 0 0; font-size: 12.5px; text-align: center; color: var(--text-faint); }
+@media (prefers-reduced-motion: reduce) { .ao-ask, .ao-ask-card { transition: none; } }
