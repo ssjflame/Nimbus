@@ -1,5 +1,5 @@
 #!/bin/bash
 echo "networksetup $*" >> "$VPNFAKE/calls"
-if [ -f "$VPNFAKE/ns_connects" ]; then ( sleep 1; echo utun8 > "$VPNFAKE/iface"; sed -i 's/(Disconnected)/(Connected)/' "$VPNFAKE/nc_list" ) >/dev/null 2>&1 & exit 0; fi
+if [ -f "$VPNFAKE/ns_connects" ]; then ( sleep 1; echo utun8 > "$VPNFAKE/iface"; sed 's/(Disconnected)/(Connected)/' "$VPNFAKE/nc_list" > "$VPNFAKE/nc_list.tmp" && mv "$VPNFAKE/nc_list.tmp" "$VPNFAKE/nc_list" ) >/dev/null 2>&1 & exit 0; fi
 [ -f "$VPNFAKE/start_fail" ] && exit 1
 exit 0
