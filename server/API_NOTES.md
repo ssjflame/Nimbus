@@ -976,3 +976,31 @@ set up, otherwise the profile in `?p=`. Approvers = people who can add to the se
 - `POST /api/requests/seen` `{ids}` — the "it's here" toast was shown. `POST /api/requests/settings` `{limit}`.
 - Requests flip to `available` by themselves when a library scan finds the title (and the asked-for seasons).
 - Parental limits: `titlerequests.init(..., allowed=fn(handler, kind, tmdbId, details))` is the hook.
+
+## VPN guard for downloads (`vpnguard.py`, `static/vpnguard.js`)
+
+Checks that a VPN is up on the computer where a download is handed to the torrent app, and switches one on first.
+Generic through the OS, no per-vendor APIs. macOS: `scutil --nc list` (system VPN configurations),
+`route -n get <public ip>` (interface carrying internet traffic: `utun*`, `ipsec*`, `ppp*`, `tun*`, `wg*` …),
+`scutil --nwi` fallback; switching on = `scutil --nc start "<service>"`, else `open -g -a "<VPN app>"` (known apps by
+bundle presence; Tailscale/ZeroTier are never treated as privacy VPNs) and waiting for the route. Linux: `ip route get`
+(status only). All commands are fixed argument lists.
+
+Config `vpn`: `{mode?: "require"|"ask"|"off", service?, app?, wait (5–90 s, default 25), qbt?: {url, user, keepBound}}`
+plus top-level `qbt_password` (redacted in backups). Unset mode = `require` when a VPN service/app exists, else `ask`.
+
+| Endpoint | Who | What |
+|---|---|---|
+| `GET /api/vpn/status` | may use Prowlarr | `{active, name?, interface?, method, mode, modeIsDefault, services[], apps[], target, canConnect, wait, qbt{…}}`; other devices get only `active, mode, name, canConnect, platform` |
+| `POST /api/vpn/ensure {kind: "magnet"|"grab", connect?: true}` | may use Prowlarr | Call before handing off a download. `{ok, applies, active, ask?, tried?, started?, …}`. `require`: tries to switch the VPN on and waits. `ask`: answers `ask: true` without trying unless `connect: true`. `kind:"magnet"` from another device → `applies: false` (the magnet opens on that device). |
+| `POST /api/vpn/settings` | this computer | `{mode?: "require"|"ask"|"off"|"auto", target?: ""|"service:<name>"|"app:<name>", wait?, qbt?: {url, user, pass, keepBound}|{clear: true}}` |
+| `POST /api/vpn/connect` | this computer | switch on now; status + `{tried, started}` |
+| `GET /api/vpn/qbt`, `POST /api/vpn/qbt/bind {unbind?}` | this computer | qBittorrent Web API on loopback only: read / set `current_network_interface` to the VPN interface |
+
+`POST /api/prowlarr/grab` (the .torrent opens on the server) answers **409 `{error, vpn: true}`** when the mode is not
+`off` and no VPN is up; pass `anyway: true` for "Download anyway once".
+
+**Clients (Android, other apps):** a magnet opens on the client, so check the client's own VPN:
+`ConnectivityManager.getNetworkCapabilities(activeNetwork).hasTransport(TRANSPORT_VPN)`; if false show the same choice
+(Open VPN settings → `Settings.ACTION_VPN_SETTINGS` / Download anyway once). For .torrent grabs and anything forwarded
+to a server (incl. linked servers), call that server's `/api/vpn/ensure {kind:"grab"}` first and handle the 409.
