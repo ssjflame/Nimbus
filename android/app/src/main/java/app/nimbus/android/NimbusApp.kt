@@ -2,6 +2,8 @@ package app.nimbus.android
 
 import android.app.Application
 import android.os.Build
+import app.nimbus.android.data.Anywhere
+import app.nimbus.android.data.Failover
 import app.nimbus.android.data.Http
 import app.nimbus.android.data.NimbusApi
 import app.nimbus.android.data.PortableRelay
@@ -26,6 +28,7 @@ import coil.ImageLoaderFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -58,6 +61,7 @@ class NimbusApp : Application(), ImageLoaderFactory {
     /** Makes another saved server the one in use, with the profile that was open there. */
     fun switchServer(key: String) {
         val to = servers.get(key) ?: return
+        scope.launch(Dispatchers.IO) { Anywhere.stop() }
         servers.remember(session.current)
         session.update { to.toSession(it) }
         syncNow()
@@ -205,18 +209,55 @@ class NimbusApp : Application(), ImageLoaderFactory {
         if (s.standalone) { ensureLocal(); return@withLock true }
         val base = s.baseUrl ?: return@withLock false
         lastReconnect = System.currentTimeMillis()
-        for (u in (listOf(base) + s.urls).distinct()) {
-            if (u.startsWith("https://") && s.fingerprint == null) continue
-            val ok = try {
-                val id = kotlinx.coroutines.withTimeoutOrNull(4500) { clientFor(u, s.fingerprint, 3) { null }.ping() }
-                id != null && (s.serverId.isNullOrEmpty() || id == s.serverId)
-            } catch (e: Exception) { false }
-            if (!ok) continue
-            if (u != base) session.update { it.copy(baseUrl = u) }
+        val real = Failover.order(base, s.urls).filter { !(it.startsWith("https://") && s.fingerprint == null) }
+        run {
+            // every address at once (a few seconds at most, not a few seconds each); on mobile data the tunnel starts
+            // alongside, since the home addresses almost never answer there
+            // (started on the app's scope: a slow probe never holds up the answer once a better address has replied)
+            val probes = real.map { u -> scope.async(Dispatchers.IO) { answers(u, s.fingerprint, s.serverId) } }
+            val warm = s.p2pId?.takeIf { !onUnmetered }?.let { id -> scope.async(Dispatchers.IO) { openTunnel(id, s.p2pRelay, s.serverId) } }
+            for ((i, u) in real.withIndex()) {
+                if (!probes[i].await()) continue
+                probes.forEach { it.cancel() }
+                if (u != base) session.update { it.copy(baseUrl = u) }
+                if (Failover.isTunnel(base) || warm != null) stopTunnelLater()
+                refreshServerInfo()
+                return@run true
+            }
+            // nothing direct answered (mobile data, someone else's Wi-Fi…): the zero-setup tunnel, if the server has one
+            val id = s.p2pId ?: return@run false
+            val tunnel = (warm?.await() ?: openTunnel(id, s.p2pRelay, s.serverId)) ?: return@run false
+            if (tunnel != session.current.baseUrl) session.update { it.copy(baseUrl = tunnel) }
             refreshServerInfo()
-            return@withLock true
+            true
         }
-        false
+    }
+
+    /** True when the Nimbus at `u` answers and is our server. */
+    private suspend fun answers(u: String, fingerprint: String?, serverId: String?, ms: Long = 4500): Boolean = try {
+        val id = kotlinx.coroutines.withTimeoutOrNull(ms) { clientFor(u, if (u.startsWith("https://")) fingerprint else null, 3) { null }.ping() }
+        id != null && (serverId.isNullOrEmpty() || id == serverId)
+    } catch (e: Exception) { false }
+
+    /** The tunnel's base URL once our server answers through it (restarted once if an old tunnel went stale), or null. */
+    suspend fun openTunnel(id: String, relay: String?, serverId: String?): String? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        if (!Anywhere.available) return@withContext null
+        for (fresh in listOf(false, true)) {
+            val b = kotlinx.coroutines.withTimeoutOrNull(30_000) { kotlinx.coroutines.runInterruptible { Anywhere.open(id, relay, fresh) } } ?: continue
+            if (answers(b, null, serverId, 15_000)) return@withContext b
+        }
+        null
+    }
+
+    private var tunnelStop: kotlinx.coroutines.Job? = null
+
+    /** Back on a real address: close the tunnel in a few minutes (a film already playing through it keeps going). */
+    private fun stopTunnelLater() {
+        tunnelStop?.cancel()
+        tunnelStop = scope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(5 * 60_000L)
+            if (!Failover.isTunnel(session.current.baseUrl)) Anywhere.stop()
+        }
     }
 
     /** Keeps the list of addresses fresh (the server's IP changes, remote access gets switched on later…). */
@@ -226,7 +267,8 @@ class NimbusApp : Application(), ImageLoaderFactory {
             if (info.id.isNotEmpty() && !session.current.serverId.isNullOrEmpty() && info.id != session.current.serverId) return
             session.update {
                 it.copy(
-                    urls = (listOfNotNull(it.baseUrl) + info.urls + it.urls).distinct().take(8),
+                    urls = Failover.keep(listOfNotNull(it.baseUrl) + info.urls + it.urls),
+                    p2pId = info.p2pId ?: it.p2pId, p2pRelay = if (info.p2pId != null) info.p2pRelay else it.p2pRelay,
                     fingerprint = it.fingerprint ?: info.fingerprint,      // never replaces a certificate we already pinned
                     serverName = info.name.ifBlank { it.serverName ?: "" },
                 )

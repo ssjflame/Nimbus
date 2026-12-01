@@ -185,7 +185,14 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                 Hairline()
                 Item(Icons.Outlined.Devices, "Servers", "Switch, add or remove a server") { page = "servers" }
                 Hairline()
-                Item(Icons.Outlined.Person, "Account & server", if (s.fingerprint != null) "Encrypted" else "Home network") { page = "account" }
+                var path by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(s.baseUrl) {     // how the tunnel is going, when the app is connected through it
+                    while (app.nimbus.android.data.Failover.isTunnel(s.baseUrl)) {
+                        path = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.nimbus.android.data.Anywhere.path() }
+                        kotlinx.coroutines.delay(5000)
+                    }
+                }
+                Item(Icons.Outlined.Person, "Account & server", app.nimbus.android.data.Failover.describe(s.baseUrl, s.fingerprint, path)) { page = "account" }
             }
         }
     }

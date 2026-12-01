@@ -2,8 +2,8 @@ package app.nimbus.android.data
 
 import java.net.URLDecoder
 
-/** A scanned `nimbus://pair?u=<urls,csv>&c=<code>&s=<serverId>&f=<sha256 fingerprint>` link. */
-data class PairLink(val urls: List<String>, val code: String, val serverId: String?, val fingerprint: String?) {
+/** A scanned `nimbus://pair?u=<urls,csv>&c=<code>&s=<serverId>&f=<sha256 fingerprint>&n=<iroh id>` link. */
+data class PairLink(val urls: List<String>, val code: String, val serverId: String?, val fingerprint: String?, val p2pId: String? = null) {
     companion object {
         fun parse(text: String): PairLink? {
             val t = text.trim()
@@ -17,8 +17,9 @@ data class PairLink(val urls: List<String>, val code: String, val serverId: Stri
             val code = normalizeCode(params["c"] ?: return null) ?: return null
             val urls = (params["u"] ?: "").split(',').map { it.trim().trimEnd('/') }
                 .filter { it.startsWith("http://") || it.startsWith("https://") }
-            if (urls.isEmpty()) return null
-            return PairLink(urls, code, params["s"]?.takeIf { it.isNotBlank() }, normalizeFingerprint(params["f"]))
+            val p2p = Failover.cleanId(params["n"])
+            if (urls.isEmpty() && p2p == null) return null
+            return PairLink(urls, code, params["s"]?.takeIf { it.isNotBlank() }, normalizeFingerprint(params["f"]), p2p)
         }
 
         /** "482 913" / "482-913" -> "482913"; null unless exactly six digits. */

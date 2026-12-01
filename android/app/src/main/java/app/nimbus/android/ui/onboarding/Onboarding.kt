@@ -126,33 +126,42 @@ private fun Backdrop(content: @Composable () -> Unit) {
 }
 
 /** Saves the sign-in and remembers which address worked. */
-private fun finish(app: NimbusApp, baseUrl: String, fingerprint: String?, r: AuthResult) {
+private fun finish(app: NimbusApp, baseUrl: String, fingerprint: String?, r: AuthResult, link: PairLink? = null) {
     app.session.update {
         it.copy(
             baseUrl = baseUrl, token = r.token,
             fingerprint = fingerprint ?: r.server?.fingerprint,
-            urls = (listOf(baseUrl) + (r.server?.urls ?: emptyList())).distinct(),
+            urls = app.nimbus.android.data.Failover.keep(listOf(baseUrl) + (r.server?.urls ?: emptyList()) + (link?.urls ?: emptyList())),
+            p2pId = r.server?.p2pId ?: link?.p2pId, p2pRelay = r.server?.p2pRelay,
             serverName = r.server?.name, serverId = r.server?.id, userName = r.userName, role = r.role, profileId = null, profileName = null,
         )
     }
 }
 
-/** Tries each address the QR / discovery gave us until one answers. */
-private suspend fun tryServers(app: NimbusApp, urls: List<String>, fingerprint: String?, call: suspend (app.nimbus.android.data.NimbusApi) -> AuthResult): String? {
+/** Tries each address the QR / discovery gave us until one answers; then the zero-setup tunnel when the QR has one. */
+private suspend fun tryServers(app: NimbusApp, urls: List<String>, fingerprint: String?, link: PairLink? = null, call: suspend (app.nimbus.android.data.NimbusApi) -> AuthResult): String? {
     var last: String? = "Couldn't find the server"
     // plain LAN addresses first (fast), then pinned https ones
     for (u in urls.sortedBy { if (it.startsWith("https://")) 1 else 0 }) {
         if (u.startsWith("https://") && fingerprint == null) { last = "Scan the QR code on the server to connect securely"; continue }
         try {
             val r = call(app.clientFor(u, if (u.startsWith("https://")) fingerprint else null, 5) { null })
-            finish(app, u, fingerprint, r)
+            finish(app, u, fingerprint, r, link)
             return null
         } catch (e: ApiException) {
             last = e.message
             if (e.code > 0) return last      // the server answered (wrong code, locked out…): other addresses won't differ
         }
     }
-    return last
+    // not on the server's network (mobile data, a friend's QR sent over chat…): connect from anywhere
+    val l = link ?: return last
+    val id = l.p2pId ?: return last
+    val tunnel = app.openTunnel(id, null, l.serverId) ?: return if (app.nimbus.android.data.Anywhere.available) "Couldn't reach the server from here. Is it switched on and online?" else last
+    return try {
+        val r = call(app.clientFor(tunnel, null, 10) { null })
+        finish(app, tunnel, fingerprint, r, link)
+        null
+    } catch (e: ApiException) { e.message }
 }
 
 @Composable
@@ -167,7 +176,7 @@ fun Onboarding(pendingLink: PairLink?, startAt: Int = 0, onLinkUsed: () -> Unit)
     fun claim(link: PairLink) {
         busy = true; error = null
         scope.launch {
-            error = tryServers(app, link.urls, link.fingerprint) { it.claim(link.code, app.deviceName) }
+            error = tryServers(app, link.urls, link.fingerprint, link) { it.claim(link.code, app.deviceName) }
             busy = false
         }
     }
