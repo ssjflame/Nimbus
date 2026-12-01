@@ -1,0 +1,3 @@
+#!/bin/bash
+echo "route $*" >> "$VPNFAKE/calls"
+echo "   route to: $4"; echo "destination: default"; echo "  interface: $(cat "$VPNFAKE/iface" 2>/dev/null || echo en0)"; echo "      flags: <UP,GATEWAY,DONE,STATIC,PRCLONING,GLOBAL>"
