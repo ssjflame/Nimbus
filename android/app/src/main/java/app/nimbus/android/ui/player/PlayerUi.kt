@@ -45,7 +45,6 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.outlined.FileDownload
@@ -77,6 +76,8 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import app.nimbus.android.ui.theme.Nimbus
 import app.nimbus.android.ui.tv.*
 import kotlinx.coroutines.delay
@@ -106,6 +107,11 @@ class PlayerUiState {
     var qualityId by mutableStateOf("original")
     var qualities by mutableStateOf<List<app.nimbus.android.data.QualityOption>>(emptyList())
     var switching by mutableStateOf(false)    // waiting for the server to start a converted stream
+    var sourceHeight by mutableStateOf(0)     // the file's own height (from /api/stream/qualities), 0 = unknown
+    var playingHeight by mutableStateOf(0)    // what is on screen now (Auto changes it as it goes)
+    var versions by mutableStateOf<List<app.nimbus.android.data.VideoVersion>>(emptyList())
+    var remembered by mutableStateOf(false)   // "Remember for this show/film" is on (pref/quality/<title key>)
+    var isShow by mutableStateOf(false)
     var seekStep by mutableStateOf(10)
     var gestures by mutableStateOf(true)
     var shown by mutableStateOf(true)
@@ -131,10 +137,25 @@ interface PlayerActions {
     fun setSpeed(v: Float)
     fun setFill(v: Boolean)
     fun setQuality(id: String)
+    /** Plays another copy of the same film (Version section of the Quality menu). */
+    fun pickVersion(path: String) {}
+    /** "Remember for this show/film": keeps the current quality for this title on this profile, synced to every player. */
+    fun setRemember(on: Boolean) {}
     fun brightness(delta: Float): Float
     fun volume(delta: Float): Float
     fun playEpisode(path: String)
     fun downloadEpisode(e: Episode)
+}
+
+/** "4K", "1080p", "720p"… for a picture height. */
+internal fun resLabel(h: Int): String = when { h >= 1800 -> "4K"; h >= 1000 -> "1080p"; h >= 700 -> "720p"; h >= 560 -> "576p"; h > 0 -> "${h}p"; else -> "" }
+
+/** What the Quality button and the badge at the top right say: "4K", "Auto · 720p", "1080p (converting)". */
+internal fun qualityBadge(ui: PlayerUiState): String = when {
+    ui.local -> "Downloaded"
+    ui.qualityId == "original" -> resLabel(ui.sourceHeight).ifEmpty { resLabel(ui.playingHeight) }.ifEmpty { "Original" }
+    ui.qualityId == "auto" -> "Auto" + resLabel(ui.playingHeight).let { if (it.isEmpty()) "" else " · $it" }
+    else -> (ui.qualities.firstOrNull { it.id == ui.qualityId }?.label?.takeIf { it.isNotBlank() } ?: if (ui.qualityId == "saver") "Data saver" else ui.qualityId) + " (converting)"
 }
 
 internal fun clock(s: Double): String {
@@ -223,6 +244,32 @@ private fun BarButton(icon: ImageVector, label: String, iconOnly: Boolean = fals
         val c = if (focused) Color(0xFF0F1218) else Color.White
         if (iconOnly) Icon(icon, label, tint = c, modifier = Modifier.size(24.dp))
         else { Icon(icon, null, tint = c, modifier = Modifier.size(z.barIcon.dp)); Spacer(Modifier.width(6.dp)); Text(label, color = c, fontSize = z.barText.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+    }
+}
+
+/** The Quality control: always shows the current mode as text in a small outlined badge (also when the other buttons are icons). */
+@Composable
+private fun QualityButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    val focused by src.collectIsFocusedAsState()
+    val z = LocalSizes.current
+    val c = if (focused) Color(0xFF0F1218) else Color.White
+    Row(
+        modifier.clip(RoundedCornerShape(10.dp)).background(if (focused) Color.White else Color.Transparent).tvFocusKey("Quality", "player").clickable(interactionSource = src, indication = null, onClick = onClick)
+            .padding(horizontal = z.barPadH.dp, vertical = z.barPadV.dp).semantics { contentDescription = "Quality: $text" }.testTag("quality"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, Modifier.border(1.5.dp, c.copy(alpha = 0.85f), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 2.dp), color = c, fontSize = z.barText.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun SheetToggle(text: String, on: Boolean, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    val focused by src.collectIsFocusedAsState()
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (focused) Color(0x33FFFFFF) else Color.Transparent).clickable(interactionSource = src, indication = null, onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp).testTag("rememberQuality"), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        androidx.compose.material3.Switch(on, null, Modifier.focusProperties { canFocus = false }, colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Nimbus.Accent))
     }
 }
 
@@ -325,7 +372,11 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                         Text(ui.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = z.title.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (ui.subtitle.isNotBlank()) Text(ui.subtitle, color = Nimbus.Dim, fontSize = z.sub.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (ui.local) Text("Downloaded", color = Nimbus.Dim, fontSize = 12.sp, modifier = Modifier.padding(end = 12.dp))
+                    // the resolution badge at the top right opens the same Quality menu as the button in the bar
+                    val badge = qualityBadge(ui)
+                    Text(badge, Modifier.padding(end = 8.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x33000000)).border(1.dp, Color(0x99FFFFFF), RoundedCornerShape(6.dp))
+                        .focusProperties { canFocus = false }.clickable { sheet = "more" }.padding(horizontal = 8.dp, vertical = 3.dp).testTag("qualityBadge"),
+                        color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
                 // wide screens: transport controls sit in the bar (left), like the web player. Upright or half-folded: big buttons on the picture
                 val wideBar = !portrait && ui.tabletopTop == 0
@@ -348,7 +399,7 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                         )
                         if (!wideBar) Text(clock((ui.duration - pos).coerceAtLeast(0.0)), color = Color.White, fontSize = z.time.sp, textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.widthIn(min = 44.dp))
                     }
-                    val quality = if (ui.qualityId == "original") "Quality" else (ui.qualities.firstOrNull { it.id == ui.qualityId }?.label ?: "Quality")
+                    val quality = qualityBadge(ui)
                     if (wideBar) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         // left: play, back, forward, time. right: episodes, next, subtitles, audio, quality, picture size
                         BarButton(if (ui.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (ui.playing) "Pause" else "Play", true, key = "PlayPause", modifier = Modifier.tvInitialFocus().focusRequester(playFocus)) { act.toggle(); poke++ }      // TV: focus starts here
@@ -361,12 +412,12 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                         if (ui.hasNext) BarButton(Icons.Filled.SkipNext, "Next episode", icons) { act.next() }
                         BarButton(Icons.Outlined.Subtitles, "Subtitles", icons) { sheet = "subs" }
                         BarButton(Icons.Outlined.GraphicEq, "Audio", icons) { sheet = "audio" }
-                        BarButton(Icons.Outlined.Settings, quality, icons, key = "Quality") { sheet = "more" }
+                        QualityButton(quality) { sheet = "more" }
                         BarButton(Icons.Outlined.AspectRatio, if (ui.fill) "Fill" else "Fit", icons, key = "Fit") { act.setFill(!ui.fill); poke++ }
                     } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                         BarButton(Icons.Outlined.Subtitles, "Subtitles", true) { sheet = "subs" }
                         BarButton(Icons.Outlined.GraphicEq, "Audio", true) { sheet = "audio" }
-                        BarButton(Icons.Outlined.Settings, quality, true) { sheet = "more" }
+                        QualityButton(quality) { sheet = "more" }
                         BarButton(Icons.Outlined.AspectRatio, if (ui.fill) "Fill" else "Fit", true) { act.setFill(!ui.fill); poke++ }
                         if (ui.episodes.size > 1) BarButton(Icons.Outlined.VideoLibrary, "Episodes", true) { sheet = "eps" }
                         if (ui.hasNext) BarButton(Icons.Filled.SkipNext, "Next episode", true) { act.next() }
@@ -446,11 +497,23 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                         if (ui.audio.isEmpty()) Text("One audio track.", Modifier.padding(14.dp), color = Nimbus.Dim, fontSize = 13.sp)
                     }
                     else -> {
-                        head("Quality")
-                        if (ui.local) Text("Playing the copy on this device.", Modifier.padding(14.dp), color = Nimbus.Dim, fontSize = 13.sp)
-                        else if (ui.qualities.isEmpty()) SheetRow("Original (best)", true) { sheet = "" }
-                        else ui.qualities.forEach { q -> SheetRow(if (q.direct) "Original (best)" else q.label + (if (q.detail.isNotBlank()) "  ·  " + q.detail else ""), ui.qualityId == q.id) { if (ui.qualityId != q.id) act.setQuality(q.id); sheet = "" } }
-                        if (!ui.local && ui.qualities.size > 1) Text("Lower qualities use less data. The server shrinks the film while it plays.", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Nimbus.Faint, fontSize = 11.sp, lineHeight = 14.sp)
+                        if (ui.local) { head("Quality"); Text("Playing the copy on this device.", Modifier.padding(14.dp), color = Nimbus.Dim, fontSize = 13.sp) }
+                        else {
+                            // Version: the same film on another device / in another quality (only when there is a choice)
+                            if (ui.versions.size > 1) {
+                                head("Version")
+                                ui.versions.forEach { v -> SheetRow(v.label + if (v.online) "" else "  ·  offline", v.videoPath == ui.currentPath) { if (v.online && v.videoPath != ui.currentPath) act.pickVersion(v.videoPath); sheet = "" } }
+                            }
+                            head("Convert to")
+                            val src = resLabel(ui.sourceHeight)
+                            SheetRow("Original" + (if (src.isNotEmpty()) "  ·  $src" else "") + "  ·  untouched", ui.qualityId == "original") { if (ui.qualityId != "original") act.setQuality("original"); sheet = "" }
+                            val steps = ui.qualities.filter { !it.direct }
+                            if (steps.isNotEmpty()) {
+                                SheetRow("Auto  ·  follows your connection", ui.qualityId == "auto") { if (ui.qualityId != "auto") act.setQuality("auto"); sheet = "" }
+                                steps.filter { it.id != "auto" }.forEach { q -> SheetRow((if (q.id == "saver") "Data saver" else q.label) + (if (q.detail.isNotBlank()) "  ·  " + q.detail else ""), ui.qualityId == q.id) { if (ui.qualityId != q.id) act.setQuality(q.id); sheet = "" } }
+                            } else Text("This file can't be converted here.", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Nimbus.Faint, fontSize = 11.sp)
+                            SheetToggle(if (ui.isShow) "Remember for this show" else "Remember for this film", ui.remembered) { act.setRemember(!ui.remembered) }
+                        }
                         head("Speed"); Segments(listOf("0.75" to "0.75×", "1.0" to "1×", "1.25" to "1.25×", "1.5" to "1.5×", "2.0" to "2×"), ui.speed.toString()) { act.setSpeed(it.toFloat()) }
                     }
                 }

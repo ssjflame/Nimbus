@@ -98,6 +98,7 @@ class TourActivity : ComponentActivity() {
         subtitles = listOf(TrackOption("2:0", "English", true), TrackOption("3:0", "English · SDH", false), TrackOption("4:0", "Romanian", false))
         qualities = listOf(QualityOption("original", "Original", "", true), QualityOption("1080p", "1080p", "6.2 Mbit/s", false), QualityOption("720p", "720p", "3.1 Mbit/s", false),
             QualityOption("480p", "480p", "1.3 Mbit/s", false), QualityOption("saver", "Data saver", "1.4 Mbit/s", false))
+        sourceHeight = 2160; playingHeight = 2160
     }
 
     private val noActions = object : PlayerActions {
@@ -168,7 +169,11 @@ class TourActivity : ComponentActivity() {
             "player_eps" -> FakeVideo { PlayerOverlay(playerState().apply { episodes = titles(0..0, show = true)[0].episodes; currentPath = episodes[2].videoPath ?: ""; sheet = "eps" }, noActions) }
             "player_subs" -> FakeVideo { PlayerOverlay(playerState().apply { sheet = "subs" }, noActions) }
             "player_audio" -> FakeVideo { PlayerOverlay(playerState().apply { sheet = "audio" }, noActions) }
-            "player_quality" -> FakeVideo { PlayerOverlay(playerState().apply { qualityId = "720p"; sheet = "more" }, noActions) }
+            "player_quality" -> FakeVideo { PlayerOverlay(playerState().apply {
+                qualityId = "auto"; playingHeight = 720; remembered = true; currentPath = "a.mkv"; sheet = "more"
+                versions = listOf(app.nimbus.android.data.VideoVersion("4K · This Mac", "a.mkv", true), app.nimbus.android.data.VideoVersion("1080p · Living-room NAS", "b.mkv", true))
+            }, noActions) }
+            "player_converting" -> FakeVideo { PlayerOverlay(playerState().apply { qualityId = "1080p" }, noActions) }
             "find" -> Find(prowlarr())
             "find_save" -> Find(prowlarr().apply { picking = results?.get(0); phoneVpn = false })
             "find_save_many" -> Find(prowlarr().apply {

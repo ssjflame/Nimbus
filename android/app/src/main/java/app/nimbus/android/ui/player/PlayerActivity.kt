@@ -116,7 +116,14 @@ class PlayerActivity : ComponentActivity() {
                         override fun setSubPos(v: String) { app.session.setPref("subPos", v); ui.subPos = v; applySubtitleStyle() }
                         override fun setSpeed(v: Float) { ui.speed = v; engine.setSpeed(v) }
                         override fun setFill(v: Boolean) { ui.fill = v; engine.setZoom(v) }
-                        override fun setQuality(id: String) { changeQuality(id) }
+                        override fun setQuality(id: String) { changeQuality(id); if (ui.remembered) rememberQuality(id) }
+                        override fun setRemember(on: Boolean) { ui.remembered = on; if (on) rememberQuality(ui.qualityId) else forgetQuality() }
+                        override fun pickVersion(path: String) {
+                            if (path == videoPath) return
+                            saveProgress()
+                            val at = engine.positionMs
+                            start(path, at)
+                        }
                         override fun playEpisode(path: String) {
                             if (path == videoPath) return
                             saveProgress()
@@ -257,6 +264,7 @@ class PlayerActivity : ComponentActivity() {
         val app = application as NimbusApp
         val pos = engine.positionMs / 1000.0
         ui.position = pos
+        engine.videoHeight.takeIf { it > 0 }?.let { if (it != ui.playingHeight) ui.playingHeight = it }
         ui.buffered = engine.bufferedMs / 1000.0
         ui.duration = (engine.durationMs / 1000.0).takeIf { it > 0 } ?: knownDuration
         ui.playing = engine.isPlaying; ui.buffering = engine.isBuffering || ui.switching; ui.hasNext = queue.isNotEmpty()
@@ -351,26 +359,44 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** Key shared with the Mac / web players (API_NOTES "Remembered quality"): one per profile per title. */
+    private fun qualityKey(): String? = titleId.takeIf { it.isNotEmpty() }?.let { "pref/quality/$it" }
+    private fun rememberedQuality(): String? = qualityKey()?.let { k -> ((application as NimbusApp).sync?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNullSafe() }
+    private fun rememberQuality(id: String) {
+        val app = application as NimbusApp
+        val k = qualityKey() ?: return
+        app.sync?.set(k, kotlinx.serialization.json.JsonPrimitive(id)); app.syncNow()
+    }
+    private fun forgetQuality() {
+        val app = application as NimbusApp
+        val k = qualityKey() ?: return
+        app.sync?.delete(k); app.syncNow()
+    }
+
     private fun clientId(): String = (application as NimbusApp).session.current.deviceId.filter { it.isLetterOrDigit() || it == '-' }.ifEmpty { "android" }
 
     /** Loads a film or episode: the downloaded copy if this device has one, else the stream. Resumes where the profile left off. */
-    private fun start(path: String) {
+    private fun start(path: String, resumeMs: Long? = null) {
         val app = application as NimbusApp
         val api = app.api ?: return
         videoPath = path; ended = false; intro = null; recap = null; credits = null; markersPending = false; markersLate = false; hlsSession = null; knownDuration = 0.0; skippedIntro = false; streamRetries = 0
         loadJob?.cancel()
         loadMarkers(path)       // asked for straight away, alongside the stream itself, so Skip intro is ready at second 0
-        ui.qualityId = "original"; ui.qualities = emptyList(); ui.local = app.downloads.localFile(path) != null
+        ui.qualityId = "original"; ui.qualities = emptyList(); ui.sourceHeight = 0; ui.playingHeight = 0; ui.local = app.downloads.localFile(path) != null
+        app.titles[titleId]?.let { t -> ui.versions = if (t.isShow) emptyList() else t.versions; ui.isShow = t.isShow }
         ui.currentPath = path; ui.episodes = app.titles[titleId]?.episodes?.filter { it.videoPath != null } ?: emptyList()
         ui.art = { api.abs(it) }; ui.downloaded = { p -> p != null && app.downloads.localFile(p) != null }
         app.titles[titleId]?.let { t -> ui.title = t.title; ui.subtitle = t.episodes.firstOrNull { it.videoPath == path }?.let { e -> "S${e.season} E${e.episode}  ${e.title}" } ?: "" }
         val saved = app.sync?.get("progress/$path").obj()
         val t = saved?.get("t").dbl() ?: 0.0
         val d = saved?.get("d").dbl() ?: 0.0
-        val startMs = if (t > 30 && (d <= 0 || t < d * 0.95)) (t * 1000).toLong() else 0L
+        val startMs = resumeMs ?: if (t > 30 && (d <= 0 || t < d * 0.95)) (t * 1000).toLong() else 0L
         val local = app.downloads.localFile(path)
         // "Streaming quality" in Settings: Original, or let the server shrink the film as it streams (always, or only on mobile data)
-        val wanted = if (app.awayFromHome) app.session.current.pref("quality", "original") else "original"
+        // "Remember for this show/film" (synced, so the Mac and web players use it too) wins over that
+        val perTitle = rememberedQuality()
+        ui.remembered = perTitle != null
+        val wanted = perTitle ?: if (app.awayFromHome) app.session.current.pref("quality", "original") else "original"
         sideSubs = emptyList(); subsChosen = false; ui.switching = false
         val onPhone = if (app.session.current.standalone) app.local.uris[path] else null      // "Nimbus on this phone": play the file where it is
         if (onPhone != null) { ui.local = true; engine.load(onPhone.toString(), startMs) }
@@ -391,8 +417,8 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         if (local == null && onPhone == null) lifecycleScope.launch {
-            val opts = try { api.qualities(path) } catch (e: Exception) { emptyList() }
-            if (videoPath == path) ui.qualities = opts.filter { it.id != "auto" }
+            val (height, opts) = try { api.qualityInfo(path) } catch (e: Exception) { 0 to emptyList() }
+            if (videoPath == path) { ui.sourceHeight = height; ui.qualities = opts.filter { it.id != "auto" } }
         }
     }
 
@@ -458,3 +484,5 @@ class PlayerActivity : ComponentActivity() {
             Intent(ctx, PlayerActivity::class.java).putExtra(EXTRA_VIDEO, videoPath).putExtra(EXTRA_TITLE_ID, titleId).putStringArrayListExtra(EXTRA_QUEUE, ArrayList(queue))
     }
 }
+
+private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullSafe(): String? = if (this is kotlinx.serialization.json.JsonNull) null else content.takeIf { it.isNotBlank() }

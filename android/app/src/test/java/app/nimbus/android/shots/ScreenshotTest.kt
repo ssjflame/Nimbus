@@ -201,7 +201,8 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w915dp-h412dp-land-420dpi") fun phone_17_player_quality() = shot("phone_17_player_quality") {
         FakeVideo { PlayerOverlay(playerState.apply {
             qualities = listOf(QualityOption("original", "Original", "", true), QualityOption("1080p", "1080p", "6.2 Mbit/s", false), QualityOption("720p", "720p", "3.1 Mbit/s", false), QualityOption("480p", "480p", "1.3 Mbit/s", false), QualityOption("saver", "Data saver", "1.4 Mbit/s", false))
-            qualityId = "720p"; sheet = "more"
+            qualityId = "auto"; sourceHeight = 2160; playingHeight = 720; remembered = true; currentPath = "a.mkv"; sheet = "more"
+            versions = listOf(app.nimbus.android.data.VideoVersion("4K · This Mac", "a.mkv", true), app.nimbus.android.data.VideoVersion("1080p · Living-room NAS", "b.mkv", true))
         }, noActions) }
     }
     @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_18_setup_local() = shot("phone_18_setup_on_this_device") { Onboarding(null, startAt = 3) { } }

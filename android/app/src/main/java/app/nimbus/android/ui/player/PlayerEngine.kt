@@ -32,6 +32,8 @@ interface PlayerEngine {
     val durationMs: Long
     /** How far ahead is loaded (ms from the start). */
     val bufferedMs: Long get() = 0L
+    /** Height of the picture being shown right now (0 = not known yet): with Auto it follows the step the player picked. */
+    val videoHeight: Int get() = 0
     var onEnded: (() -> Unit)?
     var onError: ((String) -> Unit)?
     /** The device can't decode the file as it is. Return true if you handled it (e.g. asked the server to convert). */
@@ -145,6 +147,7 @@ class ExoEngine(context: Context, http: OkHttpClient) : PlayerEngine {
     override val isPlaying get() = player.isPlaying
     override val positionMs get() = player.currentPosition
     override val bufferedMs get() = player.bufferedPosition
+    override val videoHeight get() = player.videoSize.height
     override val durationMs get() = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
     override fun release() { player.release() }
 }
