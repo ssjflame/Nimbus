@@ -51,6 +51,7 @@ import filters  # noqa: E402
 import prowlarr  # noqa: E402
 import accounts  # noqa: E402  (users, device tokens, pairing; gates every request once an owner exists)
 import episodes as episodes_mod  # noqa: E402
+import libdelete  # noqa: E402
 
 BRAND = "Nimbus"  # <- rename the site here (and BRAND at the top of static/app.js)
 APP_VERSION = 12  # bump with static/app.js APP_VERSION so the page can spot an outdated server
@@ -7630,6 +7631,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(url.path)
         try:
+            if path == "/api/library/sizes":   # per-title / per-episode file sizes for Library → Select
+                if not self.can_manage():
+                    return self.send_error_json(403, "Only the host can do that")
+                return self.send_json(libdelete.sizes(sys.modules[__name__]))
             if path == "/api/folders":
                 fl = folder_list()
                 if not self.can_manage():
@@ -8209,6 +8214,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             invalidate_scan()                       # anything below may change files
             if path == "/api/folders":
                 return self.send_json(folder_action(self.read_body_json()))
+            if path == "/api/library/delete":       # bulk delete: dry-run plan first, then type-to-confirm (libdelete.py)
+                if n > 2_000_000:
+                    raise ValueError("Too big")
+                body = self.read_body_json()
+                if not isinstance(body, dict):
+                    raise ValueError("Expected a JSON object.")
+                me = sys.modules[__name__]
+                scope = body.get("scope") or "server"
+                if body.get("dryRun", True) is not False:
+                    return self.send_json(libdelete.public(libdelete.build_plan(me, body.get("items"), scope)))
+                out = libdelete.execute(me, body.get("items"), body.get("confirm"), body.get("token"), scope)
+                libdelete.invalidate()
+                return self.send_json(out, 409 if out.get("changed") else 200)
             if path == "/api/tidy":
                 body = self.read_body_json()
                 vids = body.get("videos") or (untidy_videos() if body.get("all") else [])
