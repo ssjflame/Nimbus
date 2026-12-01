@@ -1,5 +1,7 @@
 package app.nimbus.android.ui.main
 
+import app.nimbus.android.data.Anywhere
+import app.nimbus.android.data.Failover
 import app.nimbus.android.ui.people.PeoplePage
 import app.nimbus.android.ui.people.AllDevicesPage
 import app.nimbus.android.ui.people.ServersPage
@@ -187,12 +189,12 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                 Hairline()
                 var path by remember { mutableStateOf<String?>(null) }
                 LaunchedEffect(s.baseUrl) {     // how the tunnel is going, when the app is connected through it
-                    while (app.nimbus.android.data.Failover.isTunnel(s.baseUrl)) {
-                        path = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.nimbus.android.data.Anywhere.path() }
+                    while (Failover.isTunnel(s.baseUrl)) {
+                        path = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Anywhere.path() }
                         kotlinx.coroutines.delay(5000)
                     }
                 }
-                Item(Icons.Outlined.Person, "Account & server", app.nimbus.android.data.Failover.describe(s.baseUrl, s.fingerprint, path)) { page = "account" }
+                Item(Icons.Outlined.Person, "Account & server", Failover.describe(s.baseUrl, s.fingerprint, path)) { page = "account" }
             }
         }
     }

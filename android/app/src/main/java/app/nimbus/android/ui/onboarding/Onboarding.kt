@@ -1,5 +1,7 @@
 package app.nimbus.android.ui.onboarding
 
+import app.nimbus.android.data.Anywhere
+import app.nimbus.android.data.Failover
 import app.nimbus.android.data.Enter
 import app.nimbus.android.data.enterProfile
 import app.nimbus.android.data.setProfilePin
@@ -131,7 +133,7 @@ private fun finish(app: NimbusApp, baseUrl: String, fingerprint: String?, r: Aut
         it.copy(
             baseUrl = baseUrl, token = r.token,
             fingerprint = fingerprint ?: r.server?.fingerprint,
-            urls = app.nimbus.android.data.Failover.keep(listOf(baseUrl) + (r.server?.urls ?: emptyList()) + (link?.urls ?: emptyList())),
+            urls = Failover.keep(listOf(baseUrl) + (r.server?.urls ?: emptyList()) + (link?.urls ?: emptyList())),
             p2pId = r.server?.p2pId ?: link?.p2pId, p2pRelay = r.server?.p2pRelay,
             serverName = r.server?.name, serverId = r.server?.id, userName = r.userName, role = r.role, profileId = null, profileName = null,
         )
@@ -156,7 +158,7 @@ private suspend fun tryServers(app: NimbusApp, urls: List<String>, fingerprint: 
     // not on the server's network (mobile data, a friend's QR sent over chat…): connect from anywhere
     val l = link ?: return last
     val id = l.p2pId ?: return last
-    val tunnel = app.openTunnel(id, null, l.serverId) ?: return if (app.nimbus.android.data.Anywhere.available) "Couldn't reach the server from here. Is it switched on and online?" else last
+    val tunnel = app.openTunnel(id, null, l.serverId) ?: return if (Anywhere.available) "Couldn't reach the server from here. Is it switched on and online?" else last
     return try {
         val r = call(app.clientFor(tunnel, null, 10) { null })
         finish(app, tunnel, fingerprint, r, link)
