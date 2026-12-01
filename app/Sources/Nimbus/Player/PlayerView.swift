@@ -527,6 +527,9 @@ private struct TrackMenu: View {
         case back                       // finder: back to the track list
         case result(SubSearchResult)    // finder: one online subtitle
         case quality(StreamQuality)     // convert on the fly while streaming
+        case streamAudio(StreamTrack)   // converting: a sound track of the file
+        case burn(StreamTrack)          // converting: a picture subtitle drawn into the picture
+        case burnOff
     }
 
     private var rows: [Row] {
@@ -547,8 +550,9 @@ private struct TrackMenu: View {
                 let hits = TrackOrdering.filter(model.subtitleTracks, query: query)
                 return [.off] + (hits.isEmpty ? [.note("No matches")] : hits.map { .track($0) })
             }
-            return [.off] + grouped(model.subtitleGroups, open: showOtherSubs) + [.find]
+            return [.off] + grouped(model.subtitleGroups, open: showOtherSubs) + pictureRows + [.find]
         case .audio:
+            if model.isConverting && model.streamAudioTracks.count > 1 { return model.streamAudioTracks.map { .streamAudio($0) } }
             if model.audioTracks.isEmpty { return [.note("Loading…")] }
             return grouped(model.audioGroups, open: showOtherAudio)
         case .picture:
@@ -556,6 +560,12 @@ private struct TrackMenu: View {
         case .quality:
             return StreamQuality.allCases.map { .quality($0) }
         }
+    }
+
+    /// Picture subtitles the server can draw into a converted stream (mpv shows them itself when playing the file).
+    private var pictureRows: [Row] {
+        guard model.isConverting, !model.streamPictureSubs.isEmpty else { return [] }
+        return [.note("Picture subtitles · drawn into the picture"), .burnOff] + model.streamPictureSubs.map { .burn($0) }
     }
 
     private func grouped(_ g: TrackGroups, open: Bool) -> [Row] {
@@ -575,6 +585,9 @@ private struct TrackMenu: View {
         case .track(let t): return t.selected
         case .view(let m): return m == model.viewMode
         case .quality(let q): return q == model.streamQuality
+        case .streamAudio(let t): return t.selected
+        case .burn(let t): return model.streamBurnIndex == t.index
+        case .burnOff: return model.streamBurnIndex == nil
         default: return false
         }
     }
@@ -592,6 +605,9 @@ private struct TrackMenu: View {
             }
         case .view(let m): withAnimation(.easeOut(duration: 0.15)) { model.applyViewMode(m, announce: true) }
         case .quality(let q): withAnimation(.easeOut(duration: 0.15)) { model.setStreamQuality(q) }
+        case .streamAudio(let t): model.selectStreamAudio(t.index)
+        case .burn(let t): model.selectStreamPictureSub(t.index)
+        case .burnOff: model.selectStreamPictureSub(nil)
         case .find: withAnimation(.easeOut(duration: 0.15)) { cursor = nil; model.openSubtitleFinder() }
         case .back: withAnimation(.easeOut(duration: 0.15)) { cursor = nil; model.closeSubtitleFinder() }
         case .result(let r):
@@ -670,7 +686,16 @@ private struct TrackMenu: View {
             PanelRow(title: m.label, detail: m.detail, selected: m == model.viewMode, highlighted: highlighted,
                      accent: model.accent) { activate(row) }
         case .quality(let q):
-            PanelRow(title: q.label, detail: q.detail, selected: q == model.streamQuality, highlighted: highlighted,
+            PanelRow(title: model.qualityTitle(q), detail: q.detail, selected: q == model.streamQuality, highlighted: highlighted,
+                     accent: model.accent) { activate(row) }
+        case .streamAudio(let t):
+            PanelRow(title: t.label, detail: nil, selected: t.selected, highlighted: highlighted,
+                     accent: model.accent) { activate(row) }
+        case .burn(let t):
+            PanelRow(title: t.label, detail: "Picture subtitle", selected: isSelected(row), highlighted: highlighted,
+                     accent: model.accent) { activate(row) }
+        case .burnOff:
+            PanelRow(title: "No picture subtitles", detail: nil, selected: isSelected(row), highlighted: highlighted,
                      accent: model.accent) { activate(row) }
         case .find:
             PanelRow(title: "Download subtitles…", detail: "OpenSubtitles & SubDL · built-in tracks stay", selected: false,

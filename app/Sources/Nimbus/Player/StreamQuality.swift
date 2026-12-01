@@ -3,6 +3,7 @@ import Foundation
 /// Quality choices for converting a film on the fly while it streams (server: transcode.py, /api/stream/*).
 enum StreamQuality: String, CaseIterable, Hashable {
     case original
+    case auto
     case p1080 = "1080p"
     case p720 = "720p"
     case p480 = "480p"
@@ -11,6 +12,7 @@ enum StreamQuality: String, CaseIterable, Hashable {
     var label: String {
         switch self {
         case .original: return "Original"
+        case .auto: return "Auto"
         case .p1080: return "1080p"
         case .p720: return "720p"
         case .p480: return "480p"
@@ -21,12 +23,34 @@ enum StreamQuality: String, CaseIterable, Hashable {
     var detail: String {
         switch self {
         case .original: return "The file itself, full quality"
+        case .auto: return "Changes with your connection as you watch"
         case .p1080: return "About 6 Mbit/s"
         case .p720: return "About 3 Mbit/s"
         case .p480: return "About 1.3 Mbit/s"
         case .saver: return "720p at about 1.4 Mbit/s"
         }
     }
+
+    /// Video + sound, kbit/s (the server's ladder). Used by Auto to judge whether the connection can carry a step.
+    var kbps: Double {
+        switch self {
+        case .p1080: return 6160
+        case .p720: return 3128
+        case .p480: return 1296
+        case .saver: return 1396
+        case .original, .auto: return 0
+        }
+    }
+
+    /// The steps Auto moves between, smallest first.
+    static let autoLadder: [StreamQuality] = [.p480, .p720, .p1080]
+}
+
+/// A sound track or picture subtitle the server can put into a converted stream.
+struct StreamTrack: Hashable {
+    let index: Int
+    let label: String
+    let selected: Bool
 }
 
 /// One converted stream handed out by the server.
@@ -34,6 +58,9 @@ struct StreamStart {
     let session: String
     let url: URL
     let subtitles: [SubtitleFile]
+    var quality: String = ""                 // what the server actually chose (it never upscales)
+    var audioTracks: [StreamTrack] = []
+    var pictureSubtitles: [StreamTrack] = []
 }
 
 enum StreamAPI {
@@ -59,9 +86,12 @@ enum StreamAPI {
     }
 
     /// Returns the stream, or the server's reason it was refused (e.g. too many conversions at once).
-    static func start(baseURL: URL, video: String, quality: StreamQuality, start: Double, client: String) async -> (StreamStart?, String?) {
+    static func start(baseURL: URL, video: String, quality: StreamQuality, start: Double, client: String,
+                      audio: Int? = nil, burn: Int? = nil) async -> (StreamStart?, String?) {
         guard let url = URL(string: "api/stream/start", relativeTo: baseURL) else { return (nil, nil) }
-        let body: [String: Any] = ["video": video, "quality": quality.rawValue, "start": start, "client": client, "channels": 6]
+        var body: [String: Any] = ["video": video, "quality": quality.rawValue, "start": start, "client": client, "channels": 6]
+        if let audio { body["audio"] = audio }
+        if let burn { body["subs"] = ["burn": burn] }
         let (json, status) = await post(url, body)
         guard status == 200, let json, let id = json["session"] as? String, let path = json["url"] as? String,
               let streamURL = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
@@ -73,7 +103,17 @@ enum StreamAPI {
             subs.append(SubtitleFile(url: subURL, label: (s["label"] as? String) ?? "Subtitles",
                                      lang: (s["lang"] as? String) ?? "", offset: 0))
         }
-        return (StreamStart(session: id, url: streamURL, subtitles: subs), nil)
+        func tracks(_ key: String) -> [StreamTrack] {
+            ((json[key] as? [[String: Any]]) ?? []).compactMap { (t: [String: Any]) -> StreamTrack? in
+                guard let i = t["index"] as? Int else { return nil }
+                return StreamTrack(index: i, label: (t["label"] as? String) ?? "Track \(i + 1)", selected: (t["selected"] as? Bool) ?? false)
+            }
+        }
+        var out = StreamStart(session: id, url: streamURL, subtitles: subs)
+        out.quality = (json["quality"] as? String) ?? ""
+        out.audioTracks = tracks("audioTracks")
+        out.pictureSubtitles = tracks("pictureSubtitles")
+        return (out, nil)
     }
 
     static func stop(baseURL: URL, session id: String) {
