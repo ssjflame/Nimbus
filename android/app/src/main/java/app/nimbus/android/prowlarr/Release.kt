@@ -1,0 +1,152 @@
+package app.nimbus.android.prowlarr
+
+import app.nimbus.android.data.arr
+import app.nimbus.android.data.bool
+import app.nimbus.android.data.int
+import app.nimbus.android.data.long
+import app.nimbus.android.data.obj
+import app.nimbus.android.data.s
+import kotlinx.serialization.json.JsonObject
+
+/** What a release name says about itself (the server sends names only; the tags are read here, like the web page does). */
+data class ReleaseTags(val resolution: String?, val source: String?, val hdr: List<String>, val codec: String?, val audio: List<String>) {
+    /** Small badges for the result row, most useful first. */
+    val badges: List<String> get() = listOfNotNull(resolution, source) + hdr + listOfNotNull(codec) + audio.take(2)
+
+    companion object {
+        private fun has(n: String, vararg words: String) = words.any { w -> Regex("(^|[^a-z0-9])" + w + "([^a-z0-9]|$)").containsMatchIn(n) }
+
+        fun parse(name: String): ReleaseTags {
+            val n = name.lowercase()
+            val resolution = when {
+                has(n, "2160p", "4k", "uhd") -> "4K"
+                has(n, "1080p", "1080i") -> "1080p"
+                has(n, "720p") -> "720p"
+                has(n, "480p", "576p", "sd") -> "SD"
+                else -> null
+            }
+            val source = when {
+                has(n, "remux", "bdremux") -> "Remux"
+                has(n, "blu[-. ]?ray", "bdrip", "brrip", "bd") -> "BluRay"
+                has(n, "web[-. ]?dl") -> "WEB-DL"
+                has(n, "web[-. ]?rip") -> "WEBRip"
+                has(n, "web") -> "WEB"
+                has(n, "hdtv") -> "HDTV"
+                has(n, "dvd", "dvdrip") -> "DVD"
+                has(n, "cam", "hdcam", "telesync", "ts") -> "CAM"
+                else -> null
+            }
+            val hdr = buildList {
+                if (has(n, "dv", "dovi", "dolby.?vision")) add("DV")
+                if (has(n, "hdr10\\+", "hdr10plus")) add("HDR10+") else if (has(n, "hdr", "hdr10")) add("HDR")
+            }
+            val codec = when {
+                has(n, "av1") -> "AV1"
+                has(n, "hevc", "x265", "h.?265") -> "HEVC"
+                has(n, "x264", "h.?264", "avc") -> "H.264"
+                else -> null
+            }
+            val audio = buildList {
+                if (has(n, "atmos")) add("Atmos")
+                if (has(n, "truehd")) add("TrueHD")
+                if (has(n, "dts[-. ]?hd", "dts[-. ]?x", "dts[-. ]?hd[-. ]?ma")) add("DTS-HD") else if (has(n, "dts")) add("DTS")
+                if (has(n, "ddp", "dd\\+", "ddp5.?1", "ddp7.?1", "eac3", "e-ac-?3")) add("DD+") else if (has(n, "dd5.?1", "ac3", "dd")) add("DD")
+                if (has(n, "flac")) add("FLAC")
+                if (has(n, "aac")) add("AAC")
+            }
+            return ReleaseTags(resolution, source, hdr, codec, audio)
+        }
+    }
+}
+
+/** One Prowlarr result. `grab` is the server's opaque id for a .torrent file; `magnet` a magnet link; either lets it be downloaded. */
+data class Release(
+    val title: String, val indexer: String, val protocol: String?, val size: Long?, val seeders: Int?, val leechers: Int?,
+    val date: String?, val details: String?, val magnet: String?, val grab: String?, val chip: String? = null, val match: String? = null,
+) {
+    val tags: ReleaseTags by lazy { ReleaseTags.parse(title) }
+    val canDownload: Boolean get() = !magnet.isNullOrEmpty() || !grab.isNullOrEmpty()
+
+    companion object {
+        fun from(o: JsonObject): Release? {
+            val title = o.s("title") ?: return null
+            return Release(
+                title = title, indexer = o.s("indexer") ?: "", protocol = o.s("protocol"), size = o["size"].long(), seeders = o["seeders"].int(),
+                leechers = o["leechers"].int(), date = o.s("date"), details = o.s("details"), magnet = o.s("magnet"), grab = o.s("grab"),
+                chip = o.s("chip"), match = o.s("match"),
+            )
+        }
+
+        fun list(o: JsonObject, key: String = "results"): List<Release> = o[key].arr().mapNotNull { it.obj()?.let(::from) }
+    }
+}
+
+/** A group in "Complete seasons": what the releases in it cover. */
+data class ReleaseGroup(val key: String, val label: String, val full: Boolean, val results: List<Release>) {
+    companion object {
+        fun list(o: JsonObject): List<ReleaseGroup> = o["groups"].arr().mapNotNull { g ->
+            val go = g.obj() ?: return@mapNotNull null
+            ReleaseGroup(go.s("key") ?: return@mapNotNull null, go.s("label") ?: "", go["full"].bool(), Release.list(go))
+        }
+    }
+}
+
+/** An aired episode (missing from the server, or every episode for a show that isn't on it). */
+data class AiredEpisode(val season: Int, val episode: Int, val title: String, val airDate: String?, val isNew: Boolean) {
+    val key: String get() = "s${season}e$episode"
+    val code: String get() = "S%02dE%02d".format(season, episode)
+
+    companion object {
+        fun list(o: JsonObject): List<AiredEpisode> = o["missing"].arr().mapNotNull { m ->
+            val mo = m.obj() ?: return@mapNotNull null
+            AiredEpisode(mo["season"].int() ?: return@mapNotNull null, mo["episode"].int() ?: return@mapNotNull null, mo.s("title") ?: "", mo.s("airDate"), mo["new"].bool())
+        }
+    }
+}
+
+enum class ReleaseSort(val label: String) { Seeders("Most seeders"), Largest("Largest"), Smallest("Smallest"), Newest("Newest") }
+
+/** The filter chips over a result list. `null` = Any. */
+data class ReleaseFilters(
+    val resolution: String? = null, val source: String? = null, val hdr: String? = null, val audio: String? = null,
+    val sort: ReleaseSort = ReleaseSort.Seeders, val minSeeders: Int = 0, val maxGb: Int = 0, val indexer: String? = null,
+) {
+    /** How many of the "More filters" are set (shown on the button). */
+    val moreCount: Int get() = (if (minSeeders > 0) 1 else 0) + (if (maxGb > 0) 1 else 0) + (if (indexer != null) 1 else 0)
+    val any: Boolean get() = resolution != null || source != null || hdr != null || audio != null || moreCount > 0
+
+    fun apply(list: List<Release>): List<Release> {
+        val kept = list.filter { r ->
+            val t = r.tags
+            (resolution == null || t.resolution == resolution) &&
+                (source == null || t.source == source) &&
+                (hdr == null || when (hdr) { "SDR" -> t.hdr.isEmpty(); "DV" -> "DV" in t.hdr; else -> t.hdr.isNotEmpty() }) &&
+                (audio == null || audio in t.audio) &&
+                (minSeeders <= 0 || (r.seeders ?: 0) >= minSeeders) &&
+                (maxGb <= 0 || (r.size ?: 0L) <= maxGb * 1_000_000_000L) &&
+                (indexer == null || r.indexer == indexer)
+        }
+        return when (sort) {
+            ReleaseSort.Seeders -> kept.sortedByDescending { it.seeders ?: -1 }
+            ReleaseSort.Largest -> kept.sortedByDescending { it.size ?: -1L }
+            ReleaseSort.Smallest -> kept.sortedBy { it.size ?: Long.MAX_VALUE }
+            ReleaseSort.Newest -> kept.sortedByDescending { it.date ?: "" }
+        }
+    }
+
+    companion object {
+        val Resolutions = listOf("4K", "1080p", "720p", "SD")
+        val Sources = listOf("Remux", "BluRay", "WEB-DL", "WEBRip", "HDTV")
+        val Hdrs = listOf("HDR", "DV", "SDR")
+        val Audios = listOf("Atmos", "TrueHD", "DTS-HD", "DD+", "AAC")
+    }
+}
+
+fun sizeText(n: Long?): String = when {
+    n == null || n <= 0 -> "—"
+    n >= 1_000_000_000L -> "%.1f GB".format(n / 1e9)
+    else -> "${n / 1_000_000} MB"
+}
+
+/** Only well-formed BitTorrent magnet links are ever handed to another app. */
+fun isMagnet(s: String?): Boolean = s != null && Regex("^magnet:\\?xt=urn:bt(ih|mh):[A-Za-z0-9]+(&.*)?$").matches(s)
