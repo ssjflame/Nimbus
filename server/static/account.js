@@ -431,7 +431,42 @@
     c.querySelector(".acct-nudge-x").onclick = close;
     c.querySelector('[data-a="later"]').onclick = close;
     c.querySelector('[data-a="go"]').onclick = () => { close(); createAccount(); };
+    // Never in the way: only on browse pages, and tucked away while the player or any window / sheet is open.
+    let size = null;   // the card's box while it was last visible (to test for overlaps while it is tucked away)
+    const busy = () => {
+      if (document.querySelector(".player.open, .modal-wrap.open, .kb-overlay, dialog[open]")) return true;
+      if (/^#\/(watch|manage|settings|encode)/.test(location.hash)) return true;
+      const vw = innerWidth, vh = innerHeight;
+      for (const el of document.elementsFromPoint(vw / 2, vh / 2)) {   // anything big and fixed over the page = an overlay
+        for (let n = el; n && n !== document.body && n.nodeType === 1; n = n.parentElement) {
+          if (n === c) break;
+          if (getComputedStyle(n).position === "fixed") {
+            const r = n.getBoundingClientRect();
+            if (r.width >= vw * 0.7 && r.height >= vh * 0.7) return true;
+            break;
+          }
+        }
+      }
+      // sitting on the filter bar's (or the hero's) buttons: step aside until the page scrolls on
+      let me = c.getBoundingClientRect();
+      if (me.width) size = { w: me.width, h: me.height, gap: innerWidth - me.right };
+      else if (size) me = { left: innerWidth - size.gap - size.w, right: innerWidth - size.gap, top: innerHeight - size.gap - size.h, bottom: innerHeight - size.gap, width: size.w };
+      if (me.width) {
+        for (const e of document.querySelectorAll(".filter-bar button, .filter-bar select, .filter-bar a, .hero button, .hero .btn")) {
+          const r = e.getBoundingClientRect();
+          if (r.width && r.left < me.right && r.right > me.left && r.top < me.bottom && r.bottom > me.top) return true;
+        }
+      }
+      return false;
+    };
+    let raf = 0;
+    addEventListener("scroll", () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (c.isConnected) tuck(); }); }, { passive: true });
+    const tuck = () => { if (!c.isConnected) { clearInterval(iv); mo.disconnect(); return; } c.classList.toggle("tucked", busy()); };
+    const iv = setInterval(tuck, 400);
+    const mo = new MutationObserver((ms) => { if (ms.some((m) => !c.contains(m.target))) tuck(); });   // not our own class flips
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "open"] });
     document.body.append(c);
+    tuck();
   }
   async function createAccount() {
     const ok = await flow("server", { closable: true });
