@@ -278,7 +278,7 @@ def create(h, pid, body):
         det = None
     allowed = _deps.get("allowed")
     if allowed and not allowed(h, kind, tid, det):
-        raise RequestError(403, "That title isn't allowed on this account.")
+        raise RequestError(403, "Not available for this profile.")
     title = _text((det or {}).get("title") or body.get("title"), 200)
     if not title:
         raise RequestError(400, "That title can't be requested right now.")
@@ -330,13 +330,27 @@ def create(h, pid, body):
                 r.update(status="pending", prevReason=r.pop("reason", ""), decidedBy=None)
             r["updated"] = now
             _save()
+            _note(h, pid, kind, tid, r.get("title") or title, seasons)
             return {"request": _public(r, who, approver), "merged": True}
         d["seq"] = int(d.get("seq") or 0) + 1
         r = {"id": "r%d" % d["seq"], "kind": kind, "tmdbId": tid, "title": title, "year": year, "poster": poster,
              "seasons": seasons, "status": "pending", "by": [entry], "created": now, "updated": now}
         d["requests"].append(r)
         _save()
+        _note(h, pid, kind, tid, title, seasons)
         return {"request": _public(r, who, approver), "merged": False}
+
+
+def _note(h, pid, kind, tid, title, seasons):
+    """Activity log: who asked for what (optional `note(handler, profile, key, title, detail)` dependency)."""
+    fn = _deps.get("note")
+    if not fn:
+        return
+    try:
+        detail = None if kind != "show" else ("All seasons" if seasons is None else "Season%s %s" % ("" if len(seasons) == 1 else "s", ", ".join(str(n) for n in seasons)))
+        fn(h, pid, "%s:%d" % (kind, tid), title, detail)
+    except Exception:
+        pass   # never in the way of the request itself
 
 
 def _merge_seasons(a, b):
