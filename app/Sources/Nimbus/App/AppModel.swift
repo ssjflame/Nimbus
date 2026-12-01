@@ -205,6 +205,9 @@ final class AppModel: ObservableObject {
     func shutdown(completion: @escaping () -> Void) {
         EncodeMonitor.shared.stop()
         PlaybackSleepGuard.shared.releaseAll()
+        // Quitting mid-film: closing the player hands the final position to the page, which saves it with the
+        // server — give that request a moment before the server is stopped, or the last few seconds are lost.
+        let wasPlaying = player != nil
         PlayerWindowManager.shared.closeAll()
         healthTimer?.invalidate()
         let drive = self.drive
@@ -214,10 +217,9 @@ final class AppModel: ObservableObject {
                 DispatchQueue.main.async(execute: completion)
             }
         }
-        if let server {
+        guard let server else { finish(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (wasPlaying ? 0.6 : 0)) {
             server.stop { finish() }
-        } else {
-            finish()
         }
     }
 
