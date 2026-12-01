@@ -627,6 +627,7 @@
     return m < 2 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
   };
   const roleName = { owner: "Owner", coowner: "Co-owner", admin: "Admin", member: "Member" };
+  const VIA_NAME = { local: "this computer", lan: "home network", tailscale: "Tailscale", internet: "internet" };   // how a device last connected
   const RANK = { owner: 4, coowner: 3, admin: 2, member: 1 };
   const rank = (r) => RANK[r] || 0;
   const ROLE_HINT = { coowner: "Everything you can do, except change you", admin: "Can add films and shows to the server", member: "Watches, downloads for offline and requests titles" };
@@ -691,7 +692,7 @@
       box.innerHTML = "";
       list.forEach((d) => {
         const row = h(`<div class="acct-row"><span class="acct-row-ic">${devIcon(d.platform)}</span>
-          <div><b>${esc(d.name || "Device")}</b><span>${d.current ? "This device" : "Last used " + ago(d.lastSeen)}</span></div>
+          <div><b>${esc(d.name || "Device")}</b><span>${[d.current ? "This device" : "Last used " + ago(d.lastSeen), VIA_NAME[d.via] || "", d.lastIp || ""].filter(Boolean).map(esc).join(" · ")}</span></div>
           ${d.current ? `<span class="acct-chip on">current</span>` : `<button type="button" class="acct-ghost sm">Remove</button>`}</div>`);
         row.querySelector("button")?.addEventListener("click", async () => {
           const r = await api("DELETE", "/api/devices/" + encodeURIComponent(d.id));
@@ -754,7 +755,7 @@
   }
 
   window.NimbusAccount = {
-    gate, load, mountSettings, renderPage, claimLink, nudgeCard, createAccount, paint: (p) => paintPill(p || null),
+    gate, load, mountSettings, renderPage, claimLink, nudgeCard, createAccount, refresh: refreshMounted, paint: (p) => paintPill(p || null),
     enabled: () => ENABLED, state: () => AUTH,
     isMember: () => !!(ENABLED && AUTH && AUTH.user && !perm(AUTH.user, "canAddToServer")),   // "can't add to the server"
     rank, can: (k) => !!(ENABLED && AUTH && AUTH.user && perm(AUTH.user, k)),
