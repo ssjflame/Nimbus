@@ -139,15 +139,10 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
             lib["version"] = json!(APP_VERSION);
             lib["online"] = json!(true);
             if !can_manage {
-                if let Some(fs) = lib["folders"].as_array_mut() {
-                    for f in fs.iter_mut() {
-                        if let Some(o) = f.as_object_mut() {
-                            o.remove("path");
-                            o.remove("count");
-                            o.remove("error");
-                        }
-                    }
-                }
+                // visitors get folder names, never paths on this computer
+                let slim: Vec<Value> = lib["folders"].as_array().cloned().unwrap_or_default().iter()
+                    .map(|f| json!({"id": f["id"], "name": f["name"], "status": f["status"], "main": f["main"], "remote": f["remote"]})).collect();
+                lib["folders"] = json!(slim);
             } else {
                 lib["reviewCount"] = json!(0);
                 lib["reviewFiles"] = json!(0);
@@ -453,7 +448,7 @@ async fn main() {
     let host = if args.iter().any(|a| a == "--lan") || std::env::var("NIMBUS_LAN").is_ok() { "0.0.0.0" } else { "127.0.0.1" };
     let _ = std::fs::create_dir_all(&data);
 
-    let app = Arc::new(App { accounts: Accounts::new(&data, BRAND, APP_VERSION, port), lib: library::Library::new(lib.clone()), data: data.clone(), config: config.clone(), static_dir: static_dir.clone() });
+    let app = Arc::new(App { accounts: Accounts::new(&data, BRAND, APP_VERSION, port), lib: library::Library::new(lib.clone(), data.clone(), config.clone()), data: data.clone(), config: config.clone(), static_dir: static_dir.clone() });
     println!("{} (Rust port, experimental) on http://{}:{}", BRAND, host, port);
     println!("  data:    {}", data.display());
     println!("  library: {}", lib.display());
