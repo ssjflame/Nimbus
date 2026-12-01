@@ -663,3 +663,43 @@ taste-profile cache key, so rows rebuild straight away.
   `grab` is an opaque id (valid 6 h) for torrent results whose `.torrent` link points at the configured Prowlarr; the link itself is never sent to the page.
 - `POST /api/prowlarr/grab {id}` → downloads the `.torrent` through Prowlarr (API key, no redirects, ≤5 MB, must be bencoded), saves it in `<data>/torrents/` and opens it with the default torrent app → `{opened:true}`; if Prowlarr redirects to a magnet link → `{magnet}` for the page to open. Unknown/expired id → 400, upstream problems → 502.
 - Mac app: the page asks the app to open magnet links with `{action:"openMagnet", url}`; only well-formed `magnet:?xt=urn:btih|btmh:` links from the Nimbus page (not iframes) are handed to macOS.
+
+
+## Accounts, devices and pairing (`accounts.py`)
+
+The server is the account system: nothing is hosted elsewhere. Data lives in `DATA/accounts.json` (0600): users with
+scrypt password hashes, devices with sha256 token hashes, pending invites, the server id/name and settings.
+
+**Until an owner exists nothing is gated** – every endpoint behaves as before. After `POST /api/auth/setup`:
+
+- Every request needs a signed-in device: `Authorization: Bearer <token>`, cookie `nimbus_token` (HttpOnly, SameSite=Lax),
+  or `?t=<token>` on GET/HEAD (for players such as mpv that can't send headers – use it on `/media/…`, `/api/stream…`).
+- Open without a token: `GET /api/status`, the web app's static files, `/api/auth/*`, `POST /api/pair/claim`.
+  Anything else answers `401 {"error", "auth":"required"}`. `/media/` and `/subs/` are gated.
+- **Local trust:** a loopback peer with a loopback `Host` (no `X-Forwarded-For` / Funnel header / cross-site `Origin`) acts as
+  the owner with no login, unless the setting `requireLocalSignIn` is on.
+- `?p=<profile>` must be one of the caller's own profiles (else 403). `GET/POST /api/profiles` only see / change the
+  caller's profiles (cap of 8 per person). Existing profiles and their state move to the owner at setup.
+- `can_manage` = this computer (as owner) or a signed-in owner/admin. Prowlarr endpoints stay host-only.
+- Roles: `owner` (one), `admin`, `member`.
+
+| Endpoint | Notes |
+|---|---|
+| `GET /api/auth/state` | `{setup, signedIn, local, requireLocalSignIn, server:{id,name,version,fingerprint?}, user?, device?}` |
+| `POST /api/auth/setup` `{name,password,serverName?,deviceName?}` | this computer only, once → `{user, token, device, server}` |
+| `POST /api/auth/login` `{name,password,deviceName,platform}` | → `{token,user,device,server}`; 5 failures / 5 min per IP and per name → `429` + `Retry-After` |
+| `POST /api/auth/logout` | revokes this device's token, clears the cookie |
+| `POST /api/auth/password` `{current,new}` | signs out the user's other devices |
+| `POST /api/auth/settings` `{requireLocalSignIn?,serverName?}` | owner only |
+| `DELETE /api/auth/account` `{password, confirm:"<name>", transferTo?}` | owner needs `transferTo` while other users exist; deleting the last account returns the server to "no accounts" (profiles stay) |
+| `GET /api/users` | admin+; each `{id,name,role,created,pending,devices,invite?}` |
+| `POST /api/users` `{name, role: admin|member}` | → `{user, invite:{code:"ABCDE-FGHJK", expires}}` (7 days; only the owner adds admins) |
+| `POST /api/users/<id>/invite` | new invite code for someone who hasn't joined |
+| `PATCH /api/users/<id>` `{role}` | owner only |
+| `DELETE /api/users/<id>` | removes the user, their devices, profiles and state |
+| `POST /api/auth/invite/accept` `{code,name?,password,deviceName,platform}` | → `{token,user,device,server}` |
+| `GET /api/devices` | own devices `{id,name,platform,created,lastSeen,current}` |
+| `DELETE /api/devices/<id>` | own device (owner: any) |
+| `POST /api/pair/start` | signed-in user → `{code:"482 913", qr:"nimbus://pair?u=<urls>&c=<code>&s=<serverId>&f=<fingerprint>", qrSvg, expires}`; 5 min, single use, one live code per user |
+| `GET /api/pair/qr.svg?code=` | SVG QR of that link (built-in encoder, byte mode, level M) |
+| `POST /api/pair/claim` `{code,deviceName,platform}` | → `{token,user,device,server}`; 5 wrong codes kill live codes and lock the IP for 5 min |
