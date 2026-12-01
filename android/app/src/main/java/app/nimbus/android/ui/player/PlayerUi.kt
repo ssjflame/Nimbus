@@ -7,6 +7,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.border
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.offset
@@ -77,6 +83,9 @@ class PlayerUiState {
     var subtitle by mutableStateOf("")
     var position by mutableStateOf(0.0)
     var duration by mutableStateOf(0.0)
+    var buffered by mutableStateOf(0.0)       // seconds loaded ahead (the lighter part of the seek bar)
+    var videoTop by mutableStateOf(0)         // px: phone held upright, the picture sits in the top third between these
+    var videoBottom by mutableStateOf(0)
     var playing by mutableStateOf(false)
     var buffering by mutableStateOf(false)
     var hasNext by mutableStateOf(false)
@@ -131,11 +140,11 @@ internal fun clock(s: Double): String {
 /** How big the controls are. Phones in landscape get the smallest set, unfolded foldables and tablets a little more, TV the most. */
 private data class Sizes(
     val big: Int, val bigIcon: Int, val side: Int, val sideIcon: Int, val gap: Int,
-    val barIcon: Int, val barText: Int, val barPadH: Int, val barPadV: Int, val title: Int, val sub: Int, val edge: Int, val skipText: Int,
+    val barIcon: Int, val barText: Int, val barPadH: Int, val barPadV: Int, val title: Int, val sub: Int, val edge: Int, val skipText: Int, val time: Int = 12,
 )
 private val PhoneSizes = Sizes(big = 56, bigIcon = 30, side = 40, sideIcon = 24, gap = 30, barIcon = 20, barText = 12, barPadH = 9, barPadV = 10, title = 15, sub = 12, edge = 14, skipText = 14)
-private val TabletSizes = Sizes(big = 64, bigIcon = 34, side = 46, sideIcon = 28, gap = 36, barIcon = 22, barText = 13, barPadH = 11, barPadV = 10, title = 16, sub = 13, edge = 18, skipText = 15)
-private val TvSizes = Sizes(big = 72, bigIcon = 44, side = 52, sideIcon = 30, gap = 36, barIcon = 22, barText = 13, barPadH = 12, barPadV = 10, title = 16, sub = 13, edge = 18, skipText = 15)
+private val TabletSizes = Sizes(big = 64, bigIcon = 34, side = 46, sideIcon = 28, gap = 36, barIcon = 22, barText = 13, barPadH = 11, barPadV = 10, title = 16, sub = 13, edge = 18, skipText = 15, time = 13)
+private val TvSizes = Sizes(big = 72, bigIcon = 44, side = 52, sideIcon = 30, gap = 36, barIcon = 22, barText = 13, barPadH = 12, barPadV = 10, title = 16, sub = 13, edge = 18, skipText = 15, time = 13)
 private val LocalSizes = androidx.compose.runtime.staticCompositionLocalOf { PhoneSizes }
 
 @Composable
@@ -150,35 +159,55 @@ private fun RoundIcon(icon: ImageVector, label: String, big: Boolean = false, on
     ) { Icon(icon, label, tint = if (focused) Color(0xFF0F1218) else Color.White, modifier = Modifier.size((if (big) z.bigIcon else z.sideIcon).dp)) }
 }
 
-/** A thin seek bar (3.5dp track, small round thumb that grows while you drag) with a finger-sized touch area. */
+/**
+ * The seek bar, drawn like the web player's: a thin rounded track (white 25%), the buffered part lighter (white 35%),
+ * the played part in the accent gradient, and a small white thumb with an accent ring that grows while you drag.
+ * While dragging, a bubble above the thumb shows the time you would jump to. The touch area is finger-sized (30dp).
+ */
 @Composable
-private fun SeekBar(fraction: Float, modifier: Modifier = Modifier, onScrub: (Float) -> Unit, onDone: () -> Unit) {
+private fun SeekBar(fraction: Float, buffered: Float, modifier: Modifier = Modifier, label: (Float) -> String, onScrub: (Float) -> Unit, onDone: () -> Unit) {
     var w by remember { mutableStateOf(1f) }
     var dragging by remember { mutableStateOf(false) }
     val scrubNow by androidx.compose.runtime.rememberUpdatedState(onScrub)
     val doneNow by androidx.compose.runtime.rememberUpdatedState(onDone)
     val f = fraction.coerceIn(0f, 1f)
-    val thumb = if (dragging) 16.dp else 12.dp
+    val b = buffered.coerceIn(f, 1f)
+    val thumb by androidx.compose.animation.core.animateDpAsState(if (dragging) 20.dp else 14.dp, androidx.compose.animation.core.tween(150), label = "thumb")
+    val track by androidx.compose.animation.core.animateDpAsState(if (dragging) 6.dp else 4.dp, androidx.compose.animation.core.tween(150), label = "track")
     val thumbPx = with(LocalDensity.current) { thumb.toPx() }
+    val gapPx = with(LocalDensity.current) { 10.dp.roundToPx() }
+    val fill = Brush.horizontalGradient(listOf(Nimbus.Sky, Nimbus.Blue))
     Box(
         modifier.height(30.dp).onSizeChanged { w = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) { detectTapGestures { o -> scrubNow((o.x / w).coerceIn(0f, 1f)); doneNow() } }
             .pointerInput(Unit) {
-                androidx.compose.foundation.gestures.detectHorizontalDragGestures(
+                detectHorizontalDragGestures(
                     onDragStart = { o -> dragging = true; scrubNow((o.x / w).coerceIn(0f, 1f)) },
                     onDragEnd = { dragging = false; doneNow() }, onDragCancel = { dragging = false; doneNow() },
                 ) { change, _ -> scrubNow((change.position.x / w).coerceIn(0f, 1f)); change.consume() }
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        Box(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x55FFFFFF)))
-        Box(Modifier.fillMaxWidth(f).height(3.5.dp).clip(RoundedCornerShape(2.dp)).background(Nimbus.Sky))
-        Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((f * w - thumbPx / 2f).toInt().coerceIn(0, (w - thumbPx).toInt().coerceAtLeast(0)), 0) }.size(thumb).background(Color.White, CircleShape))
+        Box(Modifier.fillMaxWidth().height(track).clip(RoundedCornerShape(50)).background(Color(0x40FFFFFF)))
+        if (b > 0f) Box(Modifier.fillMaxWidth(b).height(track).clip(RoundedCornerShape(50)).background(Color(0x59FFFFFF)))
+        if (f > 0f) Box(Modifier.fillMaxWidth(f).height(track).clip(RoundedCornerShape(50)).background(fill))
+        Box(
+            Modifier.offset { IntOffset((f * w - thumbPx / 2f).toInt().coerceIn(0, (w - thumbPx).toInt().coerceAtLeast(0)), 0) }.size(thumb)
+                .border(3.dp, Nimbus.Blue.copy(alpha = if (dragging) 0.7f else 0.55f), CircleShape).padding(3.dp).background(Color.White, CircleShape),
+        )
+        if (dragging) Text(
+            label(f),
+            Modifier.layout { m, _ ->
+                val p = m.measure(Constraints())
+                layout(0, 0) { p.place((f * w - p.width / 2f).toInt().coerceIn(0, (w - p.width).toInt().coerceAtLeast(0)), -p.height - gapPx) }
+            }.background(Nimbus.Bg.copy(alpha = 0.9f), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
+            color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+        )
     }
 }
 
 @Composable
-private fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun BarButton(icon: ImageVector, label: String, iconOnly: Boolean = false, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
     val z = LocalSizes.current
@@ -187,7 +216,8 @@ private fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val c = if (focused) Color(0xFF0F1218) else Color.White
-        Icon(icon, null, tint = c, modifier = Modifier.size(z.barIcon.dp)); Spacer(Modifier.width(6.dp)); Text(label, color = c, fontSize = z.barText.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (iconOnly) Icon(icon, label, tint = c, modifier = Modifier.size(24.dp))
+        else { Icon(icon, null, tint = c, modifier = Modifier.size(z.barIcon.dp)); Spacer(Modifier.width(6.dp)); Text(label, color = c, fontSize = z.barText.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
     }
 }
 
@@ -272,6 +302,9 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
 
         AnimatedVisibility(shown, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             val top = with(density) { ui.tabletopTop.toDp() }
+            // phone held upright: the picture is in the top third, the buttons sit on it and the bar right under it
+            val portrait = ui.videoBottom > 0 && ui.tabletopTop == 0
+            val vTop = with(density) { ui.videoTop.toDp() }; val vBot = with(density) { ui.videoBottom.toDp() }
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xB3000000), 0.25f to Color.Transparent, 0.6f to Color.Transparent, 1f to Color(0xCC000000)))) {
                 Row(Modifier.align(Alignment.TopStart).fillMaxWidth().safeDrawingPadding().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     RoundIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back") { act.back() }
@@ -282,28 +315,29 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                     if (ui.local) Text("Downloaded", color = Nimbus.Dim, fontSize = 12.sp, modifier = Modifier.padding(end = 12.dp))
                 }
                 // on a half-folded phone the centre buttons move to the lower half, under the picture
-                Row(Modifier.align(if (ui.tabletopTop > 0) Alignment.TopCenter else Alignment.Center).padding(top = if (ui.tabletopTop > 0) top + 24.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(z.gap.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.align(if (ui.tabletopTop > 0 || portrait) Alignment.TopCenter else Alignment.Center).padding(top = if (ui.tabletopTop > 0) top + 24.dp else if (portrait) ((vTop + vBot) / 2 - (z.big / 2).dp).coerceAtLeast(0.dp) else 0.dp), horizontalArrangement = Arrangement.spacedBy(z.gap.dp), verticalAlignment = Alignment.CenterVertically) {
                     RoundIcon(Icons.Filled.Replay10, "Back ${ui.seekStep} seconds") { act.seekBy(-ui.seekStep); poke++ }
                     RoundIcon(if (ui.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (ui.playing) "Pause" else "Play", big = true) { act.toggle(); poke++ }
                     RoundIcon(Icons.Filled.Forward10, "Forward ${ui.seekStep} seconds") { act.seekBy(ui.seekStep); poke++ }
                 }
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding().padding(horizontal = z.edge.dp, vertical = 4.dp)) {
+                Column(Modifier.then(if (portrait) Modifier.align(Alignment.TopCenter).padding(top = vBot + 4.dp) else Modifier.align(Alignment.BottomCenter).safeDrawingPadding()).fillMaxWidth().padding(horizontal = z.edge.dp, vertical = 4.dp)) {
                     val pos = scrub ?: ui.position
+                    // like the web player: the bar, then the time left on the right
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(clock(pos), color = Color.White, fontSize = 12.sp)
                         SeekBar(
-                            if (ui.duration > 0) (pos / ui.duration).toFloat() else 0f, Modifier.weight(1f).padding(horizontal = 10.dp),
+                            if (ui.duration > 0) (pos / ui.duration).toFloat() else 0f, if (ui.duration > 0) (ui.buffered / ui.duration).toFloat() else 0f,
+                            Modifier.weight(1f).padding(end = 12.dp), label = { v -> clock(v * ui.duration) },
                             onScrub = { v -> scrub = v * ui.duration; poke++ }, onDone = { scrub?.let { act.seekTo(it) }; scrub = null },
                         )
-                        Text(clock(ui.duration), color = Nimbus.Dim, fontSize = 12.sp)
+                        Text(clock((ui.duration - pos).coerceAtLeast(0.0)), color = Color.White, fontSize = z.time.sp, textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.widthIn(min = 44.dp))
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                        BarButton(Icons.Outlined.Subtitles, "Subtitles") { sheet = "subs" }
-                        BarButton(Icons.Outlined.GraphicEq, "Audio") { sheet = "audio" }
-                        BarButton(Icons.Outlined.Settings, if (ui.qualityId == "original") "Quality" else (ui.qualities.firstOrNull { it.id == ui.qualityId }?.label ?: "Quality")) { sheet = "more" }
-                        BarButton(Icons.Outlined.AspectRatio, if (ui.fill) "Fill" else "Fit") { act.setFill(!ui.fill); poke++ }
-                        if (ui.episodes.size > 1) BarButton(Icons.Outlined.VideoLibrary, "Episodes") { sheet = "eps" }
-                        if (ui.hasNext) BarButton(Icons.Filled.SkipNext, "Next") { act.next() }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (portrait) Arrangement.SpaceEvenly else Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        BarButton(Icons.Outlined.Subtitles, "Subtitles", portrait) { sheet = "subs" }
+                        BarButton(Icons.Outlined.GraphicEq, "Audio", portrait) { sheet = "audio" }
+                        BarButton(Icons.Outlined.Settings, if (ui.qualityId == "original") "Quality" else (ui.qualities.firstOrNull { it.id == ui.qualityId }?.label ?: "Quality"), portrait) { sheet = "more" }
+                        BarButton(Icons.Outlined.AspectRatio, if (ui.fill) "Fill" else "Fit", portrait) { act.setFill(!ui.fill); poke++ }
+                        if (ui.episodes.size > 1) BarButton(Icons.Outlined.VideoLibrary, "Episodes", portrait) { sheet = "eps" }
+                        if (ui.hasNext) BarButton(Icons.Filled.SkipNext, "Next", portrait) { act.next() }
                     }
                 }
             }
@@ -314,14 +348,19 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
             val src = remember { MutableInteractionSource() }
             // glides down when the controls fade away instead of jumping
             val lift by androidx.compose.animation.core.animateDpAsState(if (shown) (z.barPadV * 2 + 62).dp else 28.dp, androidx.compose.animation.core.tween(220), label = "skip")
-            Text(label, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 24.dp, bottom = lift).clip(RoundedCornerShape(10.dp)).background(Color.White)
+            val upright = ui.videoBottom > 0 && ui.tabletopTop == 0
+            val below = with(density) { ui.videoBottom.toDp() } + if (shown) 92.dp else 12.dp
+            Text(label, Modifier.then(if (upright) Modifier.align(Alignment.TopEnd).padding(top = below) else Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = lift)).padding(end = 24.dp).clip(RoundedCornerShape(10.dp)).background(Color.White)
                 .clickable(interactionSource = src, indication = null) { act.skip() }.padding(horizontal = 16.dp, vertical = 10.dp), color = Color(0xFF0F1218), fontWeight = FontWeight.Bold, fontSize = z.skipText.sp)
         }
 
         // sheets slide over the right edge (landscape-friendly) and never cover the whole picture
         if (sheet.isNotEmpty()) Box(Modifier.fillMaxSize().background(Color(0x66000000)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { sheet = "" }) {
             Column(
-                Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(if (sheet == "eps") 320.dp else 280.dp).background(Color(0xF2151920)).safeDrawingPadding()
+                // phone held upright: a bottom sheet of modest height instead of a side panel
+                (if (ui.videoBottom > 0 && ui.tabletopTop == 0) Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = (cfg.screenHeightDp * 0.55f).dp)
+                    .background(Color(0xF7151920), RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                else Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(if (sheet == "eps") 320.dp else 280.dp).background(Color(0xF2151920))).safeDrawingPadding()
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }.verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
             ) {
                 @Composable fun head(t: String) = Text(t.uppercase(), Modifier.padding(start = 14.dp, top = 10.dp, bottom = 6.dp), color = Nimbus.Faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)

@@ -30,6 +30,8 @@ interface PlayerEngine {
     val isPlaying: Boolean
     val positionMs: Long
     val durationMs: Long
+    /** How far ahead is loaded (ms from the start). */
+    val bufferedMs: Long get() = 0L
     var onEnded: (() -> Unit)?
     var onError: ((String) -> Unit)?
     /** The device can't decode the file as it is. Return true if you handled it (e.g. asked the server to convert). */
@@ -142,6 +144,7 @@ class ExoEngine(context: Context, http: OkHttpClient) : PlayerEngine {
     override fun pause() { player.pause() }
     override val isPlaying get() = player.isPlaying
     override val positionMs get() = player.currentPosition
+    override val bufferedMs get() = player.bufferedPosition
     override val durationMs get() = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
     override fun release() { player.release() }
 }
