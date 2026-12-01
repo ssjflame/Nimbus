@@ -2700,10 +2700,7 @@ class NotOnTmdb(Exception):
 
 def catalog_details(kind, tid):
     kind = catalog_kind(kind)
-    try:
-        tid = int(tid)
-    except (TypeError, ValueError):
-        raise ValueError("Which title?") from None
+    tid = int(tid)   # ValueError "invalid literal ..." as before (the Rust port answers the same words)
     is_show = kind == "show"
     k = "tv" if is_show else "movie"
     params = {"append_to_response": "credits,videos,recommendations,release_dates,content_ratings,images,keywords",
