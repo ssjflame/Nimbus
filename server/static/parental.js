@@ -29,7 +29,7 @@ window.NimbusParental = (() => {
   };
 
   async function call(path, body) {
-    const r = await realFetch(path, body === undefined ? { cache: "no-store", headers: currentProfile() ? { "X-Nimbus-Profile": currentProfile() } : {} }
+    const r = await window.fetch(path, body === undefined ? { cache: "no-store" }
       : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { const e = new Error(j.error || "Couldn't reach Nimbus"); e.status = r.status; e.data = j; throw e; }
@@ -135,7 +135,7 @@ window.NimbusParental = (() => {
       timer = setTimeout(async () => {
         const my = ++seq;
         let items = [];
-        try { items = (await (await realFetch("/api/catalog/search?q=" + encodeURIComponent(q))).json()).results || []; } catch { /* offline */ }
+        try { items = (await (await window.fetch("/api/catalog/search?q=" + encodeURIComponent(q))).json()).results || []; } catch { /* offline */ }
         try {   // library titles too (home videos, unmatched files)
           const ql = q.toLowerCase();
           const lib = typeof LIB !== "undefined" && LIB ? (Array.isArray(LIB) ? LIB : LIB.titles || []) : [];
@@ -350,13 +350,13 @@ window.NimbusParental = (() => {
     };
     await drawMine();
     card.querySelector('[data-a="activity"]')?.addEventListener("click", () => openActivity());
-    if (m.canControl) {   // people ranked below me (accounts)
+    if (m.canControl && !window.NimbusAccount) {   // people ranked below me (the Account screen shows them when it's there)
       try {
-        const r = await realFetch("/api/users", { cache: "no-store" });
+        const r = await window.fetch("/api/users", { cache: "no-store" });
         const users = r.ok ? ((await r.json()).users || []) : [];
         const rank = { owner: 3, coowner: 2, admin: 1, member: 0 };
         let mine = null;
-        try { mine = (await (await realFetch("/api/auth/state", { cache: "no-store" })).json()).user; } catch { /* no accounts */ }
+        try { mine = (await (await window.fetch("/api/auth/state", { cache: "no-store" })).json()).user; } catch { /* no accounts */ }
         const below = mine ? users.filter((u) => u.id !== mine.id && (rank[u.role] ?? 0) < (rank[mine.role] ?? 0)) : [];
         if (below.length) {
           people.innerHTML = `<h4>People on this server</h4>`;
@@ -366,10 +366,22 @@ window.NimbusParental = (() => {
     }
   }
 
+  // Account screen (account.js) slots: per-person controls under each row (Activity lives on the Parental controls card).
+  function fillAccountSlots(root) {
+    (root || document).querySelectorAll('[data-acct-mount="user"][data-user-id]:not([data-pc])').forEach((slot) => {
+      slot.dataset.pc = "1";
+      mountUser(slot, { id: slot.dataset.userId });
+    });
+  }
+  document.addEventListener("nimbus:account-rendered", (e) => {
+    const root = e.detail && e.detail.root;
+    for (const ms of [0, 700, 2500]) setTimeout(() => fillAccountSlots(root && document.body.contains(root) ? root : document), ms);
+  });
+
   function note(kind, title, detail) {   // e.g. prowlarr.js: something was sent to the torrent app
     try {
       const key = title && title.tmdbId ? `${title.type === "show" ? "show" : "movie"}:${title.tmdbId}` : title && title.id;
-      realFetch("/api/activity/log", { method: "POST", headers: { "Content-Type": "application/json" },
+      window.fetch("/api/activity/log", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kind, id: key || null, title: (title && title.title) || null, detail: detail || null, profile: currentProfile() }) }).catch(() => {});
     } catch { /* never in the way */ }
   }
