@@ -1,0 +1,26 @@
+# route (or prefix ending in *) <TAB> the CI suite that proves the Rust server answers it like the Python server.
+# Only list a route when that suite really exercises it and passes in CI. Gate-only ports don't count.
+/api/auth/2fa*	sec
+/api/auth/notices*	sec
+/api/auth*	accounts
+/api/users*	accounts
+/api/devices*	accounts
+/api/pair*	accounts
+/api/ping	accounts
+/api/status	accounts
+/media/	accounts (ranged streaming with a token) + media
+/api/profiles	state
+/api/state	state
+/api/lists	state
+/api/library	library
+/api/sync	sync
+/subs/	media
+/api/thumb	media
+/api/subtrack	media
+/api/subs/list	media
+/api/catalog/rows	catalog
+/api/catalog/row	catalog
+/api/catalog/search	catalog
+/api/catalog/season	catalog
+/api/catalog/person	catalog
+/api/ratings	catalog
