@@ -106,7 +106,7 @@ fn find_title(titles: &[Value], tid: &str) -> Option<Value> {
 }
 
 fn titles(c: &Ctx) -> Vec<Value> {
-    c.app.lib.scan()["titles"].as_array().cloned().unwrap_or_default()
+    c.app.lib.scan_shared()["titles"].as_array().cloned().unwrap_or_default()
 }
 
 /// follow_moves in server.py: a title id a page still holds after a tidy moved its files -> the title holding them now.

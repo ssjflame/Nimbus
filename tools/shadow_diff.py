@@ -9,6 +9,8 @@ search, rows, people/devices/limits/parental views, pictures, a 64 KB video rang
 usage: shadow_diff.py RUST_PORT [PYTHON_PORT]
 """
 import json
+import os
+import statistics
 import sys
 import time
 import urllib.error
@@ -52,6 +54,16 @@ def fetch_raw(port, path, headers=None, method="GET"):
         return "ERR " + type(e).__name__, {}, b"", (time.time() - t) * 1000
     keep = {k: (hd.get(k) or "").split(";")[0].strip() for k in ("Content-Type", "Content-Range", "Accept-Ranges", "Content-Length")}
     return code, keep, raw, (time.time() - t) * 1000
+
+
+RUNS = 5
+
+
+def p50(port, path):
+    """Median time of RUNS more requests (the first, cold one is reported separately)."""
+    if not port:
+        return 0.0
+    return statistics.median(fetch(port, path)[2] for _ in range(RUNS))
 
 
 def shape(v, depth=0):
@@ -132,7 +144,10 @@ def main():
     _, st_rs, _ = fetch(rs, "/api/status")
     def ver(v):
         return "%s/%s" % (v.get("version"), v.get("build", "-")) if isinstance(v, dict) else "?"
-    print("versions: python %s, rust %s (rust here is a DEBUG build: timings are not representative)" % (ver(st_py), ver(st_rs)))
+    build = os.environ.get("SHADOW_BUILD", "debug")
+    note = "release build" if build == "release" else "DEBUG build: timings are not representative"
+    print("versions: python %s, rust %s (rust here is a %s)" % (ver(st_py), ver(st_rs), note))
+    print("timings: first answer, then p50 of %d more (ms)" % RUNS)
     _, prof, _ = fetch(py or rs, "/api/profiles")
     p = first_profile(prof)
     paths = ["/api/status", "/api/auth/state", "/api/profiles", "/api/library", "/api/library/sizes", "/api/genres",
@@ -181,12 +196,16 @@ def main():
         label = path.split("&p=")[0].split("?p=")[0][:58]
         cr, vr, mr = fetch(rs, path)
         cp, vp, mp = fetch(py, path)
-        total_rs += mr
-        total_py += mp
+        pr = p50(rs, path)
+        pp = p50(py, path) if py else 0.0
+        total_rs += pr
+        total_py += pp
         sr = shape(vr) if vr is not None else "-"
-        line = "%-58s rust %s %6.0fms" % (label, cr, mr)
+        line = "%-58s rust %s %6.0f / p50 %6.1fms" % (label, cr, mr, pr)
         if py:
-            line += " | python %s %6.0fms" % (cp, mp)
+            line += " | python %s %6.0f / p50 %6.1fms" % (cp, mp, pp)
+            if pr > 0.5 and pp > 0.5 and pr > pp * 1.2:
+                line += "  SLOWER"
         unported = isinstance(vr, dict) and vr.get("unported")
         if unported:
             line += "  UNPORTED"
@@ -270,7 +289,7 @@ def main():
     if py:
         print("identical (status, shape, titles): %d/%d  (%d not comparable: older Python app / shadow copy)"
               % (same, len(paths) + len(raw_checks) - skipped, skipped))
-        print("total time: rust %.0fms, python %.0fms" % (total_rs, total_py))
+        print("total p50 time: rust %.0fms, python %.0fms" % (total_rs, total_py))
 
 
 if __name__ == "__main__":

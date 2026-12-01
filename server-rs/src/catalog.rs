@@ -475,6 +475,8 @@ pub struct Catalog {
     pub region: String,
     genres: Mutex<HashMap<i64, String>>,
     meta: Mutex<MetaStore>,
+    /// bumped whenever meta.json's cache changes (answers built from it can be reused until then)
+    meta_gen: std::sync::atomic::AtomicU64,
     mwarm: Mutex<Warm>,
     /// image brightness measured by the Python server (data/lum.json), read-only here
     lum: Mutex<Option<Map<String, Value>>>,
@@ -505,6 +507,7 @@ impl Catalog {
             region: env("TMDB_REGION", "GB"),
             genres: Mutex::new(HashMap::new()),
             meta: Mutex::new(MetaStore { map: None, dirty: 0, last_save: 0.0 }),
+            meta_gen: std::sync::atomic::AtomicU64::new(0),
             mwarm: Mutex::new(Warm::default()),
             lum: Mutex::new(None),
             art_mem: Mutex::new(HashMap::new()),
@@ -566,15 +569,6 @@ impl Catalog {
     }
 
     // ------------------------------------------------------------ meta.json (ratings + tags), shared with Python
-    fn meta_get(&self, key: &str) -> Option<Value> {
-        let mut st = self.meta.lock().unwrap_or_else(|e| e.into_inner());
-        if st.map.is_none() {
-            let v = read_json(&self.data.join("meta.json"));
-            st.map = Some(v.as_object().cloned().unwrap_or_default());
-        }
-        st.map.as_ref().and_then(|m| m.get(key).cloned())
-    }
-
     pub fn meta_store(&self, kind: &str, tid: i64, m: &Value) {
         let mut st = self.meta.lock().unwrap_or_else(|e| e.into_inner());
         if st.map.is_none() {
@@ -584,6 +578,7 @@ impl Catalog {
         if let Some(map) = st.map.as_mut() {
             map.insert(mkey(kind, tid), m.clone());
         }
+        self.meta_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         st.dirty += 1;
         if st.dirty >= 20 || now() - st.last_save > 3.0 {
             st.dirty = 0;
@@ -605,37 +600,50 @@ impl Catalog {
         }
     }
 
-    pub fn meta_cached(&self, kind: &str, tid: i64) -> Option<Value> {
-        let m = self.meta_get(&mkey(kind, tid))?;
-        if truthy(Some(&m)) && now() - gf(&m, "t") < 30.0 * 86400.0 {
-            Some(m)
-        } else {
-            None
+    /// Look at one cached meta entry without copying it (None = not cached or older than 30 days).
+    fn meta_ref<R>(&self, kind: &str, tid: i64, f: impl FnOnce(Option<&Value>) -> R) -> R {
+        let mut st = self.meta.lock().unwrap_or_else(|e| e.into_inner());
+        if st.map.is_none() {
+            let v = read_json(&self.data.join("meta.json"));
+            st.map = Some(v.as_object().cloned().unwrap_or_default());
         }
+        let m = st.map.as_ref().and_then(|m| m.get(&mkey(kind, tid))).filter(|m| truthy(Some(*m)) && now() - gf(m, "t") < 30.0 * 86400.0);
+        f(m)
+    }
+
+    /// Changes whenever the meta cache does.
+    pub fn meta_gen(&self) -> u64 {
+        self.meta_gen.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn meta_cached(&self, kind: &str, tid: i64) -> Option<Value> {
+        self.meta_ref(kind, tid, |m| m.cloned())
     }
 
     pub fn meta_complete(&self, kind: &str, tid: i64) -> bool {
-        self.meta_cached(kind, tid).map(|m| m.get("moods").map(|x| !x.is_null()).unwrap_or(false)).unwrap_or(false)
+        self.meta_ref(kind, tid, |m| m.map(|m| m.get("moods").map(|x| !x.is_null()).unwrap_or(false)).unwrap_or(false))
     }
 
     /// Public hover-card fields from the cache only; empty when not cached yet.
     pub fn meta_fields(&self, kind: &str, tid: i64) -> Map<String, Value> {
-        let mut out = Map::new();
-        let m = match self.meta_cached(kind, tid) {
-            Some(m) => m,
-            None => return out,
-        };
-        out.insert("ageRating".into(), getn(&m, "ageRating"));
-        out.insert("descriptors".into(), get_or(&m, "descriptors", json!([])));
-        if m.get("moods").map(|x| !x.is_null()).unwrap_or(false) {
-            out.insert("tags".into(), m["moods"].clone());
-        }
-        for f in ["runtime", "seasonsCount", "episodesCount"] {
-            if m.get(f).map(|x| !x.is_null()).unwrap_or(false) {
-                out.insert(f.into(), m[f].clone());
+        self.meta_ref(kind, tid, |m| {
+            let mut out = Map::new();
+            let m = match m {
+                Some(m) => m,
+                None => return out,
+            };
+            out.insert("ageRating".into(), getn(m, "ageRating"));
+            out.insert("descriptors".into(), get_or(m, "descriptors", json!([])));
+            if m.get("moods").map(|x| !x.is_null()).unwrap_or(false) {
+                out.insert("tags".into(), m["moods"].clone());
             }
-        }
-        out
+            for f in ["runtime", "seasonsCount", "episodesCount"] {
+                if m.get(f).map(|x| !x.is_null()).unwrap_or(false) {
+                    out.insert(f.into(), m[f].clone());
+                }
+            }
+            out
+        })
     }
 
     pub fn fetch_meta(&self, kind: &str, tid: i64) -> CRes<Value> {
@@ -1427,7 +1435,7 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
                 if t.saturating_sub(LAST.swap(t, std::sync::atomic::Ordering::SeqCst)) < 20 {
                     return None; // looked a moment ago
                 }
-                let lib = c.app.lib.scan();
+                let lib = c.app.lib.scan_shared();
                 let keys: Vec<(String, i64)> = garr(&lib, "titles")
                     .iter()
                     .filter_map(|t| gi(t, "tmdbId").filter(|i| *i != 0).map(|i| (if gs(t, "type") == "show" { "show".to_string() } else { "movie".to_string() }, i)))
@@ -1452,7 +1460,7 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
                     Ok(n) => n.clamp(1, 40) as usize,
                     Err(_) => return Some(Resp::error(400, &format!("invalid literal for int() with base 10: '{}'", cs))),
                 };
-                return Some(match cat.recommend(&pid, &row, count, &ex, &c.app.lib.scan()) {
+                return Some(match cat.recommend(&pid, &row, count, &ex, &c.app.lib.scan_shared()) {
                     Ok(v) => Resp::json(&v, 200),
                     Err(recs::RErr::Bad(m)) => Resp::error(400, &m),
                     Err(recs::RErr::C(CErr::NoKey)) => Resp::json(&json!({"error": "no_key", "items": []}), 200),
@@ -1462,13 +1470,13 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
             }
             "/api/recs/profile" => {
                 return Some(match recs_pid(c) {
-                    Ok(pid) => Resp::json(&cat.recs_profile_summary(&pid, &c.app.lib.scan()), 200),
+                    Ok(pid) => Resp::json(&cat.recs_profile_summary(&pid, &c.app.lib.scan_shared()), 200),
                     Err(e) => Resp::error(400, &e),
                 });
             }
             "/api/library/filter" => {
                 let qs: HashMap<String, String> = parse_qs(c.query, false).into_iter().filter_map(|(k, v)| v.into_iter().next().map(|x| (k, x))).collect();
-                return Some(Resp::json(&cat.library_filter(&qs, &c.app.lib.scan()), 200));
+                return Some(Resp::json(&cat.library_filter(&qs, &c.app.lib.scan_shared()), 200));
             }
             "/api/catalog/available-rows" => {
                 let cap = c.q("own");
@@ -1490,7 +1498,7 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
                 let per_title = if all_digits(&rpt) { rpt.parse::<usize>().unwrap_or(10).min(10) } else { 0 };
                 let exclude: Vec<String> = c.q("exclude").split(',').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect();
                 let page = c.q("page");
-                let mut v = cat.available_rows(if page.is_empty() { "home" } else { page.as_str() }, own_cap, &exclude, recommend, per_title, &c.app.lib.scan());
+                let mut v = cat.available_rows(if page.is_empty() { "home" } else { page.as_str() }, own_cap, &exclude, recommend, per_title, &c.app.lib.scan_shared());
                 v["ratingPending"] = json!(cat.meta_pending());
                 v["artPending"] = json!(cat.art_pending());
                 return Some(Resp::json(&v, 200));

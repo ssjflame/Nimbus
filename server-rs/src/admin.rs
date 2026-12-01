@@ -100,7 +100,7 @@ fn media_tools() -> &'static (Option<PathBuf>, bool, Option<String>) {
 /// Settings → Library folders. People who can't manage the library only get the names and states.
 /// Every library folder with its last scan's count / status / error (folder_list in server.py).
 fn folder_rows(c: &Ctx) -> Vec<Value> {
-    c.app.lib.scan()["folders"].as_array().cloned().unwrap_or_default()
+    c.app.lib.scan_shared()["folders"].as_array().cloned().unwrap_or_default()
 }
 
 fn folder_list(c: &Ctx) -> Value {

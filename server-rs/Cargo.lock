@@ -1906,6 +1906,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "fancy-regex",
+ "flate2",
  "indexmap",
  "iroh",
  "rand 0.8.8",

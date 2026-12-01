@@ -131,14 +131,22 @@ low_disk() {
 }
 build_rust() {
   t=$(target_gb); t=${t:-0}
-  if [ "$t" -ge 3 ]; then status "server-rs: build folder is ${t} GB, clearing it"; rm -rf "$ROOT/server-rs/target"; fi
+  # debug (for the tests) + release (for the shadow run's timings) together stay around 3-5 GB
+  if [ "$t" -ge 7 ]; then status "server-rs: build folder is ${t} GB, clearing it"; rm -rf "$ROOT/server-rs/target"; fi
   if low_disk "server-rs"; then echo "exit=skipped-low-disk head=$(git rev-parse --short HEAD) at=$(date '+%H:%M:%S')" > "$LOGS/rust.result"; return; fi
   status "server-rs: building $(git rev-parse --short HEAD)"
   # the server only (the default member); the p2p client library is built in CI
   ( cd server-rs && cargo build --message-format=short 2>&1 && cargo test 2>&1 ) > "$LOGS/rust.log"
   rc=$?; echo "exit=$rc head=$(git rev-parse --short HEAD) at=$(date '+%H:%M:%S')" > "$LOGS/rust.result"
   status "server-rs: exit $rc (build folder $(target_gb) GB, $(free_gb) GB free)"
-  [ $rc = 0 ] && shadow_run
+  [ $rc = 0 ] || return
+  # the shadow run times a RELEASE build (what ships); a debug build is several times slower and says nothing
+  if ! low_disk "server-rs release"; then
+    status "server-rs: release build for the shadow run"
+    ( cd server-rs && cargo build --release --message-format=short 2>&1 ) > "$LOGS/rust_release.log"
+    echo "exit=$? head=$(git rev-parse --short HEAD) at=$(date '+%H:%M:%S')" > "$LOGS/rust_release.result"
+  fi
+  shadow_run
 }
 # VPN facts for the download guard (read-only; changes nothing on this Mac). Written once when the loop starts and
 # again whenever a new word is put in .buildlogs/vpn.request. Values that could be secrets are never printed.
@@ -146,7 +154,9 @@ build_rust() {
 # with the running Python server. NIMBUS_READONLY=1 refuses every non-GET request, never creates folders in the
 # library and starts no p2p / port mapping / mDNS / backups. The temp copy is deleted afterwards.
 shadow_run() {
-  bin="$ROOT/server-rs/target/debug/nimbus-server"; [ -x "$bin" ] || return
+  bin="$ROOT/server-rs/target/release/nimbus-server"; build=release
+  [ -x "$bin" ] && [ "$bin" -nt "$ROOT/server-rs/target/debug/nimbus-server" ] || { bin="$ROOT/server-rs/target/debug/nimbus-server"; build=debug; }
+  [ -x "$bin" ] || return
   src="$HOME/Library/Application Support/Nimbus"; [ -d "$src" ] || { echo "no app data folder" > "$LOGS/rust_shadow.txt"; return; }
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/nimbus-shadow.XXXXXX") || return
   ( cd "$src" && find . -maxdepth 3 -type f -name '*.json' -size -20M ! -path './.*' | while IFS= read -r f; do
@@ -159,7 +169,7 @@ shadow_run() {
     "$bin" > "$LOGS/rust_shadow_server.log" 2>&1 &
   spid=$!
   for _ in $(seq 1 40); do curl -fsS -m 2 "http://127.0.0.1:$port/api/status" >/dev/null 2>&1 && break; sleep 0.5; done
-  { echo "head $(git rev-parse --short HEAD)"; /usr/bin/python3 tools/shadow_diff.py "$port" "$pyport" 2>&1; } > "$LOGS/rust_shadow.txt"
+  { echo "head $(git rev-parse --short HEAD)"; SHADOW_BUILD=$build /usr/bin/python3 tools/shadow_diff.py "$port" "$pyport" 2>&1; } > "$LOGS/rust_shadow.txt"
   kill "$spid" 2>/dev/null; sleep 1; kill -9 "$spid" 2>/dev/null; wait "$spid" 2>/dev/null
   rm -rf "$tmp"
   status "shadow run: $(tail -2 "$LOGS/rust_shadow.txt" | tr '\n' ' ')"

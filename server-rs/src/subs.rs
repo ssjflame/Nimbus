@@ -326,7 +326,7 @@ fn first_chars(s: &str, n: usize) -> String {
 
 /// What is this file? -> title, year, tmdb id, and season/episode for shows.
 fn video_context(c: &crate::routes::Ctx, video_rel: &str) -> Result<Map<String, Value>, String> {
-    let lib = c.app.lib.scan();
+    let lib = c.app.lib.scan_shared();
     let g = |t: &Value, k: &str| t.get(k).cloned().unwrap_or(Value::Null);
     for t in lib.get("titles").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
         let kind = t.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -955,7 +955,7 @@ fn video_for_id(c: &crate::routes::Ctx, vid: &str) -> Result<PathBuf, String> {
             return Ok(f);
         }
     }
-    let lib = c.app.lib.scan();
+    let lib = c.app.lib.scan_shared();
     for t in lib.get("titles").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
         let vp = t.get("videoPath").and_then(|v| v.as_str()).unwrap_or("");
         if t.get("id").and_then(|v| v.as_str()) == Some(vid) && t.get("type").and_then(|v| v.as_str()) == Some("movie") && !vp.is_empty() {

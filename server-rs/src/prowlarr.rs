@@ -877,7 +877,7 @@ fn show_context(app: &App, tid: &str, tmdb: &str) -> Result<(Value, Option<Value
     if !tmdb.is_empty() && !digits(&tmdb, 9) {
         return val("That show isn't on TMDB.");
     }
-    let scan = app.lib.scan();
+    let scan = app.lib.scan_shared();
     let empty = vec![];
     let titles = scan.get("titles").and_then(|v| v.as_array()).unwrap_or(&empty);
     let mut t = if tid.is_empty() { None } else { find_title(titles, &tid) };

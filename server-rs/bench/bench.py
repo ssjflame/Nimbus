@@ -418,6 +418,8 @@ def main():
         sys.exit("no Rust server at %s: cargo build --release first (or set NIMBUS_SERVER_BIN)" % BIN)
     WORK.mkdir(parents=True, exist_ok=True)
     small, big = (60, 400) if QUICK else (150, 2000)
+    if os.environ.get("BENCH_BIG"):  # e.g. 5000 for a big library
+        big = int(os.environ["BENCH_BIG"])
     libs = {"small": WORK / "lib-small", "big": WORK / "lib-big", "media": WORK / "lib-media"}
     make_library(libs["small"], small * 2 // 3, small // 3)
     make_library(libs["big"], big * 2 // 3, big // 3)

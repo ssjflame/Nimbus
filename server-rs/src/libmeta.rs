@@ -46,7 +46,8 @@ pub fn library_meta(cat: &Catalog, t: &Value) -> Map<String, Value> {
         }
     }
     if is_show {
-        let eps = t["episodes"].as_array().cloned().unwrap_or_default();
+        let empty = vec![];
+        let eps = t["episodes"].as_array().unwrap_or(&empty);
         if !eps.is_empty() {
             // what's actually in the folder
             let seasons: HashSet<String> = eps.iter().map(|e| e.get("season").map(|s| s.to_string()).unwrap_or_else(|| "null".into())).collect();
