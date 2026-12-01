@@ -751,6 +751,7 @@ impl Catalog {
                 if let Some(key) = key {
                     let me2 = me.clone();
                     std::thread::spawn(move || {
+                        crate::tmdb::mark_background();
                         let mut parts = key.splitn(2, ':');
                         let k = parts.next().unwrap_or("movie").to_string();
                         if let Some(tid) = parts.next().and_then(|x| x.parse::<i64>().ok()) {
@@ -1457,6 +1458,8 @@ fn recs_pid(c: &crate::routes::Ctx) -> Result<String, String> {
 /// Everything this module answers (plugged in through routes.rs).
 pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
     let cat = &c.app.cat;
+    // page answers come first: background TMDB work waits until this one has gone out (see tmdb::foreground)
+    let _fg = if c.path.starts_with("/api/catalog") || c.path == "/api/recs" { Some(crate::tmdb::foreground()) } else { None };
     if c.get() {
         match c.path {
             "/api/library" => {

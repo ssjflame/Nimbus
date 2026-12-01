@@ -8,7 +8,8 @@ use serde_json::Value;
 use sha1::{Digest, Sha1};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -102,6 +103,59 @@ pub fn clean_key(key: &str) -> String {
     }
 }
 
+// ---------------------------------------------------------------- foreground first
+// Background work (meta / art warming, prefetching the next page, refreshing stale entries) waits until no page
+// answer is being built and none was sent in the last QUIET_MS, for at most BG_MAX_WAIT: a cold home page then gets
+// TMDB to itself instead of queueing behind dozens of enrichment calls (Python's GIL had the same effect).
+thread_local! {
+    static BACKGROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+static FG: AtomicUsize = AtomicUsize::new(0);
+static FG_LAST: AtomicU64 = AtomicU64::new(0);
+const QUIET_MS: u64 = 150;
+const BG_MAX_WAIT: Duration = Duration::from_secs(3);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Mark the current thread as background work (its TMDB misses wait for a quiet moment).
+pub fn mark_background() {
+    BACKGROUND.with(|b| b.set(true));
+}
+
+fn is_background() -> bool {
+    BACKGROUND.with(|b| b.get())
+}
+
+/// Held while a page answer is being built; background TMDB calls wait until it (and QUIET_MS after it) is over.
+pub struct Foreground(());
+
+impl Drop for Foreground {
+    fn drop(&mut self) {
+        FG_LAST.store(now_ms(), Ordering::SeqCst);
+        FG.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub fn foreground() -> Foreground {
+    FG.fetch_add(1, Ordering::SeqCst);
+    Foreground(())
+}
+
+/// Wait (at most BG_MAX_WAIT) until no foreground work is running or was running in the last QUIET_MS.
+pub fn wait_quiet() {
+    let start = std::time::Instant::now();
+    while start.elapsed() < BG_MAX_WAIT {
+        if FG.load(Ordering::SeqCst) == 0 && now_ms().saturating_sub(FG_LAST.load(Ordering::SeqCst)) >= QUIET_MS {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+type Gate = Arc<(Mutex<Option<Result<Arc<Value>, TmdbError>>>, Condvar)>;
+
 pub struct Tmdb {
     data: PathBuf,
     config: PathBuf,
@@ -111,6 +165,8 @@ pub struct Tmdb {
     /// answers kept in memory; shared so a hit costs one copy (the caller's), not two
     mem: Mutex<HashMap<String, (f64, Arc<Value>)>>,
     refreshing: Mutex<HashSet<String>>,
+    /// calls on their way to TMDB: a second caller for the same answer waits for the first instead of asking again
+    inflight: Mutex<HashMap<String, Gate>>,
     /// (calls, total ms, recent calls) for /api/perf
     timing: Mutex<(u64, f64, VecDeque<Value>)>,
 }
@@ -125,9 +181,10 @@ impl Tmdb {
             config,
             base: env("TMDB_BASE", "https://api.themoviedb.org/3"),
             lang: env("TMDB_LANG", "en-GB"),
-            agent: ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).build(),
+            agent: ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).max_idle_connections(32).max_idle_connections_per_host(16).build(),
             mem: Mutex::new(HashMap::new()),
             refreshing: Mutex::new(HashSet::new()),
+            inflight: Mutex::new(HashMap::new()),
             timing: Mutex::new((0, 0.0, VecDeque::new())),
         });
         // keep the disk cache bounded: a few minutes after start, then four times a day
@@ -228,6 +285,7 @@ impl Tmdb {
         if bearer {
             req = req.set("Authorization", &format!("Bearer {}", key));
         }
+        let _fg = if is_background() { None } else { Some(foreground()) };
         let started = std::time::Instant::now();
         let answer = req.call();
         {
@@ -268,6 +326,49 @@ impl Tmdb {
         Ok(data)
     }
 
+    /// fetch_store, once per answer: callers that ask while the same call is on its way share its result.
+    fn fetch_once(&self, path: &str, params: &[(String, Value)], h: &str) -> Result<Value, TmdbError> {
+        let (gate, leader) = {
+            let mut m = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
+            match m.get(h) {
+                Some(g) => (g.clone(), false),
+                None => {
+                    let g: Gate = Arc::new((Mutex::new(None), Condvar::new()));
+                    m.insert(h.to_string(), g.clone());
+                    (g, true)
+                }
+            }
+        };
+        let (lock, cv) = &*gate;
+        if !leader {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while slot.is_none() {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                slot = cv.wait_timeout(slot, left).unwrap_or_else(|e| e.into_inner()).0;
+            }
+            return match slot.as_ref() {
+                Some(Ok(v)) => Ok((**v).clone()),
+                Some(Err(e)) => Err(e.clone()),
+                None => {
+                    drop(slot);
+                    self.fetch_store(path, params, h)
+                }
+            };
+        }
+        let r = self.fetch_store(path, params, h);
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(match &r {
+            Ok(v) => Ok(Arc::new(v.clone())),
+            Err(e) => Err(e.clone()),
+        });
+        cv.notify_all();
+        self.inflight.lock().unwrap_or_else(|e| e.into_inner()).remove(h);
+        r
+    }
+
     /// A TMDB answer from the cache when it is younger than `ttl` seconds, else stale-while-revalidate (see the top).
     pub fn cached(self: &Arc<Self>, path: &str, params: &[(String, Value)], ttl: f64) -> Result<Value, TmdbError> {
         let h = cache_key(path, params, &self.lang);
@@ -295,14 +396,19 @@ impl Tmdb {
                     let me = self.clone();
                     let (p, ps, hh) = (path.to_string(), params.to_vec(), h.clone());
                     std::thread::spawn(move || {
-                        let _ = me.fetch_store(&p, &ps, &hh);
+                        mark_background();
+                        wait_quiet();
+                        let _ = me.fetch_once(&p, &ps, &hh);
                         me.refreshing.lock().unwrap_or_else(|e| e.into_inner()).remove(&hh);
                     });
                 }
                 return Ok((**data).clone());
             }
         }
-        match self.fetch_store(path, params, &h) {
+        if is_background() {
+            wait_quiet();
+        }
+        match self.fetch_once(path, params, &h) {
             Ok(v) => Ok(v),
             Err(TmdbError::NoKey) => Err(TmdbError::NoKey),
             Err(e @ TmdbError::Other(_)) => Err(e),
@@ -345,7 +451,9 @@ impl Tmdb {
         let me = self.clone();
         let (p, ps) = (path.to_string(), params.to_vec());
         std::thread::spawn(move || {
-            let _ = me.fetch_store(&p, &ps, &h);
+            mark_background();
+            wait_quiet();
+            let _ = me.fetch_once(&p, &ps, &h);
             me.refreshing.lock().unwrap_or_else(|e| e.into_inner()).remove(&h);
         });
     }
