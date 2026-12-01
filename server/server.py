@@ -49,6 +49,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # sibling modules (filters.py) when run from elsewhere
 import filters  # noqa: E402
 import prowlarr  # noqa: E402
+import accounts  # noqa: E402  (users, device tokens, pairing; gates every request once an owner exists)
 import episodes as episodes_mod  # noqa: E402
 
 BRAND = "Nimbus"  # <- rename the site here (and BRAND at the top of static/app.js)
@@ -6435,9 +6436,12 @@ def save_profiles(profiles):
     write_json(PROFILES_FILE, {"profiles": profiles})
 
 
-def profile_action(body):
+def profile_action(body, owner=None):
+    """owner = the signed-in user's id once accounts are set up (their profiles only); None = no accounts yet."""
     with STATE_LOCK:
-        profiles = load_profiles()
+        everyone = load_profiles()
+        profiles = [p for p in everyone if p.get("owner") == owner] if owner else everyone
+        others = [p for p in everyone if p.get("owner") != owner] if owner else []
         action = body.get("action")
         name = re.sub(r"[\x00-\x1f<>]", "", str(body.get("name", ""))).strip()[:20]
         color = int(body.get("color", 0)) % AVATAR_COLORS
@@ -6448,9 +6452,11 @@ def profile_action(body):
             if not name:
                 raise ValueError("Give the profile a name")
             pid = "p" + str(int(time.time() * 1000))[-9:]
-            while any(p["id"] == pid for p in profiles):   # two profiles made in the same millisecond
+            while any(p["id"] == pid for p in everyone):   # two profiles made in the same millisecond
                 pid = "p" + str(int(pid[1:]) + 1)[-9:]
             profiles.append({"id": pid, "name": name, "color": color, "face": face, "kids": bool(body.get("kids"))})
+            if owner:
+                profiles[-1]["owner"] = owner
         elif action == "update":
             for p in profiles:
                 if p["id"] == body.get("id"):
@@ -6459,8 +6465,9 @@ def profile_action(body):
                     p["color"], p["face"], p["kids"] = color, face, bool(body.get("kids"))
         elif action == "delete":
             pid = body.get("id")
+            mine = any(p["id"] == pid for p in profiles)
             profiles = [p for p in profiles if p["id"] != pid]
-            f = state_file(pid)
+            f = state_file(pid) if mine else None
             if f and f.exists():
                 f.unlink()
             try:
@@ -6469,7 +6476,7 @@ def profile_action(body):
                 pass
         else:
             raise ValueError("Unknown action")
-        save_profiles(profiles)
+        save_profiles(others + profiles)
         return {"ok": True, "profiles": profiles}
 
 
@@ -7324,6 +7331,19 @@ def start_encoder():
         print("  Encoder queue unavailable:", e)
 
 
+_SERVING_PORT = [None]   # set in main() once the socket is bound (pairing links need it)
+
+
+def _drop_profile(pid):
+    """Remove one profile and its state, whoever owns it (used when an account is deleted)."""
+    owner = next((p.get("owner") for p in load_profiles() if p["id"] == pid), None)
+    profile_action({"action": "delete", "id": pid}, owner)
+
+
+accounts.init(DATA, brand=BRAND, version=APP_VERSION, port=lambda: _SERVING_PORT[0], load_profiles=load_profiles,
+              save_profiles=save_profiles, profile_lock=STATE_LOCK, drop_profile=_drop_profile)
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = BRAND.title() + "/1.0"
     protocol_version = "HTTP/1.1"
@@ -7507,11 +7527,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self.is_local_host() or not re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?", host, re.I):
             return False
         origin = self.headers.get("Origin")
-        return not origin or origin.lower() in ("http://" + host.lower(), "https://" + host.lower())
+        if origin and origin.lower() not in ("http://" + host.lower(), "https://" + host.lower()):
+            return False
+        a = getattr(self, "auth", None)   # with accounts on, the person at this computer must also be owner/admin
+        return a is None or not a.active or a.admin
 
     def can_manage(self):
         """Uploads/edits are only allowed from the host computer (or your own Tailscale devices),
-        never from public visitors coming in through Tailscale Funnel or the LAN."""
+        never from public visitors coming in through Tailscale Funnel or the LAN.
+        Once accounts are set up (accounts.py): this computer acting as the owner, or a signed-in owner/admin."""
+        return accounts.can_manage(self, self._can_manage_legacy())
+
+    def _can_manage_legacy(self):
         if load_config().get("allow_remote_manage"):
             return True
         if self.headers.get("Tailscale-Funnel-Request"):
@@ -7522,7 +7549,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def do_DELETE(self):   # only the accounts API uses DELETE / PATCH
+        if not accounts.gate(self):
+            self.send_error_json(404, "Unknown endpoint")
+
+    do_PATCH = do_DELETE
+
     def do_GET(self):
+        if accounts.gate(self):   # accounts API, or "sign in first" once an owner exists
+            return
         url = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(url.path)
         try:
@@ -7702,7 +7737,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     lib["reviewFiles"] = len(_rv)
                 return self.send_json(lib)
             if path == "/api/profiles":
-                return self.send_json({"profiles": load_profiles()})
+                owner = accounts.profile_owner(self)   # with accounts: only the signed-in person's profiles
+                return self.send_json({"profiles": [p for p in load_profiles() if not owner or p.get("owner") == owner]})
             if path == "/api/subs/config":
                 return self.send_json(subs_config())
             if path == "/api/subs/search":
@@ -7901,6 +7937,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n).decode("utf-8") or "{}")
 
     def do_POST(self):
+        if accounts.gate(self):
+            return
         url = urllib.parse.urlparse(self.path)
         path = url.path
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
@@ -8053,10 +8091,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if n > 10000:
                     raise ValueError("Too big")
                 body = self.read_body_json()
-                if body.get("action") == "delete" and not self.can_manage():
+                owner = accounts.profile_owner(self)
+                if body.get("action") == "delete" and not owner and not self.can_manage():
                     # public visitors (Tailscale Funnel) can make and use profiles, but never wipe someone's progress
                     return self.send_error_json(403, "Profiles can only be deleted on the computer running " + BRAND)
-                return self.send_json(profile_action(body))
+                return self.send_json(profile_action(body, owner))
             if path == "/api/state":
                 if n > 2_000_000:
                     raise ValueError("Too big")
@@ -8363,6 +8402,7 @@ def main():
     SHOWS.mkdir(parents=True, exist_ok=True)
     host = "0.0.0.0" if "--lan" in sys.argv else "127.0.0.1"
     httpd, port = bind_or_hand_off(host)
+    _SERVING_PORT[0] = port if httpd else None
     if httpd is None:
         sys.exit(port)   # bind_or_hand_off returns an exit code here: 10 handed off, 11 older one running, 12 no port
     url = f"http://localhost:{port}"
