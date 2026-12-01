@@ -2597,11 +2597,52 @@ def catalog_details(kind, tid):
     base["originalLanguage"] = LANG_NAMES.get(d.get("original_language") or "", d.get("original_language") or "")
     base["spokenLanguages"] = [x.get("english_name") or x.get("name") for x in d.get("spoken_languages", []) if x.get("english_name") or x.get("name")]
     base["recommendations"] = norm_list((d.get("recommendations") or {}).get("results"), k, 12)
+    if not is_show:   # previous / next film in its TMDB collection (TV has no reliable sequel data)
+        try:
+            base["collection"] = collection_neighbours(d, int(tid))
+        except Exception:
+            base["collection"] = None
     if is_show:
         base["tmdbSeasons"] = [{"season": s["season_number"], "name": s.get("name"), "episodes": s.get("episode_count")}
                                for s in d.get("seasons", []) if s.get("season_number", 0) > 0]
     return base
 
+
+
+def collection_neighbours(d, tid):
+    """{name, index, total, prev, next} for a film in a TMDB collection, ordered by release date. Parts with no
+    release date (unannounced / not mainline) are skipped; a dated future part is kept with comingYear."""
+    bc = d.get("belongs_to_collection")
+    if not isinstance(bc, dict) or not bc.get("id"):
+        return None
+    c = tmdb_cached(f"/collection/{int(bc['id'])}", None, ttl=7 * 86400) or {}
+    parts = [x for x in (c.get("parts") or []) if isinstance(x, dict) and x.get("id")]
+    parts = [x for x in parts if x.get("release_date") or x.get("id") == tid]
+    seen, uniq = set(), []
+    for x in parts:
+        if x["id"] not in seen:
+            seen.add(x["id"])
+            uniq.append(x)
+    uniq.sort(key=lambda x: (x.get("release_date") or "9999-99-99", x["id"]))
+    idx = next((i for i, x in enumerate(uniq) if x["id"] == tid), None)
+    if idx is None or len(uniq) < 2:
+        return None
+    today = time.strftime("%Y-%m-%d")
+
+    def one(x):
+        n = norm(dict(x, media_type="movie"), "movie")
+        if not n:
+            return None
+        rd = x.get("release_date") or ""
+        if rd > today:
+            n["comingYear"] = rd[:4]
+        return n
+    prev = one(uniq[idx - 1]) if idx > 0 else None
+    nxt = one(uniq[idx + 1]) if idx + 1 < len(uniq) else None
+    if not prev and not nxt:
+        return None
+    return {"id": int(bc["id"]), "name": c.get("name") or bc.get("name") or "", "index": idx + 1, "total": len(uniq),
+            "prev": prev, "next": nxt}
 
 
 # ---------------------------------------------------------------- people (cast & crew pages)

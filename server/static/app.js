@@ -2935,6 +2935,7 @@ function renderModalBody(t, d) {
       </div>
     </div>
     ${t.type === "show" ? `<div class="md-section" id="mdEpisodes"></div>` : ""}
+    <div class="md-section seq-section" style="display:none"><h3 class="seq-head"></h3><div class="seq-grid"></div></div>
     <div class="md-section more-section" style="display:none"><h3>More Like This</h3><div class="more-grid"></div></div>
     <div class="md-section md-about" id="mdAbout">
       <h3>About <b>${esc(x.title)}</b></h3>
@@ -2952,6 +2953,7 @@ function renderModalBody(t, d) {
     else if (d?.tmdbSeasons?.length) renderCatalogEpisodes(t, d, d.tmdbSeasons[0].season);
     else $("#mdEpisodes").remove();
   }
+  fillSequels(body, t, d);
   const recs = (d?.recommendations || []).map(resolve).filter((r) => r.id !== t.id);
   const more = recs.length ? recs.slice(0, 9) : moreLikeThis(t);
   const mg = body.querySelector(".more-grid");
@@ -2966,6 +2968,28 @@ function renderModalBody(t, d) {
     c.onclick = () => { $("#modalWrap").scrollTo({ top: 0, behavior: "smooth" }); openModal(y, true); };
     mg.append(c);
   });
+}
+// Previous / next film in the same TMDB collection (films only), above More Like This.
+function fillSequels(body, t, d) {
+  const sec = body.querySelector(".seq-section"), col = d?.collection;
+  if (!sec || t.type === "show" || !col || !(col.prev || col.next)) return;
+  sec.querySelector(".seq-head").innerHTML = `${esc(col.name || "Film series")}${col.index && col.total ? ` <span class="seq-pos">· Film ${col.index} of ${col.total}</span>` : ""}`;
+  const grid = sec.querySelector(".seq-grid");
+  [["Previous", col.prev], ["Next", col.next]].forEach(([label, raw]) => {
+    if (!raw) return;
+    const y = resolve(raw);
+    const when = raw.comingYear ? `Coming ${esc(raw.comingYear)}` : esc(y.year || "");
+    const c = h(`<div class="more-card seq-card${y.available ? "" : " unavailable"}"><span class="seq-label">${label}</span><div class="mc-img"></div>
+      <div class="mc-body"><p class="seq-title">${esc(y.title || "")}</p>
+        <div class="mc-meta">${ratingBadge(certOf(y), "sm")}${HD_BADGE(y)}<span class="mc-year">${when}</span>${y.available ? `<span class="seq-have">In your library</span>` : ""}
+        <button class="round-btn mc-add" title="${inList(y) ? "Remove from My List" : "Add to My List"}">${inList(y) ? I.check : I.plus}</button></div>
+        <p>${esc((y.description || "").slice(0, 120))}${(y.description || "").length > 120 ? "…" : ""}</p></div></div>`);
+    c.querySelector(".mc-img").append(cardEl(y, { noOpen: true, runtime: true }));
+    c.querySelector(".mc-add").onclick = (e) => { e.stopPropagation(); const b = e.currentTarget; listBtn(y, b, (on) => { b.innerHTML = on ? I.check : I.plus; }); };
+    c.onclick = () => { $("#modalWrap").scrollTo({ top: 0, behavior: "smooth" }); openModal(y, true); };
+    grid.append(c);
+  });
+  if (grid.children.length) sec.style.display = "";
 }
 function seasonPicker(seasons, cur, onPick) {
   // a Netflix-style dropdown: outlined box with the season name and a caret
