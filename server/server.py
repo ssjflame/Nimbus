@@ -2299,6 +2299,8 @@ def available_rows(page="home", own_cap=0, exclude=(), recommend=True):
         own = [i for _, i in mine]
         if own_cap:
             own = own[:own_cap]
+        elif key == "popular":
+            own = own[:24]                # "all" would make Popular simply your whole library: keep your 24 most popular
         fill = []
         if recommend and len(own) < AVAIL_ROW_LEN:
             pools = [got.get((key, j[1], json.dumps(j[2], sort_keys=True)), []) for j in srcs if j[0] in kinds]

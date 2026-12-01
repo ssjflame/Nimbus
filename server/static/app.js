@@ -1311,7 +1311,7 @@ function rowEl(title, items, opts = {}) {
     const K = Math.min(all.length, Math.ceil(v / st) * 2 + 3);
     const clone = (i) => { const el = makeTile(all[i], i); el.classList.add("clone"); el.setAttribute("aria-hidden", "true"); el.querySelectorAll("[tabindex]").forEach((x) => x.tabIndex = -1); return el; };
     const head = document.createDocumentFragment();
-    for (let i = all.length - K; i < all.length; i++) head.append(clone(i));
+    for (let i = all.length - K; i < all.length; i++) { const c = clone(i); c.classList.add("clone-head"); head.append(c); }
     for (let i = 0; i < K; i++) track.append(clone(i));
     track.prepend(head);
     LP.on = true; LP.K = K; LP.base = K * st; LP.W = all.length * st;
@@ -1343,6 +1343,7 @@ function rowEl(title, items, opts = {}) {
     track.style.transform = `translateX(${-offset}px)`;
     if (offset > 0) warmAhead();
     if (LP.on) {
+      track.classList.toggle("loop-moved", LP.moved);   // until then the copies in front stay invisible (no peeking card)
       L.classList.toggle("hidden", !LP.moved);   // like Netflix: the back arrow appears once you've moved
       R.classList.remove("hidden");
       const v = view() || 1, pages = Math.max(1, Math.ceil(LP.W / v - 0.05));
@@ -2365,7 +2366,9 @@ function renderBrowse(app, kind) {
           loadMore: r.numbered ? null : (p) => fetchJSON(`/api/catalog/row?key=${encodeURIComponent(r.key)}&page=${p}`).then((j) => {
             const res = j.results || [];
             res.forEach((it) => CAT.set(it.id, it));
-            return { items: res.filter((x) => !onPage.has(x.id) && !isUnreleased(x) === !j.comingSoon).map(resolve), end: !res.length || p >= (j.total_pages || 1) };
+            const fresh = res.filter((x) => !onPage.has(x.id) && !isUnreleased(x) === !j.comingSoon);
+            fresh.forEach((x) => onPage.add(x.id));
+            return { items: fresh.map(resolve), end: !res.length || p >= (j.total_pages || 1) };
           }) }));
         if (i === 2 && !kind && ONLINE) body.append(franchiseRow(page));
       });
@@ -2409,7 +2412,7 @@ async function availableRowsData(page, mode) {
     };
     const recs = await Promise.all(rows.map((r) => recFor(r).catch(() => null)));
     rows = rows.map((r, i) => {
-      const src = recs[i] || r.fill, fill = [], seen = new Set(r.own.map((t) => t.id));
+      const src = recs[i] ? [...recs[i], ...r.fill] : r.fill, fill = [], seen = new Set(r.own.map((t) => t.id));   // recs first; the server's picks top up a short row
       for (const it of src) {
         if (r.own.length + fill.length >= AV_LEN) break;
         if (!it || !it.id || seen.has(it.id) || excl.has(it.id) || (used.get(it.id) || 0) >= 2 || OWNED.get(ownedKey(it))) continue;
