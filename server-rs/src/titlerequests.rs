@@ -71,7 +71,7 @@ pub fn init(data_dir: &std::path::Path) {
 }
 
 fn blank() -> Value {
-    json!({"requests": [], "settings": {"limit": DEFAULT_LIMIT}, "seq": 0})
+    json!({"requests": [], "settings": {"limit": DEFAULT_LIMIT}, "seq": 0, "outbox": []})
 }
 
 fn mtime_of(s: &Store) -> Option<std::time::SystemTime> {
@@ -93,6 +93,8 @@ fn load(s: &mut Store) -> &mut Value {
                         }
                     }
                     d["seq"] = json!(raw.get("seq").and_then(|x| x.as_i64()).unwrap_or(0));
+                    let ob: Vec<Value> = raw.get("outbox").and_then(|r| r.as_array()).cloned().unwrap_or_default().into_iter().filter(|o| o.is_object() && truthy(o.get("id")) && o.get("targets").map(|t| t.is_object()).unwrap_or(false)).collect();
+                    d["outbox"] = json!(ob);
                 }
             }
         }
@@ -365,7 +367,22 @@ fn listing(app: &App, req: &Req, a: &Auth, pid: &str) -> Result<Value, RequestEr
     let all: Vec<Value> = d["requests"].as_array().cloned().unwrap_or_default();
     let mut rows: Vec<&Value> = all.iter().filter(|r| approver || asked_by(r, &who_key)).collect();
     rows.sort_by(|x, y| num(y.get("updated")).partial_cmp(&num(x.get("updated"))).unwrap_or(std::cmp::Ordering::Equal));
-    let out: Vec<Value> = rows.iter().map(|r| public(r, &who_key, approver)).collect();
+    let mut out: Vec<Value> = rows.iter().map(|r| public(r, &who_key, approver)).collect();
+    if !who_key.is_empty() {
+        // where my requests went: this server and / or linked servers
+        let mut boxes: Vec<Value> = d["outbox"].as_array().map(|a| a.iter().filter(|o| o["who"] == json!(who_key)).cloned().collect()).unwrap_or_default();
+        for (row, r) in out.iter_mut().zip(rows.iter()) {
+            if row["mine"] == json!(true) {
+                let pos = boxes.iter().position(|o| o["kind"] == r["kind"] && o["tmdbId"] == r["tmdbId"]);
+                let o = pos.map(|i| boxes.remove(i));
+                *row = out_public(o.as_ref(), Some(row.clone()));
+            }
+        }
+        let mut extra: Vec<Value> = boxes.iter().map(|o| out_public(Some(o), None)).collect();
+        extra.sort_by(|x, y| num(y.get("updated")).partial_cmp(&num(x.get("updated"))).unwrap_or(std::cmp::Ordering::Equal));
+        extra.extend(out);
+        out = extra;
+    }
     let mine_open = all.iter().filter(|r| status_of(r) == "pending" && asked_by(r, &who_key)).count();
     let pending = if approver { out.iter().filter(|r| r["status"] == json!("pending")).count() } else { 0 };
     Ok(json!({"requests": out, "canApprove": approver, "limit": limit_of(d), "open": mine_open, "pending": pending}))
@@ -457,6 +474,41 @@ fn create(app: &App, req: &Req, a: &Auth, pid: &str, body: &Value) -> Result<Val
             }
         }
     }
+    let (local, out_peers) = targets_arg(req, a, body)?;
+    let mut res: Option<Value> = None;
+    if local {
+        res = Some(create_local(app, &who_key, &name, approver, kind, tid, seasons.clone(), &note, &title, year, poster.clone())?);
+    }
+    let mut sent = json!({});
+    if !out_peers.is_empty() {
+        let oid = queue_out(&who_key, &name, kind, tid, seasons.clone(), &note, &title, year, poster.clone(), &out_peers);
+        for p in &out_peers {
+            flush_one(&oid, &py_str(p.get("id")));
+        }
+        let mut s = store();
+        let d = load(&mut s);
+        if let Some(o) = d["outbox"].as_array().and_then(|a| a.iter().find(|x| x["id"] == json!(oid))).cloned() {
+            if let Some(m) = o["targets"].as_object() {
+                for (k, v) in m {
+                    sent[k.as_str()] = v.get("status").cloned().unwrap_or(Value::Null);
+                }
+            }
+            res = Some(match res {
+                None => json!({"request": out_public(Some(&o), None), "merged": false}),
+                Some(mut r) => {
+                    r["request"] = out_public(Some(&o), Some(r["request"].clone()));
+                    r
+                }
+            });
+        }
+    }
+    let mut res = res.unwrap_or_else(|| json!({"request": Value::Null, "merged": false}));
+    res["sent"] = sent;
+    Ok(res)
+}
+
+fn create_local(app: &App, who_key: &str, name: &str, approver: bool, kind: &str, tid: i64, seasons: Option<Vec<i64>>, note: &str, title: &str, year: Option<i64>, poster: Option<String>) -> Result<Value, RequestError> {
+    let (who_key, name, note) = (who_key.to_string(), name.to_string(), note.to_string());
     let own = owned(&library_titles(app));
     if fulfilled(&json!({"kind": kind, "tmdbId": tid, "seasons": seasons}), &own) {
         return fail(409, "That's already in the library.");
@@ -616,6 +668,11 @@ fn download(app: &App, req: &Req, a: &Auth, pid: &str, rid: &str, _body: &Value)
 
 /// Requester takes their own ask back (the request goes when nobody wants it any more); approvers can remove it.
 fn withdraw(app: &App, req: &Req, a: &Auth, pid: &str, rid: &str) -> Result<Value, RequestError> {
+    withdraw_as(app, req, a, pid, rid, false)
+}
+
+/// own_only: only ever take this person's own ask back, even for an approver (cancel from "My requests").
+fn withdraw_as(app: &App, req: &Req, a: &Auth, pid: &str, rid: &str, own_only: bool) -> Result<Value, RequestError> {
     let approver = can_approve(app, req, a);
     let who_key = match who(app, a, pid) {
         Ok((w, _)) => w,
@@ -632,10 +689,10 @@ fn withdraw(app: &App, req: &Req, a: &Auth, pid: &str, rid: &str) -> Result<Valu
         let r = &mut load(&mut s)["requests"][i];
         let by = by_list(r);
         let mine = asked_by(r, &who_key);
-        if mine && (by.len() > 1 || !approver) {
+        if mine && (by.len() > 1 || !approver || own_only) {
             let rest: Vec<Value> = by.into_iter().filter(|b| b.get("who").and_then(|w| w.as_str()) != Some(who_key.as_str())).collect();
             r["by"] = json!(rest);
-        } else if approver {
+        } else if approver && !own_only {
             r["by"] = json!([]);
         } else {
             return fail(403, "That isn't your request.");
@@ -698,6 +755,411 @@ fn set_settings(app: &App, req: &Req, a: &Auth, body: &Value) -> Result<Value, R
     Ok(json!({ "limit": v }))
 }
 
+// ---------------------------------------------------------------- sending requests to linked servers
+// Same as titlerequests.py: a request can go to this server ("local") and / or linked servers that take requests from
+// this device. What went where lives in requests.json "outbox" (per person and title, a status per server); sends and
+// cancels that can't get through stay queued ("op") and are retried by sync_outbox (called from linked.rs).
+const OPEN_TARGET: [&str; 3] = ["sending", "pending", "approved"];
+
+fn server_name() -> String {
+    let n = crate::linked::server_name();
+    if n.is_empty() { "This server".to_string() } else { n }
+}
+
+/// Servers this person can send a request to: this one first, then linked servers that take requests.
+fn link_targets() -> Vec<Value> {
+    let mut out = vec![json!({"id": "local", "name": server_name(), "here": true, "online": true})];
+    for t in crate::linked::request_targets() {
+        out.push(json!({"id": t["id"], "name": t["name"], "here": false, "online": t["online"]}));
+    }
+    out
+}
+
+fn targets_arg(_req: &Req, _a: &Auth, body: &Value) -> Result<(bool, Vec<Value>), RequestError> {
+    let want = match body.get("targets") {
+        None | Some(Value::Null) => return Ok((true, vec![])),
+        Some(Value::Array(w)) if !w.is_empty() && w.len() <= 32 => w.iter().map(|x| py_str(Some(x))).collect::<Vec<String>>(),
+        _ => return fail(400, "Pick where to send the request."),
+    };
+    let avail = link_targets();
+    let mut peers: Vec<Value> = vec![];
+    for t in &want {
+        let hit = match avail.iter().find(|x| x["id"] == json!(t)) {
+            Some(h) => h.clone(),
+            None => return fail(403, "You can't send requests to that server."),
+        };
+        if t != "local" && !peers.iter().any(|p| p["id"] == json!(t)) {
+            peers.push(hit);
+        }
+    }
+    Ok((want.iter().any(|t| t == "local"), peers))
+}
+
+fn outbox_pos(d: &Value, oid: &str) -> Option<usize> {
+    d["outbox"].as_array().and_then(|a| a.iter().position(|x| x["id"] == json!(oid)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn queue_out(who_key: &str, name: &str, kind: &str, tid: i64, seasons: Option<Vec<i64>>, note: &str, title: &str, year: Option<i64>, poster: Option<String>, peers: &[Value]) -> String {
+    let t = now_ms();
+    let mut s = store();
+    let d = load(&mut s);
+    let pos = d["outbox"].as_array().and_then(|a| a.iter().position(|x| x["who"] == json!(who_key) && x["kind"] == json!(kind) && x["tmdbId"] == json!(tid)));
+    let i = match pos {
+        Some(i) => {
+            let o = &mut d["outbox"][i];
+            if kind == "show" {
+                let merged = merge_seasons(seasons_list(o), seasons.clone());
+                o["seasons"] = json!(merged);
+            }
+            if !note.is_empty() {
+                o["note"] = json!(note);
+            }
+            i
+        }
+        None => {
+            let seq = d.get("seq").and_then(|x| x.as_i64()).unwrap_or(0) + 1;
+            d["seq"] = json!(seq);
+            let o = json!({"id": format!("o{}", seq), "who": who_key, "name": name, "kind": kind, "tmdbId": tid, "title": title,
+                           "year": year, "poster": poster, "seasons": seasons, "note": note, "created": t, "targets": {}});
+            if !d["outbox"].is_array() {
+                d["outbox"] = json!([]);
+            }
+            let arr = d["outbox"].as_array_mut().expect("outbox");
+            arr.push(o);
+            arr.len() - 1
+        }
+    };
+    {
+        let o = &mut d["outbox"][i];
+        for p in peers {
+            let pid = py_str(p.get("id"));
+            let cur = o["targets"].get(&pid).cloned();
+            let open = cur.as_ref().map(|c| OPEN_TARGET.contains(&status_of(c)) && c["op"] != json!("cancel")).unwrap_or(false);
+            if open {
+                o["targets"][pid.as_str()]["op"] = json!("send");
+            } else {
+                let rid = cur.as_ref().filter(|c| c["op"] == json!("cancel")).and_then(|c| c.get("rid").cloned()).unwrap_or(Value::Null);
+                o["targets"][pid.as_str()] = json!({"name": p["name"], "status": "sending", "op": "send", "t": t, "rid": rid});
+            }
+        }
+        o["updated"] = json!(t);
+    }
+    let oid = py_str(d["outbox"][i].get("id"));
+    save(&mut s);
+    oid
+}
+
+/// Push one queued send / cancel to its server. Network outside the lock; result applied under it.
+fn flush_one(oid: &str, pid: &str) {
+    let (op, payload) = {
+        let mut s = store();
+        let d = load(&mut s);
+        let i = match outbox_pos(d, oid) { Some(i) => i, None => return };
+        let o = &d["outbox"][i];
+        let t = match o["targets"].get(pid) { Some(t) if t["op"].is_string() => t.clone(), _ => return };
+        let op = py_str(t.get("op"));
+        let payload = if op == "cancel" {
+            json!({"action": "cancel", "rid": t.get("rid"), "who": o["who"]})
+        } else {
+            json!({"action": "create", "who": o["who"], "name": o["name"], "kind": o["kind"], "tmdbId": o["tmdbId"], "title": o["title"],
+                   "year": o.get("year"), "poster": o.get("poster"), "seasons": o.get("seasons"), "note": o.get("note").cloned().unwrap_or(json!(""))})
+        };
+        (op, payload)
+    };
+    let (code, j) = crate::linked::peer_call(pid, "POST", "/api/link/treq", Some(&payload));
+    if code == 0 {
+        return; // offline: stays queued
+    }
+    let mut s = store();
+    let d = load(&mut s);
+    let i = match outbox_pos(d, oid) { Some(i) => i, None => return };
+    let t = now_ms();
+    {
+        let o = &mut d["outbox"][i];
+        let cur = match o["targets"].get(pid) { Some(c) if c["op"] == json!(op) => c.clone(), _ => return };
+        if op == "cancel" {
+            if [200, 401, 403, 404].contains(&code) {
+                if let Some(m) = o["targets"].as_object_mut() { m.remove(pid); }
+            } else {
+                return;
+            }
+        } else if code == 200 {
+            let mut c = cur;
+            c["status"] = json!(if truthy(j.get("status")) { py_str(j.get("status")) } else { "pending".to_string() });
+            c["rid"] = j.get("rid").cloned().unwrap_or(Value::Null);
+            c["op"] = Value::Null;
+            c["t"] = json!(t);
+            if let Some(m) = c.as_object_mut() { m.remove("error"); }
+            o["targets"][pid] = c;
+        } else if [401, 403, 409, 429].contains(&code) {
+            let mut c = cur;
+            c["status"] = json!(if code == 409 { "available" } else { "declined" });
+            c["op"] = Value::Null;
+            c["t"] = json!(t);
+            let e = if truthy(j.get("error")) { py_str(j.get("error")) } else { "That server didn't take the request.".to_string() };
+            c["error"] = json!(truncate_chars(&e, 200));
+            o["targets"][pid] = c;
+        } else {
+            return;
+        }
+        o["updated"] = json!(t);
+    }
+    if d["outbox"][i]["targets"].as_object().map(|m| m.is_empty()).unwrap_or(true) {
+        if let Some(a) = d["outbox"].as_array_mut() { a.remove(i); }
+    }
+    save(&mut s);
+}
+
+/// Retry queued sends / cancels and ask linked servers how open requests are doing.
+pub fn sync_outbox() {
+    let (todo, ask) = {
+        let mut s = store();
+        if s.file.is_none() {
+            return;
+        }
+        let d = load(&mut s);
+        let mut todo: Vec<(String, String)> = vec![];
+        let mut ask: HashMap<String, Vec<Value>> = HashMap::new();
+        for o in d["outbox"].as_array().cloned().unwrap_or_default() {
+            for (pid, t) in o["targets"].as_object().cloned().unwrap_or_default() {
+                if t["op"].is_string() {
+                    todo.push((py_str(o.get("id")), pid));
+                } else if truthy(t.get("rid")) && matches!(status_of(&t), "pending" | "approved") {
+                    ask.entry(pid).or_default().push(t["rid"].clone());
+                }
+            }
+        }
+        (todo, ask)
+    };
+    for (oid, pid) in todo {
+        flush_one(&oid, &pid);
+    }
+    for (pid, rids) in ask {
+        let rids: Vec<Value> = rids.into_iter().take(500).collect();
+        let (code, j) = crate::linked::peer_call(&pid, "POST", "/api/link/treq", Some(&json!({"action": "status", "rids": rids})));
+        let stmap = match j.get("status").and_then(|x| x.as_object()) { Some(m) if code == 200 => m.clone(), _ => continue };
+        let mut s = store();
+        let d = load(&mut s);
+        let mut changed = false;
+        if let Some(arr) = d["outbox"].as_array_mut() {
+            for o in arr.iter_mut() {
+                let t = match o["targets"].get_mut(&pid) { Some(t) => t, None => continue };
+                if t["op"].is_string() {
+                    continue;
+                }
+                let rid = py_str(t.get("rid"));
+                let st = match stmap.get(&rid).and_then(|x| x.as_str()) { Some(x) => if x == "gone" { "declined" } else { x }, None => continue };
+                if STATUSES.contains(&st) && status_of(t) != st {
+                    t["status"] = json!(st);
+                    t["t"] = json!(now_ms());
+                    if st == "declined" {
+                        if let Some(r) = j.get("reasons").and_then(|x| x.get(&rid)).filter(|r| truthy(Some(*r))) {
+                            t["reason"] = json!(text(Some(r), 280));
+                        }
+                    }
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            save(&mut s);
+        }
+    }
+}
+
+fn target_view(pid: &str, t: &Value) -> Value {
+    let syncing = t["op"].is_string();
+    let mut out = json!({"id": pid, "name": if truthy(t.get("name")) { t["name"].clone() } else { json!("Linked server") },
+                         "status": if t["op"] == json!("cancel") { json!("cancelled") } else { t.get("status").cloned().unwrap_or(Value::Null) },
+                         "syncing": syncing});
+    if truthy(t.get("reason")) {
+        out["reason"] = t["reason"].clone();
+    } else if truthy(t.get("error")) {
+        out["reason"] = t["error"].clone();
+    }
+    out
+}
+
+/// One "my requests" row: the local request (if any) plus where else it went.
+fn out_public(o: Option<&Value>, local: Option<Value>) -> Value {
+    let is_local = local.is_some();
+    let (mut row, mut targets) = match local {
+        Some(l) => {
+            let here = json!({"id": "local", "name": server_name(), "status": l["status"], "syncing": false});
+            (l, vec![here])
+        }
+        None => {
+            let o = o.expect("outbox row");
+            let kind = py_str(o.get("kind"));
+            (json!({"id": o["id"], "key": format!("tmdb:{}:{}", kind, o["tmdbId"].as_i64().unwrap_or(0)), "tmdbId": o["tmdbId"], "kind": kind,
+                    "title": o.get("title").cloned().unwrap_or(json!("")), "year": o.get("year"), "poster": o.get("poster"), "seasons": o.get("seasons"),
+                    "created": o.get("created"), "updated": o.get("updated"), "mine": true, "by": [], "wanted": 1, "others": 0}), vec![])
+        }
+    };
+    if let Some(m) = o.and_then(|o| o["targets"].as_object()) {
+        for (pid, t) in m {
+            targets.push(target_view(pid, t));
+        }
+    }
+    if !is_local {
+        let sts: Vec<String> = targets.iter().map(|t| py_str(t.get("status"))).collect();
+        let st = ["available", "approved", "pending", "sending", "declined", "cancelled"].into_iter().find(|s| sts.iter().any(|x| x == s)).unwrap_or("pending");
+        row["status"] = json!(st);
+        row["remote"] = json!(true);
+    }
+    row["targets"] = json!(targets);
+    row
+}
+
+/// Requester takes back their request on some or all servers it went to: {targets: [...]} or {all: true}.
+fn cancel(app: &App, req: &Req, a: &Auth, pid: &str, rid: &str, body: &Value) -> Result<Value, RequestError> {
+    let (who_key, _) = who(app, a, pid)?;
+    let every = body.get("all") == Some(&Value::Bool(true)) || body.get("targets").map(|v| v.is_null()).unwrap_or(true);
+    let want: HashSet<String> = body.get("targets").and_then(|v| v.as_array()).map(|a| a.iter().map(|x| py_str(Some(x))).collect()).unwrap_or_default();
+    let (oid, peers, local_id) = {
+        let mut s = store();
+        let d = load(&mut s);
+        let reqs = d["requests"].as_array().cloned().unwrap_or_default();
+        let mut local = reqs.iter().find(|x| x["id"] == json!(rid)).cloned();
+        let mut opos = outbox_pos(d, rid);
+        if let (Some(l), None) = (&local, opos) {
+            opos = d["outbox"].as_array().and_then(|a| a.iter().position(|x| x["who"] == json!(who_key) && x["kind"] == l["kind"] && x["tmdbId"] == l["tmdbId"]));
+        }
+        if let Some(i) = opos {
+            if d["outbox"][i]["who"] != json!(who_key) {
+                return fail(403, "That isn't your request.");
+            }
+            if local.is_none() {
+                let o = &d["outbox"][i];
+                local = reqs.iter().find(|x| x["kind"] == o["kind"] && x["tmdbId"] == o["tmdbId"] && asked_by(x, &who_key)).cloned();
+            }
+        }
+        if local.is_none() && opos.is_none() {
+            return fail(404, "That request is gone.");
+        }
+        if opos.is_none() && !local.as_ref().map(|l| asked_by(l, &who_key)).unwrap_or(false) {
+            return fail(403, "That isn't your request.");
+        }
+        let mut peers: Vec<String> = vec![];
+        let mut oid = None;
+        if let Some(i) = opos {
+            oid = Some(py_str(d["outbox"][i].get("id")));
+            let keys: Vec<String> = d["outbox"][i]["targets"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+            for p in keys {
+                if !(every || want.contains(&p)) {
+                    continue;
+                }
+                let t = d["outbox"][i]["targets"][p.as_str()].clone();
+                if !truthy(t.get("rid")) && t["op"] == json!("send") && t["status"] == json!("sending") {
+                    if let Some(m) = d["outbox"][i]["targets"].as_object_mut() { m.remove(&p); } // never got there
+                } else {
+                    d["outbox"][i]["targets"][p.as_str()]["op"] = json!("cancel");
+                    peers.push(p);
+                }
+            }
+            if d["outbox"][i]["targets"].as_object().map(|m| m.is_empty()).unwrap_or(true) {
+                if let Some(arr) = d["outbox"].as_array_mut() { arr.remove(i); }
+            }
+            save(&mut s);
+        }
+        let local_id = local.filter(|l| (every || want.contains("local")) && asked_by(l, &who_key)).map(|l| py_str(l.get("id")));
+        (oid, peers, local_id)
+    };
+    if let Some(l) = &local_id {
+        withdraw_as(app, req, a, pid, l, true)?;
+    }
+    if let Some(o) = &oid {
+        for p in &peers {
+            flush_one(o, p);
+        }
+    }
+    let mut done: Vec<String> = if local_id.is_some() { vec!["local".to_string()] } else { vec![] };
+    done.extend(peers);
+    Ok(json!({"ok": true, "cancelled": done}))
+}
+
+/// A linked server relays one of its people's requests (signed; linked.rs checked this device may ask).
+pub fn peer_receive(app: &App, peer_id: &str, peer_name: &str, body: &Value) -> (u16, Value) {
+    let action = py_str(body.get("action"));
+    if action == "status" {
+        let rids: HashSet<String> = body.get("rids").and_then(|v| v.as_array()).map(|a| a.iter().take(500).map(|x| py_str(Some(x))).collect()).unwrap_or_default();
+        let pre = format!("l:{}:", peer_id);
+        let mut s = store();
+        let d = load(&mut s);
+        let mut out = serde_json::Map::new();
+        for r in &rids {
+            out.insert(r.clone(), json!("gone"));
+        }
+        let mut reasons = serde_json::Map::new();
+        for r in d["requests"].as_array().cloned().unwrap_or_default() {
+            let id = py_str(r.get("id"));
+            if rids.contains(&id) && by_list(&r).iter().any(|b| b.get("who").and_then(|w| w.as_str()).map(|w| w.starts_with(&pre)).unwrap_or(false)) {
+                out.insert(id.clone(), json!(status_of(&r)));
+                if truthy(r.get("reason")) {
+                    reasons.insert(id, r["reason"].clone());
+                }
+            }
+        }
+        return (200, json!({"status": out, "reasons": reasons}));
+    }
+    let who_key = format!("l:{}:{}", peer_id, text(body.get("who"), 80));
+    if action == "cancel" {
+        let rid = py_str(body.get("rid"));
+        let mut s = store();
+        let d = load(&mut s);
+        let i = match d["requests"].as_array().and_then(|a| a.iter().position(|x| x["id"] == json!(rid) && asked_by(x, &who_key))) {
+            Some(i) => i,
+            None => return (404, json!({"error": "That request is gone."})),
+        };
+        let rest: Vec<Value> = by_list(&d["requests"][i]).into_iter().filter(|b| b.get("who").and_then(|w| w.as_str()) != Some(who_key.as_str())).collect();
+        if rest.is_empty() {
+            if let Some(a) = d["requests"].as_array_mut() { a.remove(i); }
+        } else {
+            d["requests"][i]["by"] = json!(rest);
+            d["requests"][i]["updated"] = json!(now_ms());
+        }
+        save(&mut s);
+        return (200, json!({"ok": true}));
+    }
+    if action != "create" {
+        return (400, json!({"error": "Unknown action."}));
+    }
+    let kind = match body.get("kind").and_then(|k| k.as_str()) {
+        Some("show") => "show",
+        Some("movie") => "movie",
+        _ => return (400, json!({"error": "That title can't be requested."})),
+    };
+    let tid = match int_strict(body.get("tmdbId")) {
+        Some(n) if n > 0 && n < 1_000_000_000 => n,
+        _ => return (400, json!({"error": "That title can't be requested."})),
+    };
+    let seasons = if kind == "show" {
+        match seasons_arg(body.get("seasons")) { Ok(s) => s, Err(e) => return (e.code, json!({"error": e.msg})) }
+    } else {
+        None
+    };
+    let det: Option<Value> = match DETAILS.get() {
+        Some(f) => f(app, kind, tid),
+        None => default_details(app, kind, tid),
+    };
+    let det_title = det.as_ref().and_then(|d| d.get("title")).filter(|t| truthy(Some(*t)));
+    let title = text(det_title.or_else(|| body.get("title")), 200);
+    if title.is_empty() {
+        return (400, json!({"error": "That title can't be requested right now."}));
+    }
+    let det_year = det.as_ref().and_then(|d| d.get("year")).filter(|y| truthy(Some(*y)));
+    let year = int_strict(det_year.or_else(|| body.get("year"))).filter(|y| (1870..=2200).contains(y));
+    let poster: Option<String> = det.as_ref().and_then(|d| d.get("poster")).filter(|p| truthy(Some(*p))).map(|p| py_str(Some(p)));
+    let who_name = text(body.get("name"), 60);
+    let pn = text(Some(&json!(peer_name)), 60);
+    let name = format!("{} ({})", if who_name.is_empty() { "Someone".to_string() } else { who_name }, if pn.is_empty() { "linked server".to_string() } else { pn });
+    match create_local(app, &who_key, &name, false, kind, tid, seasons, &text(body.get("note"), 280), &title, year, poster) {
+        Ok(r) => (200, json!({"rid": r["request"]["id"], "status": r["request"]["status"]})),
+        Err(e) => (e.code, json!({"error": e.msg})),
+    }
+}
+
 // ---------------------------------------------------------------- HTTP
 pub fn handles(path: &str) -> bool {
     path == "/api/requests" || path.starts_with("/api/requests/")
@@ -716,6 +1178,9 @@ pub fn route(app: &App, req: &Req, a: &Auth) -> Option<Resp> {
     let rest = req.path["/api/requests".len()..].trim_matches('/').to_string();
     let res: Result<Value, RequestError> = (|| {
         if method == "GET" || method == "HEAD" {
+            if rest == "targets" {
+                return Ok(json!({"targets": link_targets()}));
+            }
             if !rest.is_empty() {
                 return fail(404, "Unknown endpoint");
             }
@@ -741,6 +1206,10 @@ pub fn route(app: &App, req: &Req, a: &Auth) -> Option<Resp> {
             }
             if let Some(rid) = rest.strip_suffix("/download") {
                 return download(app, req, a, &pid, rid.trim_matches('/'), &body);
+            }
+            if let Some(id) = rest.strip_suffix("/cancel") {
+                // requester: take it back here and / or on linked servers
+                return cancel(app, req, a, &pid, id.trim_matches('/'), &body);
             }
             if body.get("withdraw") == Some(&Value::Bool(true)) {
                 // for clients that can't send DELETE
