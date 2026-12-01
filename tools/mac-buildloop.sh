@@ -41,6 +41,29 @@ tools() {
     echo "server-rs build folder: $(du -sh "$ROOT/server-rs/target" 2>/dev/null | awk '{print $1}')"
     echo "head: $(git rev-parse --short HEAD)"; } > "$LOGS/tools.txt"
 }
+# Screenshots of every display (a foldable has two: cover and inner) plus the app's own log lines and any crash.
+# Fixed adb commands only; files go through /data/local/tmp + adb pull so warnings never end up inside a PNG.
+capture_phone() {
+  rm -f "$LOGS"/screen*.png
+  { adb shell cmd display get-displays 2>&1; echo "--- wm size"; adb shell wm size 2>&1; echo "--- device state"; adb shell cmd device_state print-state 2>&1; } > "$LOGS/displays.txt"
+  ids=$(adb shell dumpsys SurfaceFlinger --display-id 2>/dev/null | tr -d '\r' | grep -oE 'Display [0-9]+' | awk '{print $2}')
+  n=0
+  if [ -z "$ids" ]; then
+    adb shell screencap -p /data/local/tmp/nimbus_screen.png > /dev/null 2>&1 && adb pull /data/local/tmp/nimbus_screen.png "$LOGS/screen_0.png" > /dev/null 2>&1
+  else
+    for id in $ids; do
+      adb shell screencap -d "$id" -p "/data/local/tmp/nimbus_screen_$n.png" > /dev/null 2>&1 && adb pull "/data/local/tmp/nimbus_screen_$n.png" "$LOGS/screen_$n.png" > /dev/null 2>&1
+      adb shell rm -f "/data/local/tmp/nimbus_screen_$n.png" > /dev/null 2>&1
+      n=$((n + 1))
+    done
+  fi
+  adb shell rm -f /data/local/tmp/nimbus_screen.png > /dev/null 2>&1
+  pid=$(adb shell pidof "$APP_ID" 2>/dev/null | tr -d '\r')
+  if [ -n "$pid" ]; then adb logcat -d -t 400 --pid="$pid" '*:W' > "$LOGS/logcat.txt" 2>&1
+  else echo "the app is not running (pidof $APP_ID found nothing): it may have crashed on start" > "$LOGS/logcat.txt"; fi
+  adb logcat -d -b crash -t 200 > "$LOGS/logcat_crash.txt" 2>&1
+}
+
 build_android() {
   if low_disk "android"; then return; fi
   status "android: building $(git rev-parse --short HEAD)"
@@ -53,10 +76,9 @@ build_android() {
       status "android: installed on phone"
       adb logcat -c 2>/dev/null
       adb shell monkey -p "$APP_ID" 1 > /dev/null 2>&1
-      sleep 6
-      adb exec-out screencap -p > "$LOGS/screen.png" 2>/dev/null
-      adb logcat -d -t 300 '*:E' > "$LOGS/logcat.txt" 2>/dev/null
-      status "android: opened on phone, screenshot + log saved"
+      sleep 4
+      capture_phone
+      status "android: opened on phone, screenshots + logs saved"
     fi
   fi
   status "android: exit $ARC"
