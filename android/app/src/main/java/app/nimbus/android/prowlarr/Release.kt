@@ -144,6 +144,7 @@ data class ReleaseFilters(
 
 fun sizeText(n: Long?): String = when {
     n == null || n <= 0 -> "—"
+    n >= 1_000_000_000_000L -> "%.1f TB".format(n / 1e12)
     n >= 1_000_000_000L -> "%.1f GB".format(n / 1e9)
     else -> "${n / 1_000_000} MB"
 }

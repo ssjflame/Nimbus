@@ -41,7 +41,8 @@ data class DownloadPlan(val headline: String, val sizeLine: String, val warning:
             val sizeLine = listOf(size, "${gb(free)} free on this device").filter { it.isNotEmpty() }.joinToString("  ·  ")
             val wontFit = count > 0 && bytes > 0 && bytes > free - 500_000_000L
             val warning = when {
-                wontFit -> "There isn't enough room on this device. Untick some, or free up space first."
+                wontFit && total > 1 -> "There isn't enough room on this device. Untick some, or free up space first."
+                wontFit -> "There isn't enough room on this device. Free up space first."
                 count > 0 && metered && wifiOnly -> "You're on mobile data. This will wait and start by itself on Wi-Fi."
                 count > 0 && metered -> "You're on mobile data, and this will use ${if (bytes > 0) gb(bytes) else "a lot"} of it."
                 count > 0 && bytes > 0 && free - bytes < 5_000_000_000L -> "This will leave less than 5 GB free on this device."
