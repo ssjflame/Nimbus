@@ -3,13 +3,14 @@ import Foundation
 /// JavaScript injected into the Nimbus page. See BRIDGE.md for the full contract.
 enum BridgeScripts {
     /// Runs before the page's own scripts: tells Nimbus it's inside the Mac app.
-    static func documentStart(nativePlayer: Bool, spatialAudio: Bool, version: String) -> String {
+    static func documentStart(nativePlayer: Bool, spatialAudio: Bool, version: String, extra: [String: Any] = [:]) -> String {
         """
         window.NimbusApp = Object.assign(window.NimbusApp || {}, {
           native: true, platform: "macos", version: \(jsString(version)),
           nativePlayer: \(nativePlayer ? "true" : "false"), spatialAudio: \(spatialAudio ? "true" : "false"),
           canPlay: ["truehd", "dts", "dts-hd", "eac3", "ac3", "flac", "mkv", "hevc", "av1", "vp9", "hdr10", "dolby-vision"]
         });
+        Object.assign(window.NimbusApp, \(jsJSON(extra)));
         document.documentElement.classList.add("in-mac-app");
         """
     }

@@ -45,6 +45,25 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             // theme.js: the active colour scheme → native player, panels, window background
             ThemeStore.shared.update(from: msg)
             webView?.underPageBackgroundColor = Theme.nsBackground
+        case "connectServer":
+            // account.js "Connect to a server": {url, hash, fingerprint?, urls?} → this Mac becomes a client of it.
+            guard let address = msg["url"] as? String else { return }
+            let hash = (msg["hash"] as? String) ?? ""
+            let more = ((msg["urls"] as? [Any]) ?? []).compactMap { $0 as? String }
+            if !AppModel.shared.connectToServer(address, hash: hash, fingerprint: (msg["fingerprint"] as? String) ?? "", more: more) {
+                evaluate("document.dispatchEvent(new CustomEvent('nimbus:connect-failed'));")
+            }
+        case "pairLink":
+            // A pasted or scanned pairing link: nimbus://pair?u=…&c=…&f=…
+            if let link = msg["link"] as? String { AppModel.shared.connectToServer(pairLink: link) }
+        case "switchServer":
+            AppModel.shared.leaveServer(signOut: false)
+        case "signOutDevice":
+            AppModel.shared.leaveServer(signOut: true)
+        case "alsoServe":
+            AppModel.shared.alsoServeLocally = (msg["on"] as? Bool) ?? false
+        case "browseServers":
+            ClientMode.shared.startBrowsing()
         case "log":
             NSLog("Nimbus page: %@", String(describing: msg["message"] ?? ""))
         default:
@@ -85,6 +104,23 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         evaluate("window.NimbusApp && (window.NimbusApp.nativePlayer = \(model.nativePlayer ? "true" : "false"), window.NimbusApp.spatialAudio = \(model.spatialAudio ? "true" : "false"));")
     }
 
+    /// `window.NimbusApp.client` (server / connected to …), servers found on the Wi-Fi, and an event for the page.
+    func pushClient() {
+        evaluate("window.NimbusApp && (Object.assign(window.NimbusApp, \(BridgeScripts.jsJSON(ClientMode.shared.pageInfo))), document.dispatchEvent(new CustomEvent('nimbus:device')));")
+    }
+
+    static func broadcastClient() {
+        all = all.filter { $0.bridge != nil }
+        all.forEach { $0.bridge?.pushClient() }
+    }
+
+    /// The pages allowed to drive the app and to stay inside the window: this Mac's own server, or — when connected
+    /// to another server — that server's addresses only.
+    static func isNimbusHost(_ host: String?) -> Bool {
+        guard let host, !host.isEmpty else { return false }
+        return RemoteAuth.isClient ? RemoteAuth.isRemoteHost(host) : ScriptMessageProxy.isLocal(host)
+    }
+
     /// Route every open Nimbus page to a hash route, e.g. "#/encoding".
     static func navigate(hash: String) {
         all = all.filter { $0.bridge != nil }
@@ -111,12 +147,12 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = navigationAction.request.url else { return .allow }
         let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
-        let local = url.host == "127.0.0.1" || url.host == "localhost" || ["about", "blob", "data"].contains(url.scheme ?? "")
+        let local = Self.isNimbusHost(url.host) || ["about", "blob", "data"].contains(url.scheme ?? "")
         let scheme = url.scheme?.lowercased() ?? ""
         // Magnet links from the Nimbus page itself → default torrent app. Never from iframes, never other app schemes.
         if scheme == "magnet" {
             let fromPage = navigationAction.sourceFrame.isMainFrame
-                && ScriptMessageProxy.isLocal(navigationAction.sourceFrame.securityOrigin.host)
+                && Self.isNimbusHost(navigationAction.sourceFrame.securityOrigin.host)
             if fromPage, let magnet = Self.magnetURL(url.absoluteString) { NSWorkspace.shared.open(magnet) }
             return .cancel
         }
@@ -132,7 +168,14 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         PlaybackSleepGuard.shared.set(.web, playing: false)   // a freshly loaded page isn't playing anything yet
         pushSettings()
+        pushClient()
+        ClientMode.shared.syncToken()
         evaluate("window.NimbusTheme && window.NimbusTheme.postNative && window.NimbusTheme.postNative();")
+    }
+
+    /// HTTPS to the connected server: its self-signed certificate must match the pinned fingerprint.
+    func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        RemoteAuth.evaluate(challenge)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -146,7 +189,7 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = navigationAction.request.url {
-            if url.host == "127.0.0.1" || url.host == "localhost" { webView.load(URLRequest(url: url)) }
+            if Self.isNimbusHost(url.host) { webView.load(URLRequest(url: url)) }
             else { NSWorkspace.shared.open(url) }
         }
         return nil
@@ -199,7 +242,10 @@ final class ScriptMessageProxy: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         // Only the Nimbus page itself may drive the app. `window.webkit.messageHandlers` also exists inside iframes
         // (YouTube trailers), which must not be able to open players, Finder windows or URLs.
-        guard message.frameInfo.isMainFrame, Self.isLocal(message.frameInfo.securityOrigin.host) else { return }
+        // In client mode that page is the connected server's — and nothing else (not even localhost).
+        guard message.frameInfo.isMainFrame else { return }
+        let host = message.frameInfo.securityOrigin.host
+        guard RemoteAuth.isClient ? RemoteAuth.isRemoteHost(host) : Self.isLocal(host) else { return }
         let body = message.body
         MainActor.assumeIsolated { bridge?.handle(body) }
     }

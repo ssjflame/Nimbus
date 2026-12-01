@@ -917,3 +917,18 @@ Which profile: the device's lock (below), else the `X-Nimbus-Profile` header, el
   (owner / co-owner: themselves and lower ranks; without accounts: the host computer). Watches are logged from `/api/play` / `/api/stream`
   (one line per person + video per 30 min). `POST /api/activity/log {kind: "download"|"watch"|"add", id, title, detail, profile}` for clients
   (offline downloads, offline plays). Server code logs with `activity.log("request", user=…, tid=…, title=…)`.
+
+## Mac app as a client (app/BRIDGE.md → "Client mode")
+- The Mac app can connect to another server: it loads that server's pages, authenticates with the paired device token
+  (cookie for pages, `Authorization: Bearer` for its own requests and for mpv) and pins the HTTPS fingerprint.
+- `static/device.js` (Mac app only): a "This device" card on the Account page (server / connected to …, Switch server,
+  Sign out, "Also use this Mac as a server", or an address box to connect elsewhere) and "On this Wi-Fi" chips under
+  the Connect screen's address box. A plain browser never shows it.
+- Known gaps: mpv's own TLS connection isn't fingerprint-pinned (the web view and the app's requests are); no QR
+  scanning on the Mac (a pasted `nimbus://pair?…` link works).
+- **Offline downloads on a client Mac (hook only, not built)**: planned bridge messages `download {items:[PlayItem]}`
+  / `removeDownload {ids, scope:"device"}` and `window.NimbusApp.downloads = {<video id>: {state, bytes, total}}` with
+  a `nimbus:downloads` event; files would live in `~/Library/Application Support/Nimbus/Downloads/<server id>/…`,
+  fetched with ranged `GET /media/<id>` + the device token; the player would prefer a finished local copy (same place
+  `LocalMedia.resolve` picks a path today) and queue progress for `/api/sync` while offline. `NimbusLibDelete.openSheet
+  ({scope:"device"})` is the delete confirmation.

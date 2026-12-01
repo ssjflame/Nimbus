@@ -40,7 +40,7 @@ enum StreamAPI {
     private static let session: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 20
-        return URLSession(configuration: cfg)
+        return URLSession(configuration: cfg, delegate: PinningDelegate.shared, delegateQueue: nil)
     }()
 
     private static func post(_ url: URL, _ body: [String: Any]) async -> ([String: Any]?, Int) {
@@ -48,6 +48,7 @@ enum StreamAPI {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        RemoteAuth.authorize(&req)
         do {
             let (data, response) = try await session.data(for: req)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0

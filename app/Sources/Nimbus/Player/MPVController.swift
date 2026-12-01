@@ -256,6 +256,13 @@ final class MPVController: @unchecked Sendable {
         set("demuxer-readahead-secs", source.readAheadSecs)
         set("stream-buffer-size", source.streamBufferSize)
         set("start", start > 1 ? String(format: "%.3f", start) : "none")
+        // Streaming from the server this Mac is connected to: send this device's token (also used for HLS
+        // segments and subtitle files mpv fetches). Never sent to any other host.
+        if !url.isFileURL, let token = RemoteAuth.token(for: url) {
+            set("http-header-fields", "Authorization: Bearer " + token)
+        } else {
+            set("http-header-fields", "")
+        }
         command(["loadfile", url.isFileURL ? url.path : url.absoluteString, "replace"])
     }
 

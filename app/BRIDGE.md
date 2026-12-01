@@ -102,3 +102,37 @@ When `app.js` adopts this contract directly it should set `window.NimbusNative.h
   and the "4K · Dolby Vision" badge.
 - Subtitle on/off and volume are remembered by the app; timing offsets from Nimbus are applied (`sub-delay`), and the
   server-side frame-rate fix is already inside the subtitle URL (`?s=`).
+
+## Client mode ("Connect to a server")
+
+The Mac app can show another Nimbus server's library instead of running its own. Nothing changes for existing
+installs: the app only becomes a client when the page (or the menu bar's "Connect to a Server…") asks.
+
+`window.NimbusApp` gains: `canSwitchServer: true`, `deviceName`, `client: {mode: "server"}` or
+`{mode: "client", server, url, pinned}`, `lanServers: [{name, url}]` (Bonjour `_nimbus._tcp`), `alsoServe`.
+The app fires `nimbus:device` on `document` whenever these change.
+
+Page → app messages (only from the current Nimbus origin's main frame: `127.0.0.1` in server mode, the connected
+server's own addresses in client mode — never both):
+
+| action | fields | effect |
+|---|---|---|
+| `connectServer` | `url`, `hash`, `fingerprint?`, `urls?` | Save the link, stop this Mac's server (unless "also serve"), open `url/hash` (`#/pair?c=…`, `#/signin`). Bad address → `nimbus:connect-failed` event. |
+| `pairLink` | `link` (`nimbus://pair?u=…&c=…&s=…&f=…`) | Same, from the pairing QR's content. |
+| `switchServer` | – | Back to this Mac's own server; the token stays valid on the other server. |
+| `signOutDevice` | – | `POST /api/auth/logout` there, forget the link, back to this Mac's own server. |
+| `alsoServe` | `on` | Keep this Mac's own server running in the background while connected elsewhere. |
+| `browseServers` | – | Start looking for servers on the Wi-Fi (macOS asks for Local Network access the first time). |
+
+What the app does in client mode:
+- **Link**: addresses, server id/name and certificate fingerprint in the app's preferences; the device token in the
+  Keychain. The token is taken from the page's `nimbus_token` cookie (set by pairing / sign-in) and handed back to the
+  page as a cookie when the address changes, so moving between Wi-Fi and Tailscale doesn't ask for sign-in again.
+- **Addresses**: tries `GET /api/ping` on each candidate in order (`server.urls` from `/api/auth/state`: LAN → direct →
+  Tailscale), checks the server id, re-checks on every network change and every 20 s while unreachable.
+- **HTTPS**: a self-signed certificate is accepted only if its SHA-256 matches the pinned fingerprint (from the pairing
+  link or `server.fingerprint`); with no fingerprint yet, the first certificate seen is pinned (trust on first use).
+  Applies to the web view and to the app's own requests. mpv's own TLS is not pinned (see API_NOTES).
+- **Player**: mpv streams `/media/…` and `/api/stream/…` with `Authorization: Bearer <token>` (`http-header-fields`),
+  starts at the server's `lanDefault` / `remoteDefault` quality depending on the address in use, and never tries to
+  open files by path.

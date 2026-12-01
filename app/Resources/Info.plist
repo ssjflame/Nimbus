@@ -35,6 +35,16 @@
 		<!-- the Nimbus server runs on http://127.0.0.1 -->
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
+		<!-- "Connect to a server": another Nimbus server on the home network or over Tailscale is plain http;
+		     over the internet it is https with a self-signed certificate that the app pins by fingerprint. -->
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
 	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Nimbus looks for Nimbus servers on your network so you can connect to them.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_nimbus._tcp</string>
+	</array>
 </dict>
 </plist>

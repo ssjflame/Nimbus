@@ -4,13 +4,29 @@ import AppKit
 /// The menu under the Nimbus icon in the menu bar.
 struct MenuBarView: View {
     @EnvironmentObject private var model: AppModel
+    @ObservedObject private var client = ClientMode.shared
 
     var body: some View {
         Button("Open Nimbus") { model.showMainWindow() }
             .keyboardShortcut("o")
         Divider()
 
-        Text(model.statusLine)
+        if client.isClient {
+            Text(model.statusLine)
+            if let url = client.activeURL { Text(url.absoluteString) }
+            Button("Switch Server…") { model.leaveServer(signOut: false) }
+            Button("Sign Out of \(client.serverName)") { model.leaveServer(signOut: true) }
+            Toggle("Also Use This Mac as a Server", isOn: $model.alsoServeLocally)
+            Divider()
+        } else {
+            Text("This Mac is the server")
+            Button("Connect to a Server…") { model.promptConnectToServer() }
+            Divider()
+        }
+
+        if !client.isClient || model.alsoServeLocally {
+            Text(client.isClient ? model.ownServerLine : model.statusLine)
+        }
         Text(model.driveStatus)
         if let folder = model.folder {
             Text("\(model.usingBundledServer ? "Data" : "Folder"): \(folder.path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"))")

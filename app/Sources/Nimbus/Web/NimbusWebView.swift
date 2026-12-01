@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-/// The Nimbus web UI, served by the local server.
+/// The Nimbus web UI, served by this Mac's server — or by the server this Mac is connected to.
 struct NimbusWebView: NSViewRepresentable {
     let url: URL
 
@@ -21,7 +21,8 @@ struct NimbusWebView: NSViewRepresentable {
         controller.add(ScriptMessageProxy(context.coordinator), name: "nimbus")
         let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
         controller.addUserScript(WKUserScript(
-            source: BridgeScripts.documentStart(nativePlayer: model.nativePlayer, spatialAudio: model.spatialAudio, version: version),
+            source: BridgeScripts.documentStart(nativePlayer: model.nativePlayer, spatialAudio: model.spatialAudio, version: version,
+                                                extra: ClientMode.shared.pageInfo),
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
         controller.addUserScript(WKUserScript(source: BridgeScripts.shim, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
 
@@ -35,7 +36,12 @@ struct NimbusWebView: NSViewRepresentable {
         webView.customUserAgent = nil
         context.coordinator.webView = webView
         EscapeGuard.webView = webView
-        webView.load(URLRequest(url: url))
+        if RemoteAuth.isRemoteHost(url.host) {
+            // Another server's pages: hand over this device's saved token first (see ClientMode.prepare).
+            ClientMode.shared.prepare(url) { [weak webView] in webView?.load(URLRequest(url: url)) }
+        } else {
+            webView.load(URLRequest(url: url))
+        }
         return webView
     }
 

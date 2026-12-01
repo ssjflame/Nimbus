@@ -4,6 +4,7 @@ import AppKit
 struct MainWindowView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var theme = ThemeStore.shared
+    @ObservedObject private var client = ClientMode.shared
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
 
@@ -59,6 +60,36 @@ struct MainWindowView: View {
 
     @ViewBuilder
     private var content: some View {
+        if client.isClient {
+            clientContent
+        } else {
+            serverContent
+        }
+    }
+
+    /// Connected to another Nimbus server: its pages, or what's happening while we look for it.
+    @ViewBuilder
+    private var clientContent: some View {
+        if client.status == .connected, let url = client.startURL, let active = client.activeURL {
+            NimbusWebView(url: url).id("remote " + active.absoluteString)
+        } else if client.status == .unreachable {
+            StatusPanel(title: "Can't reach \(client.serverName)",
+                        message: "Nimbus will keep trying. Check that the server is on and that this Mac is on the same Wi-Fi, or connected through Tailscale.",
+                        spinning: false) {
+                HStack(spacing: 12) {
+                    Button("Try Again") { client.probe(keepCurrent: false) }
+                        .buttonStyle(NimbusButtonStyle(primary: true))
+                    Button("Use This Mac's Own Library") { model.leaveServer(signOut: false) }
+                        .buttonStyle(NimbusButtonStyle(primary: false))
+                }
+            }
+        } else {
+            StatusPanel(title: "Connecting to \(client.serverName)…", message: "", spinning: true) { EmptyView() }
+        }
+    }
+
+    @ViewBuilder
+    private var serverContent: some View {
         switch model.serverState {
         case .running(let port, _):
             if let url = URL(string: "http://127.0.0.1:\(port)/") {
