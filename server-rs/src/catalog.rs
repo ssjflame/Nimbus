@@ -110,8 +110,39 @@ pub fn ymd(secs: f64) -> String {
     let y = if m <= 2 { y + 1 } else { y };
     format!("{:04}-{:02}-{:02}", y, m, d)
 }
+/// time.strftime("%Y-%m-%d"): today's date where the server is (local time, like the Python server), not UTC.
 pub fn today_str() -> String {
-    ymd(now())
+    let t = now();
+    ymd(t + local_offset(t) as f64)
+}
+
+/// Seconds east of UTC for the server's time zone at `t` (0 when unknown).
+#[cfg(unix)]
+pub fn local_offset(t: f64) -> i64 {
+    // struct tm starts the same on Linux and macOS: nine ints, then tm_gmtoff and tm_zone
+    #[repr(C)]
+    struct Tm {
+        f: [std::os::raw::c_int; 9],
+        gmtoff: std::os::raw::c_long,
+        zone: *const std::os::raw::c_char,
+    }
+    extern "C" {
+        fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
+    }
+    let secs = t as i64;
+    let mut tm = Tm { f: [0; 9], gmtoff: 0, zone: std::ptr::null() };
+    // SAFETY: localtime_r only writes the struct we pass; time_t is 64-bit on the platforms we build for
+    let ok = unsafe { !localtime_r(&secs, &mut tm).is_null() };
+    if ok && tm.gmtoff.abs() <= 18 * 3600 {
+        tm.gmtoff as i64
+    } else {
+        0
+    }
+}
+
+#[cfg(not(unix))]
+pub fn local_offset(_t: f64) -> i64 {
+    0
 }
 fn first_chars(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
