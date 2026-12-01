@@ -3,7 +3,14 @@
 Two servers are linked once the owner of each has agreed (a 6-digit code typed on one, or a "Link" click on a server
 found on the home network plus "Approve" on the other). Each side then keeps the other as a peer:
     {id, name, urls: [...], fingerprint, secret, status}
-The shared secret only ever signs requests (HMAC) - it is never sent again after the handshake.
+The shared secret only ever signs requests (HMAC). It is never sent in the clear, not even while linking:
+  * with a code, both sides run SPAKE2 (linkpake.py) - the code never travels, an eavesdropper learns nothing, and a
+    device that doesn't know the code gets a handful of online guesses before the code dies;
+  * with a "Link" click there is no code, so the key comes from a Diffie-Hellman exchange. That defeats listening,
+    not tampering: both owners are shown the same 4-digit check number unless someone sits in between;
+  * the key is replaced every 30 days (rekey), the old one honoured for a few hours.
+Not covered: plain-HTTP traffic on the home network is signed, not encrypted - titles and video are visible to
+someone listening on that network (use the HTTPS listener / Tailscale between homes).
 
 What a peer may do here (and nothing else): read this server's OWN library index and fetch the media, subtitles,
 thumbnails, skip markers, black-bar data and on-the-fly conversions of files in it. It can't see accounts, profiles,
@@ -34,6 +41,8 @@ import threading
 import time
 import urllib.parse
 
+import linkpake
+
 ID_PREFIX = "linked:"          # ids / video paths of a peer's titles: linked:<peer id>/<their id>
 URL_PREFIX = "/linked/"        # their files through this server: /linked/<peer id>/media/...
 _URL_HEADS = ("/media/", "/subs/", "/api/thumb", "/api/epthumb", "/api/subtrack", "/api/stream/")
@@ -46,6 +55,9 @@ POLL = float(os.environ.get("NIMBUS_LINK_POLL") or 30)
 ONLINE_FOR = max(3 * POLL + 10, 12)
 MAX_PEERS = 24
 MAX_PENDING = 8
+PREV_FOR = TICKET_MAX + 3600      # an old link key stays valid this long after a re-key (open tickets, lost replies)
+REKEY_EVERY = 30 * 86400
+HS_TTL = 60
 
 # What a linked server (signed request) may ask for. Everything else answers 403.
 _PEER_GET = ("/media/", "/subs/")
@@ -61,7 +73,8 @@ _FORWARD_PARAMS = ("video", "id", "v", "path")
 _lock = threading.RLock()
 _ctx = {}
 _state = None
-_codes = {}            # code -> {"exp", "tries"}
+_codes = {}            # code -> {"exp", "tries"}  (one open code at a time)
+_handshakes = {}       # id -> {"exp", "key", "info", "secret", "code"}: a code claim waiting for its proof
 _claim_fail = {}       # ip -> [times]
 _base_ok = {}          # peer id -> {"url", "at"}
 _seen = {}             # peer id -> last good hello (time)
@@ -216,16 +229,26 @@ def _auth_header(peer, method, pathq):
     return "%s.%s.%s.%s" % (my_info()["id"], ts, nonce, _sig(peer["secret"], "req", method.upper(), pathq, ts, nonce))
 
 
-def _check_header(value, method, pathq):
-    """The peer a signed request comes from, or None."""
+def _secrets_of(peer):
+    """The link key, then the previous one while it is still honoured (after a re-key)."""
+    out = [peer.get("secret")] if peer.get("secret") else []
+    prev = peer.get("prev")
+    if isinstance(prev, dict) and prev.get("secret") and prev.get("until", 0) > time.time():
+        out.append(prev["secret"])
+    return out
+
+
+def _check_header(value, method, pathq, want_secret=False):
+    """The peer a signed request comes from, or None. With want_secret: (peer, the key that signed it)."""
     try:
         pid, ts, nonce, sig = str(value).split(".")
         peer = _peer(pid)
-        if not peer or not peer.get("secret") or abs(time.time() - int(ts)) > SKEW:
+        if not peer or abs(time.time() - int(ts)) > SKEW:
             return None
-        if not hmac.compare_digest(sig, _sig(peer["secret"], "req", method.upper(), pathq, ts, nonce)):
-            return None
-        return peer
+        for sec in _secrets_of(peer):
+            if hmac.compare_digest(sig, _sig(sec, "req", method.upper(), pathq, ts, nonce)):
+                return (peer, sec) if want_secret else peer
+        return None
     except (ValueError, TypeError):
         return None
 
@@ -241,13 +264,14 @@ def _check_ticket(value, path):
     try:
         pid, exp, uh, sig = str(value).split(".")
         peer = _peer(pid)
-        if not peer or peer.get("status") != "active" or not peer.get("secret"):
+        if not peer or peer.get("status") != "active":
             return None
         if not (time.time() < int(exp) <= time.time() + TICKET_MAX + SKEW):
             return None
-        if not hmac.compare_digest(sig, _sig(peer["secret"], "ticket", path, exp, uh)[:40]):
-            return None
-        return peer
+        for sec in _secrets_of(peer):
+            if hmac.compare_digest(sig, _sig(sec, "ticket", path, exp, uh)[:40]):
+                return peer
+        return None
     except (ValueError, TypeError):
         return None
 
@@ -790,6 +814,7 @@ def _loop():
         try:
             if peers():
                 refresh()
+                _rekey_due()
         except Exception as e:
             print("  ! linked servers:", e)
         time.sleep(POLL)
@@ -929,9 +954,9 @@ def new_code():
         now = time.time()
         for c in [c for c, v in _codes.items() if v["exp"] < now]:
             _codes.pop(c, None)
+        _codes.clear()                 # one open code at a time: a claim never says which code it is for
+        _handshakes.clear()
         code = "%06d" % secrets.randbelow(1000000)
-        while code in _codes:
-            code = "%06d" % secrets.randbelow(1000000)
         _codes[code] = {"exp": now + CODE_TTL, "tries": 0}
     me = my_info()
     link = "nimbus://link?c=%s&s=%s&u=%s" % (code, me["id"], urllib.parse.quote(",".join(me["urls"]), safe=""))
@@ -953,7 +978,8 @@ def _limited(ip):
         return len(hits) >= 10
 
 
-def _add_peer(info, secret, status):
+def _add_peer(info, secret, status, check=False):
+    """check=True: linked without a code, so remember the 4-digit number both owners should compare."""
     with _lock:
         ps = _load()["peers"]
         if info["id"] == my_info()["id"]:
@@ -961,35 +987,88 @@ def _add_peer(info, secret, status):
         if info["id"] not in ps and len(ps) >= MAX_PEERS:
             raise ValueError("That's the most servers you can link.")
         ps[info["id"]] = {"id": info["id"], "name": info["name"], "urls": info["urls"], "fingerprint": info["fingerprint"],
-                          "secret": secret, "status": status, "added": int(time.time()), "p2p": ""}
+                          "secret": secret, "status": status, "added": int(time.time()), "p2p": "",
+                          "rekeyed": int(time.time())}
+        if check:
+            ps[info["id"]]["check"] = linkpake.sas(secret)
         _save()
     _base_ok.pop(info["id"], None)
 
 
+_OLD_VERSION = "Update Nimbus on the other device to the newest version, then link again."
+
+
+def _info_digest(info):
+    return json.dumps([info.get("id"), info.get("name"), info.get("urls"), info.get("fingerprint")], separators=(",", ":"))
+
+
+def _open_code():
+    """The one code this device is showing right now (and its entry), or (None, None)."""
+    now = time.time()
+    for c, v in list(_codes.items()):
+        if v["exp"] < now or v["tries"] >= CODE_TRIES:
+            _codes.pop(c, None)
+    for c, v in _codes.items():
+        return c, v
+    return None, None
+
+
 def claim(body, ip):
-    """Unsigned: another server's owner typed the code this server is showing."""
+    """Unsigned: another device's owner typed the code this device is showing.
+    Two steps (SPAKE2, linkpake.py): the code itself never travels, and neither does the link key in the clear.
+      1. {v:2, peer, x}            -> {v:2, peer, y, hid, enc, tag, mac}   (key sealed under the session key)
+      2. {v:2, hid, mac}           -> {ok}                                 (proof they knew the code: now linked)
+    Every step-1 counts as a try against the open code, so a device that doesn't know it gets a handful of guesses."""
+    body = body if isinstance(body, dict) else {}
     if _limited(ip):
         return 429, {"error": "Too many tries. Wait a few minutes."}
-    code = re.sub(r"\D", "", str((body or {}).get("code") or ""))
+    if body.get("v") != 2:
+        return 400, {"error": _OLD_VERSION, "update": True}
+    wrong = (403, {"error": "That code isn't right, or it has run out."})
     with _lock:
-        ent = _codes.get(code)
-        if not ent or ent["exp"] < time.time():
-            _claim_fail.setdefault(ip, []).append(time.time())
-            for v in _codes.values():          # wrong guesses burn every open code
-                v["tries"] += 1
-            for c in [c for c, v in _codes.items() if v["tries"] >= CODE_TRIES]:
-                _codes.pop(c, None)
-            return 403, {"error": "That code isn't right, or it has run out."}
-        _codes.pop(code, None)
+        now = time.time()
+        for k in [k for k, v in _handshakes.items() if v["exp"] < now]:
+            _handshakes.pop(k, None)
+        if body.get("hid"):                                  # ---- step 2
+            hs = _handshakes.pop(str(body["hid"]), None)
+            if not hs or not hmac.compare_digest(str(body.get("mac") or ""), linkpake.mac(hs["key"], "client", hs["digest"])):
+                _claim_fail.setdefault(ip, []).append(now)
+                return wrong
+            if hs["code"] not in _codes:
+                return wrong
+            _codes.pop(hs["code"], None)
+            _handshakes.clear()
+            info, secret = hs["info"], hs["secret"]
+        else:                                                # ---- step 1
+            code, ent = _open_code()
+            if not code:
+                _claim_fail.setdefault(ip, []).append(now)
+                return wrong
+            ent["tries"] += 1
+            try:
+                info = _clean_peer_info(body.get("peer"))
+                digest = _info_digest(info)
+                info["urls"] = _with_observed(info["urls"], ip)
+                me = my_info()
+                if info["id"] == me["id"]:
+                    raise ValueError("That's this server.")
+                key, y = linkpake.spake_b(code, body.get("x"), info["id"], me["id"])
+            except ValueError as e:
+                return 400, {"error": str(e) if "server" in str(e) else "Bad link request."}
+            secret = secrets.token_urlsafe(32)
+            enc, tag = linkpake.seal(key, secret)
+            hid = secrets.token_urlsafe(12)
+            if len(_handshakes) >= 8:
+                _handshakes.clear()
+            _handshakes[hid] = {"exp": now + HS_TTL, "key": key, "info": info, "secret": secret, "code": code, "digest": digest}
+            return 200, {"v": 2, "peer": me, "y": y, "hid": hid, "enc": enc, "tag": tag,
+                         "mac": linkpake.mac(key, "server", _info_digest(_clean_peer_info(me)))}
     try:
-        info = _clean_peer_info((body or {}).get("peer"))
-        info["urls"] = _with_observed(info["urls"], ip)
-        secret = secrets.token_urlsafe(32)
         _add_peer(info, secret, "active")
     except ValueError as e:
         return 400, {"error": str(e)}
     _kick(info["id"])
-    return 200, {"peer": my_info(), "secret": secret}
+    return 200, {"ok": True, "peer": my_info()}
 
 
 def _with_observed(urls, ip):
@@ -1009,16 +1088,23 @@ def _with_observed(urls, ip):
 
 
 def incoming(body, ip, kind):
-    """Unsigned: a server on the home network asks to link. Waits for this server's owner to approve."""
+    """Unsigned: a device on the home network asks to link (its owner clicked Link). Waits for this device's owner
+    to approve. There is no code to lean on here, so the key comes from a plain Diffie-Hellman exchange: hidden from
+    anyone listening, and both owners see the same 4-digit check number unless someone is tampering in between."""
+    body = body if isinstance(body, dict) else {}
     if kind not in ("loopback", "private", "tailscale"):
         return 403, {"error": "Link requests only work on your home network. Use a link code instead."}
     if _limited(ip):
         return 429, {"error": "Too many tries. Wait a few minutes."}
+    if body.get("v") != 2:
+        return 400, {"error": _OLD_VERSION, "update": True}
     try:
-        info = _clean_peer_info((body or {}).get("peer"))
-        secret = str((body or {}).get("secret") or "")
-        if not re.fullmatch(r"[A-Za-z0-9_-]{32,80}", secret):
-            raise ValueError("Bad link request.")
+        info = _clean_peer_info(body.get("peer"))
+        me = my_info()
+        if info["id"] == me["id"]:
+            raise ValueError("That's this server.")
+        y, pub = linkpake.dh_start()
+        secret = linkpake.secret_from(linkpake.dh_key(y, body.get("x"), "nimbus-link-dh", info["id"], me["id"], str(body.get("x")), pub))
         info["urls"] = _with_observed(info["urls"], ip)
         with _lock:
             ps = _load()["peers"]
@@ -1029,13 +1115,13 @@ def incoming(body, ip, kind):
                 _claim_fail.setdefault(ip, []).append(time.time())
                 return 429, {"error": "Too many link requests are waiting on that server."}
         if cur and cur.get("status") == "pending-out":      # both owners clicked Link: that's two approvals
-            _add_peer(info, min(secret, cur.get("secret") or secret), "active")
+            _add_peer(info, secret, "active", check=True)
             _kick(info["id"])
-            return 200, {"peer": my_info(), "status": "active"}
-        _add_peer(info, secret, "pending-in")
+            return 200, {"v": 2, "peer": me, "status": "active", "y": pub}
+        _add_peer(info, secret, "pending-in", check=True)
     except ValueError as e:
-        return 400, {"error": str(e)}
-    return 200, {"peer": my_info(), "status": "pending"}
+        return 400, {"error": str(e) if "server" in str(e) else "Bad link request."}
+    return 200, {"v": 2, "peer": me, "status": "pending", "y": pub}
 
 
 def _post_plain(base, path, body, fingerprint="", timeout=8):
@@ -1078,21 +1164,40 @@ def join(body):
             continue
         tried = True
         try:
-            st, j = _post_plain(base, "/api/link/claim", {"code": code, "peer": me}, fp)
+            state, x = linkpake.spake_start_a(code)
+            st, j = _post_plain(base, "/api/link/claim", {"v": 2, "peer": me, "x": x}, fp)
         except Exception:
             continue
-        if st == 200 and j.get("secret"):
-            info = _clean_peer_info(j.get("peer"))
-            if want and info["id"] != want:
-                continue
-            if base not in info["urls"]:
-                info["urls"] = ([base] + info["urls"])[:6]
-            _add_peer(info, str(j["secret"]), "active")
-            _seen[info["id"]] = time.time()
-            _kick(info["id"])
-            return {"ok": True, "peer": public_peer(_peer(info["id"]))}
+        if st == 400 and j.get("update"):
+            raise ValueError(_OLD_VERSION)
         if st == 429:
             raise ValueError(j.get("error") or "Too many tries. Wait a few minutes.")
+        if st != 200 or j.get("v") != 2:
+            if st == 200:
+                raise ValueError(_OLD_VERSION)
+            continue
+        try:
+            info = _clean_peer_info(j.get("peer"))
+            key = linkpake.spake_finish_a(state, x, j.get("y"), me["id"], info["id"])
+            if not hmac.compare_digest(str(j.get("mac") or ""), linkpake.mac(key, "server", _info_digest(info))):
+                continue                      # wrong code (or not the device that is showing it)
+            secret = linkpake.unseal(key, j.get("enc"), j.get("tag"))
+        except ValueError:
+            continue
+        if want and info["id"] != want:
+            continue
+        try:        # the other side saw our addresses plus the one we came from; sign what we actually sent
+            st2, j2 = _post_plain(base, "/api/link/claim", {"v": 2, "hid": j.get("hid"), "mac": linkpake.mac(key, "client", _info_digest(_clean_peer_info(me)))}, fp)
+        except Exception:
+            continue
+        if st2 != 200:
+            continue
+        if base not in info["urls"]:
+            info["urls"] = ([base] + info["urls"])[:6]
+        _add_peer(info, secret, "active")
+        _seen[info["id"]] = time.time()
+        _kick(info["id"])
+        return {"ok": True, "peer": public_peer(_peer(info["id"]))}
     if not tried:
         raise ValueError("Couldn't find the other server. Make sure both are on the same Wi-Fi with Nimbus open, "
                          "or paste the link it shows under its code.")
@@ -1105,23 +1210,89 @@ def connect(pid):
     if not n:
         raise ValueError("That server isn't on your network any more.")
     _reachable_for_peers()
-    secret = secrets.token_urlsafe(32)
+    me = my_info()
+    x, pub = linkpake.dh_start()
     try:
-        st, j = _post_plain(n["url"], "/api/link/request", {"peer": my_info(), "secret": secret})
+        st, j = _post_plain(n["url"], "/api/link/request", {"v": 2, "peer": me, "x": pub})
     except Exception:
         raise ValueError("Couldn't reach %s." % n["name"])
+    if st == 400 and j.get("update"):
+        raise ValueError(_OLD_VERSION)
     if st != 200:
         raise ValueError(j.get("error") or "%s didn't accept the request." % n["name"])
+    if j.get("v") != 2:
+        raise ValueError(_OLD_VERSION)
     info = _clean_peer_info(j.get("peer"))
+    if info["id"] != pid:
+        raise ValueError("A different device answered. Try again.")
+    try:
+        secret = linkpake.secret_from(linkpake.dh_key(x, j.get("y"), "nimbus-link-dh", me["id"], info["id"], pub, str(j.get("y"))))
+    except ValueError:
+        raise ValueError("%s sent a bad answer." % n["name"])
     if n["url"] not in info["urls"]:
         info["urls"] = ([n["url"]] + info["urls"])[:6]
-    cur = _peer(info["id"])
-    if j.get("status") == "active" and cur and cur.get("status") == "pending-in":
-        _add_peer(info, min(secret, cur.get("secret") or secret), "active")   # they had already asked us
-    else:
-        _add_peer(info, secret, "active" if j.get("status") == "active" else "pending-out")
+    _add_peer(info, secret, "active" if j.get("status") == "active" else "pending-out", check=True)
     _kick(info["id"])
     return {"ok": True, "peer": public_peer(_peer(info["id"]))}
+
+
+# ---------------------------------------------------------------- changing the link key from time to time
+def rekey(pid):
+    """Agree a fresh key with a linked device (Diffie-Hellman inside a request signed with the current key).
+    The old key stays valid for PREV_FOR so open tickets and a lost answer don't break the link."""
+    peer = _peer(pid)
+    if not peer or peer.get("status") != "active":
+        raise ValueError("That device isn't linked.")
+    me = my_info()
+    x, pub = linkpake.dh_start()
+    used = peer["secret"]
+    st, j = _call(peer, "POST", "/api/link/rekey", {"x": pub}, timeout=10)
+    if st != 200 or not isinstance(j, dict):
+        raise ValueError("%s didn't agree a new key (is it up to date?)." % (peer.get("name") or "That device"))
+    try:
+        key = linkpake.dh_key(x, j.get("y"), "nimbus-link-rekey", me["id"], pid, pub, str(j.get("y")))
+    except ValueError:
+        raise ValueError("Bad answer while changing the key.")
+    if not hmac.compare_digest(str(j.get("mac") or ""), _sig(used, "rekey", pub, str(j.get("y")))):
+        raise ValueError("Bad answer while changing the key.")
+    _set_key(pid, linkpake.secret_from(key), used)
+    return {"ok": True}
+
+
+def _set_key(pid, new, old):
+    with _lock:
+        p = _load()["peers"].get(pid)
+        if not p:
+            return
+        if p.get("secret") != new:
+            if old and old != new:
+                p["prev"] = {"secret": old, "until": int(time.time() + PREV_FOR)}
+            p["secret"] = new
+        p["rekeyed"] = int(time.time())
+        _save()
+
+
+def _rekey_answer(peer, used, body):
+    """The other end of rekey(). `used` is the key their request was signed with (current or previous)."""
+    y, pub = linkpake.dh_start()
+    xs = str((body or {}).get("x") or "")
+    key = linkpake.dh_key(y, xs, "nimbus-link-rekey", peer["id"], my_info()["id"], xs, pub)
+    _set_key(peer["id"], linkpake.secret_from(key), used)
+    return {"y": pub, "mac": _sig(used, "rekey", xs, pub)}
+
+
+def _rekey_due():
+    me = my_info()["id"]
+    for p in peers("active"):
+        if me < p["id"] and online(p["id"]) and time.time() - (p.get("rekeyed") or p.get("added") or 0) > REKEY_EVERY:
+            try:
+                rekey(p["id"])
+            except (ValueError, PeerError):
+                with _lock:          # not now: try again tomorrow rather than every poll
+                    q = _load()["peers"].get(p["id"])
+                    if q:
+                        q["rekeyed"] = int(time.time() - REKEY_EVERY + 86400)
+                        _save()
 
 
 def approve(pid):
@@ -1184,7 +1355,8 @@ def public_peer(p):
             "grants": {"add": bool(g.get("add")), "delete": bool(g.get("delete")), "users": list(g.get("users") or [])},
             "free": (_target_cache.get(pid) or {}).get("free"),
             "films": sum(1 for t in x if t.get("type") == "movie"), "shows": sum(1 for t in x if t.get("type") == "show"),
-            "lastSeen": p.get("lastSeen"), "added": p.get("added")}
+            "lastSeen": p.get("lastSeen"), "added": p.get("added"),
+            "check": p.get("check") if p.get("status") in ("pending-in", "pending-out") else None}
 
 
 def status():
@@ -1263,9 +1435,16 @@ def pre(h):
     sig = h.headers.get("X-Nimbus-Link")
     try:
         if sig:
-            peer = _check_header(sig, method, raw)
-            if not peer:
+            hit = _check_header(sig, method, raw, want_secret=True)
+            if not hit:
                 _send(h, {"error": "These servers aren't linked.", "link": "unknown"}, 401)
+                return True
+            peer, used = hit
+            if path == "/api/link/rekey" and method == "POST" and peer.get("status") == "active":
+                try:
+                    _send(h, _rekey_answer(peer, used, _body(h)))
+                except ValueError:
+                    _send(h, {"error": "Bad request."}, 400)
                 return True
             if path.startswith("/api/link/"):
                 return _peer_api(h, peer, method, path, url)
@@ -1359,6 +1538,73 @@ def _peer_api(h, peer, method, path, url):
     return True
 
 
+# ---------------------------------------------------------------- parental controls on linked files
+def _base_of(ref):
+    """Folder a linked file sits in, when that folder is specific to one title (linked:<peer>/<kind>/<title>/...)."""
+    hit = _split_id(ref)
+    if not hit:
+        return None
+    parts = hit[1].split("/")
+    return ID_PREFIX + hit[0] + "/" + "/".join(parts[:-1]) if len(parts) >= 3 else None
+
+
+def title_for_ref(ref):
+    """Merged title that owns a linked id / file path (linked:<peer>/...). None when nothing matches."""
+    ref = str(ref or "").split("/~show/")[0].rstrip("/")
+    if not ref.startswith(ID_PREFIX):
+        return None
+    try:
+        titles = _ctx["srv"].scan_library()["titles"]
+    except Exception:
+        return None
+    best, best_len = None, -1
+    for t in titles:
+        cands = []
+        tid = str(t.get("id") or "").split("/~show/")[0]
+        if tid.startswith(ID_PREFIX):
+            cands.append((tid, tid))
+        for v in list(t.get("versions") or []) + list(t.get("episodes") or []):
+            for k in ("videoPath", "id"):
+                c = v.get(k) if isinstance(v, dict) else None
+                if isinstance(c, str) and c.startswith(ID_PREFIX):
+                    cands.append((c, _base_of(c)))
+        for exact, base in cands:
+            if exact == ref:
+                return t
+            if base and (ref == base or ref.startswith(base + "/")) and len(base) > best_len:
+                best, best_len = t, len(base)
+    return best
+
+
+def _parental_ok(h, ref):
+    """May this request's profile open the linked file / title `ref`? Fails closed on errors."""
+    try:
+        par = _ctx["srv"].nimbus_parental
+        return bool(par.ref_allowed(h, ref, url=urllib.parse.urlparse(h.path)))
+    except Exception:
+        return False
+
+
+def _deny_parental(h):
+    try:
+        h.send_json({"error": "Not available on this profile", "restricted": True}, 403)
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    return True
+
+
+def _ref_of_url(pid, rest, query):
+    """The linked ref a /linked/<peer><rest>?query request is about, or None when it names no file."""
+    for head in ("/media/", "/subs/"):
+        if rest.startswith(head):
+            return ID_PREFIX + pid + "/" + rest[len(head):]
+    q = urllib.parse.parse_qs(query or "")
+    for k in _FORWARD_PARAMS:
+        if q.get(k) and q[k][0]:
+            return ID_PREFIX + pid + "/" + q[k][0]
+    return None
+
+
 # ---------------------------------------------------------------- HTTP: after sign-in (people using this server)
 def _split_id(v):
     """linked:<peer>/<rest> -> (peer id, rest) or None."""
@@ -1389,6 +1635,9 @@ def route(h, url, path):
                 h.end_headers()
                 return True
             pid, _, rest = path[len(URL_PREFIX):].partition("/")
+            ref = _ref_of_url(pid, "/" + rest, url.query)
+            if ref and not _parental_ok(h, ref):      # same limits as files on this device
+                return _deny_parental(h)
             return _proxy(h, pid, "/" + rest, url.query, method)
         if path.startswith("/api/link/"):
             return _user_api(h, method, path, url)
@@ -1441,6 +1690,9 @@ def _forward_post(h, path):
     if not peer or peer.get("status") != "active":
         h.send_error_json(404, "That server isn't linked any more.")
         return True
+    for k in _FORWARD_PARAMS:       # parental limits apply to a linked device's files exactly as to this one's
+        if isinstance(body.get(k), str) and body[k] and not _parental_ok(h, ID_PREFIX + pid + "/" + body[k]):
+            return _deny_parental(h)
     st, j = _call(peer, "POST", path, body, timeout=40, cap=4 * 1024 * 1024)
     if isinstance(j, dict) and isinstance(j.get("session"), str) and j.get("session"):
         j["session"] = ID_PREFIX + pid + "/" + j["session"]
@@ -1514,6 +1766,8 @@ def play(h, video):
     peer = _peer(hit[0])
     if not peer or peer.get("status") != "active":
         raise ValueError("That server isn't linked any more.")
+    if not _parental_ok(h, video):
+        raise PermissionError("Not available on this profile")
     path = "/media/" + hit[1]
     quoted = urllib.parse.quote(path)
     user = ""
@@ -1535,6 +1789,8 @@ def _user_api(h, method, path, url):
             h.send_json(play(h, (urllib.parse.parse_qs(url.query).get("video") or [""])[0]))
         except ValueError as e:
             h.send_error_json(404, str(e))
+        except PermissionError:
+            _deny_parental(h)
         return True
     try:      # things every signed-in person may do: hide linked titles from their own view, pick where downloads go
         if path == "/api/link/hidden" and method == "GET":
@@ -1594,6 +1850,11 @@ def _user_api(h, method, path, url):
             out = set_sharing(body)
         elif path == "/api/link/grant":
             out = set_grant(body)
+        elif path == "/api/link/rekey":
+            try:
+                out = rekey(str(body.get("id") or ""))
+            except PeerError as e:
+                raise ValueError("Couldn't reach that device (%s)." % e)
         elif path == "/api/link/refresh":
             refresh()
             nearby(wait=True)

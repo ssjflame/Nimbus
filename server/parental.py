@@ -753,6 +753,12 @@ def title_for_ref(ref):
     ref = str(ref or "").strip("/")
     if not ref:
         return None
+    if ref.startswith("linked:"):       # a file on a linked device (linked.py knows which merged title owns it)
+        fn = _dep("linked_title")
+        try:
+            return fn(ref) if fn else None
+        except Exception:
+            return None
     best, best_len = None, -1
     for t in _library_titles():
         for i in [t.get("id")] + list(t.get("copies") or []) + list(t.get("merged") or []):
