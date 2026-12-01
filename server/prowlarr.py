@@ -266,3 +266,150 @@ def search(config, query, kind, year="", indexer=None):
     # category, then keep the requested video type using Prowlarr's returned metadata.
     rows = [_result(row) for row in _search_releases(base, key, simpler, indexer_ids=indexer_ids) if _has_category(row, category)]
     return {"query": simpler, "results": _attach([row for row in rows if row], base)}
+
+
+# ---------------------------------------------------------------- episode + complete finders
+# Several targeted searches per request, so: at most 2 in flight to Prowlarr, and identical
+# searches are answered from a 30-minute cache instead of hitting the indexers again.
+_SEARCH_SLOTS = threading.BoundedSemaphore(2)
+_SEARCH_CACHE = {}
+_SEARCH_CACHE_LOCK = threading.Lock()
+_SEARCH_TTL = 30 * 60
+STATS = {"searches": 0, "cached": 0}
+
+
+def _cached_search(base, key, term, indexer_ids):
+    ck = (base, term.casefold(), tuple(indexer_ids or ()))
+    now = time.time()
+    with _SEARCH_CACHE_LOCK:
+        hit = _SEARCH_CACHE.get(ck)
+        if hit and now - hit[0] < _SEARCH_TTL:
+            STATS["cached"] += 1
+            return hit[1]
+    with _SEARCH_SLOTS:
+        rows = _search_releases(base, key, term, _categories["show"], indexer_ids)
+        STATS["searches"] += 1
+    with _SEARCH_CACHE_LOCK:
+        if len(_SEARCH_CACHE) > 500:
+            for k in sorted(_SEARCH_CACHE, key=lambda k: _SEARCH_CACHE[k][0])[:250]:
+                del _SEARCH_CACHE[k]
+        _SEARCH_CACHE[ck] = (now, rows)
+    return rows
+
+
+def _gather(config, terms, keep):
+    """Run several searches (cached, throttled), keep() each parsed release, de-duplicate."""
+    import episodes as E
+    base, key = _credentials(config)
+    indexer_ids = config.get("prowlarr_indexer_ids") or []
+    seen, out, errors, ran = set(), [], [], []
+    for term in dict.fromkeys(t for t in terms if t and len(t) <= 240):
+        try:
+            rows = _cached_search(base, key, term, indexer_ids)
+        except ProwlarrError as e:
+            errors.append(str(e))
+            continue
+        ran.append(term)
+        for raw in rows:
+            row = _result(raw)
+            if not row:
+                continue
+            ident = (row["title"].casefold(), row["indexer"])
+            if ident in seen:
+                row.pop("_dl", None)
+                continue
+            info = E.parse(row["title"])
+            extra = keep(row, info)
+            if extra is None:
+                continue
+            seen.add(ident)
+            row.update(extra)
+            out.append(row)
+    if not ran and errors:
+        raise ProwlarrError(errors[0])
+    _attach(out, base)
+    out.sort(key=E.rank_key, reverse=True)
+    return out, ran
+
+
+def _names(titles):
+    names = [t for t in titles if isinstance(t, str) and t.strip()]
+    simple = [re.sub(r"^the\s+", "", " ".join(re.sub(r"[:–—]", " ", n).split()), flags=re.I) for n in names]
+    return list(dict.fromkeys(names + simple))
+
+
+def episode_search(config, titles, season, episode, absolute=None, anime=False, packs=False):
+    """Targeted searches for one episode (or packs covering it); only releases that really are that
+    episode of that show survive."""
+    import episodes as E
+    names = _names(titles)
+    if not names or type(season) is not int or type(episode) is not int:
+        raise ValueError("Missing show title or episode.")
+    lead = names[0]
+    if packs:
+        terms = [f"{lead} S{season:02d}", f"{lead} Season {season}", f"{lead} complete"]
+    else:
+        terms = [f"{lead} S{season:02d}E{episode:02d}", f"{lead} {season}x{episode:02d}"]
+        if anime and absolute:
+            terms += [f"{n} {absolute:02d}" for n in names[:2]]
+        if len(names) > 1:
+            terms.append(f"{names[1]} S{season:02d}E{episode:02d}")
+
+    def keep(row, info):
+        if not E.title_matches(info["prefix"], names):
+            return None
+        hit = E.episode_match(info, season, episode, absolute if anime else None)
+        if hit is None or (packs and hit != "pack") or (not packs and hit != "episode"):
+            return None
+        if row.get("size") is not None and row["size"] < 40 * 1024 * 1024:
+            return None
+        return {"match": hit}
+
+    rows, ran = _gather(config, terms, keep)
+    return {"season": season, "episode": episode, "packs": packs, "queries": ran, "results": rows}
+
+
+def complete_search(config, titles, total_seasons, year=None, season=None):
+    """Find complete-series / per-season packs, grouped by what each release covers."""
+    import episodes as E
+    names = _names(titles)
+    if not names:
+        raise ValueError("Missing show title.")
+    lead, n = names[0], max(int(total_seasons or 0), 0)
+    if season:
+        terms = [f"{lead} S{int(season):02d}", f"{lead} Season {int(season)}"]
+    else:
+        terms = [f"{lead} complete"]
+        if n > 1:
+            terms += [f"{lead} S01-S{n:02d}", f"{lead} Season 1-{n}"]
+        if year:
+            terms.append(f"{lead} {year}")
+        terms += [f"{lead} S{s:02d}" for s in range(1, min(n, 8) + 1)]
+
+    def keep(row, info):
+        if not E.title_matches(info["prefix"], names):
+            return None
+        cov = E.coverage(info, n)
+        if not cov or (season and cov[0] not in (f"s{int(season)}", "all") and not cov[0].startswith("r")):
+            return None
+        if row.get("size") is not None and row["size"] < 100 * 1024 * 1024:
+            return None
+        return {"group": cov[0], "groupLabel": cov[1], "full": cov[2], "chip": cov[3]}
+
+    rows, ran = _gather(config, terms, keep)
+    groups = {}
+    for row in rows:
+        g = groups.setdefault(row["group"], {"key": row["group"], "label": row["groupLabel"], "full": row["full"], "results": []})
+        g["results"].append(row)
+
+    def order(g):
+        k = g["key"]
+        if k == "all":
+            return (0, 0)
+        if k.startswith("r"):
+            return (1, int(k[1:].split("-")[0]))
+        if k.startswith("s"):
+            return (2, int(k[1:]))
+        return (3, 0)
+    return {"seasons": n, "queries": ran, "groups": sorted(groups.values(), key=order),
+            "moreSeasons": n > 8 and not season}

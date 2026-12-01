@@ -49,6 +49,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # sibling modules (filters.py) when run from elsewhere
 import filters  # noqa: E402
 import prowlarr  # noqa: E402
+import episodes as episodes_mod  # noqa: E402
 
 BRAND = "Nimbus"  # <- rename the site here (and BRAND at the top of static/app.js)
 APP_VERSION = 12  # bump with static/app.js APP_VERSION so the page can spot an outdated server
@@ -4248,6 +4249,82 @@ def live_title_id(tid):
     raise ValueError("Unknown title")
 
 
+def _show_context(tid):
+    """(library title, TMDB show payload, local (season, episode) pairs) for a show id."""
+    t = find_title(tid) if tid else None
+    if t is None and tid:
+        moved = follow_moves(tid)
+        t = find_title(moved) if moved else None
+    if not t or t.get("type") != "show":
+        raise ValueError("Unknown title")
+    local = [(e["season"], e["episode"]) for e in t.get("episodes") or []
+             if type(e.get("season")) is int and type(e.get("episode")) is int]
+    if not t.get("tmdbId"):
+        return t, None, local
+    show = tmdb_cached(f"/tv/{int(t['tmdbId'])}", ttl=6 * 3600)
+    return t, show, local
+
+
+def show_missing(tid):
+    t, show, local = _show_context(tid)
+    if not show:
+        return {"matched": False, "missing": [], "newCount": 0, "missingCount": 0}
+    seasons = {}
+    newest = max([s for s, _ in local] or [0])
+    for sn in episodes_mod.needed_seasons(show, local):
+        try:   # the newest season changes weekly; older ones barely ever
+            seasons[sn] = tmdb_cached(f"/tv/{int(t['tmdbId'])}/season/{sn}", ttl=6 * 3600 if sn >= newest else 3 * 86400)
+        except Exception:
+            continue
+    out = episodes_mod.missing(show, seasons, local)
+    out.update(matched=True, id=t["id"], label=episodes_mod.span_label([m for m in out["missing"] if m["new"]] or out["missing"]))
+    return out
+
+
+def _search_names(t, show):
+    names = [(show or {}).get("name"), t.get("title")]
+    orig = (show or {}).get("original_name")
+    if orig and re.fullmatch(r"[\x20-\x7e]+", orig):   # romaji/latin original names help anime searches
+        names.append(orig)
+    return [n for n in dict.fromkeys(names) if n]
+
+
+def show_find(kind, url):
+    t, show, local = _show_context(qs_get(url, "id"))
+    cfg = load_config()
+    names = _search_names(t, show)
+    year = ((show or {}).get("first_air_date") or "")[:4] or t.get("year")
+    if kind == "complete":
+        season = qs_get(url, "season")
+        total = (show or {}).get("number_of_seasons") or len(t.get("seasons") or [])
+        return prowlarr.complete_search(cfg, names, total, year, int(season) if season.isdigit() else None)
+    try:
+        season, episode = int(qs_get(url, "season")), int(qs_get(url, "episode"))
+    except ValueError:
+        raise ValueError("Pick a season and episode.") from None
+    info = show_missing(t["id"]) if show else {}
+    absolute = next((m["absolute"] for m in info.get("missing", []) if m["season"] == season and m["episode"] == episode), None)
+    return prowlarr.episode_search(cfg, names, season, episode, absolute, bool(info.get("anime")),
+                                   packs=qs_get(url, "packs") in ("1", "true"))
+
+
+def _missing_warmer():
+    """Once a day, refresh TMDB data for ongoing shows so 'new episodes' shows up without waiting."""
+    time.sleep(15 * 60)
+    while True:
+        try:
+            for t in scan_library()["titles"]:
+                if t.get("type") == "show" and t.get("tmdbId"):
+                    try:
+                        if show_missing(t["id"]).get("ongoing"):
+                            time.sleep(2)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        time.sleep(24 * 3600)
+
+
 def tmdb_fetch(title_id, tmdb_id=None):
     """Fill a library title's info.json from TMDB (search by name unless an id is known)."""
     title_id = live_title_id(title_id)
@@ -7451,6 +7528,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(data)
                 return
+            if path == "/api/shows/missing":   # aired episodes you don't have (banner inside the show modal)
+                return self.send_json(show_missing(qs_get(url, "id")))
+            if path in ("/api/prowlarr/episode", "/api/prowlarr/complete"):
+                if not self.can_use_prowlarr():
+                    return self.send_error_json(403, "Prowlarr is available on the computer running Nimbus.")
+                try:
+                    return self.send_json(show_find(path.rsplit("/", 1)[1], url))
+                except prowlarr.ProwlarrError as e:
+                    return self.send_error_json(502, str(e))
             if path in ("/api/prowlarr/config", "/api/prowlarr/search", "/api/prowlarr/indexers"):
                 if not self.can_use_prowlarr():
                     return self.send_error_json(403, "Prowlarr is available on the computer running Nimbus.")
@@ -8252,6 +8338,7 @@ def main():
     detect_encoders()
     start_encoder()
     start_recs()
+    threading.Thread(target=_missing_warmer, daemon=True, name="missing-warmer").start()
     MOVIES.mkdir(parents=True, exist_ok=True)
     SHOWS.mkdir(parents=True, exist_ok=True)
     host = "0.0.0.0" if "--lan" in sys.argv else "127.0.0.1"
