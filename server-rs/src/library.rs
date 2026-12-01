@@ -330,10 +330,10 @@ fn is_virtual(key: &str) -> bool {
     key.contains("/~show/")
 }
 
-fn find_bin(name: &str) -> bool {
+fn find_bin(name: &str) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].iter().map(PathBuf::from));
-    dirs.iter().any(|d| d.join(name).is_file())
+    dirs.iter().map(|d| d.join(name)).find(|c| c.is_file())
 }
 
 /// Python's `a or b` on JSON values.
@@ -397,6 +397,8 @@ struct Inner {
     data: PathBuf,
     config: PathBuf,
     ffmpeg: bool,
+    ffmpeg_bin: Option<PathBuf>,
+    ffprobe_bin: Option<PathBuf>,
     cache: Mutex<Cache>,
 }
 
@@ -444,12 +446,18 @@ impl Inner {
         out
     }
 
-    fn do_scan(&self, root_cache: &mut RootCache) -> Value {
-        let movies = self.root.join("movies");
-        let shows = self.root.join("shows");
-        let _ = std::fs::create_dir_all(&movies);
-        let _ = std::fs::create_dir_all(&shows);
-        let roots = self.roots();
+    /// An id from a client -> the path it names (not yet checked to be inside a library folder).
+    fn lib_path(&self, roots: &[Root], rel: &str) -> Option<PathBuf> {
+        let rel = rel.trim_start_matches('/');
+        if let Some(rest) = rel.strip_prefix('@') {
+            let (rid, tail) = rest.split_once('/').unwrap_or((rest, ""));
+            let root = roots.iter().find(|r| r.id == rid)?;
+            return Some(if tail.is_empty() { root.path.clone() } else { root.path.join(tail) });
+        }
+        Some(self.root.join(rel))
+    }
+
+    fn new_scan(&self) -> Scan<'_> {
         let sub_file = |n: &str| {
             let p = self.data.join(n);
             if p.exists() {
@@ -458,7 +466,16 @@ impl Inner {
                 json!({})
             }
         };
-        let mut sc = Scan { lib: self, roots: roots.clone(), dirs: HashMap::new(), offs: sub_file("sub_offsets.json"), scales: sub_file("sub_scales.json"), twins: HashMap::new() };
+        Scan { lib: self, roots: self.roots(), dirs: HashMap::new(), offs: sub_file("sub_offsets.json"), scales: sub_file("sub_scales.json"), twins: HashMap::new() }
+    }
+
+    fn do_scan(&self, root_cache: &mut RootCache) -> Value {
+        let movies = self.root.join("movies");
+        let shows = self.root.join("shows");
+        let _ = std::fs::create_dir_all(&movies);
+        let _ = std::fs::create_dir_all(&shows);
+        let mut sc = self.new_scan();
+        let roots = sc.roots.clone();
         let mut titles: Vec<Value> = vec![];
         let mut ents = list_dir(&movies);
         ents.sort();
@@ -521,13 +538,13 @@ impl Inner {
 
 impl Library {
     pub fn new(root: PathBuf, data: PathBuf, config: PathBuf) -> Library {
-        let ffmpeg = find_bin("ffmpeg");
+        let ffmpeg = find_bin("ffmpeg").is_some();
         Library::with_ffmpeg(root, data, config, ffmpeg)
     }
 
     /// `ffmpeg` = whether thumbnails can be made (decides if "/api/thumb?..." urls are offered as pictures).
     pub fn with_ffmpeg(root: PathBuf, data: PathBuf, config: PathBuf, ffmpeg: bool) -> Library {
-        Library { inner: Arc::new(Inner { root, data, config, ffmpeg, cache: Mutex::new(Cache::default()) }) }
+        Library { inner: Arc::new(Inner { root, data, config, ffmpeg, ffmpeg_bin: find_bin("ffmpeg"), ffprobe_bin: find_bin("ffprobe"), cache: Mutex::new(Cache::default()) }) }
     }
 
     /// The whole library. Reused for 3 s; when a walk is slow (big or cloud-mounted library) requests get the last
@@ -590,24 +607,49 @@ impl Library {
     /// Turn an id from a client ("movies/X/film.mkv", "@downloads/Y.mkv") into a real path inside a library folder.
     pub fn resolve(&self, rel: &str) -> Option<PathBuf> {
         let roots = self.inner.roots();
-        let rel = rel.trim_start_matches('/');
-        let p = if let Some(rest) = rel.strip_prefix('@') {
-            let (rid, tail) = rest.split_once('/').unwrap_or((rest, ""));
-            let root = roots.iter().find(|r| r.id == rid)?;
-            if tail.is_empty() {
-                root.path.clone()
-            } else {
-                root.path.join(tail)
-            }
-        } else {
-            self.inner.root.join(rel)
-        };
-        let real = p.canonicalize().ok()?;
+        let real = self.inner.lib_path(&roots, rel)?.canonicalize().ok()?;
         if roots.iter().any(|r| real.starts_with(&r.real)) {
             Some(real)
         } else {
             None
         }
+    }
+
+    /// The path for a video id, when it is a playable video inside a library folder.
+    fn video(&self, rel: &str) -> Option<PathBuf> {
+        let p = self.inner.lib_path(&self.inner.roots(), rel)?;
+        if self.resolve(rel).is_some() && is_video(&p) {
+            Some(p)
+        } else {
+            None
+        }
+    }
+
+    /// Subtitle files kept next to a video (what /api/subs/list answers).
+    pub fn subtitles_list(&self, rel: &str) -> Vec<Value> {
+        let Some(p) = self.video(rel) else { return vec![] };
+        self.inner.new_scan().subtitles_for(&p)
+    }
+
+    /// The frame-rate fix saved for a subtitle ("movies/X/x.en.srt" or "embedded/<video>#<n>"), when there is one.
+    pub fn sub_scale(&self, key: &str) -> Option<f64> {
+        let f = self.inner.data.join("sub_scales.json");
+        let v = if f.exists() { read_json(&f) } else { return None };
+        v.get(key).and_then(|x| x.as_f64()).filter(|s| *s != 0.0 && (s - 1.0).abs() > 1e-6)
+    }
+
+    /// A still picture for a video (made with ffmpeg once per file version, kept in data/thumbs).
+    pub fn make_thumb(&self, rel: &str, width: i64) -> Option<PathBuf> {
+        let ffmpeg = self.inner.ffmpeg_bin.as_ref()?;
+        let f = self.video(rel)?;
+        crate::media::make_thumb(ffmpeg, self.inner.ffprobe_bin.as_deref(), &self.inner.data, &f, width)
+    }
+
+    /// Subtitle track `idx` inside a video, as a WebVTT file (kept in data/subcache).
+    pub fn extract_sub(&self, rel: &str, idx: i64) -> Result<PathBuf, String> {
+        let ffmpeg = self.inner.ffmpeg_bin.as_ref().ok_or("Unknown video")?;
+        let f = self.video(rel).ok_or("Unknown video")?;
+        crate::media::extract_sub(ffmpeg, &self.inner.data, &f, idx)
     }
 }
 

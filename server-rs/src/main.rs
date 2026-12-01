@@ -6,6 +6,7 @@
 mod accounts;
 mod http;
 mod library;
+mod media;
 mod qr;
 mod state;
 mod sync;
@@ -219,6 +220,33 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
             let cfg = load_config(&app.config);
             return Ok(Resp::json(&json!({"url": cfg.get("prowlarr_url").and_then(|v| v.as_str()).unwrap_or(""), "configured": truthy(cfg.get("prowlarr_api_key"))}), 200));
         }
+        if path == "/api/thumb" {
+            let w = qs_first(&req.query, "w");
+            let width = if !w.is_empty() && w.chars().all(|c| c.is_ascii_digit()) { w.parse().unwrap_or(640) } else { 640 };
+            return Ok(match app.lib.make_thumb(&qs_first(&req.query, "v"), width) {
+                Some(f) => Resp::file(f, true),
+                None => Resp::error(404, "No thumbnail"),
+            });
+        }
+        if path == "/api/subs/list" {
+            // subtitle files kept next to a video (the native player's fresh copy)
+            return Ok(Resp::json(&json!({"subtitles": app.lib.subtitles_list(&qs_first(&req.query, "video"))}), 200));
+        }
+        if path == "/api/subtrack" {
+            let v = qs_first(&req.query, "v");
+            let i = qs_first(&req.query, "i");
+            let idx: i64 = if i.is_empty() { 0 } else { i.trim().parse().map_err(|_| "Unknown video".to_string())? };
+            return Ok(match app.lib.extract_sub(&v, idx) {
+                Ok(f) => {
+                    let raw = std::fs::read(&f).map_err(|e| e.to_string())?;
+                    match app.lib.sub_scale(&format!("embedded/{}#{}", v, idx)) {
+                        Some(sc) => Resp::bytes(media::scale_text(&String::from_utf8_lossy(&raw), sc).into_bytes(), "text/vtt; charset=utf-8"),
+                        None => Resp::bytes(raw, "text/vtt; charset=utf-8"),
+                    }
+                }
+                Err(e) => Resp::error(404, &e),
+            });
+        }
         if let Some(rel) = path.strip_prefix("/media/") {
             return Ok(match app.lib.resolve(rel) {
                 Some(f) if f.is_file() => {
@@ -233,6 +261,9 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
                 Some(f) if f.is_file() => {
                     let raw = std::fs::read(&f).map_err(|e| e.to_string())?;
                     let mut text = String::from_utf8_lossy(&raw).into_owned();
+                    if let Some(sc) = app.lib.sub_scale(rel.trim_start_matches('/')) {
+                        text = media::scale_text(&text, sc);   // frame-rate fix from auto-sync (the offset is applied by the player)
+                    }
                     if f.extension().map(|e| e.to_string_lossy().to_lowercase()) == Some("srt".to_string()) {
                         text = library::srt_to_vtt(&text);
                     }
