@@ -2649,6 +2649,9 @@ async function renderPage(hash) {
   const { parts, params } = parseHash();
   const pageName = parts[0] || "home";
   $$(".links a").forEach((a) => a.classList.toggle("active", a.dataset.route === pageName));
+  const isSettings = pageName === "settings" || (pageName === "manage" && params.get("tab") === "settings");
+  $(".lib-btn")?.classList.toggle("on", pageName === "manage" && !isSettings);
+  $(".set-btn")?.classList.toggle("on", isSettings);
   const bdm = $("#browseDd .bd-menu");
   if (bdm) bdm.querySelectorAll("a").forEach((a) => a.classList.toggle("active", a.dataset.route === pageName));
   if (pageName !== "search") { $("#searchInput").value = ""; if (document.activeElement !== $("#searchInput")) $("#search").classList.remove("open"); }
@@ -2663,6 +2666,7 @@ async function renderPage(hash) {
     case "person": renderPerson(app, parts[1] || ""); break;
     case "encoding": if (window.NimbusEncode && CAN_MANAGE) window.NimbusEncode.renderPage(app); else renderBrowse(app, null); break;
     case "manage": MANAGE_PARAMS = params; renderManage(app, params.get("tab") || "movie"); break;
+    case "settings": MANAGE_PARAMS = params; renderManage(app, "settings"); break;
     default: renderBrowse(app, null);
   }
   window.scrollTo(0, sameAsBefore ? y : 0);
@@ -3788,7 +3792,7 @@ async function subsOnline(menu) {
   };
   if (!SUBCFG.os && !SUBCFG.subdl) await loadSubsConfig();
   if (!SUBCFG.os && !SUBCFG.subdl) {
-    box.innerHTML = `<p class="pl-note">Add a free <b>OpenSubtitles</b> or <b>SubDL</b> key in <b>Library → Settings</b> and subtitles are one click away.</p>`;
+    box.innerHTML = `<p class="pl-note">Add a free <b>OpenSubtitles</b> or <b>SubDL</b> key in <b>Settings</b> and subtitles are one click away.</p>`;
     return;
   }
   draw();
@@ -4523,7 +4527,7 @@ const list = (s) => s.split(",").map((x) => x.trim()).filter(Boolean);
 
 /* Keyboard shortcuts overlay — press ? anywhere (or Settings → Keyboard shortcuts). */
 const SHORTCUTS = [
-  ["Browsing", [["Esc", "Close a window or menu"], ["?", "Show this list"]]],
+  ["Browsing", [["Esc", "Close a window or menu"], ["?", "Show this list"], [",", "Settings"], ["L", "Library"]]],
   ["Player", [["Space / K", "Play · pause"], ["← / →", "Back · forward 10 s"], ["↑ / ↓", "Volume"], ["F", "Full screen"], ["M", "Mute"],
     ["S", "Skip intro"], ["N", "Next episode"], ["Z", "Fit · Zoom · Fill (app)"], ["Esc", "Close the player"]]],
 ];
@@ -4540,6 +4544,12 @@ function showShortcuts() {
   document.body.append(o);
 }
 document.addEventListener("keydown", (e) => {
+  // , → Settings and L → Library (hosts only; never while typing or watching). ⌘, does the same in the Mac app's menu.
+  if ((e.key === "," || e.key === "l" || e.key === "L") && !e.metaKey && !e.ctrlKey && !e.altKey && CAN_MANAGE) {
+    const t = e.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (location.hash.startsWith("#/watch") || document.querySelector(".kb-overlay, .modal-wrap.open, #player.open") || document.body.classList.contains("gated")) return;
+    e.preventDefault(); location.hash = e.key === "," ? "#/settings" : "#/manage?tab=library"; return;
+  }
   if (e.key !== "?" || e.metaKey || e.ctrlKey || e.altKey) return;
   const t = e.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
   if (document.querySelector(".kb-overlay")) return;
@@ -4560,22 +4570,16 @@ function renderManage(app, tab) {
       <a class="btn btn-white" href="#/">${I.play} Back to browsing</a></div></section>`));
     return;
   }
-  // Two tabs now: Library (folders, matching, every title, and "Add custom" under Advanced) and Settings.
+  // Two separate pages, each with its own top-right button: Library (#/manage — folders, matching, every title,
+  // "Add custom" under Advanced) and Settings (#/settings; old #/manage?tab=settings links still work).
   // Old links (#/manage?tab=movie / show) open Library with "Add custom" expanded on that type.
   const addType = tab === "movie" || tab === "show" ? tab : (MANAGE_PARAMS.get("add") || "");
   if (tab !== "settings") tab = "library";
   const page = h(`<div class="manage fade-in">
     <h1>${tab === "settings" ? "Settings" : "Library"}</h1>
-    <p class="sub">${tab === "settings" ? "Keys, matching, subtitles and appearance." : `The folders ${esc(BRAND)} plays from, and everything in them.`}</p>
-    <div class="tabs">
-      <button data-tab="library">Library</button><button data-tab="settings">Settings</button>
-    </div>
+    <p class="sub">${tab === "settings" ? "Keys, matching, subtitles, appearance and playback." : `The folders ${esc(BRAND)} plays from, and everything in them.`}</p>
     <div class="tab-body"></div></div>`);
   app.append(page);
-  page.querySelectorAll(".tabs button").forEach((b) => {
-    b.classList.toggle("on", b.dataset.tab === tab);
-    b.onclick = () => { history.replaceState(null, "", "#/manage?tab=" + b.dataset.tab); lastHash = location.hash; renderedHash = location.hash; MANAGE_PARAMS = new URLSearchParams(); page.remove(); renderManage(app, b.dataset.tab); };
-  });
   const body = page.querySelector(".tab-body");
   if (tab === "settings") manageSettings(body);
   else manageLibrary(body, { addType });
@@ -5882,6 +5886,7 @@ function profileEditor(p) {
     if (window.NimbusTheme) items.push(["Appearance", () => NimbusTheme.openPanel()]);
     if (window.NimbusRecs) items.push(["Recommendations", () => NimbusRecs.openPanel()]);
     if (CAN_MANAGE) items.push(["Library", () => (location.hash = "#/manage?tab=library")]);
+    if (CAN_MANAGE) items.push(["Settings", () => (location.hash = "#/settings")]);
     if (m.children.length) m.append(h(`<hr>`));
     items.forEach(([label, fn]) => { const b = h(`<button>${label}</button>`); b.onclick = () => { m.remove(); fn(); }; m.append(b); });
     $(".nav-right").append(m);
