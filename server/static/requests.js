@@ -8,6 +8,7 @@
 (function () {
   const ST = { list: [], canApprove: false, pending: 0, limit: 10, open: 0, loaded: false, profile: undefined };
   const LABEL = { pending: "Requested", approved: "Approved", declined: "Declined", available: "Available", sending: "Waiting to send", cancelled: "Cancelled" };
+  const label = (st) => LABEL[st] || "Requested";   // never show a raw or unknown status
   const OPEN = (st) => st === "pending" || st === "approved" || st === "sending";
   const ICON = {
     ask: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5h16v10.5h-7l-4.5 4v-4H4z"/><path d="M12 8.2v5M9.5 10.7h5"/></svg>',
@@ -38,6 +39,19 @@
     return j;
   }
 
+  /* Take a request back. A server from before per-server cancel (v0.2.0 and older) has no /cancel and reads the call as
+     an approval ("Unknown status." / "Only people who can add…"): there, withdrawing is the old DELETE. */
+  async function cancelReq(id, body) {
+    try { return await api("POST", "/" + encodeURIComponent(id) + "/cancel", body); }
+    catch (e) {
+      const old = e.status === 404 || e.status === 405 || (e.status === 400 && /unknown status/i.test(e.message)) || (e.status === 403 && /answer requests/i.test(e.message));
+      if (!old) throw e;
+      if (body && body.targets && body.targets.some((t) => t !== "local")) throw new Error("This server needs updating to cancel on other servers. Update Nimbus on it, or cancel everywhere.");
+      try { return await api("DELETE", "/" + encodeURIComponent(id)); }
+      catch (e2) { throw new Error("Couldn't cancel: " + e2.message + " Updating Nimbus on the server may fix this."); }
+    }
+  }
+
   let refreshing = null;
   function refresh() {
     if (refreshing) return refreshing;
@@ -56,7 +70,7 @@
 
   /* ---------------------------------------------------------------- nav link (only when it's useful) */
   function paintNav() {
-    const show = ST.canApprove || ST.list.length > 0;
+    const show = ST.loaded;   // anyone who can ask sees it (the page explains how), not only after their first request
     const badge = ST.canApprove && ST.pending ? `<span class="rq-badge" aria-label="${ST.pending} waiting">${ST.pending > 99 ? "99+" : ST.pending}</span>` : "";
     const html = `Requests${badge}`;
     [[$(".links"), 'a[data-route="ratings"]'], [$("#browseDd .bd-menu"), 'a[data-route="ratings"]']].forEach(([host, afterSel]) => {
@@ -164,7 +178,7 @@
         <div class="rq-head">
           ${poster ? `<img class="rq-poster" src="${esc(poster)}" alt="" loading="lazy">` : `<div class="rq-poster rq-noposter"></div>`}
           <div>
-            <div class="rq-kicker">${active ? esc(LABEL[mine.status]) + " · " + esc(when(mine.updated)) : "Request"}</div>
+            <div class="rq-kicker">${active ? esc(label(mine.status)) + " · " + esc(when(mine.updated)) : "Request"}</div>
             <h3>${esc(t.title)}</h3>
             <div class="rq-sub">${isShow ? "Show" : "Film"}${t.year ? " · " + esc(t.year) : ""}</div>
             ${mine && mine.status === "declined" ? `<p class="rq-reason"><b>Declined${mine.reason ? ":" : "."}</b> ${esc(mine.reason || "")}</p>` : ""}
@@ -207,7 +221,7 @@
     const paintTargets = () => {
       toList.innerHTML = targets.map((x) => {
         const was = sentTo.get(x.id);
-        const st = was && was.status !== "cancelled" ? `<em class="rq-ts rq-s-${esc(was.status)}">${esc(LABEL[was.status] || was.status)}</em>` : "";
+        const st = was && was.status !== "cancelled" ? `<em class="rq-ts rq-s-${esc(was.status)}">${esc(label(was.status))}</em>` : "";
         return `<button type="button" class="rq-chip rq-tgt${picked.has(x.id) ? " on" : ""}" data-t="${esc(x.id)}" aria-pressed="${picked.has(x.id)}">
           <span>${esc(x.here ? x.name + " (this server)" : x.name)}</span>${!x.online ? `<small>offline</small>` : ""}${st}</button>`;
       }).join("");
@@ -236,13 +250,13 @@
       busy(true); msg.textContent = ""; msg.classList.remove("err");
       try {
         if (act === "withdraw") {
-          await api("POST", "/" + encodeURIComponent(mine.id) + "/cancel", { all: true });
+          await cancelReq(mine.id, { all: true });
           flash("Request cancelled");
         } else {
           const tg = targets.length > 1 ? [...picked] : null;
           if (active && tg) {   // servers you unticked: take it back there
             const drop = [...sentTo.keys()].filter((id) => OPEN(sentTo.get(id).status) && !picked.has(id));
-            if (drop.length) await api("POST", "/" + encodeURIComponent(mine.id) + "/cancel", { targets: drop });
+            if (drop.length) await cancelReq(mine.id, { targets: drop });
           }
           const res = await api("POST", "", { tmdbId: +t.tmdbId, kind: isShow ? "show" : "movie", title: t.title, year: t.year || null, poster: t.poster || null,
             seasons: isShow && chosen.size ? [...chosen].sort((a, b) => a - b) : null, note: s.querySelector(".rq-note").value, ...(tg ? { targets: tg } : {}) });
@@ -333,7 +347,7 @@
     const ts = r.targets || [];
     if (!r.mine || (ts.length <= 1 && !r.remote)) return "";
     return `<ul class="rq-where" aria-label="Where you sent it">${ts.map((x) => `<li><span class="rq-wn">${esc(x.id === "local" ? x.name + " (here)" : x.name)}</span>
-      <span class="rq-ws rq-s-${esc(x.status)}">${esc(LABEL[x.status] || x.status)}${x.syncing && x.status === "cancelled" ? " · syncing" : x.status === "sending" ? " · offline" : ""}</span>
+      <span class="rq-ws rq-s-${esc(x.status)}">${esc(label(x.status))}${x.syncing && x.status === "cancelled" ? " · syncing" : x.status === "sending" ? " · offline" : ""}</span>
       ${x.reason ? `<q>${esc(x.reason)}</q>` : ""}
       ${OPEN(x.status) ? `<button type="button" class="rq-wx" data-ra="cancel1" data-t="${esc(x.id)}" aria-label="Cancel on ${esc(x.name)}" title="Cancel on ${esc(x.name)}">${I.x}</button>` : ""}</li>`).join("")}</ul>`;
   }
@@ -354,13 +368,13 @@
     return `<article class="rq-row" data-id="${esc(r.id)}" data-status="${r.status}">
       <button type="button" class="rq-art" data-ra="open" aria-label="Open ${esc(r.title)}">${r.poster ? `<img src="${esc(r.poster)}" alt="" loading="lazy">` : ""}</button>
       <div class="rq-main">
-        <div class="rq-titleline"><button type="button" class="rq-title" data-ra="open">${esc(r.title)}</button><span class="rq-status rq-s-${r.status}">${esc(LABEL[r.status] || r.status)}</span>
+        <div class="rq-titleline"><button type="button" class="rq-title" data-ra="open">${esc(r.title)}</button><span class="rq-status rq-s-${r.status}">${esc(label(r.status))}</span>
           ${r.status === "available" && r.mine && r.fresh ? `<span class="rq-asked">${ICON.spark}Because you asked</span>` : ""}</div>
         <div class="rq-meta">${r.kind === "show" ? "Show" : "Film"}${r.year ? " · " + esc(r.year) : ""}${r.kind === "show" ? " · " + esc(seasonsText(r)) : ""} ${also}</div>
         ${r.remote ? "" : `<ul class="rq-people">${people}</ul>`}
         ${targetsHTML(r)}
         ${r.status === "declined" && r.reason ? `<p class="rq-reason"><b>Why:</b> ${esc(r.reason)}</p>` : ""}
-        ${approver && r.decidedBy && r.status !== "pending" ? `<p class="rq-by">${esc(LABEL[r.status])} by ${esc(r.decidedBy)} · ${esc(when(r.updated))}</p>` : ""}
+        ${approver && r.decidedBy && r.status !== "pending" ? `<p class="rq-by">${esc(label(r.status))} by ${esc(r.decidedBy)} · ${esc(when(r.updated))}</p>` : ""}
         <form class="rq-decline" hidden><input type="text" maxlength="280" placeholder="Reason (optional) — they'll see this" aria-label="Reason"><button class="small-btn accent" type="submit">Decline</button><button class="small-btn" type="button" data-ra="cancel">Cancel</button></form>
       </div>
       <div class="rq-acts">${acts.join("")}</div>
@@ -413,8 +427,8 @@
       if (!(await confirmIn(btn, q))) return;
     }
     try {
-      if (a === "withdraw") await api("POST", "/" + encodeURIComponent(r.id) + "/cancel", { all: true });
-      else if (a === "cancel1") await api("POST", "/" + encodeURIComponent(r.id) + "/cancel", { targets: [btn.dataset.t] });
+      if (a === "withdraw") await cancelReq(r.id, { all: true });
+      else if (a === "cancel1") await cancelReq(r.id, { targets: [btn.dataset.t] });
       else if (a === "remove") await api("DELETE", "/" + encodeURIComponent(r.id));
       else await api("PATCH", "/" + encodeURIComponent(r.id), { status: a });
       await refresh(); rerender();
