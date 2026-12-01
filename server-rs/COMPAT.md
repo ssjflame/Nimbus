@@ -5,11 +5,12 @@
 
 | Area | Endpoints | Status |
 |---|---|---|
-| Accounts, roles, devices, invites, pairing (6-digit + QR) | `/api/auth/*`, `/api/users*`, `/api/devices*`, `/api/pair/*`, the sign-in gate | written; `compat/acct_tests.py` decides (see the latest CI run) |
-| Reachability | `/api/ping`, `/api/status` | written; covered by the accounts tests |
-| Profiles, state, lists | `/api/profiles`, `/api/state`, `/api/lists` | written; only the parts the accounts tests touch are checked |
+| Accounts, roles, devices, invites, pairing (6-digit + QR) | `/api/auth/*`, `/api/users*`, `/api/devices*`, `/api/pair/*`, the sign-in gate | **ported** — `compat/acct_tests.py` 194/194 in CI, including OpenCV reading the QR code back |
+| Reachability | `/api/ping`, `/api/status` | ported (covered by the accounts tests; `/api/status` reports ffmpeg/fanart as off) |
+| Profiles, state, lists | `/api/profiles`, `/api/state`, `/api/lists` | written; only what the accounts tests touch is checked (create/delete profiles, save/read state, list create refused for other people's profiles) |
 | Web UI files | `/`, `/app.js`, … | written; checked for the page and one script |
-| Library | `/api/library`, `/media/*` (Range), `/subs/*` | simplified scanner (main folder only); unit tests only, no HTTP comparison with Python yet |
+| Library | `/api/library`, `/media/*` (Range), `/subs/*` | simplified scanner (main folder only). Range streaming with a token is checked by the accounts tests; titles are not yet compared with the Python scanner's output |
+| Gates only | `/api/library/sizes`, `/api/browse`, `GET /api/prowlarr/config` | who-may-call rules ported and tested; Prowlarr search itself is not |
 | Two-factor sign-in, sign-in notices | `/api/auth/2fa*`, `/api/auth/notices*` | not started |
 | Remote access (HTTPS, fingerprint, port mapping, candidate urls) | `/api/remote/*` | not started |
 | Sync | `/api/sync` | not started |
