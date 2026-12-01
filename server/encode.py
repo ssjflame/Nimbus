@@ -127,7 +127,7 @@ def _load():
 
 def _save():
     f = _qfile()
-    tmp = f.with_suffix(".json.tmp")
+    tmp = f.with_name(f.name + ".%s.tmp" % "%d-%d" % (os.getpid(), threading.get_ident()))
     tmp.write_text(json.dumps({"mode": _q["mode"], "paused": _q["paused"], "jobs": _q["jobs"]}, indent=1), "utf-8")
     os.replace(tmp, f)
 

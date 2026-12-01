@@ -16,6 +16,7 @@ For long files on slow disks (e.g. a Google Drive mount) only a window at the st
 decoded, which is also enough to measure frame-rate drift.
 """
 import hashlib
+import os
 import json
 import math
 import re
@@ -304,7 +305,7 @@ def sync(ffmpeg, video_path, sub_text, duration=0.0, cache_file=None, file_key="
                 for k in list(cache)[:100]:
                     cache.pop(k, None)
             cache_file.parent.mkdir(parents=True, exist_ok=True)
-            tmp = cache_file.with_suffix(".tmp")
+            tmp = cache_file.with_name(cache_file.name + ".%s.tmp" % "%d-%d" % (os.getpid(), threading.get_ident()))
             tmp.write_text(json.dumps(cache), "utf-8")
             tmp.replace(cache_file)
     return res
