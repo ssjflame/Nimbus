@@ -155,7 +155,7 @@ Each item gains `backdropClean` (text-free 16:9 still) when its art is already c
     `GET /api/recs?row=<key>` (falls back to the server's own fill if recs is unavailable). Recommended cards carry a
     small "Recommended" corner tag; the hover card shows the reason. A pick shows in at most 2 rows; library and
     list titles are excluded. Rows are cached ~10 min and rebuilt sooner when library/lists/ratings change (or on a
-    `nimbus:recs` / `nimbus:recs-changed` / `nimbus:ratings` window event).
+    `nimbus:rated` (recs.js) / `nimbus:recs-changed` event, a Not interested tap or a Recommendations setting change).
 - `GET /api/catalog/available-rows?page=home|movies|shows&own=N&recommend=1|0&exclude=<id,...>` →
   `{rows: [{key, title, own: [library ids], fill: [catalog items + {recommended: true, reason}], recs: [recs row keys]}],
   libraryPlaced, libraryTotal}`. `own` caps your titles per row (0 = all). Library titles are placed from cached TMDB

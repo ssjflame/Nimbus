@@ -1290,7 +1290,13 @@ function rowEl(title, items, opts = {}) {
   const clamp = (o) => LP.on ? o : Math.max(0, Math.min(maxOff(), o));
   const snap = (o) => LP.on ? LP.base + Math.round((o - LP.base) / step()) * step() : clamp(Math.round(o / step()) * step());
   const reflow = () => void track.offsetWidth;
+  const measure = () => {       // lap size from the DOM, so cards hidden later ("Not interested") keep the seam exact
+    if (!LP.on || !LP.first?.isConnected || !LP.tail?.isConnected) return;
+    const w = LP.tail.offsetLeft - LP.first.offsetLeft, b = LP.first.offsetLeft - track.firstElementChild.offsetLeft;
+    if (w > 0) { LP.W = w; LP.base = b; }
+  };
   const norm = () => {          // back into the real lap; returns the shift so a live drag can follow it
+    measure();
     if (!LP.on || !LP.W) return 0;
     let d = 0;
     while (offset + d >= LP.base + LP.W) d -= LP.W;
@@ -1312,7 +1318,9 @@ function rowEl(title, items, opts = {}) {
     const clone = (i) => { const el = makeTile(all[i], i); el.classList.add("clone"); el.setAttribute("aria-hidden", "true"); el.querySelectorAll("[tabindex]").forEach((x) => x.tabIndex = -1); return el; };
     const head = document.createDocumentFragment();
     for (let i = all.length - K; i < all.length; i++) { const c = clone(i); c.classList.add("clone-head"); head.append(c); }
+    LP.first = track.firstElementChild;
     for (let i = 0; i < K; i++) track.append(clone(i));
+    LP.tail = LP.first; for (let i = 0; i < all.length; i++) LP.tail = LP.tail.nextElementSibling;   // first copy after the real lap
     track.prepend(head);
     LP.on = true; LP.K = K; LP.base = K * st; LP.W = all.length * st;
     offset += LP.base; apply(false);
@@ -2385,32 +2393,37 @@ function renderBrowse(app, kind) {
 const AV_ROWS = {};          // page|mode -> {at, sig, rows}
 const AV_TTL = 10 * 60e3, AV_LEN = 18;
 const avSig = () => [LIB.length, AVAIL().length, (STATE.lists || []).reduce((n, l) => n + (l.items?.length || 0), 0),
-  Object.keys(STATE.ratings || {}).length, Object.keys(likes() || {}).length, STATE.recsTick || 0, STATE.prefs?.recsOwn ?? ""].join("|");
-["nimbus:recs", "nimbus:recs-changed", "nimbus:ratings"].forEach((ev) => addEventListener(ev, () => { STATE.recsTick = (STATE.recsTick || 0) + 1; }));
+  Object.values(STATE.ratings || {}).join(","), Object.keys(likes() || {}).length, STATE.recsTick || 0].join("|");
+const avBump = () => { STATE.recsTick = (STATE.recsTick || 0) + 1; };
+// ratings (recs.js fires nimbus:rated), Not interested, and the Recommendations settings all rebuild the rows next visit
+["nimbus:recs", "nimbus:recs-changed", "nimbus:ratings", "nimbus:rated"].forEach((ev) => { addEventListener(ev, avBump); document.addEventListener(ev, avBump); });
+document.addEventListener("click", (e) => { if (e.target.closest?.('[data-a="notint"]')) avBump(); }, true);
+document.addEventListener("change", (e) => { if (["ownTitlesPerRow", "wildcardShare", "freshness", "maturityMax", "includeAnime"].includes(e.target?.name) || e.target?.closest?.(".rc-genres, [data-recs-settings]")) avBump(); }, true);
 async function availableRowsData(page, mode) {
   const k = page + "|" + mode, hit = AV_ROWS[k], sig = avSig();
   if (hit && hit.sig === sig && Date.now() - hit.at < AV_TTL) return hit.rows;
-  const own = +(STATE.recsSettings?.ownTitlesPerRow) || 0;   // recs setting: "all" (0) or a cap per row
   const listKeys = (STATE.lists || []).flatMap((l) => (l.items || []).map((x) => x.key)).filter(Boolean);
-  const j = await fetchJSON(`/api/catalog/available-rows?page=${page}&own=${own}&recommend=${mode === "rec" ? 1 : 0}&exclude=${encodeURIComponent(listKeys.slice(0, 300).join(","))}`, 45000);
+  const j = await fetchJSON(`/api/catalog/available-rows?page=${page}&own=0&recommend=${mode === "rec" ? 1 : 0}&exclude=${encodeURIComponent(listKeys.slice(0, 300).join(","))}`, 45000);
   if (j.error) throw new Error(j.error);
   let rows = (j.rows || []).map((r) => ({ ...r, own: r.own.map((id) => getAny(id)).filter((t) => t && t.available) }));
   if (mode === "rec" && PROFILE) {
     // ask the recommender for each row's picks; any row it can't answer keeps the server's fill
     const used = new Map(), excl = new Set(listKeys);
+    let ownCap = null;                       // recs setting "Your titles per row": "all" | 0..40 (comes back with each answer)
     LIB.forEach((t) => { const c = catId(t); if (c) excl.add(c); });
     const recFor = async (r) => {
-      const want = AV_LEN - r.own.length;
-      if (want <= 0 || !(r.recs || []).length) return null;
+      const want = AV_LEN;                   // the own-title cap is only known once recs answers, so ask for a full row
+      if (!(r.recs || []).length) return null;
       const ex = [...excl, ...r.own.map((t) => catId(t)).filter(Boolean)];
       const lists = await Promise.all(r.recs.map((key) => fetchJSON(`/api/recs?p=${encodeURIComponent(PROFILE.id)}&row=${encodeURIComponent(key)}&count=${want + 4}&exclude=${encodeURIComponent(ex.slice(0, 400).join(","))}`, 20000)
-        .then((x) => (x && !x.error && Array.isArray(x.items) ? x.items : null)).catch(() => null)));
+        .then((x) => { if (x && x.ownTitlesPerRow != null) ownCap = x.ownTitlesPerRow; return x && !x.error && Array.isArray(x.items) ? x.items : null; }).catch(() => null)));
       if (lists.every((x) => !x)) return null;
       const out = [], pools = lists.map((x) => [...(x || [])]);
       while (pools.some((pl) => pl.length) && out.length < want * 2) for (const pl of pools) if (pl.length) out.push(pl.shift());
       return out;
     };
     const recs = await Promise.all(rows.map((r) => recFor(r).catch(() => null)));
+    if (ownCap !== null && ownCap !== "all" && isFinite(+ownCap)) rows = rows.map((r) => ({ ...r, own: r.own.slice(0, Math.max(0, +ownCap)) }));
     rows = rows.map((r, i) => {
       const src = recs[i] ? [...recs[i], ...r.fill] : r.fill, fill = [], seen = new Set(r.own.map((t) => t.id));   // recs first; the server's picks top up a short row
       for (const it of src) {
