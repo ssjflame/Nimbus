@@ -55,6 +55,7 @@ import episodes as episodes_mod  # noqa: E402
 import libdelete  # noqa: E402
 import transcode  # noqa: E402
 import titlerequests  # noqa: E402  ("Request" a title the server doesn't have yet)
+import linked  # noqa: E402
 
 BRAND = "Nimbus"  # <- rename the site here (and BRAND at the top of static/app.js)
 APP_VERSION = 12  # bump with static/app.js APP_VERSION so the page can spot an outdated server
@@ -7843,6 +7844,8 @@ def stream_post(h, path):
 
 accounts.init(DATA, brand=BRAND, version=APP_VERSION, port=lambda: _SERVING_PORT[0], load_profiles=load_profiles,
               save_profiles=save_profiles, profile_lock=STATE_LOCK, drop_profile=_drop_profile)
+# linked servers (linked.py): from here on scan_library() also returns the titles of every linked server
+scan_library = linked.init(sys.modules[__name__], DATA, accounts, nimbus_remote, lambda: _SERVING_PORT[0])
 try:   # two-factor sign-in, new-device notices, session origins (security.py; accounts.py calls into it)
     import security as nimbus_security
     nimbus_security.init(DATA, BRAND)
@@ -8167,12 +8170,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
     do_PATCH = do_DELETE
 
     def do_GET(self):
+        if linked.pre(self):      # linked servers (linked.py): a peer's signed request, or a link handshake
+            return
         if accounts.gate(self):   # accounts API, or "sign in first" once an owner exists
             return
         if nimbus_parental.handle(self):   # parental API, locked-profile rules, titles this profile may not open
             return
         url = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(url.path)
+        if linked.route(self, url, path):   # /linked/<server>/..., /api/link/..., calls about a video on a linked server
+            return
         if path.startswith("/api/") and path not in ("/api/status", "/api/perf", "/api/stream", "/api/bars/playing"):
             WARM["busy"] = time.time()      # someone is browsing: the background warm-up steps aside
         try:
@@ -8618,12 +8625,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n).decode("utf-8") or "{}")
 
     def do_POST(self):
+        if linked.pre(self):      # linked servers (linked.py)
+            return
         if accounts.gate(self):
             return
         if nimbus_parental.handle(self):
             return
         url = urllib.parse.urlparse(self.path)
         path = url.path
+        if linked.route(self, url, path):
+            return
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -9225,6 +9236,10 @@ def main():
     except Exception:
         pass
     nimbus_vpn.init({"load_config": load_config, "save_config": lambda c: write_json(CONFIG_FILE, c)})
+    try:   # linked servers: keep peers' libraries fresh (linked.py)
+        linked.start()
+    except Exception as e:
+        print("  Linked servers unavailable:", e)
     try:   # remote access: HTTPS / LAN / Tailscale listeners + local-network discovery (remote.py)
         nimbus_remote.init({"data_dir": DATA, "load_config": load_config, "save_config": lambda c: write_json(CONFIG_FILE, c),
                             "handler_cls": Handler, "server_cls": Server, "port": port, "bound_host": host,
