@@ -7956,6 +7956,24 @@ def main():
         for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
             if sig is not None:
                 signal.signal(sig, lambda *_: (_clear_run(), os._exit(0)))
+        # Started by the Mac app: quit if the app goes away without stopping us (crash / force quit), so an old
+        # server is never left running after the app is updated.
+        parent = os.environ.get("NIMBUS_PARENT_PID", "")
+        if parent.isdigit() and int(parent) > 1:
+            def _watch_parent(pid=int(parent)):
+                while True:
+                    time.sleep(2)
+                    try:
+                        os.kill(pid, 0)          # the app's pid (not getppid: /usr/bin/python3 may be a shim)
+                        continue
+                    except PermissionError:
+                        continue
+                    except OSError:
+                        pass
+                    print(f"  The {BRAND} app quit — stopping.")
+                    _clear_run()
+                    os._exit(0)
+            threading.Thread(target=_watch_parent, daemon=True, name="parent-watch").start()
     except Exception:
         pass
     print(f"\n  {BRAND} is running at {url}")

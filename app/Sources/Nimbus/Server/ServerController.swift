@@ -28,6 +28,14 @@ final class ServerController: @unchecked Sendable {
     private var recentRestarts: [Date] = []
     private var logHandle: FileHandle?
     private(set) var state: State = .idle
+    /// Set at once by `stop()` (not on `queue`), so a launch that's still waiting for the server to answer gives up
+    /// right away instead of making Quit / Restart wait up to 30 s behind it.
+    private let flagLock = NSLock()
+    private var _stopRequested = false
+    private var stopRequested: Bool {
+        get { flagLock.lock(); defer { flagLock.unlock() }; return _stopRequested }
+        set { flagLock.lock(); _stopRequested = newValue; flagLock.unlock() }
+    }
 
     static let logURL: URL = {
         let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Nimbus")
@@ -49,6 +57,7 @@ final class ServerController: @unchecked Sendable {
     // MARK: public
 
     func start() {
+        stopRequested = false
         queue.async {
             self.wantRunning = true
             self.launch()
@@ -61,6 +70,7 @@ final class ServerController: @unchecked Sendable {
 
     /// Stops the server if we started it. `completion` runs on the main thread.
     func stop(completion: @escaping () -> Void) {
+        stopRequested = true
         queue.async {
             self.wantRunning = false
             if let p = self.process, p.isRunning {
@@ -95,9 +105,29 @@ final class ServerController: @unchecked Sendable {
         set(.starting)
 
         if let port = Self.findRunningNimbus(runFile: runFile) {
-            log("Using the Nimbus that's already running on port \(port).")
-            set(.running(port: port, owned: false))
-            return
+            let bundled = Self.serverVersion(in: folder)
+            let running = Self.runningVersion(port: port)
+            let ours = Self.runFilePort(runFile) == port
+            // Ours, but started before this copy of server.py was installed (an app update while it kept running).
+            let stale = ours && (Self.runFileStarted(runFile).map { started in
+                Self.modified(folder.appendingPathComponent("server.py")).map { $0.timeIntervalSince1970 > started + 1 } ?? false
+            } ?? false)
+            if let bundled, let running, running < bundled || stale {
+                // An older server is still answering — typically one left behind when Nimbus crashed or was
+                // force-quit before an update. Using it would run the old version against your data, so stop it if
+                // it's ours (same data folder), otherwise say what's going on.
+                if ours, let pid = Self.runFilePid(runFile), Self.isPython(pid: pid) {
+                    log("Stopping an older Nimbus (server v\(running), pid \(pid)) left running — this app has v\(bundled).")
+                    Self.terminate(pid: pid)
+                } else {
+                    set(.failed("An older Nimbus is still running on port \(port) (probably in a Terminal window). Close that window, then choose “Restart Server”."))
+                    return
+                }
+            } else {
+                log("Using the Nimbus that's already running on port \(port).")
+                set(.running(port: port, owned: false))
+                return
+            }
         }
         guard Self.serverScript(in: folder) != nil else {
             set(.failed("Couldn't find server.py in \(folder.path)."))
@@ -115,6 +145,9 @@ final class ServerController: @unchecked Sendable {
         var env = Shell.environment
         if let drive = driveLibraryPath { env["NIMBUS_DRIVE_PATH"] = drive }
         for (k, v) in extraEnvironment { env[k] = v }
+        // The server quits by itself if this app disappears without stopping it (crash, force quit), so it can
+        // never be left running an old version after an update.
+        env["NIMBUS_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
         if let dataDir { try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true) }
         p.environment = env
         p.standardInput = FileHandle.nullDevice
@@ -144,6 +177,7 @@ final class ServerController: @unchecked Sendable {
         let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
             guard p.isRunning else { return }                 // exit is handled by handleExit
+            if stopRequested { return }                       // Quit / Restart: stop() takes it from here
             let port = Self.runFilePort(runFile) ?? 8080
             if Self.isNimbus(port: port) {
                 set(.running(port: port, owned: true))
@@ -206,6 +240,53 @@ final class ServerController: @unchecked Sendable {
         guard let data = try? Data(contentsOf: url),
               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         return (obj["port"] as? NSNumber)?.intValue
+    }
+
+    static func runFilePid(_ url: URL) -> Int32? {
+        guard let data = try? Data(contentsOf: url),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let pid = (obj["pid"] as? NSNumber)?.int32Value, pid > 1 else { return nil }
+        return pid
+    }
+
+    static func runFileStarted(_ url: URL) -> Double? {
+        guard let data = try? Data(contentsOf: url),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        return (obj["started"] as? NSNumber)?.doubleValue
+    }
+
+    static func modified(_ url: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+    }
+
+    /// `APP_VERSION = N` in a server.py (the API version the page and server agree on).
+    static func serverVersion(in folder: URL) -> Int? {
+        guard let source = try? String(contentsOf: folder.appendingPathComponent("server.py"), encoding: .utf8) else { return nil }
+        for line in source.split(separator: "\n", omittingEmptySubsequences: false).prefix(400) where line.hasPrefix("APP_VERSION") {
+            let digits = line.drop(while: { !$0.isNumber }).prefix(while: { $0.isNumber })
+            return Int(digits)
+        }
+        return nil
+    }
+
+    static func runningVersion(port: Int) -> Int? {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/api/status"),
+              let obj = HTTP.getJSONBlocking(url, timeout: 1.5) else { return nil }
+        return (obj["version"] as? NSNumber)?.intValue
+    }
+
+    /// Only ever signal a process that really is a Python (a stale run.json pid may belong to something else now).
+    static func isPython(pid: Int32) -> Bool {
+        guard kill(pid, 0) == 0 else { return false }
+        let r = Shell.run("/bin/ps", ["-p", String(pid), "-o", "comm="], timeout: 5)
+        return r.ok && r.output.lowercased().contains("python")
+    }
+
+    static func terminate(pid: Int32) {
+        kill(pid, SIGTERM)
+        let deadline = Date().addingTimeInterval(4)
+        while kill(pid, 0) == 0 && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        if kill(pid, 0) == 0 { kill(pid, SIGKILL); Thread.sleep(forTimeInterval: 0.3) }
     }
 
     static func isNimbus(port: Int) -> Bool {
