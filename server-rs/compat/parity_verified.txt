@@ -86,3 +86,4 @@
 /api/remote/	remote
 /api/remote/automap	portmap
 /api/folders	folders
+/img/	img
