@@ -132,7 +132,9 @@ What the app does in client mode:
   Tailscale), checks the server id, re-checks on every network change and every 20 s while unreachable.
 - **HTTPS**: a self-signed certificate is accepted only if its SHA-256 matches the pinned fingerprint (from the pairing
   link or `server.fingerprint`); with no fingerprint yet, the first certificate seen is pinned (trust on first use).
-  Applies to the web view and to the app's own requests. mpv's own TLS is not pinned (see API_NOTES).
+  Applies to the web view, the app's own requests and video: for an https server mpv is given a loopback address
+  (`MediaProxy`, 127.0.0.1 + random port + random path secret) and the app fetches the media through the pinned
+  session, adding the token itself — mpv never sees the real address or the token. Plain-http servers play directly.
 - **Player**: mpv streams `/media/…` and `/api/stream/…` with `Authorization: Bearer <token>` (`http-header-fields`),
   starts at the server's `lanDefault` / `remoteDefault` quality depending on the address in use, and never tries to
   open files by path.
