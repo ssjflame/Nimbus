@@ -1,0 +1,35 @@
+name: Server tests (Mac system Python)
+# The Mac app runs the server with /usr/bin/python3 (3.9 built on LibreSSL), which lacks things other Pythons have
+# (hashlib.scrypt, SSLContext.minimum_version). These jobs run the server suites on that interpreter, and on Linux
+# with a shim that removes the same features, so that class of bug is caught before a release.
+on:
+  push:
+    branches: [main]
+    paths: ['server/*.py', 'server/tests/**', 'server-rs/compat/*.py', '.github/workflows/test-server.yml']
+  workflow_dispatch:
+concurrency:
+  group: server-tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  linux-shim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.9' }
+      - name: Python 3.9 syntax
+        run: python -m py_compile server/*.py
+      - name: Suites as a LibreSSL-like Python
+        run: QA_PY=python server/tests/run_all.sh --shim
+  mac-system-python:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Interpreter
+        run: |
+          /usr/bin/python3 -c "import ssl,sys,hashlib;print(sys.version, ssl.OPENSSL_VERSION, hasattr(hashlib,'scrypt'))"
+          /usr/bin/openssl version
+      - name: Suites on /usr/bin/python3
+        run: QA_PY=/usr/bin/python3 server/tests/run_all.sh

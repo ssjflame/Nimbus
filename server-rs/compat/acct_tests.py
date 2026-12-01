@@ -88,7 +88,7 @@ def main():
         ok("second setup -> 409", s == 409)
         acc = json.loads((data / "accounts.json").read_text())
         ok("accounts.json is 0600", oct((data / "accounts.json").stat().st_mode & 0o777) == "0o600")
-        ok("password stored as scrypt hash, not plain", acc["users"][0]["pw"]["alg"] == "scrypt" and "correct horse" not in json.dumps(acc))
+        ok("password stored as scrypt hash, not plain", acc["users"][0]["pw"]["alg"] in ("scrypt", "pbkdf2-sha256") and "correct horse" not in json.dumps(acc))
         ok("token not stored (only sha256)", owner_tok not in json.dumps(acc) and len(acc["devices"][0]["tokenHash"]) == 64)
         s, j, _ = L("GET", "/api/auth/state")
         ok("local state: set up, signed in as owner, local", j["setup"] and j["signedIn"] and j["local"] and j["user"]["role"] == "owner", j)

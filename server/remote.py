@@ -438,7 +438,11 @@ def fingerprint():
 def _ssl_context():
     cert, key = _cert_files()
     c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    c.minimum_version = ssl.TLSVersion.TLSv1_2
+    try:
+        c.minimum_version = ssl.TLSVersion.TLSv1_2
+    except (AttributeError, ValueError, NotImplementedError):
+        # macOS's system Python is built on LibreSSL, where minimum_version may be missing: switch old TLS off by option
+        c.options |= getattr(ssl, "OP_NO_SSLv3", 0) | getattr(ssl, "OP_NO_TLSv1", 0) | getattr(ssl, "OP_NO_TLSv1_1", 0)
     c.load_cert_chain(str(cert), str(key))
     return c
 

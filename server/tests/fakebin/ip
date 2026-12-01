@@ -1,0 +1,3 @@
+#!/bin/bash
+echo "ip $*" >> "$VPNFAKE/calls"
+echo "$3 via 10.0.0.1 dev $(cat "$VPNFAKE/iface" 2>/dev/null || echo eth0) src 10.0.0.5 uid 0"
