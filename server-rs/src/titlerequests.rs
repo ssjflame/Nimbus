@@ -6,7 +6,7 @@ use crate::http::{Req, Resp};
 use crate::util::*;
 use crate::App;
 use regex::Regex;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
