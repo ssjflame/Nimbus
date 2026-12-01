@@ -5,6 +5,7 @@
 //!   is set), NIMBUS_LIBRARY or --library (default ./library), NIMBUS_STATIC (default ./static), PORT (default 8080).
 mod accounts;
 mod activity;
+mod admin;
 mod avatars;
 mod backup;
 mod bars;
@@ -26,6 +27,7 @@ mod state;
 mod sync;
 mod titlerequests;
 mod transcode;
+mod unported;
 mod util;
 mod vpnguard;
 
