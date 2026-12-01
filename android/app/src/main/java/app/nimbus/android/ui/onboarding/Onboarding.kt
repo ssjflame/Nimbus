@@ -230,16 +230,19 @@ fun WelcomeScreen(onLocal: () -> Unit = {}, hasLocal: Boolean = false, onConnect
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Nimbus.Bg.copy(alpha = 0.72f), 0.42f to Nimbus.Bg.copy(alpha = 0.5f), 0.74f to Nimbus.Bg.copy(alpha = 0.94f), 1f to Nimbus.Bg)))
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.weight(1f))
-            Wordmark(72, Modifier.graphicsLayer { alpha = fade; scaleX = grow; scaleY = grow })
-            Spacer(Modifier.height(18.dp))
-            Text("Your films and shows. Your library.", color = Nimbus.Text.copy(alpha = 0.9f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.graphicsLayer { alpha = late })
+            // the wordmark is the hero: about 62% of a phone's width (capped), bigger again on unfolded screens and tablets
+            val sw = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+            val markWidth = if (sw < 600) (sw * 0.62f).coerceAtMost(320f) else (sw * 0.42f).coerceAtMost(460f)
+            Wordmark((markWidth / 3.274f).toInt(), Modifier.graphicsLayer { alpha = fade; scaleX = grow; scaleY = grow })
+            Spacer(Modifier.height(20.dp))
+            Text("Your films and shows. Your library.", color = Nimbus.Text.copy(alpha = 0.92f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.graphicsLayer { alpha = late })
             Spacer(Modifier.weight(1.25f))
             Column(Modifier.widthIn(max = 420.dp).graphicsLayer { translationY = rise; alpha = late }, horizontalAlignment = Alignment.CenterHorizontally) {
                 PrimaryButton(if (hasLocal) "Open my library on this device" else "Set up Nimbus on this device", Modifier.fillMaxWidth(), onClick = onLocal)
                 Spacer(Modifier.height(12.dp))
                 QuietButton("Connect to a device", Modifier.fillMaxWidth(), onClick = onConnect)
                 Spacer(Modifier.height(14.dp))
-                Text("Use the films and shows on this device, or connect to a computer or NAS that has your library.", color = Nimbus.Dim, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
+                Text("Use the films and shows on this device, or connect to a computer or NAS that has your library.", color = Nimbus.Dim, textAlign = TextAlign.Center, fontSize = 14.sp, lineHeight = 20.sp)
             }
             Spacer(Modifier.height(28.dp))
         }
@@ -332,7 +335,7 @@ private fun Connect(
             scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Point at the QR code on your server").setBeepEnabled(false).setOrientationLocked(false))
         }
         Spacer(Modifier.height(22.dp))
-        Text("or type the code", color = Nimbus.Dim, style = MaterialTheme.typography.bodySmall)
+        Text("or type the code", color = Nimbus.Dim, fontSize = 14.sp)
         Spacer(Modifier.height(12.dp))
     }
     CodeBoxes(code, { code = it; onError(null) }, ::submit)
@@ -353,13 +356,13 @@ private fun Connect(
             ) {
                 Icon(Icons.Filled.Wifi, null, tint = if (sel) Nimbus.Sky else Nimbus.Dim)
                 Spacer(Modifier.width(12.dp))
-                Column { Text(s.name, color = Nimbus.Text, fontWeight = FontWeight.SemiBold); Text("Found on this Wi-Fi", color = Nimbus.Dim, fontSize = 12.sp) }
+                Column { Text(s.name, color = Nimbus.Text, fontWeight = FontWeight.SemiBold); Text("Found on this Wi-Fi", color = Nimbus.Dim, fontSize = 13.sp) }
             }
         }
     } else {
         Field(address, { onAddress(it); onError(null) }, "Server address (e.g. 192.168.1.20)", keyboard = KeyboardType.Uri, imeAction = ImeAction.Done, onDone = ::submit)
         Spacer(Modifier.height(6.dp))
-        Text("Looking for servers on this Wi-Fi…", color = Nimbus.Dim, fontSize = 12.sp)
+        Text("Looking for servers on this Wi-Fi…", color = Nimbus.Dim, fontSize = 13.sp)
     }
     ErrorText(error)
     Spacer(Modifier.height(18.dp))
@@ -412,7 +415,7 @@ private fun SignIn(address: String, onAddress: (String) -> Unit, onBack: () -> U
         Spacer(Modifier.height(10.dp))
         Field(code, { code = it }, "6-digit code from your authenticator app", keyboard = KeyboardType.Number, imeAction = ImeAction.Done, onDone = ::submit)
         Spacer(Modifier.height(6.dp))
-        Text("This account uses two-step sign-in. No phone to hand? Type one of your recovery codes instead.", color = Nimbus.Dim, fontSize = 12.sp, textAlign = TextAlign.Center)
+        Text("This account uses two-step sign-in. No phone to hand? Type one of your recovery codes instead.", color = Nimbus.Dim, fontSize = 13.sp, textAlign = TextAlign.Center)
     }
     ErrorText(error)
     Spacer(Modifier.height(20.dp))
@@ -450,7 +453,7 @@ fun SetupLocal(onBack: () -> Unit) {
     Spacer(Modifier.height(20.dp))
     Field(key, { key = it; error = null }, "TMDB key (optional)", imeAction = ImeAction.Done)
     Spacer(Modifier.height(6.dp))
-    Text("Adds posters, descriptions and episode names. It's free: themoviedb.org → Settings → API → copy the \"API Key\". Without one, Nimbus uses the file names and a frame from each video.", color = Nimbus.Dim, fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center)
+    Text("Adds posters, descriptions and episode names. It's free: themoviedb.org → Settings → API → copy the \"API Key\". Without one, Nimbus uses the file names and a frame from each video.", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
     ErrorText(error)
     Spacer(Modifier.height(20.dp))
     PrimaryButton("Start watching", Modifier.fillMaxWidth(), enabled = folders.isNotEmpty(), busy = busy) {
@@ -463,7 +466,7 @@ fun SetupLocal(onBack: () -> Unit) {
             busy = false
         }
     }
-    if (folders.isEmpty()) Text("Choose at least one folder to continue.", color = Nimbus.Faint, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+    if (folders.isEmpty()) Text("Choose at least one folder to continue.", color = Nimbus.Faint, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
 }
 
 private val AvatarColors = listOf(Color(0xFF4F7BFF), Color(0xFF3DDC84), Color(0xFFFFB020), Color(0xFFE5484D), Color(0xFF7B5CFF), Color(0xFF38C6F4), Color(0xFFFF7AB6), Color(0xFF9AA6BC))
