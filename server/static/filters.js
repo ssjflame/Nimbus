@@ -327,7 +327,7 @@
         <div class="fx-data-card">
           <h4>Export backup</h4>
           <p class="sub">Download one file with everything except caches — keep it safe or use it to move Nimbus to another computer.</p>
-          <label class="check"><input type="checkbox" name="keys"> Include API keys</label>
+          <label class="check"><input type="checkbox" name="keys"> Include accounts &amp; API keys</label>
           <button class="btn btn-accent" type="button" data-act="export">Export backup</button>
         </div>
         <div class="fx-data-card">

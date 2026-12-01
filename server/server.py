@@ -7576,6 +7576,10 @@ def backup_import(blob):
     with STATE_LOCK:
         res = nimbus_backup.restore_backup(DATA, CONFIG_FILE, blob, app_version=APP_VERSION)
     _reset_state_caches()
+    try:
+        accounts.reload()   # restored accounts take effect now; profiles nobody owns go to the owner
+    except Exception as e:
+        print(f"  ! accounts reload after import: {e}")
     return res
 
 
@@ -7830,6 +7834,10 @@ nimbus_parental.wire(
     load_profiles=load_profiles, profiles_file=PROFILES_FILE, legacy_manage=lambda h: h.can_manage(), user_by_id=_acct_user,
     users=lambda: [{"id": u["id"], "name": u["name"], "role": u["role"]} for u in accounts.list_users()], verify_password=_acct_check_pw,
     activity=nimbus_activity, online=lambda: net_online() and bool(clean_key(load_config().get("tmdb_api_key", ""))))
+_TOKEN_IN_URL = re.compile(r"([?&])t=[^&\s\"']+")
+
+# POST routes that change server settings (not the library): owner / co-owner only once accounts are set up
+ADMIN_POSTS = ("/api/folders", "/api/tidy/config", "/api/subs/config", "/api/fanart/config", "/api/config")
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -7844,8 +7852,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             pass
 
     def log_message(self, fmt, *args):
-        if "--verbose" in sys.argv:
-            super().log_message(fmt, *args)
+        if "--verbose" in sys.argv:   # never write a device token (?t=...) into a log
+            super().log_message(fmt, *[_TOKEN_IN_URL.sub(r"\1t=…", a) if isinstance(a, str) else a for a in args])
+
+    def end_headers(self):
+        # players pass the device token as ?t= on media URLs: never let a browser forward that URL as a Referer
+        self.send_header("Referrer-Policy", "no-referrer")
+        super().end_headers()
 
     # ---- remote access (remote.py): header deadline for non-local peers, then who may come in from where
     def handle_one_request(self):
@@ -8028,6 +8041,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return False
         return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
+    def is_this_computer(self):
+        """For things that only make sense on the server itself (remote-access setup, Show in Finder): a loopback
+        peer that also addressed us as localhost - not a proxy on this machine relaying someone else."""
+        return self.is_local_host() and accounts.is_loopback(self)
+
     def can_use_prowlarr(self):
         """Before accounts: this computer only. With accounts: also signed-in users who may add to the server."""
         return accounts.can_use_prowlarr(self, self._can_use_prowlarr_legacy())
@@ -8045,6 +8063,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         never from public visitors coming in through Tailscale Funnel or the LAN.
         Once accounts are set up (accounts.py): this computer acting as the owner, or a signed-in owner/admin."""
         return accounts.can_manage(self, self._can_manage_legacy())
+
+    def can_admin(self):
+        """Server settings: API keys, library folders, remote access, backups, encoding, the Prowlarr connection.
+        Before accounts: same as can_manage. With accounts: this computer, or a signed-in owner / co-owner."""
+        return accounts.can_admin(self, self._can_manage_legacy())
+
+    def can_delete(self):
+        return accounts.can_delete(self, self._can_manage_legacy())
 
     def _can_manage_legacy(self):
         if nimbus_remote.is_public(self):   # internet visitors never manage through this legacy switch
@@ -8094,7 +8120,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     fl = [{"id": f["id"], "name": f["name"], "status": f["status"], "main": f["main"], "remote": f["remote"]} for f in fl]
                 return self.send_json({"folders": fl})
             if path == "/api/browse":
-                if not self.can_manage():
+                if not self.can_admin():
                     return self.send_error_json(403, "Only on the computer running " + BRAND)
                 return self.send_json(browse_dirs(qs_get(url, "path")))
             if path == "/api/epthumb":
@@ -8138,7 +8164,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path == "/api/ping":   # reachability probe for apps choosing between LAN / direct / Tailscale: the id only
                 return self.send_json({"id": accounts.server_info().get("id", "")})
             if path == "/api/remote/status":   # remote access: addresses, HTTPS fingerprint, router rule (host only)
-                if not self.can_manage():
+                if not self.can_admin():
                     return self.send_error_json(403, "Remote access is set up on the computer running Nimbus.")
                 return self.send_json(nimbus_remote.status())
             if path == "/api/perf":   # debugging slow pages: recent TMDB calls, cache and warm-up state (host only)
@@ -8151,7 +8177,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path == "/api/fanart/config":
                 return self.send_json(fanart_status())
             if path == "/api/backup":   # download a backup zip (host only; keys only when asked)
-                if not self.can_manage():
+                if not self.can_admin():
                     return self.send_error_json(403, "Only the host can export a backup")
                 blob = backup_export(qs_get(url, "keys") in ("1", "true", "yes"))
                 self.send_response(200)
@@ -8180,7 +8206,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 except ValueError as e:
                     return self.send_error_json(400, str(e))
             if path.startswith("/api/encode/"):   # shrink-files queue (host only)
-                if not self.can_manage():
+                if not self.can_admin():
                     return self.send_error_json(403, "Only the host can manage encoding")
                 if path == "/api/encode/caps":
                     return self.send_json(nimbus_encode.caps())
@@ -8206,7 +8232,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return
                 return self.send_error_json(404, "Unknown encode endpoint")
             if path == "/api/backups":   # the automatic / safety backups kept on this computer
-                if not self.can_manage():
+                if not self.can_admin():
                     return self.send_error_json(403, "Only the host can see backups")
                 return self.send_json({"dir": str(nimbus_backup.backups_dir(DATA)), "backups": nimbus_backup.list_backups(DATA)})
             if path == "/api/status":
@@ -8215,7 +8241,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                        # pictures through the local cache: on for this computer / LAN / your own tailnet,
                                        # off for public Funnel visitors (TMDB's CDN is faster for them than your upload)
                                        "imgProxy": img_cache_enabled() and not self.headers.get("Tailscale-Funnel-Request"),
-                                       **({"dataDir": str(DATA), "configPath": str(CONFIG_FILE)} if self.can_manage() else {})})
+                                       **({"dataDir": str(DATA), "configPath": str(CONFIG_FILE)} if self.can_admin() else {})})
             if path == "/img":
                 src = qs_get(url, "u")
                 if not src or not img_host_allowed(src):
@@ -8269,6 +8295,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                           front=True)   # library titles jump the queue
                 lib["ratingPending"] = meta_pending()
                 lib["canManage"] = self.can_manage()
+                lib["canAdmin"] = self.can_admin()     # server settings (owner / co-owner once accounts exist)
+                lib["canDelete"] = self.can_delete()
                 lib["version"] = APP_VERSION
                 lib["online"] = net_online()
                 if not lib["canManage"]:   # visitors get folder names, never paths on this computer
@@ -8454,8 +8482,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_bytes(subsync.scale_text(out.read_text("utf-8", errors="replace"), sc).encode("utf-8"), "text/vtt; charset=utf-8")
                 return self.send_bytes(out.read_bytes(), "text/vtt; charset=utf-8")
             if path == "/api/tidy/status":
+                if not self.can_manage():   # file names waiting for review are the library manager's business
+                    return self.send_json({"job": None, "review": [], "settings": {}, "canUndo": False, "tmdb": True})
                 return self.send_json(tidy_status())
             if path == "/api/tidy/search":
+                if not self.can_manage():
+                    return self.send_error_json(403, "Only people who manage the library can do that")
                 qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
                 try:
                     p_ = {"kind": "episode" if qs.get("kind") == "show" else "movie", "title": qs.get("q", ""), "year": None}
@@ -8467,7 +8499,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json({"results": [], "error": "no_key"})
             if path == "/api/media-info":
                 return self.send_json({"ffmpeg": bool(FFMPEG), "ffprobe": bool(FFPROBE), "hw": HW_ENCODER,
-                                       "path": FFMPEG, "install": "brew install ffmpeg"})
+                                       "path": FFMPEG if self.can_admin() else None, "install": "brew install ffmpeg"})
             if path.startswith("/media/"):
                 f = lib_path(path[len("/media/"):])
                 if not inside_lib(f) or not f.is_file():
@@ -8514,7 +8546,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get("Content-Length") or 0)
             if path.startswith("/api/remote/"):   # remote access settings: only ever from this computer itself
-                if not self.is_local_host() or n > 4096:
+                if not self.is_this_computer() or not self.can_admin() or n > 4096:
                     self.close_connection = True
                     return self.send_error_json(403, "Remote access is set up on the computer running Nimbus.")
                 body = self.read_body_json() if n else {}
@@ -8545,7 +8577,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 except prowlarr.ProwlarrError as e:
                     return self.send_error_json(502, str(e))
             if path in ("/api/prowlarr/config", "/api/prowlarr/indexers"):
-                if not self.can_use_prowlarr():
+                if not self.can_use_prowlarr() or not self.can_admin():   # the connection + defaults are server settings
                     self.close_connection = True
                     return self.send_error_json(403, "Prowlarr is available on the computer running Nimbus.")
                 if n <= 0 or n > 4096 or self.headers.get_content_type() != "application/json":
@@ -8592,7 +8624,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     sc.playing()
                 return self.send_json({"ok": True})
             if path == "/api/backup/import":   # restore a backup zip (raw zip body or a multipart upload)
-                if not self.can_manage():
+                if not self.can_admin():
+                    self.close_connection = True
                     return self.send_error_json(403, "Only the host can import a backup")
                 if n <= 0 or n > nimbus_backup.MAX_ZIP:
                     self.rfile.read(min(max(n, 0), 1024 * 1024))
@@ -8619,7 +8652,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 except ValueError as e:
                     return self.send_error_json(400, str(e))
             if path.startswith("/api/encode/"):   # shrink-files queue (host only)
-                if not self.can_manage():
+                if not self.can_admin():
                     if n > 0:
                         self.rfile.read(min(n, 1024 * 1024))
                     return self.send_error_json(403, "Only the host can manage encoding")
@@ -8716,6 +8749,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not self.can_manage():
                 self.close_connection = True
                 return self.send_error_json(403, "Adding and editing titles only works on the computer running " + BRAND)
+            if path in ADMIN_POSTS and not self.can_admin():   # server settings: owner / co-owner once accounts exist
+                self.close_connection = True
+                return self.send_error_json(403, "Only the server's owner can change that setting.")
+            if path == "/api/reveal" and not self.is_this_computer():   # opens Finder on the server: pointless from elsewhere
+                self.close_connection = True
+                return self.send_error_json(403, "That only works on the computer running " + BRAND)
             invalidate_scan()                       # anything below may change files
             if path == "/api/folders":
                 return self.send_json(folder_action(self.read_body_json()))
@@ -8727,7 +8766,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = self.read_body_json()
                 if not isinstance(body, dict):
                     raise ValueError("Expected a JSON object.")
-                if accounts.accounts_active(self) and not accounts.has_perm(accounts.current_user(self), "canDeleteFromServer"):
+                if not self.can_delete():
                     return self.send_error_json(403, "Your account isn't allowed to delete from the server.")
                 me = sys.modules[__name__]
                 scope = body.get("scope") or "server"
