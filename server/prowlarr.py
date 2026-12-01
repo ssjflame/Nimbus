@@ -161,11 +161,28 @@ def _attach(rows, base):
             dl = row.pop("_dl", None)
             row["grab"] = ""
             dl = _rebase(dl, base) if isinstance(dl, str) else None
+            if not dl and isinstance(row.get("magnet"), str) and _MAGNET.match(row["magnet"]):
+                dl = row["magnet"]   # a magnet result gets an id too, so a device can ask a server to open it
             if dl:
                 gid = secrets.token_urlsafe(12)
                 _GRABS[gid] = (dl, now + _GRAB_TTL)
                 row["grab"] = gid
     return rows
+
+
+def peek(gid):
+    """The download address a live grab id stands for (None when unknown / expired). Server-side use only."""
+    with _GRABS_LOCK:
+        entry = _GRABS.get(gid) if isinstance(gid, str) else None
+    return entry[0] if entry and entry[1] >= time.time() else None
+
+
+def regrab(url):
+    """A fresh grab id for a download address kept from an earlier search (a title request's attached release)."""
+    gid = secrets.token_urlsafe(12)
+    with _GRABS_LOCK:
+        _GRABS[gid] = (url, time.time() + 600)
+    return gid
 
 
 def _open_file(path):
@@ -191,6 +208,8 @@ def grab(config, gid, folder, opener=None):
     if not entry or entry[1] < time.time():
         raise ValueError("That result has expired. Search again.")
     url = entry[0]
+    if url.startswith("magnet:"):
+        return {"magnet": url}
     if not _same_service(url, base):
         raise ValueError("That result no longer matches your Prowlarr connection. Search again.")
     request = urllib.request.Request(url, headers={"X-Api-Key": key, "Accept": "application/x-bittorrent"})
