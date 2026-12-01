@@ -28,7 +28,7 @@ window.NimbusDiag = (() => {
     try {
       const r = await rawFetch("/api/status", { cache: "no-store" });
       const j = await r.json();
-      return !!(j && j.build);                         // servers from before this check have no build id
+      return !!(j && (j.build || j.server === "rust"));  // servers from before this check have no build id
     } catch { return null; }                           // not answering right now
   }
   async function watchOldServer() {
@@ -64,7 +64,7 @@ window.NimbusDiag = (() => {
       const url = typeof args[0] === "string" ? args[0] : args[0]?.url || "";
       if (url.startsWith("/api/") || url.startsWith(location.origin + "/api/")) {
         if (r.status === 500) r.clone().json().then((j) => { if (j && j.details) errorToast(j, url.split("?")[0]); }).catch(() => {});
-        else if (r.status === 404 && onHost()) r.clone().json().then((j) => { if (j && String(j.error || "").startsWith("Unknown endpoint")) watchOldServer(); }).catch(() => {});
+        else if (r.status === 404 && onHost()) r.clone().json().then((j) => { if (j && !j.unported && !/not ported/.test(String(j.error || "")) && String(j.error || "").startsWith("Unknown endpoint")) watchOldServer(); }).catch(() => {});
       }
     } catch {}
     return r;
