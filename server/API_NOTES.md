@@ -957,3 +957,18 @@ Which profile: the device's lock (below), else the `X-Nimbus-Profile` header, el
   fetched with ranged `GET /media/<id>` + the device token; the player would prefer a finished local copy (same place
   `LocalMedia.resolve` picks a path today) and queue progress for `/api/sync` while offline. `NimbusLibDelete.openSheet
   ({scope:"device"})` is the delete confirmation.
+## Title requests (titlerequests.py, static/requests.js)
+Anyone signed in can ask for a film/show the server doesn't have. Requester = the signed-in user once accounts are
+set up, otherwise the profile in `?p=`. Approvers = people who can add to the server (owner / co-owner / admin, or
+`perms.canAddToServer`); before accounts, the computer running Nimbus. Stored in `DATA/requests.json`.
+- `GET /api/requests[?p=]` → `{requests:[{id,key:"tmdb:movie:501",tmdbId,kind,title,year,poster,seasons|null,status,
+  created,updated,mine,by:[{name,note,t,me}],wanted,others,reason?,decidedBy?,availableAt?,fresh?,unseen?}],
+  canApprove, pending, limit, open}`. Requesters see only their own (and only their own note); approvers see all.
+- `POST /api/requests` `{tmdbId, kind:"movie"|"show", seasons?:[1,2]|null, note?}` → `{request, merged}`. A second
+  person asking for the same title joins it ("also wanted by"); asking again after a decline reopens it.
+  409 already in the library, 429 over the per-person pending limit (default 10; approvers aren't limited).
+- `PATCH /api/requests/<id>` (or POST) `{status:"approved"|"declined"|"available"|"pending", reason?}` — approvers.
+- `DELETE /api/requests/<id>` (or POST `{withdraw:true}`) — requester withdraws their ask; approvers remove it.
+- `POST /api/requests/seen` `{ids}` — the "it's here" toast was shown. `POST /api/requests/settings` `{limit}`.
+- Requests flip to `available` by themselves when a library scan finds the title (and the asked-for seasons).
+- Parental limits: `titlerequests.init(..., allowed=fn(handler, kind, tmdbId, details))` is the hook.

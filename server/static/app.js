@@ -1092,6 +1092,7 @@ function showPreview(cardEl, t, opts = {}) {
         <button class="round-btn" data-a="list" title="${inList(t) ? "Remove from My List" : "Add to My List"}">${inList(t) ? I.check : I.plus}</button>`}
         ${window.NimbusRecs ? NimbusRecs.rateBtn(t) : `<button class="round-btn" data-a="like" title="I like this">${liked ? I.thumbOn : I.thumb}</button>`}
         ${window.NimbusRecs ? NimbusRecs.notIntBtn(t) : ""}
+        ${window.NimbusRequests ? NimbusRequests.pvBtn(t) : ""}
         <span class="spacer"></span>
         ${opts.cw ? `<button class="round-btn" data-a="cwremove" title="Remove from Continue Watching">${I.x}</button>` : ""}
         <button class="round-btn" data-a="more" title="More info">${I.down}</button>
@@ -2761,6 +2762,7 @@ async function renderPage(hash) {
     case "movies": renderBrowse(app, "movie"); break;
     case "new": renderNew(app); break;
     case "mylist": renderMyList(app); break;
+    case "requests": if (window.NimbusRequests) window.NimbusRequests.renderPage(app); else renderBrowse(app, null); break;
     case "ratings": if (window.NimbusRatings) window.NimbusRatings.renderPage(app); else renderBrowse(app, null); break;
     case "search": renderSearch(app, params.get("q") || ""); break;
     case "downloads": renderDownloads(app); break;
@@ -2849,7 +2851,7 @@ function openModal(t, keepScroll, scrollTo) {
           ${t.available ? `<button class="btn btn-white md-play" data-a="play">${I.play}<span>${esc(playLabel)}</span></button>`
             : isUnreleased(t) ? `<button class="btn btn-white md-play md-remind" data-a="remind">${inList(t) ? I.check : BELL()}<span>${inList(t) ? "Reminder set" : "Remind me"}</span></button>`
             : CAN_MANAGE ? `<button class="btn btn-white md-play" data-a="addfile">${I.upload}<span>${t.type === "show" ? "Add episodes" : "Add your file"}</span></button>`
-            : `<span class="na-pill">Not in library</span>`}
+            : window.NimbusRequests ? NimbusRequests.modalBtn(t) : `<span class="na-pill">Not in library</span>`}
           <button class="round-btn" data-a="list" title="${inList(t) ? "Remove from My List" : "Add to My List"}">${inList(t) ? I.check : I.plus}</button>
           ${window.NimbusRecs ? NimbusRecs.rateBtn(t) : `<button class="round-btn" data-a="like" title="I like this">${likes()[t.id] ? I.thumbOn : I.thumb}</button>`}
           ${mdToolsMenu(t)}
@@ -2990,6 +2992,7 @@ function renderModalBody(t, d) {
   body.querySelector("[data-more]")?.addEventListener("click", (e) => { e.preventDefault(); $("#mdAbout").scrollIntoView({ behavior: "smooth", block: "start" }); });
   fillModalQuality(t);
   if (t.type === "show") window.NimbusProwlarr?.missingBanner(t, body);   // "N new episodes" banner, inside the modal only
+  window.NimbusRequests?.banner(t, body);   // "because you asked" / "X asked for this" (requests.js)
   if (t.type === "show") {
     if (t.episodes?.length) renderEpisodes(t, res?.ep?.season ?? seasonOrder(t)[0]);
     else if (d?.tmdbSeasons?.length) renderCatalogEpisodes(t, d, d.tmdbSeasons[0].season);
