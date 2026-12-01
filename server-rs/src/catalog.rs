@@ -1578,15 +1578,15 @@ pub fn route(cat: &Arc<Catalog>, req: &Req, library: &dyn Fn() -> Value, host_ad
         "row" => cat.catalog_row_page(&q("key"), &or("page", "1")).map(|v| pending(v)),
         "search" => cat.catalog_search(&q("q")).map(|r| pending(json!({ "results": r }))),
         "season" => {
-            if !qs.contains_key("id") {
-                return Some(server_error("KeyError: 'id'"));
+            if qs.get("id").map_or(true, |v| v.is_empty()) {
+                return Some(Resp::error(400, "Which title?"));
             }
             cat.catalog_season(&q("id"), &or("s", "1"))
         }
         "person" => cat.catalog_person(&q("id"), &library()),
         "details" => {
-            if !qs.contains_key("id") {
-                return Some(server_error("KeyError: 'id'"));
+            if qs.get("id").map_or(true, |v| v.is_empty()) {
+                return Some(Resp::error(400, "Which title?"));
             }
             match cat.catalog_details(&or("type", "movie"), &q("id")) {
                 Err(CErr::NotFound) => return Some(server_error("HTTPError: HTTP Error 404: Not Found")),
