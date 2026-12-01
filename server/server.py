@@ -9009,6 +9009,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if body.get("action") == "delete" and not owner and not self.can_manage():
                     # public visitors (Tailscale Funnel) can make and use profiles, but never wipe someone's progress
                     return self.send_error_json(403, "Profiles can only be deleted on the computer running " + BRAND)
+                if body.get("action") == "delete" and nimbus_parental.profile_has_pin(body.get("id")) \
+                        and not accounts.can(self, "users", self.can_admin()) \
+                        and not nimbus_parental.verify_profile_pin(body.get("id"), str(body.get("pin") or "")):
+                    # a profile locked with a PIN keeps its controls and history until someone who knows the PIN removes it
+                    return self.send_json({"error": "Enter this profile's PIN to remove it.", "pin": "required"}, 403)
                 try:
                     nimbus_handoff.check_profile_action(self, body)   # a device limited to chosen profiles (handoff.py)
                 except PermissionError as e_:
