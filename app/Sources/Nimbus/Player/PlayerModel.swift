@@ -1031,7 +1031,7 @@ final class PlayerModel: ObservableObject {
         externalSubOffsets[sub.label] = sub.offset
         guard !addedExternalSubs.contains(key) else { return }
         addedExternalSubs.insert(key)
-        mpv?.command(["sub-add", MediaProxy.shared.playable(sub.url).absoluteString, select ? "select" : "auto", sub.label, sub.lang])
+        mpv?.command(["sub-add", sub.url.absoluteString, select ? "select" : "auto", sub.label, sub.lang])
         if select {
             UserDefaults.standard.set(true, forKey: "subtitlesOn")
             mpv?.set("sub-delay", double: sub.offset)

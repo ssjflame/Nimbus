@@ -26,8 +26,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server-rs
+          cache-on-failure: true
       - name: Build
-        run: cargo build --release
+        run: cargo build --release --workspace
       - name: Unit tests
         run: cargo test --release
       - name: Clippy (report only)
@@ -63,15 +64,23 @@ jobs:
           for seed in 2 1 3 4 5; do
             NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 sync_diff.py $seed 400 2>&1 | tail -n 12 | cut -c1-6000 | tee -a ../compat.log
           done
+      - name: Zero-setup remote access (iroh) - server and client proxy on this runner, real relay servers
+        run: |
+          set -o pipefail
+          cd compat
+          NIMBUS_SERVER_BIN=../target/release/nimbus-server NIMBUS_P2P_PROXY=../target/release/nimbus-p2p-proxy python3 p2p_test.py 2>&1 | tee -a ../compat.log
+      - name: The Android entry points compile (JNI feature)
+        run: cargo check -p nimbus-p2p --features android
       - name: Show the server log when something failed
         if: failure()
-        run: tail -n 80 compat/env/acct/qa_server.log || true
+        run: tail -n 60 compat/env/*/qa_server.log || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: nimbus-server-linux-x86_64
           path: |
             server-rs/target/release/nimbus-server
+            server-rs/target/release/nimbus-p2p-proxy
             server-rs/compat.log
           if-no-files-found: ignore
 

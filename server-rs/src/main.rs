@@ -8,6 +8,7 @@ mod http;
 mod library;
 mod media;
 mod tmdb;
+mod p2p;
 mod qr;
 mod state;
 mod sync;
@@ -88,6 +89,13 @@ fn mime_for(path: &Path) -> &'static str {
 }
 
 /// The old host-only rule used before accounts exist: this computer itself.
+fn p2p_enabled(config: &Path) -> bool {
+    if matches!(std::env::var("NIMBUS_P2P").as_deref(), Ok("0") | Ok("off") | Ok("false")) {
+        return false;
+    }
+    load_config(config)["remote"]["p2p"] != json!(false)
+}
+
 fn legacy_local(req: &Req) -> bool {
     Accounts::is_loopback(req)
 }
@@ -133,6 +141,12 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
         }
         if path == "/api/lists" {
             return Ok(Resp::json(&json!({"lists": state::get_state(&app.data, &p)["lists"]}), 200));
+        }
+        if path == "/api/p2p/status" {
+            if !can_manage {
+                return Ok(Resp::error(403, "Only the owner can see this."));
+            }
+            return Ok(Resp::json(&p2p::status(p2p_enabled(&app.config)), 200));
         }
         if path == "/api/sync" {
             // other devices: what changed since my cursor?
@@ -307,6 +321,38 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
         if path == "/api/lists" {
             return Ok(Resp::json(&state::list_action(&app.data, &p, &body_json(req, 100_000)?)?, 200));
         }
+        if path == "/api/p2p/settings" {
+            // {enabled?, relays?}: saved to config.json; takes effect the next time the server starts
+            if !can_manage || req.header("x-nimbus-via") == "p2p" {
+                return Ok(Resp::error(403, "Only the owner can change this, on the server's own network."));
+            }
+            let body = body_json(req, 10_000)?;
+            let mut cfg = load_config(&app.config);
+            if !cfg.is_object() {
+                cfg = json!({});
+            }
+            if !cfg["remote"].is_object() {
+                cfg["remote"] = json!({});
+            }
+            if let Some(b) = body.get("enabled").and_then(|v| v.as_bool()) {
+                cfg["remote"]["p2p"] = json!(b);
+            }
+            if let Some(Value::Array(a)) = body.get("relays") {
+                let mut out: Vec<String> = vec![];
+                for r in a.iter().take(8) {
+                    let r = r.as_str().unwrap_or("").trim().to_string();
+                    if !(r.starts_with("https://") || r.starts_with("http://")) || r.len() > 200 {
+                        return Err("Relay addresses look like https://relay.example.com".into());
+                    }
+                    out.push(r);
+                }
+                cfg["remote"]["p2pRelays"] = json!(out);
+            }
+            write_json(&app.config, &cfg).map_err(|e| e.to_string())?;
+            let mut out = p2p::status(p2p_enabled(&app.config));
+            out["restartNeeded"] = json!(true);
+            return Ok(Resp::json(&out, 200));
+        }
         if path == "/api/sync" {
             // other devices: here is what I changed (maybe offline)
             if req.body.len() > 4_000_000 {
@@ -425,6 +471,18 @@ fn plain_error(status: u16, msg: &str, head: bool) -> Response {
 }
 
 async fn handler(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, request: Request) -> Response {
+    serve_request(app, Some(addr), request).await
+}
+
+/// Requests that arrived over iroh (p2p.rs pipes them to an internal loopback listener). They count as coming from
+/// the internet: never "this computer", always behind the sign-in gate.
+async fn handler_p2p(State(app): State<Arc<App>>, request: Request) -> Response {
+    serve_request(app, None, request).await
+}
+
+const P2P_PEER: &str = "192.0.2.1"; // TEST-NET-1: a public-looking address no real device has
+
+async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let method = parts.method.as_str().to_uppercase();
     let head = method == "HEAD";
@@ -434,13 +492,17 @@ async fn handler(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<Soc
             headers.entry(k.as_str().to_lowercase()).or_insert_with(|| s.to_string());
         }
     }
-    let ip = addr.ip();
-    let peer = match ip {
-        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+    headers.remove("x-nimbus-via");
+    let peer = match addr.map(|a| a.ip()) {
+        Some(std::net::IpAddr::V6(v6)) => match v6.to_ipv4_mapped() {
             Some(v4) => v4.to_string(),
             None => v6.to_string(),
         },
-        std::net::IpAddr::V4(v4) => v4.to_string(),
+        Some(std::net::IpAddr::V4(v4)) => v4.to_string(),
+        None => {
+            headers.insert("x-nimbus-via".into(), "p2p".into());
+            P2P_PEER.to_string()
+        }
     };
     let bytes = match axum::body::to_bytes(body, MAX_BODY).await {
         Ok(b) => b.to_vec(),
@@ -499,6 +561,41 @@ async fn main() {
     println!("  data:    {}", data.display());
     println!("  library: {}", lib.display());
     println!("  static:  {}", static_dir.display());
+
+    // zero-setup remote access (iroh): on by default once an owner account exists; "remote": {"p2p": false} in
+    // config.json or NIMBUS_P2P=0 turns it off, "p2pRelays": ["https://…"] uses your own relay servers.
+    if p2p_enabled(&config) {
+        let app2 = app.clone();
+        let data2 = data.clone();
+        let cfg = load_config(&config);
+        let relays: Vec<String> = cfg["remote"]["p2pRelays"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+        tokio::spawn(async move {
+            let internal = match tokio::net::TcpListener::bind(("127.0.0.1", 0)).await {
+                Ok(l) => l,
+                Err(_) => return,
+            };
+            let internal_port = internal.local_addr().map(|a| a.port()).unwrap_or(0);
+            let router = axum::Router::new().fallback(handler_p2p).with_state(app2.clone());
+            tokio::spawn(async move {
+                let _ = axum::serve(internal, router.into_make_service()).await;
+            });
+            let app3 = app2.clone();
+            let allowed: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || app3.accounts.is_setup());
+            loop {
+                if app2.accounts.is_setup() {
+                    match p2p::start(&data2, relays.clone(), internal_port, allowed.clone()).await {
+                        Ok(id) => {
+                            println!("  direct connections (iroh): server id {}", id);
+                            break;
+                        }
+                        Err(e) => eprintln!("  direct connections (iroh) not available: {}", e),
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(55)).await;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+        });
+    }
 
     let router = axum::Router::new().fallback(handler).with_state(app);
     let listener = match tokio::net::TcpListener::bind((host, port)).await {

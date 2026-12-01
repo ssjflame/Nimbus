@@ -18,4 +18,4 @@
 | Prowlarr, requests, parental controls, activity | | not started |
 | ffmpeg: thumbnails, streaming conversion, shrinking | | not started |
 | Extra library folders, tidy/rename, review, backups, bulk delete | | not started |
-| iroh (zero-setup remote connections) | | not started |
+| iroh (zero-setup remote connections) | `server.p2p` in `/api/auth/state`, `n=` in the pairing link, `/api/p2p/status`, `/api/p2p/settings`; client crate `p2p-client/` (Rust API, C API, JNI, `nimbus-p2p-proxy`) | **working, Rust only** (the Python server has no equivalent) — `compat/p2p_test.py` 17/17 in CI: a real server and client proxy on one runner through iroh's public relays; the tunnel is never treated as "this computer", needs the normal sign-in, and carries ranged video intact. Not yet tried between two different networks or on a phone. See `P2P.md` |

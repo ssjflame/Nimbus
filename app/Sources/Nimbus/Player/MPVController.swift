@@ -253,9 +253,6 @@ final class MPVController: @unchecked Sendable {
     /// options argument of `loadfile` moved in mpv 0.38). Local files are opened by path, so mpv reads them
     /// directly instead of going through the Nimbus server's HTTP streaming.
     func load(_ url: URL, start: Double, source: SourceKind) {
-        // An https server this Mac is connected to is played through the app's loopback proxy, which checks the
-        // pinned certificate and adds the token itself — mpv never sees either (see MediaProxy).
-        let url = MediaProxy.shared.playable(url)
         set("demuxer-readahead-secs", source.readAheadSecs)
         set("stream-buffer-size", source.streamBufferSize)
         set("start", start > 1 ? String(format: "%.3f", start) : "none")

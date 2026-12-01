@@ -1,0 +1,23 @@
+[package]
+name = "nimbus-p2p"
+version = "0.1.0"
+edition = "2021"
+description = "Client side of Nimbus's zero-setup remote access: a local HTTP proxy that tunnels to a Nimbus server over iroh"
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "nimbus_p2p"
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[[bin]]
+name = "nimbus-p2p-proxy"
+path = "src/main.rs"
+
+[features]
+# JNI entry points for the Android app (class app.nimbus.p2p.NimbusP2p). Build with cargo-ndk, see ../P2P.md.
+android = ["dep:jni"]
+
+[dependencies]
+iroh = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+jni = { version = "0.21", optional = true }
