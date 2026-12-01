@@ -299,7 +299,7 @@ window.NimbusPeople = (() => {
     const name = req.profile && req.profile.name;
     const card = el(`<div class="ppl-ask" data-id="${esc(req.id)}" role="alertdialog" aria-label="Add a profile to another device">
       <b>${name ? `Add ${esc(name)} to “${esc(dev)}”?` : `“${esc(dev)}” wants ${theirs ? "a" : "your"} profile`}</b>
-      <span>${theirs ? `${esc(req.userName)} signed in on it. ` : ""}Only approve if the code on that device ends in <b class="ppl-hint">${esc(String(req.hint || "").replace("…", ""))}</b>.</span>
+      <span>${theirs ? `${esc(req.userName)} signed in on it. ` : ""}Only approve if the code on that device ends in <b class="ppl-hint">${esc(String(req.hint || "").replace("…", ""))}</b></span>
       <div><button type="button" class="acct-ghost sm" data-a="no">Not now</button><button type="button" class="acct-primary sm" data-a="yes">Approve</button></div></div>`);
     const gone = () => { card.classList.add("out"); setTimeout(() => card.remove(), 180); };
     card.querySelector('[data-a="no"]').onclick = async () => { await api("POST", "/api/handoff/deny", { id: req.id }); gone(); };

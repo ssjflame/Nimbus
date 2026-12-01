@@ -33,6 +33,7 @@
 .ppl-ic svg { width: 15px; height: 15px; display: block; }
 .ppl-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
 .ppl-foot .acct-primary, .ppl-foot .acct-ghost { width: auto; height: 42px; margin-top: 0; }
+.acct-primary[hidden], .acct-ghost[hidden], .acct-danger[hidden] { display: none; }   /* their display:inline-flex beat the hidden attribute ("Get a new code" showed while the code was still good) */
 .ppl-group h4 { display: flex; align-items: baseline; gap: 10px; text-transform: none; letter-spacing: 0; font-size: 15px; color: var(--text); }
 .ppl-group h4 em { font-style: normal; font-weight: 400; color: var(--text-dim); }
 .ppl-group h4 span { font-size: 12.5px; font-weight: 400; color: var(--text-faint); }
@@ -144,3 +145,10 @@
 .ppl-never svg { width: 15px; height: 15px; flex: none; opacity: .7; }
 .ppl-trust, .ppl-newdev { margin-top: 10px; }
 .ppl-newdev { margin-bottom: 14px; }
+/* phones: the 6-digit code has to fit inside the dialog (it pushed the dialog off the right edge at 390px) */
+@media (max-width: 480px) {
+  .ppl-code { gap: 6px; }
+  .ppl-code i { width: 40px; height: 54px; font-size: 24px; }
+  .ppl-code em { width: 6px; }
+  .ppl-foot { flex-wrap: wrap; }
+}

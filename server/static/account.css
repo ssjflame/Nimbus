@@ -177,7 +177,7 @@ body.srv-beside #nav .logo { margin-right: 62px; }
 
 /* ------------------------------------------------------------ dialogs */
 .acct-dlg-wrap { position: fixed; inset: 0; z-index: 980; display: grid; place-items: center; padding: 20px; background: rgba(0, 0, 0, .62); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); animation: acctIn .2s ease both; overflow-y: auto; }
-.acct-dlg { width: min(430px, 100%); border-radius: var(--r-xl, 16px); background: var(--bg-elev); border: 1px solid var(--border, rgba(255,255,255,.1)); box-shadow: 0 40px 100px -30px rgba(0, 0, 0, .9); animation: acctDlg .28s cubic-bezier(.2, .9, .3, 1) both; }
+.acct-dlg { width: min(430px, 100%); min-width: 0; max-width: 100%; border-radius: var(--r-xl, 16px); background: var(--bg-elev); border: 1px solid var(--border, rgba(255,255,255,.1)); box-shadow: 0 40px 100px -30px rgba(0, 0, 0, .9); animation: acctDlg .28s cubic-bezier(.2, .9, .3, 1) both; }
 .acct-dlg.wide { width: min(600px, 100%); }
 @keyframes acctDlg { from { opacity: 0; transform: translateY(14px) scale(.98); } }
 .acct-dlg-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 18px 0 24px; }
