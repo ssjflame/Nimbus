@@ -69,6 +69,12 @@ jobs:
           set -o pipefail
           cd compat
           NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 sec_tests.py 2>&1 | tee -a ../compat.log
+      - name: TMDB catalogue (rows, paging, search, seasons, people, ratings) - the same requests to both servers
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          cd compat
+          NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 cat_diff.py 2>&1 | tee -a ../compat.log
       - name: Zero-setup remote access (iroh) - server and client proxy on this runner, real relay servers
         run: |
           set -o pipefail
