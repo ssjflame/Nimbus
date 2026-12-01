@@ -27,6 +27,16 @@ import app.nimbus.android.data.Profile
 import app.nimbus.android.data.QualityOption
 import app.nimbus.android.data.Title
 import app.nimbus.android.data.obj
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import app.nimbus.android.prowlarr.AiredEpisode
+import app.nimbus.android.prowlarr.ProwlarrActions
+import app.nimbus.android.prowlarr.ProwlarrContent
+import app.nimbus.android.prowlarr.ProwlarrUi
+import app.nimbus.android.prowlarr.Release
+import app.nimbus.android.prowlarr.SaveTarget
+import app.nimbus.android.prowlarr.SaveTargets
 import app.nimbus.android.ui.main.BrowseData
 import app.nimbus.android.ui.main.DetailScreen
 import app.nimbus.android.ui.main.MainShell
@@ -114,6 +124,27 @@ class TourActivity : ComponentActivity() {
     private fun FakeVideo(content: @Composable () -> Unit) =
         Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF27496D), Color(0xFF8A3D5C))))) { content() }
 
+    private fun prowlarr() = ProwlarrUi(titles(1..1, show = false)[0], false).apply {
+        results = listOf(
+            Release("The.Long.Orbit.2025.2160p.WEB-DL.DV.HDR10+.DDP5.1.Atmos.H265-NMB", "Indexer One", "torrent", 21_400_000_000L, 412, 4, "2026-11-20", null, "magnet:?xt=urn:btih:abc123", null, null),
+            Release("The Long Orbit 2025 1080p BluRay REMUX AVC DTS-HD MA 5.1-FRAME", "Indexer Two", "torrent", 31_000_000_000L, 188, 4, "2026-11-21", null, null, "g1", null),
+            Release("The.Long.Orbit.2025.1080p.WEB-DL.DDP5.1.H.264-NMB", "Indexer One", "torrent", 6_200_000_000L, 951, 4, "2026-11-22", null, "magnet:?xt=urn:btih:abc124", null, null),
+            Release("The Long Orbit (2025) 720p WEBRip x265 AAC", "Indexer Three", "torrent", 1_400_000_000L, 77, 4, "2026-11-23", null, "magnet:?xt=urn:btih:abc125", null, null),
+        )
+        targets = SaveTargets(listOf(SaveTarget("local", "Albert's MacBook Pro", true, 182_000_000_000L), SaveTarget("d2", "Living-room NAS", false, 3_400_000_000_000L)), "local")
+    }
+    private val noFind = object : ProwlarrActions {
+        override fun close() { finish() }
+        override fun search() {} ; override fun loadEpisodes() {} ; override fun searchEpisode(e: AiredEpisode) {} ; override fun loadComplete() {}
+        override fun pick(r: Release) {} ; override fun send(target: SaveTarget, r: Release, anyway: Boolean) {} ; override fun connectVpnAndSend(target: SaveTarget, r: Release) {}
+        override fun openOnPhone(r: Release) {} ; override fun openVpnSettings() {} ; override fun request() {}
+    }
+    /** In the same full-screen dialog window the real screen uses, so the bars and insets behave as they do for real. */
+    @Composable
+    private fun Find(ui: ProwlarrUi) = Dialog(onDismissRequest = { finish() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        ProwlarrContent(ui, noFind, Modifier.systemBarsPadding())
+    }
+
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     @Composable
     private fun Screen(name: String, size: WindowSizeClass) {
@@ -137,6 +168,13 @@ class TourActivity : ComponentActivity() {
             "player_eps" -> FakeVideo { PlayerOverlay(playerState().apply { episodes = titles(0..0, show = true)[0].episodes; currentPath = episodes[2].videoPath ?: ""; sheet = "eps" }, noActions) }
             "player_subs" -> FakeVideo { PlayerOverlay(playerState().apply { sheet = "subs" }, noActions) }
             "player_quality" -> FakeVideo { PlayerOverlay(playerState().apply { qualityId = "720p"; sheet = "more" }, noActions) }
+            "find" -> Find(prowlarr())
+            "find_save" -> Find(prowlarr().apply { picking = results?.get(0); phoneVpn = false })
+            "find_save_many" -> Find(prowlarr().apply {
+                picking = results?.get(0)
+                targets = SaveTargets(targets!!.targets + (1..6).map { SaveTarget("x$it", "Office PC $it", false, 90_000_000_000L * it) }, "local")
+            })
+            "find_filters" -> Find(prowlarr().apply { moreFilters = true })
             else -> MainShell(size)
         }
     }
