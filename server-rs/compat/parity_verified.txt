@@ -77,3 +77,4 @@
 /api/browse	accounts
 /api/link/*	linked
 /linked/	linked
+/api/markers*	markers
