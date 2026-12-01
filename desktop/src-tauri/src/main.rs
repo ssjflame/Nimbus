@@ -315,6 +315,7 @@ fn bridge(app: AppHandle, window: WebviewWindow, msg: Value) -> Value {
     let text = |k: &str| msg.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
     match action {
         "hello" => {
+            server::log(&shared.data, &format!("bridge: hello from {}", rules::origin_of(&page).unwrap_or_else(|| "the start page".into())));
             let inner = shared.inner.lock().unwrap();
             json!({"ok": true, "state": state_json(shared, &inner)})
         }
@@ -532,6 +533,15 @@ fn main() {
                 .visible(!background)
                 .initialization_script(&script)
                 .build()?;
+            // never open larger than the screen (small laptops, 1024x768 virtual machines)
+            if let Ok(Some(m)) = win.current_monitor() {
+                let sf = m.scale_factor().max(0.5);
+                let (mw, mh) = (m.size().width as f64 / sf, m.size().height as f64 / sf);
+                if mw < 1480.0 || mh < 960.0 {
+                    let _ = win.set_size(tauri::LogicalSize::new((mw - 40.0).clamp(820.0, 1440.0), (mh - 90.0).clamp(560.0, 900.0)));
+                    let _ = win.center();
+                }
+            }
             let tray_ok = build_tray(&handle).is_ok();
             handle.state::<Shared>().tray.store(tray_ok, Ordering::SeqCst);
             let h2 = handle.clone();
