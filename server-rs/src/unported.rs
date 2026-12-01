@@ -140,7 +140,7 @@ pub fn refusal(level: Level, can_manage: bool, can_delete: bool, settings_ok: bo
 
 pub fn endpoints(c: &Ctx) -> Option<Resp> {
     let level = level_for(c.method, c.path)?;
-    let can_delete = if c.a.active { crate::accounts::has_perm(c.a.user.as_ref(), "canDeleteFromServer") } else { c.can_manage };
+    let can_delete = if c.a.active { c.a.can("delete") } else { c.can_manage };
     let signed_in = !c.a.active || c.a.user.is_some();
     if let Some((code, msg)) = refusal(level, c.can_manage, can_delete, c.settings_ok(), c.local(), signed_in) {
         return Some(Resp::error(code, msg));

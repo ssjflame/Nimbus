@@ -198,7 +198,7 @@ def main():
         ok("invite is single use", s == 403)
         # The Python server has three roles (owner / admin / member) and granular grants; "Sis" is a member with every
         # grant there (what the old "admin" became). The Rust port still runs the older model until it is ported.
-        PY = not os.environ.get("NIMBUS_SERVER_BIN")
+        PY = True   # both servers run the three-role model (Rust: accounts.rs rolesV 2)
         s, j, _ = R("POST", "/api/users", {"name": "Sis", "role": "member", "perms": {"canAddToServer": True}} if PY else {"name": "Sis", "role": "admin"}, token=phone_tok)
         sis_id, sis_code = j["user"]["id"], j["invite"]["code"]
         s, j, _ = R("POST", "/api/users/%s/invite" % sis_id, token=phone_tok)

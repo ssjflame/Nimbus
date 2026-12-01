@@ -46,7 +46,7 @@ impl<'a> Ctx<'a> {
             method: if req.method == "HEAD" { "GET" } else { req.method.as_str() },
             path: req.path.as_str(),
             query: req.query.as_str(),
-            can_manage: app.accounts.can_manage(a, crate::legacy_local(req)),
+            can_manage: app.accounts.can_manage(a, req, crate::legacy_local(req)),
             owner: app.accounts.profile_owner(a),
             p: crate::util::qs_first(&req.query, "p"),
         }
@@ -64,7 +64,7 @@ impl<'a> Ctx<'a> {
     /// server settings: this computer before accounts exist, then the owner / a co-owner
     pub fn settings_ok(&self) -> bool {
         if self.a.active {
-            crate::accounts::rank(self.a.user.as_ref()) >= 2
+            self.a.can("settings")
         } else {
             self.local()
         }

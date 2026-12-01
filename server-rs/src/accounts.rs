@@ -12,7 +12,19 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
+/// legacy names old clients read
 pub const PERMS: [&str; 3] = ["canAddToServer", "canDeleteFromServer", "canManageUsers"];
+pub const ROLES_V: i64 = 2;
+/// can be given to a member (per device too)
+pub const GRANTS: [&str; 5] = ["download", "upload", "editLibrary", "approveRequests", "convert"];
+/// owner and admins only
+pub const FIXED: [&str; 3] = ["delete", "settings", "users"];
+const LEGACY: [(&str, &[&str]); 4] = [
+    ("canAddToServer", &["download", "upload", "editLibrary"]),
+    ("canUpdateServer", &["download", "upload", "editLibrary"]),
+    ("canDeleteFromServer", &["delete"]),
+    ("canManageUsers", &["users"]),
+];
 pub const MAX_PROFILES_PER_ACCOUNT: usize = 10;
 const TOKEN_COOKIE: &str = "nimbus_token";
 const MAX_USERS: usize = 50;
@@ -113,7 +125,9 @@ fn one() -> u32 {
 fn blank() -> AccFile {
     let mut settings = Map::new();
     settings.insert("requireLocalSignIn".into(), Value::Bool(false));
-    AccFile { v: 1, server: Map::new(), settings, users: vec![], devices: vec![], invites: vec![], extra: Map::new() }
+    let mut extra = Map::new();
+    extra.insert("rolesV".into(), json!(ROLES_V));
+    AccFile { v: 1, server: Map::new(), settings, users: vec![], devices: vec![], invites: vec![], extra }
 }
 
 struct Pair {
@@ -152,9 +166,16 @@ impl Auth {
     pub fn uid(&self) -> Option<&str> {
         self.user.as_ref().map(|u| u.id.as_str())
     }
-    /// may add to / edit the library
+    /// may add to / edit the library from THIS device (any of download / upload / editLibrary)
     pub fn admin(&self) -> bool {
-        has_perm(self.user.as_ref(), "canAddToServer")
+        self.can("canAddToServer")
+    }
+    /// effective permissions of this request: the person's, on this device
+    pub fn perms(&self) -> Map<String, Value> {
+        device_perms(self.user.as_ref(), if self.local { None } else { self.device.as_ref() }, self.local)
+    }
+    pub fn can(&self, perm: &str) -> bool {
+        self.perms().get(perm).and_then(|v| v.as_bool()).unwrap_or(false)
     }
 }
 
@@ -190,8 +211,7 @@ fn loopback_host(host: &str) -> bool {
 pub fn rank_of(role: &str) -> i32 {
     match role {
         "owner" => 3,
-        "coowner" => 2,
-        "admin" => 1,
+        "admin" | "coowner" => 2, // "coowner" = the old name of admin (still accepted)
         _ => 0,
     }
 }
@@ -200,47 +220,208 @@ pub fn rank(user: Option<&User>) -> i32 {
     user.map(|u| rank_of(&u.role)).unwrap_or(-1)
 }
 
-pub fn perms(user: Option<&User>) -> Map<String, Value> {
-    let mut out = Map::new();
-    let u = match user {
-        None => {
-            for k in PERMS {
-                out.insert(k.into(), Value::Bool(false));
-            }
-            return out;
-        }
-        Some(u) => u,
-    };
-    let r = rank(Some(u));
-    out.insert("canAddToServer".into(), Value::Bool(r >= 1));
-    out.insert("canDeleteFromServer".into(), Value::Bool(r >= 2));
-    out.insert("canManageUsers".into(), Value::Bool(r >= 2));
-    if r < 3 {
-        if let Some(p) = &u.perms {
-            for (k, v) in p {
-                if out.contains_key(k) && v.is_boolean() {
-                    out.insert(k.clone(), v.clone());
-                }
-            }
-        }
-        if r < 2 {
-            out.insert("canManageUsers".into(), Value::Bool(false));
-        }
+pub fn grants(user: Option<&User>) -> Map<String, Value> {
+    match user.and_then(|u| u.extra.get("grants")) {
+        Some(Value::Object(m)) => m.clone(),
+        _ => Map::new(),
+    }
+}
+
+fn holds(user: Option<&User>, device: Option<&Device>, perm: &str, any_device: bool) -> bool {
+    if rank(user) >= 2 {
+        return true;
+    }
+    if FIXED.contains(&perm) {
+        return false;
+    }
+    match grants(user).get(perm) {
+        Some(Value::Bool(true)) => true,
+        Some(Value::Array(l)) if !l.is_empty() => any_device || device.map(|d| l.iter().any(|x| x.as_str() == Some(d.id.as_str()))).unwrap_or(false),
+        _ => false,
+    }
+}
+
+fn with_legacy(mut out: Map<String, Value>) -> Map<String, Value> {
+    for (name, parts) in LEGACY {
+        let v = parts.iter().any(|x| out.get(*x).and_then(|v| v.as_bool()).unwrap_or(false));
+        out.insert(name.into(), Value::Bool(v));
     }
     out
 }
 
+fn all_perms() -> impl Iterator<Item = &'static str> {
+    GRANTS.iter().chain(FIXED.iter()).copied()
+}
+
+/// What the PERSON holds on at least one device, plus the legacy names old clients read.
+pub fn perms(user: Option<&User>) -> Map<String, Value> {
+    if user.is_none() {
+        return with_legacy(all_perms().map(|k| (k.to_string(), Value::Bool(false))).collect());
+    }
+    with_legacy(all_perms().map(|k| (k.to_string(), Value::Bool(holds(user, None, k, true)))).collect())
+}
+
+/// Effective permissions on one device: the person's grants narrowed to that device, minus what its limits take away.
+pub fn device_perms(user: Option<&User>, device: Option<&Device>, local: bool) -> Map<String, Value> {
+    if user.is_none() {
+        return perms(None);
+    }
+    let out: Map<String, Value> = all_perms().map(|k| (k.to_string(), Value::Bool(holds(user, device, k, local)))).collect();
+    let out = match device {
+        Some(d) => crate::limits::perms_filter(d, out),
+        None => out,
+    };
+    with_legacy(out)
+}
+
+/// Does this person hold perm on at least one device?
 pub fn has_perm(user: Option<&User>, perm: &str) -> bool {
     perms(user).get(perm).and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
-fn public_user(u: &User) -> Value {
-    json!({"id": u.id, "name": u.name, "role": u.role, "rank": rank(Some(u)), "perms": Value::Object(perms(Some(u)))})
+fn public_role(u: &User) -> &str {
+    if u.role == "coowner" {
+        "admin"
+    } else {
+        u.role.as_str()
+    }
 }
 
-fn public_device(d: &Device, current: Option<&Device>) -> Value {
-    json!({"id": d.id, "name": d.name, "platform": d.platform, "created": d.created, "lastSeen": d.last_seen,
-           "current": current.map(|c| c.id == d.id).unwrap_or(false)})
+fn public_user(u: &User) -> Value {
+    let mut g = Map::new();
+    if rank(Some(u)) < 2 {
+        for (k, v) in grants(Some(u)) {
+            let keep = GRANTS.contains(&k.as_str()) && (v == Value::Bool(true) || v.as_array().map(|a| !a.is_empty()).unwrap_or(false));
+            if keep {
+                g.insert(k, v);
+            }
+        }
+    }
+    json!({"id": u.id, "name": u.name, "role": public_role(u), "rank": rank(Some(u)), "perms": Value::Object(perms(Some(u))), "grants": g})
+}
+
+fn public_device(d: &Device, current: Option<&Device>, owner: Option<&User>) -> Value {
+    let mut v = json!({"id": d.id, "name": d.name, "platform": d.platform, "created": d.created, "lastSeen": d.last_seen,
+           "current": current.map(|c| c.id == d.id).unwrap_or(false), "perms": Value::Object(device_perms(owner, Some(d), false))});
+    for (k, x) in crate::limits::device_summary(d) {
+        v[k] = x;
+    }
+    v
+}
+
+/// Which permission a "manage" route needs. First match wins; other writes need editLibrary, other reads any grant.
+pub fn route_perm(path: &str, method: &str) -> Option<&'static str> {
+    const R: [(&str, &str); 10] = [("/api/prowlarr/grab", "download"), ("/api/link/send", "download"), ("/api/vpn/", "download"),
+        ("/api/upload", "upload"), ("/api/titles/update", "editLibrary"), ("/api/titles", "upload"),
+        ("/api/encode", "convert"), ("/api/requests", "approveRequests"), ("/api/subs/search", "editLibrary"), ("/api/tidy", "editLibrary")];
+    for (prefix, perm) in R {
+        let hit = path == prefix || if prefix.ends_with('/') { path.starts_with(prefix) } else { path.starts_with(&format!("{}/", prefix)) };
+        if hit {
+            return Some(perm);
+        }
+    }
+    if method != "GET" && method != "HEAD" {
+        Some("editLibrary")
+    } else {
+        None
+    }
+}
+
+/// Three roles: older files had owner / coowner / admin / member plus per-person switches.
+fn migrate_rights(d: &mut AccFile) -> bool {
+    if d.extra.get("rolesV").and_then(|v| v.as_i64()) == Some(ROLES_V) {
+        return false;
+    }
+    let all: Map<String, Value> = GRANTS.iter().map(|g| (g.to_string(), Value::Bool(true))).collect();
+    for u in d.users.iter_mut() {
+        let add = u.perms.take().and_then(|p| p.get("canAddToServer").and_then(|v| v.as_bool()));
+        match u.role.as_str() {
+            "coowner" => u.role = "admin".into(),
+            "admin" => {
+                u.role = "member".into();
+                if add != Some(false) {
+                    u.extra.insert("grants".into(), Value::Object(all.clone()));
+                }
+            }
+            "owner" => {}
+            _ => {
+                u.role = "member".into();
+                if add == Some(true) {
+                    u.extra.insert("grants".into(), Value::Object(all.clone()));
+                }
+            }
+        }
+    }
+    d.extra.insert("rolesV".into(), json!(ROLES_V));
+    true
+}
+
+/// PATCH/POST /api/users: {grants: {perm: true|false|[device ids]}} and the legacy {perms: {canAddToServer: bool}}.
+fn apply_grants(user: &mut User, b: &Map<String, Value>, device_ids: &[String]) -> Result<(), AuthError> {
+    let fixed_msg = "Deleting, settings and people belong to the owner and admins. Make this person an admin instead.";
+    let r = rank(Some(user));
+    if let Some(pb) = b.get("perms").filter(|v| !v.is_null()) {
+        let o = match pb.as_object() {
+            Some(o) if o.iter().all(|(k, v)| (PERMS.contains(&k.as_str()) || k == "canUpdateServer") && v.is_boolean()) => o,
+            _ => return err(400, "Unknown permission."),
+        };
+        if (o.get("canDeleteFromServer") == Some(&Value::Bool(true)) || o.get("canManageUsers") == Some(&Value::Bool(true))) && r < 2 {
+            return err(400, fixed_msg);
+        }
+        if let Some(up) = o.get("canUpdateServer").or_else(|| o.get("canAddToServer")).and_then(|v| v.as_bool()) {
+            if r >= 2 {
+                if !up {
+                    return err(400, "An admin holds every permission. Change their role instead.");
+                }
+            } else if up {
+                user.extra.insert("grants".into(), Value::Object(GRANTS.iter().map(|g| (g.to_string(), Value::Bool(true))).collect()));
+            } else {
+                user.extra.remove("grants");
+            }
+        }
+    }
+    if let Some(gb) = b.get("grants").filter(|v| !v.is_null()) {
+        let o = match gb.as_object() {
+            Some(o) if o.keys().all(|k| all_perms().any(|p| p == k.as_str())) => o,
+            _ => return err(400, "Unknown permission."),
+        };
+        if o.iter().any(|(k, v)| FIXED.contains(&k.as_str()) && truthy(Some(v))) {
+            return err(400, fixed_msg);
+        }
+        if r >= 2 {
+            return err(400, "An admin holds every permission. Change their role instead.");
+        }
+        let mut g = grants(Some(user));
+        for (k, v) in o {
+            if FIXED.contains(&k.as_str()) {
+                continue;
+            }
+            match v {
+                Value::Bool(true) => {
+                    g.insert(k.clone(), Value::Bool(true));
+                }
+                Value::Bool(false) => {
+                    g.remove(k);
+                }
+                Value::Array(l) if l.is_empty() => {
+                    g.remove(k);
+                }
+                Value::Array(l) if l.iter().all(|x| x.as_str().map(|s| device_ids.iter().any(|d| d == s)).unwrap_or(false)) => {
+                    let mut ids: Vec<String> = l.iter().filter_map(|x| x.as_str().map(String::from)).collect();
+                    ids.sort();
+                    ids.dedup();
+                    g.insert(k.clone(), json!(ids));
+                }
+                _ => return err(400, "Unknown device."),
+            }
+        }
+        if g.is_empty() {
+            user.extra.remove("grants");
+        } else {
+            user.extra.insert("grants".into(), Value::Object(g));
+        }
+    }
+    Ok(())
 }
 
 fn clean_name(v: Option<&Value>, limit: usize) -> String {
@@ -481,6 +662,7 @@ impl Accounts {
                 }
             }
             let mut d = d.unwrap_or_else(blank);
+            migrate_rights(&mut d); // saved with the next write
             if !d.settings.contains_key("requireLocalSignIn") {
                 d.settings.insert("requireLocalSignIn".into(), Value::Bool(false));
             }
@@ -711,20 +893,26 @@ impl Accounts {
         out
     }
 
-    pub fn can_manage(&self, a: &Auth, legacy: bool) -> bool {
+    /// Library management: the permission this route needs (route_perm), on this device.
+    pub fn can_manage(&self, a: &Auth, req: &Req, legacy: bool) -> bool {
         if !a.active {
-            legacy
-        } else {
-            a.admin()
+            return legacy;
+        }
+        let p = a.perms();
+        let on = |k: &str| p.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+        match route_perm(&req.path, &req.method) {
+            Some(need) => on(need),
+            None => GRANTS.iter().any(|g| on(g)),
         }
     }
 
-    /// Prowlarr search / grab. Before setup: this computer only. After: also any signed-in user with canAddToServer.
+    /// Prowlarr SEARCH. Before setup: this computer only. After: any signed-in person (where they may save a result
+    /// is decided per target).
     pub fn can_use_prowlarr(&self, a: &Auth, req: &Req, legacy: bool) -> bool {
         if !a.active {
             return legacy;
         }
-        if !a.admin() {
+        if a.user.is_none() || !crate::limits::device_allows(a, "update") {
             return false;
         }
         if a.local || a.loopback {
@@ -905,7 +1093,7 @@ impl Accounts {
             self.save(&mut g);
             (token, user, dev)
         };
-        let out = json!({"token": token, "user": public_user(&user), "device": public_device(&dev, Some(&dev)), "server": self.server_info()});
+        let out = json!({"token": token, "user": public_user(&user), "device": public_device(&dev, Some(&dev), Some(&user)), "server": self.server_info()});
         Ok((token, out))
     }
 
@@ -984,7 +1172,7 @@ impl Accounts {
             out["user"] = public_user(u);
         }
         if let Some(d) = &a.device {
-            out["device"] = public_device(d, Some(d));
+            out["device"] = public_device(d, Some(d), a.user.as_ref());
         }
         out
     }
@@ -1055,7 +1243,7 @@ impl Accounts {
                 (user, token, dev)
             };
             self.adopt_profiles(&user.id);
-            return Ok(send(json!({"user": public_user(&user), "token": token, "device": public_device(&dev, Some(&dev)), "server": self.server_info()}), 200, vec![cookie(&token, false)]));
+            return Ok(send(json!({"user": public_user(&user), "token": token, "device": public_device(&dev, Some(&dev), Some(&user)), "server": self.server_info()}), 200, vec![cookie(&token, false)]));
         }
 
         if path == "/api/auth/login" && m == "POST" {
@@ -1105,7 +1293,7 @@ impl Accounts {
                 self.save(&mut g);
                 (token, dev, user)
             };
-            return Ok(send(json!({"token": token, "user": public_user(&user), "device": public_device(&dev, Some(&dev)), "server": self.server_info()}), 200, vec![cookie(&token, false)]));
+            return Ok(send(json!({"token": token, "user": public_user(&user), "device": public_device(&dev, Some(&dev), Some(&user)), "server": self.server_info()}), 200, vec![cookie(&token, false)]));
         }
 
         if path == "/api/auth/logout" && m == "POST" {
@@ -1251,7 +1439,7 @@ impl Accounts {
                 self.save(&mut g);
                 (token, dev, user)
             };
-            return Ok(send(json!({"token": token, "user": public_user(&user), "device": public_device(&dev, Some(&dev)), "server": self.server_info()}), 200, vec![cookie(&token, false)]));
+            return Ok(send(json!({"token": token, "user": public_user(&user), "device": public_device(&dev, Some(&dev), Some(&user)), "server": self.server_info()}), 200, vec![cookie(&token, false)]));
         }
 
         if path == "/api/users" && m == "GET" {
@@ -1282,8 +1470,9 @@ impl Accounts {
             if name.is_empty() {
                 return err(400, "Give the person a name.");
             }
-            if !matches!(role.as_str(), "coowner" | "admin" | "member") {
-                return err(400, "Role must be coowner, admin or member.");
+            let role = if role == "coowner" { "admin".to_string() } else { role };
+            if !matches!(role.as_str(), "admin" | "member") {
+                return err(400, "Role must be admin or member.");
             }
             if rank_of(&role) >= rank(Some(me)) {
                 return err(403, "You can only add people below your own role.");
@@ -1301,9 +1490,8 @@ impl Accounts {
                 new_id("u", &taken)
             };
             let mut user = User { id, name, role, created: Some(now_i()), pw: None, perms: None, extra: Map::new() };
-            if let Some(Value::Object(p)) = b.get("perms") {
-                let filtered: Map<String, Value> = p.iter().filter(|(k, v)| PERMS.contains(&k.as_str()) && v.is_boolean()).map(|(k, v)| (k.clone(), v.clone())).collect();
-                user.perms = Some(filtered);
+            if user.role == "member" {
+                apply_grants(&mut user, &b, &[])?;
             }
             d.users.push(user.clone());
             let inv = Self::new_invite(d, &user.id);
@@ -1340,26 +1528,21 @@ impl Accounts {
                 if !sub && m == "PATCH" {
                     if let Some(role) = b.get("role").filter(|v| !v.is_null()) {
                         let role = py_str(Some(role));
-                        if !matches!(role.as_str(), "coowner" | "admin" | "member") {
-                            return err(400, "Role must be coowner, admin or member.");
+                        let role = if role == "coowner" { "admin".to_string() } else { role };
+                        if !matches!(role.as_str(), "admin" | "member") {
+                            return err(400, "Role must be admin or member.");
                         }
                         if rank_of(&role) >= rank(Some(me)) {
                             return err(403, "You can only give roles below your own.");
                         }
+                        if role == "admin" {
+                            d.users[ui].extra.remove("grants");
+                        }
                         d.users[ui].role = role;
                     }
-                    if let Some(pv) = b.get("perms") {
-                        let ok = pv.as_object().map(|o| o.iter().all(|(k, v)| PERMS.contains(&k.as_str()) && v.is_boolean())).unwrap_or(false);
-                        if !ok {
-                            return err(400, "Unknown permission.");
-                        }
-                        let mut p = d.users[ui].perms.clone().unwrap_or_default();
-                        if let Some(o) = pv.as_object() {
-                            for (k, v) in o {
-                                p.insert(k.clone(), v.clone());
-                            }
-                        }
-                        d.users[ui].perms = Some(p);
+                    if b.contains_key("perms") || b.contains_key("grants") {
+                        let ids: Vec<String> = d.devices.iter().filter(|x| x.user_id == uid).map(|x| x.id.clone()).collect();
+                        apply_grants(&mut d.users[ui], &b, &ids)?;
                     }
                     let out = public_user(&d.users[ui]);
                     self.save(&mut g);
@@ -1379,28 +1562,133 @@ impl Accounts {
         }
 
         if path == "/api/devices" && m == "GET" {
+            // your own devices. Owner / admins: ?all=1 = every device on the server, ?user=<id> = one person's
             let me = self.need_user(a)?;
+            let qu = qs_first(&req.query, "user");
+            let who = if req.query.split('&').any(|kv| kv.starts_with("user=")) { qu } else { me.id.clone() };
+            let every = qs_first(&req.query, "all") == "1";
+            let boss = rank(Some(me)) >= 2;
             let mut g = self.lock();
             let d = self.load(&mut g);
-            let mut devs: Vec<&Device> = d.devices.iter().filter(|x| x.user_id == me.id).collect();
+            if (every || who != me.id) && !boss {
+                return err(403, "You can only see your own devices.");
+            }
+            if !every && find_user(d, Some(who.as_str()), None).is_none() {
+                return err(404, "Unknown user.");
+            }
             let cur = a.device.as_ref();
-            devs.sort_by_key(|x| (cur.map(|c| c.id != x.id).unwrap_or(true), -(x.last_seen.unwrap_or(0))));
-            let out: Vec<Value> = devs
-                .iter()
-                .map(|x| {
-                    let mut v = public_device(x, cur);
-                    if let Some((ip, via)) = crate::security::device_extra(&x.id) {
-                        v["lastIp"] = json!(ip);
-                        v["via"] = json!(via);
-                    }
-                    v
-                })
-                .collect();
+            let mut devs: Vec<(bool, i64, Value)> = Vec::new();
+            for x in d.devices.iter().filter(|x| every || x.user_id == who) {
+                let o = d.users.iter().find(|u| u.id == x.user_id);
+                let mut v = public_device(x, cur, o);
+                if let Some((ip, via)) = crate::security::device_extra(&x.id) {
+                    v["lastIp"] = json!(ip);
+                    v["via"] = json!(via);
+                }
+                if let (true, Some(o)) = (every || who != me.id, o) {
+                    v["user"] = json!({"id": o.id, "name": o.name, "role": public_role(o)});
+                }
+                v["canChange"] = json!(boss && o.map(|o| o.id == me.id || rank(Some(o)) < rank(Some(me))).unwrap_or(false));
+                devs.push((cur.map(|c| c.id != x.id).unwrap_or(true), -(x.last_seen.unwrap_or(0)), v));
+            }
+            devs.sort_by(|p, q| (p.0, p.1).cmp(&(q.0, q.1)));
+            let out: Vec<Value> = devs.into_iter().map(|t| t.2).collect();
             return Ok(send(json!({ "devices": out }), 200, vec![]));
         }
 
         static RD: OnceLock<Regex> = OnceLock::new();
         if let Some(c) = re(&RD, r"^/api/devices/(d[0-9a-f]{10})$").captures(path) {
+            if m == "PATCH" {
+                // {name?} - your own device. {grants: {perm: bool}, password} - the owner / an admin switches a permission
+                // for THIS device of a member (their own password unless on this computer).
+                let did = c.get(1).map(|x| x.as_str()).unwrap_or("").to_string();
+                let b = body(req)?;
+                let me = self.need_user(a)?;
+                let ruling = b.contains_key("grants");
+                if ruling {
+                    if rank(Some(me)) < 2 {
+                        return err(403, "Only the server's owner or an admin can change what a device may do.");
+                    }
+                    if !a.local {
+                        self.guard(ip, Some(&me.name))?;
+                        if !verify_pw(b.get("password"), me.pw.as_ref()) {
+                            if truthy(b.get("password")) {
+                                self.fail("ip", ip);
+                                self.fail("user", &fold(&me.name));
+                            }
+                            return Err(AuthError { code: 403, msg: "Enter your account password to change a device's permissions.".into(), retry: None, extra: Some(json!({"password": "required"})) });
+                        }
+                    }
+                }
+                let mut g = self.lock();
+                let d = self.load(&mut g);
+                let di = match d.devices.iter().position(|x| x.id == did) {
+                    Some(i) => i,
+                    None => return err(404, "Unknown device."),
+                };
+                let tuid = d.devices[di].user_id.clone();
+                let ti = find_user_idx(d, &tuid);
+                let mut ok = tuid == me.id;
+                if !ok && ruling {
+                    ok = ti.map(|i| rank(Some(&d.users[i])) < rank(Some(me))).unwrap_or(false);
+                }
+                if !ok {
+                    return err(404, "Unknown device.");
+                }
+                if ruling {
+                    let ti = match ti {
+                        Some(i) => i,
+                        None => return err(404, "Unknown device."),
+                    };
+                    if rank(Some(&d.users[ti])) >= 2 {
+                        return err(400, "An admin holds every permission on all their devices. Use the device's limits instead.");
+                    }
+                    let gb = match b.get("grants").and_then(|v| v.as_object()) {
+                        Some(o) if o.iter().all(|(k, v)| GRANTS.contains(&k.as_str()) && v.is_boolean()) => o.clone(),
+                        _ => return err(400, "Unknown permission."),
+                    };
+                    let mine_ids: Vec<String> = d.devices.iter().filter(|x| x.user_id == tuid).map(|x| x.id.clone()).collect();
+                    let mut gr = grants(Some(&d.users[ti]));
+                    for (k, on) in gb {
+                        let mut cur: Vec<String> = match gr.get(&k) {
+                            Some(Value::Bool(true)) => mine_ids.clone(),
+                            Some(Value::Array(l)) => l.iter().filter_map(|x| x.as_str()).filter(|x| mine_ids.iter().any(|m| m == x)).map(String::from).collect(),
+                            _ => vec![],
+                        };
+                        cur.retain(|x| *x != did);
+                        if on == Value::Bool(true) {
+                            cur.push(did.clone());
+                        }
+                        cur.sort();
+                        cur.dedup();
+                        if cur.is_empty() {
+                            gr.remove(&k);
+                        } else {
+                            gr.insert(k, json!(cur));
+                        }
+                    }
+                    if gr.is_empty() {
+                        d.users[ti].extra.remove("grants");
+                    } else {
+                        d.users[ti].extra.insert("grants".into(), Value::Object(gr));
+                    }
+                }
+                if let Some(Value::String(_)) = b.get("name") {
+                    let n = clean_name(b.get("name"), 40);
+                    if !n.is_empty() {
+                        d.devices[di].name = n;
+                    }
+                }
+                let dev = d.devices[di].clone();
+                let owner = d.users.iter().find(|u| u.id == dev.user_id).cloned();
+                self.save(&mut g);
+                let mut out = public_device(&dev, a.device.as_ref(), owner.as_ref());
+                if let Some((ip, via)) = crate::security::device_extra(&dev.id) {
+                    out["lastIp"] = json!(ip);
+                    out["via"] = json!(via);
+                }
+                return Ok(send(json!({ "device": out }), 200, vec![]));
+            }
             if m == "DELETE" {
                 let did = c.get(1).map(|x| x.as_str()).unwrap_or("").to_string();
                 body(req)?;
@@ -1469,6 +1757,12 @@ impl Accounts {
         self.load(&mut g).users.iter().find(|u| u.id == uid).cloned()
     }
 
+    /// Every device record (limits.rs).
+    pub fn all_devices(&self) -> Vec<Device> {
+        let mut g = self.lock();
+        self.load(&mut g).devices.clone()
+    }
+
     /// [{"id", "name", "role"}] for every account.
     pub fn users_brief(&self) -> Vec<Value> {
         let mut g = self.lock();
@@ -1524,16 +1818,17 @@ mod tests {
     fn perms_follow_roles() {
         let mk = |role: &str| User { id: "u1".into(), name: "A".into(), role: role.into(), created: None, pw: None, perms: None, extra: Map::new() };
         assert!(has_perm(Some(&mk("owner")), "canManageUsers"));
-        assert!(has_perm(Some(&mk("admin")), "canAddToServer"));
-        assert!(!has_perm(Some(&mk("admin")), "canDeleteFromServer"));
+        assert!(has_perm(Some(&mk("admin")), "delete"));
+        assert!(has_perm(Some(&mk("coowner")), "canDeleteFromServer"));
         assert!(!has_perm(Some(&mk("member")), "canAddToServer"));
         let mut m = mk("member");
-        let mut p = Map::new();
-        p.insert("canAddToServer".into(), Value::Bool(true));
-        p.insert("canManageUsers".into(), Value::Bool(true));
-        m.perms = Some(p);
+        m.extra.insert("grants".into(), json!({"download": true, "upload": ["d1"]}));
         assert!(has_perm(Some(&m), "canAddToServer"));
         assert!(!has_perm(Some(&m), "canManageUsers"));
+        assert_eq!(route_perm("/api/prowlarr/grab", "POST"), Some("download"));
+        assert_eq!(route_perm("/api/vpn/x", "GET"), Some("download"));
+        assert_eq!(route_perm("/api/titlesx", "GET"), None);
+        assert_eq!(route_perm("/api/other", "POST"), Some("editLibrary"));
     }
 
     #[test]

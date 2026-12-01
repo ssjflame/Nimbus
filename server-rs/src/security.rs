@@ -368,7 +368,7 @@ fn refuse<T>(code: u16, msg: &str) -> Result<T, AuthError> {
 
 fn status(a: &Auth) -> Value {
     let uid = a.uid().unwrap_or("").to_string();
-    let owner = a.user.as_ref().map(|u| u.role == "owner" || u.role == "coowner").unwrap_or(false);
+    let owner = a.user.as_ref().map(|u| matches!(u.role.as_str(), "owner" | "admin" | "coowner")).unwrap_or(false);
     let mut s = match lock() {
         Some(s) => s,
         None => return json!({"enabled": false, "since": null, "recoveryLeft": 0, "requireInternet": false, "canRequire": owner}),
@@ -491,7 +491,7 @@ pub fn route(acc: &Accounts, req: &Req, a: &Auth) -> Result<Resp, AuthError> {
         return send(with_codes(a, plain));
     }
     if path == "/api/auth/2fa/policy" && m == "POST" {
-        if !(user.role == "owner" || user.role == "coowner") {
+        if !matches!(user.role.as_str(), "owner" | "admin" | "coowner") {
             return refuse(403, "Only the server's owner can change this.");
         }
         if let Some(mut s) = lock() {

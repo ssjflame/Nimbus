@@ -423,7 +423,12 @@ fn attach(rows: Vec<Row>, base: &str) -> Vec<Value> {
     let mut out = Vec::with_capacity(rows.len());
     for mut row in rows {
         let mut gid = String::new();
-        if let Some(dl) = row.dl.as_deref().and_then(|d| rebase(d, base)) {
+        let mut dl = row.dl.as_deref().and_then(|d| rebase(d, base));
+        if dl.is_none() {
+            // a magnet result gets an id too, so a device can ask a server to open it
+            dl = row.v.get("magnet").and_then(|m| m.as_str()).filter(|m| magnet_re().is_match(m)).map(String::from);
+        }
+        if let Some(dl) = dl {
             gid = crate::util::token_urlsafe(12);
             g.insert(gid.clone(), (dl, t + GRAB_TTL));
         }
@@ -464,6 +469,38 @@ fn find_sub(hay: &[u8], needle: &[u8]) -> bool {
 
 /// Download the .torrent for a search result via Prowlarr and hand it to the default torrent app.
 /// Returns {"magnet": ...} when Prowlarr resolves the release to a magnet link instead.
+/// The download address a live grab id stands for (None when unknown / expired).
+pub fn peek(gid: &str) -> Option<String> {
+    grabs().lock().unwrap().get(gid).filter(|e| e.1 >= now()).map(|e| e.0.clone())
+}
+
+/// A fresh grab id for a download address kept from an earlier search (a title request's attached release).
+pub fn regrab(url: &str) -> String {
+    let gid = crate::util::token_urlsafe(12);
+    grabs().lock().unwrap().insert(gid.clone(), (url.to_string(), now() + 600.0));
+    gid
+}
+
+/// Hand a release to THIS server's torrent app: people with "download" here, from a device that isn't limited.
+pub fn can_grab_here(c: &crate::routes::Ctx) -> bool {
+    if !search_allowed(c) {
+        return false;
+    }
+    if c.a.active {
+        c.a.can("download")
+    } else {
+        crate::features::legacy_manage(c.app, c.req)
+    }
+}
+
+/// Prowlarr SEARCH: everyone signed in, unless parental controls limit their account or the profile in use.
+pub fn search_allowed(c: &crate::routes::Ctx) -> bool {
+    if !c.app.accounts.can_use_prowlarr(c.a, c.req, Accounts::is_loopback(c.req)) {
+        return false;
+    }
+    !(c.a.active && crate::parental::restricts(&crate::parental::layers_for(c.app, c.req, c.a)))
+}
+
 pub fn grab(config: &Value, gid: &str, folder: &Path) -> Result<Value, PErr> {
     let (base, key) = credentials(config)?;
     let entry = grabs().lock().unwrap().get(gid).cloned();
@@ -471,6 +508,9 @@ pub fn grab(config: &Value, gid: &str, folder: &Path) -> Result<Value, PErr> {
         Some((url, until)) if until >= now() => url,
         _ => return val("That result has expired. Search again."),
     };
+    if url.starts_with("magnet:") {
+        return Ok(json!({ "magnet": url }));
+    }
     if !same_service(&url, &base) {
         return val("That result no longer matches your Prowlarr connection. Search again.");
     }
@@ -974,7 +1014,7 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
     if path != "/api/shows/missing" && !path.starts_with("/api/prowlarr/") {
         return None;
     }
-    let allowed = || app.accounts.can_use_prowlarr(c.a, c.req, Accounts::is_loopback(c.req));
+    let allowed = || search_allowed(c);
     let refused = || Some(Resp::error(403, "Prowlarr is available on the computer running Nimbus."));
     if c.get() {
         if path == "/api/shows/missing" {
@@ -993,7 +1033,12 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
             }
             let cfg = read_json(&app.config);
             if path.ends_with("/config") {
-                return Some(Resp::json(&json!({"url": cfg.get("prowlarr_url").and_then(|v| v.as_str()).unwrap_or(""), "configured": truthy(cfg.get("prowlarr_api_key"))}), 200));
+                // the address is a server setting: only people who manage it see it. targets = where a result may go
+                let here = can_grab_here(c);
+                let targets = if here { json!([{"id": "local", "name": crate::BRAND, "here": true}]) } else { json!([]) };
+                let url = if c.settings_ok() { cfg.get("prowlarr_url").and_then(|v| v.as_str()).unwrap_or("") } else { "" };
+                return Some(Resp::json(&json!({"url": url, "configured": truthy(cfg.get("prowlarr_api_key")), "canSearch": true,
+                                               "targets": targets, "canGrab": here, "canAdmin": c.settings_ok()}), 200));
             }
             if path.ends_with("/indexers") {
                 return Some(pj(indexers(&cfg)));
@@ -1023,9 +1068,23 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
             Some(id) if body.is_object() && id.chars().count() <= 64 => id,
             _ => return Some(Resp::error(400, "Expected a result id.")),
         };
+        let target = body.get("target").cloned().unwrap_or(Value::Null);
+        if !(target.is_null() || target == json!("") || target == json!("local")) {
+            // a linked device decides (its grants, its VPN guard): linked devices aren't ported to the Rust server yet
+            return Some(Resp::error(400, "Unknown device."));
+        }
+        if !can_grab_here(c) {
+            return Some(Resp::error(403, "You can't add downloads to this server. Request the title, or open it on your own device."));
+        }
         if !crate::vpnguard::allow_grab(app, body.get("anyway") == Some(&Value::Bool(true))) {
-            // the .torrent opens on this computer
+            // it opens on this computer
             return Some(Resp::json(&json!({"error": "Your VPN isn't connected.", "vpn": true}), 409));
+        }
+        if target == json!("local") {
+            if let Some(m) = peek(id).filter(|u| u.starts_with("magnet:")) {
+                let _ = open_file(Path::new(&m)); // the magnet opens in this server's torrent app
+                return Some(Resp::json(&json!({"opened": true, "kind": "magnet"}), 200));
+            }
         }
         return Some(pj(grab(&read_json(&app.config), id, &app.data.join("torrents"))));
     }

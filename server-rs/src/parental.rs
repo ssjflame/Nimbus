@@ -460,8 +460,7 @@ pub fn check_pin(pin: Option<&Value>, rec: Option<&Value>) -> bool {
 pub fn role_rank(role: Option<&str>) -> i32 {
     match role.unwrap_or("") {
         "owner" => 4,
-        "coowner" => 3,
-        "admin" => 2,
+        "coowner" | "admin" => 3,
         "member" => 1,
         _ => 0,
     }
@@ -469,7 +468,7 @@ pub fn role_rank(role: Option<&str>) -> i32 {
 
 /// Owners and co-owners set parental controls on anyone ranked strictly below them.
 pub fn can_control(actor_role: Option<&str>, target_role: Option<&str>) -> bool {
-    matches!(actor_role, Some("owner") | Some("coowner")) && role_rank(actor_role) > role_rank(target_role)
+    matches!(actor_role, Some("owner") | Some("admin") | Some("coowner")) && role_rank(actor_role) > role_rank(target_role)
 }
 
 // ------------------------------------------------------------------ the store
@@ -1251,7 +1250,7 @@ fn val<T>(msg: &str) -> Result<T, ApiErr> {
 /// May use the parental screens at all: owner / co-owner with accounts; the host computer without.
 fn is_controller(app: &App, req: &Req, a: &Auth) -> bool {
     if let Some(u) = &a.user {
-        return matches!(u.role.as_str(), "owner" | "coowner");
+        return matches!(u.role.as_str(), "owner" | "admin" | "coowner");
     }
     if a.active {
         return false;
@@ -1636,7 +1635,7 @@ mod tests {
         assert!(!hides_unrated(Some(&rec(json!({"kids": true, "hideUnrated": false})))));
         assert!(can_control(Some("owner"), Some("coowner")));
         assert!(!can_control(Some("coowner"), Some("coowner")));
-        assert!(!can_control(Some("admin"), Some("member")));
+        assert!(can_control(Some("admin"), Some("member")));
     }
 
     #[test]
