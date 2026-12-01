@@ -1423,6 +1423,15 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
             let lib = app.lib.scan();
             let mut out = serde_json::Map::new();
             let size = |rel: Option<&str>| rel.and_then(|r| app.lib.resolve(r)).and_then(|f| f.metadata().ok()).map(|m| m.len()).unwrap_or(0);
+            let roots = app.lib.roots();
+            // the folder a title id lives in ("@gdrive/..." -> that folder, anything else -> the main library)
+            let remote_of = |id: &str| -> bool {
+                let first = id.split("/~show/").next().unwrap_or("");
+                match first.strip_prefix('@') {
+                    Some(rest) => roots.iter().find(|r| r.id == rest.split('/').next().unwrap_or("")).map(|r| r.remote).unwrap_or(false),
+                    None => false,
+                }
+            };
             for t in lib["titles"].as_array().cloned().unwrap_or_default() {
                 if !truthy(t.get("available")) {
                     continue;
@@ -1441,12 +1450,14 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
                             per.insert(vp.to_string(), json!(n));
                         }
                     }
-                    out.insert(id, json!({"bytes": total, "files": per, "remote": false}));
+                    let remote = remote_of(&id);
+                    out.insert(id, json!({"bytes": total, "files": per, "remote": remote}));
                 } else {
-                    out.insert(id, json!({"bytes": size(t["videoPath"].as_str()), "files": null, "remote": false}));
+                    let remote = remote_of(&id);
+                    out.insert(id, json!({"bytes": size(t["videoPath"].as_str()), "files": null, "remote": remote}));
                 }
             }
-            return Ok(Resp::json(&json!({ "titles": out }), 200));
+            return Ok(Resp::json(&json!({ "sizes": out }), 200));
         }
     }
     Err("Unknown endpoint".into())
