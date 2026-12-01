@@ -49,3 +49,5 @@
 /api/subs/syncstatus	subs
 /api/subs/offset	subs
 /api/subs/delete	subs
+/api/presence	awake
+/api/awake*	awake

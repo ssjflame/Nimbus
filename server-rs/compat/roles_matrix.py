@@ -72,7 +72,7 @@ ROUTES = [
  (G, "/api/prowlarr/search?q=x&kind=movie", None, "add"), (G, "/api/prowlarr/indexers", None, "add"),
  (G, "/api/prowlarr/episode?id=x", None, "add"), (G, "/api/prowlarr/complete?id=x", None, "add"),
  (G, "/api/subs/search?video=" + FILM, None, "add"), (G, "/api/tidy/search?q=dune&kind=movie", None, "add"),
- (G, "/api/browse", None, "admin"), (G, "/api/backup", None, "admin"), (G, "/api/backups", None, "admin"), (G, "/api/remote/status", None, "admin"), (G, "/api/presence", None, "admin"), (G, "/api/selfcheck", None, "local"),
+ (G, "/api/browse", None, "admin"), (G, "/api/backup", None, "admin"), (G, "/api/backups", None, "admin"), (G, "/api/remote/status", None, "admin"), (G, "/api/presence", None, "admin"), (G, "/api/selfcheck", None, "local"), (G, "/api/awake", None, "local"),
  (G, "/api/encode/caps", None, "admin"), (G, "/api/encode/queue", None, "admin"), (G, "/api/encode/defaults", None, "admin"),
  (G, "/api/encode/estimate?id=x", None, "admin"), (G, "/api/encode/log?id=x", None, "admin"), (G, "/api/encode/tracks?id=x", None, "admin"),
  (G, "/api/users", None, "admin"), (G, "/api/stream/status", None, "admin"), (G, "/api/perf", None, "local"),
@@ -98,7 +98,7 @@ ROUTES = [
  (P, "/api/subs/config", {"sub_langs": "en"}, "admin"), (P, "/api/tidy/config", {}, "admin"),
  (P, "/api/users", {"name": ""}, "admin"),
  (P, "/api/remote/automap", {}, "local"), (P, "/api/remote/cert", {}, "local"), (P, "/api/remote/publicip", {}, "local"),
- (P, "/api/remote/test", {}, "local"), (P, "/api/reveal", {"path": "x"}, "local"), (P, "/api/remote/settings", {}, "local"),
+ (P, "/api/remote/test", {}, "local"), (P, "/api/awake/settings", {}, "local"), (P, "/api/awake/release", {}, "local"), (P, "/api/reveal", {"path": "x"}, "local"), (P, "/api/remote/settings", {}, "local"),
  (G, "/api/vpn/status", None, "add"), (G, "/api/vpn/qbt", None, "add"), (P, "/api/vpn/ensure", {}, "add"),
  # the Python server lets these through for any loopback PEER who may add (is_local_host, not is_this_computer), so
  # behind a proxy on the same machine they are "add", not "local"; the Rust port refuses everyone but this computer
