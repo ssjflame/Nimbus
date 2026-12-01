@@ -767,3 +767,18 @@ POST /api/sync?p=p1 {"device":"pixel-9","clientTime":1796130000000,"changes":[
                                          -> {"ok":true,"applied":3,"duplicate":0,"superseded":[],"rejected":[],"head":"9f2c…:44"}
 GET  /api/sync?p=p1&since=9f2c…:41       -> the three changes as stored (plus anything other devices did)
 ```
+## Remote access (remote.py)
+Settings live in `config.json` → `remote: {mode: off|tailscale|portforward, lan, tls, port, publicHost, ipLookupUrl}`.
+- `GET /api/remote/status` (host / manage only) → `{mode, lan, tls, port, publicHost, urls:[{kind: lan|tailscale|public, url, tls}],
+  fingerprint, lanIp, tailscale:{installed, ip, name}, authEnforced, listeners, errors, rule:{protocol, externalPort, internalIp,
+  internalPort}, serverId, name, advertising, reachable?, test?}`. `fingerprint` = SHA-256 (hex) of the self-signed
+  certificate in `DATA/tls/`; native apps pin it (it also goes in the pairing QR via `remote.fingerprint()` / `remote.base_urls()`).
+- `POST /api/remote/settings` (this computer only) → new status. `POST /api/remote/cert {regenerate?}`,
+  `POST /api/remote/publicip` (asks `ipLookupUrl`, off until one is set), `POST /api/remote/test` (hairpin check).
+- Listeners: HTTPS on `0.0.0.0:<port>` (default 8443) when port forwarding is on (or `tls` with Tailscale / LAN); when the main
+  server is loopback-only, plain HTTP on the LAN address (`lan`) and on the Tailscale address (`mode: tailscale`).
+- Gate (every request, `Handler.parse_request`): loopback / LAN / tailnet peers pass; internet peers need
+  `mode: portforward` + HTTPS + `remote.auth_enforced()` (the accounts layer calls `remote.set_auth_check(fn)`), body ≤ 8 MB.
+  Non-loopback peers get a 20 s header deadline and a 300 s stall timeout; extra listeners cap at 200 connections.
+- Discovery: `_nimbus._tcp` announced with the system tool (`dns-sd` on macOS, `avahi-publish` on Linux) while a non-loopback
+  listener exists. TXT: `id, name, v, tls=<https port>, fp=<first 16 hex of fingerprint>, http=<plain port>`.

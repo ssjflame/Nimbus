@@ -7280,6 +7280,7 @@ def start_backup_scheduler():
 import encode as nimbus_encode
 import recs as nimbus_recs
 import sync as nimbus_sync
+import remote as nimbus_remote
 
 
 def _encode_title_of(vid):
@@ -7405,6 +7406,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if "--verbose" in sys.argv:
             super().log_message(fmt, *args)
 
+    # ---- remote access (remote.py): header deadline for non-local peers, then who may come in from where
+    def handle_one_request(self):
+        nimbus_remote.pre_request(self)
+        super().handle_one_request()
+
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        deny = nimbus_remote.gate(self)
+        if deny:
+            self.close_connection = True
+            self.send_error_json(*deny)
+            return False
+        return True
+
     # ---- responses
     def send_json(self, obj, code=200):
         body = json.dumps(obj, separators=(",", ":")).encode("utf-8")
@@ -7423,6 +7439,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def send_error_json(self, code, msg):
+        if code >= 500 and nimbus_remote.is_public(self):   # no file paths / internals to internet visitors
+            msg = "Something went wrong on the server."
         self.send_json({"error": msg}, code)
 
     def send_bytes(self, data, ctype, code=200):
@@ -7585,6 +7603,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return accounts.can_manage(self, self._can_manage_legacy())
 
     def _can_manage_legacy(self):
+        if nimbus_remote.is_public(self):   # internet visitors never manage through this legacy switch
+            return False
         if load_config().get("allow_remote_manage"):
             return True
         if self.headers.get("Tailscale-Funnel-Request"):
@@ -7654,6 +7674,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                                           qs_get(url, "year"), int(indexer) if indexer else None))
                 except prowlarr.ProwlarrError as e:
                     return self.send_error_json(502, str(e))
+            if path == "/api/remote/status":   # remote access: addresses, HTTPS fingerprint, router rule (host only)
+                if not self.can_manage():
+                    return self.send_error_json(403, "Remote access is set up on the computer running Nimbus.")
+                return self.send_json(nimbus_remote.status())
             if path == "/api/fanart/config":
                 return self.send_json(fanart_status())
             if path == "/api/backup":   # download a backup zip (host only; keys only when asked)
@@ -7975,7 +7999,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_error_json(404, "Unknown endpoint - restart " + BRAND + " after updating server.py")
             # static files (single-page app: unknown paths -> index.html)
             f = (STATIC / path.lstrip("/")).resolve()
-            if path == "/" or not str(f).startswith(str(STATIC.resolve())) or not f.is_file():
+            if path == "/" or not str(f).startswith(str(STATIC.resolve()) + os.sep) or not f.is_file():
                 f = STATIC / "index.html"
             return self.send_file(f, cache=False)
         except (BrokenPipeError, ConnectionResetError):
@@ -7997,6 +8021,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         try:
             n = int(self.headers.get("Content-Length") or 0)
+            if path.startswith("/api/remote/"):   # remote access settings: only ever from this computer itself
+                if not self.is_local_host() or n > 4096:
+                    self.close_connection = True
+                    return self.send_error_json(403, "Remote access is set up on the computer running Nimbus.")
+                body = self.read_body_json() if n else {}
+                if path == "/api/remote/settings":
+                    return self.send_json(nimbus_remote.set_settings(body))
+                if path == "/api/remote/cert":
+                    nimbus_remote.ensure_cert(regenerate=bool(isinstance(body, dict) and body.get("regenerate")))
+                    return self.send_json(nimbus_remote.restart_tls())
+                if path == "/api/remote/publicip":
+                    return self.send_json(nimbus_remote.lookup_public_ip())
+                if path == "/api/remote/test":
+                    return self.send_json(nimbus_remote.test_reachable())
+                return self.send_error_json(404, "Unknown remote endpoint")
             if path == "/api/prowlarr/grab":   # .torrent via Prowlarr -> default torrent app (host only)
                 if not self.can_use_prowlarr():
                     self.close_connection = True
@@ -8500,6 +8539,14 @@ def main():
             threading.Thread(target=_watch_parent, daemon=True, name="parent-watch").start()
     except Exception:
         pass
+    try:   # remote access: HTTPS / LAN / Tailscale listeners + local-network discovery (remote.py)
+        nimbus_remote.init({"data_dir": DATA, "load_config": load_config, "save_config": lambda c: write_json(CONFIG_FILE, c),
+                            "handler_cls": Handler, "server_cls": Server, "port": port, "bound_host": host,
+                            "brand": BRAND, "version": APP_VERSION,
+                            "auth_enforced": accounts.is_setup, "server_info": accounts.server_info})
+        nimbus_remote.start()
+    except Exception as e:
+        print("  Remote access unavailable:", e)
     print(f"\n  {BRAND} is running at {url}")
     if os.environ.get("NIMBUS_DRIVE_PATH"):
         register_drive(os.environ["NIMBUS_DRIVE_PATH"])
