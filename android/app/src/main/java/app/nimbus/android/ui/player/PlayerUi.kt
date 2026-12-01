@@ -162,9 +162,11 @@ private fun SheetRow(text: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun Segments(options: List<Pair<String, String>>, value: String, onPick: (String) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    // wraps onto a second line in the narrow side panel instead of running off its edge
+    androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         options.forEach { (id, label) ->
             val sel = id == value
             Text(label, color = if (sel) Color(0xFF0F1218) else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
