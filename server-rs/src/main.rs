@@ -532,7 +532,8 @@ async fn main() {
         {
             let _ = tokio::signal::ctrl_c().await;
         }
-        let _ = tokio::task::spawn_blocking(remote::shutdown).await;
+        // best effort with a deadline: a router that is slow to answer must not keep the server from quitting
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), tokio::task::spawn_blocking(remote::shutdown)).await;
         std::process::exit(0);
     });
 
