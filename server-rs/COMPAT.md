@@ -48,7 +48,8 @@ for restricted profiles. `crate::parental::note(..)` / `crate::activity::log(..)
 | VPN guard for downloads (detect, switch on, require / ask / off, qBittorrent binding) | `/api/vpn/*` | **ported** — in `compat/prow_test.py` (fake `scutil` / `route` / `open` on PATH). The qBittorrent bind call itself is only tested for its error paths |
 | On-the-fly conversion (HLS: qualities, seek anywhere, quality switch, 5.1, burned-in text subtitles, HDR to SDR, limits, cleanup after a force-kill) | `/api/stream/start`, `/api/stream/stop`, `/api/stream/<id>/*`, `/api/stream/qualities`, `/api/stream/settings`, `/api/stream/status` | **ported** — the Python server's own tests against the Rust binary in CI: `compat/stream_test.py` 42/42 and `compat/stream_extra_test.py` 6/6 (HDR source, ffmpeg as a real HLS client incl. a seek). Ported from the first version of `transcode.py`: adaptive Auto, picture-subtitle burn-in changes and audio switching added to the Python server later are not ported; parental checks on streams are not wired |
 | Black-bar scan for the native player | `GET /api/bars`, `POST /api/bars/playing` | **ported** — `compat/bars_test.py` 8/8 in CI (10-bit letterboxed and full-frame clips, waits while playing, same `bars.json`), plus the decision rules as unit tests |
-| File details, the old browser conversion, shrinking, skip-intro markers, online subtitles and auto-sync | `/api/mediainfo`, `/api/play`, `/api/stream` (no slash), `/api/encode/*`, `/api/markers*`, `/api/subs/search`, `download`, `autosync`, `offset` | not started |
+| How a file will play; what is in a file | `/api/play`, `/api/mediainfo` | **ported** — `compat/play_diff.py` sends 59 requests (four test files: plain MP4, 10-bit HDR HEVC with 5.1 and a forced subtitle, two audio languages with saved subtitle timing fixes, VP9/Opus WebM; Safari and Chrome abilities, audio choice, language preference, forced conversion, visitors, bad input) to both servers and compares every answer |
+| The old browser conversion, shrinking, skip-intro markers, online subtitles and auto-sync | `/api/stream` (no slash), `/api/encode/*`, `/api/markers*`, `/api/subs/search`, `download`, `autosync`, `offset` | not started |
 | Backups: export (keys redacted unless asked), the backups kept on this computer, import (raw zip or upload, safety backup first), weekly automatic backup | `/api/backup`, `/api/backups`, `/api/backup/import` | **ported** — `compat/backup_test.py` 27/27 in CI (same file passes against the Python server); zips are interchangeable between the two servers. File names use UTC dates (Python uses local time) |
 | Who may call what, for every route (owner, co-owner, admin, member, switched permissions, signed-out, this computer) | every route in the Python server's role matrix (`server/API_NOTES.md`) | **ported** - `compat/roles_matrix.py` (the Python server's own role matrix; `compat/suites/roles.sh`) 1442/1442 against the Rust binary, 1926/1926 against the Python server. Routes with no Rust port yet still refuse the right people (`src/unported.rs`, always the last line in `routes::dispatch`), then answer `404 {"unported": true}`; the test lists them (73 after backups landed; the test prints the current list). Skipped for the Rust port and said so in the output: callers from the internet (needs `remote.rs`), the open `/api/link/info`, and three `/api/vpn/*` POSTs the Rust port keeps to this computer |
 | Settings kept in config.json (rust-admin) | `POST /api/config` (TMDB key, tried straight away), `POST /api/tidy/config`, `POST /api/reveal`, `GET /api/folders`, `GET /api/subs/config`, `GET /api/fanart/config`, `GET /api/media-info` | written (`src/admin.rs`), with the Python server's order of refusals; the answers' shapes are unit-tested and the role matrix calls every one, but there is no answer-by-answer comparison with the Python server yet, so not counted as ported. Known differences: `/api/folders` reports `count: 0` and no scan errors; saving a TMDB key does not clear the genre cache; a missing file in `/api/reveal` says "outside your library folders" |
@@ -158,7 +159,7 @@ for restricted profiles. `crate::parental::note(..)` / `crate::activity::log(..)
 | `/api/markers/prefetch` | server.py | rust-media | — | — |
 | `/api/markers/status` | server.py | rust-media | — | — |
 | `/api/media-info` | server.py | rust-media | — | — |
-| `/api/mediainfo` | server.py | rust-media | — | — |
+| `/api/mediainfo` | server.py | rust-media | written | play |
 | `/api/pair/` | accounts.py | core (accounts) | written | accounts |
 | `/api/pair/claim` | accounts.py | core (accounts) | written | accounts |
 | `/api/pair/qr.svg` | accounts.py | core (accounts) | written | accounts |
@@ -172,7 +173,7 @@ for restricted profiles. `crate::parental::note(..)` / `crate::activity::log(..)
 | `/api/parental/user` | parental.py | rust-features | written | features |
 | `/api/perf` | server.py | rust-catalog | written | — |
 | `/api/ping` | server.py | core | written | accounts |
-| `/api/play` | server.py | rust-media | — | — |
+| `/api/play` | server.py | rust-media | written | play |
 | `/api/profiles` | server.py | rust-lib | written | state |
 | `/api/prowlarr/complete` | server.py | rust-features | written | features |
 | `/api/prowlarr/config` | server.py | rust-features | written | features |
@@ -199,7 +200,7 @@ for restricted profiles. `crate::parental::note(..)` / `crate::activity::log(..)
 | `/api/shows/missing` | server.py | rust-features | written | features |
 | `/api/state` | server.py | rust-lib | written | state |
 | `/api/status` | server.py | core | written | accounts |
-| `/api/stream` | server.py | rust-media | written | stream |
+| `/api/stream` | server.py | rust-media | — | — |
 | `/api/stream/` | server.py | rust-media | written | stream |
 | `/api/stream/qualities` | server.py | rust-media | written | stream |
 | `/api/stream/settings` | server.py | rust-media | written | stream |

@@ -57,6 +57,9 @@ ok = bad = 0
 def same(label, path, headers=None, errors_loose=False):
     global ok, bad
     a, b = get("py", path, headers), get("rs", path, headers)
+    for _ in range(3):                          # the Python server can answer 500 once while two of its threads
+        if a[0] != 500: break                   # write the same probe cache file (its bug, not what is compared here)
+        time.sleep(0.5); a = get("py", path, headers)
     if errors_loose and a[0] == b[0] and a[0] >= 400:
         b = a                                   # same refusal; the wording of a parse error may differ
     if a == b: ok += 1; print("  PASS", label)

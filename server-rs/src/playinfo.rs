@@ -728,7 +728,7 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
         let caps_text = c.q("caps");
         let caps: Value = match serde_json::from_str(if caps_text.is_empty() { "{}" } else { &caps_text }) {
             Ok(v) => v,
-            Err(e) => return Some(Resp::error(404, &e.to_string())),
+            Err(e) => return Some(Resp::error(400, &e.to_string())),
         };
         let qs = crate::util::parse_qs(c.query, false);
         let first = |k: &str| qs.get(k).and_then(|v| v.first()).map(|x| x.as_str());
