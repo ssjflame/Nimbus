@@ -17,7 +17,7 @@ PY = os.environ.get("QA_PY", sys.executable)
 BASE = int(os.environ.get("CATDIFF_PORT", "8831"))
 PORT_PY, PORT_RS, PORT_MOCK = BASE, BASE + 1, BASE + 2
 PROCS = []
-ART_KEYS = {"artPending", "ratingPending"}   # counters of background work, never compared
+ART_KEYS = {"artPending", "ratingPending", "ref"}   # counters of background work, never compared
 
 
 def wait(url, t=40):
@@ -36,6 +36,16 @@ def start(cmd, cwd, name, port):
     (fx / "data").mkdir(parents=True)
     (fx / "library" / "movies").mkdir(parents=True)
     (fx / "library" / "shows").mkdir(parents=True)
+    for folder, info in LIBRARY.items():      # a small library, every title linked to a (fake) TMDB id
+        d = fx / "library" / folder
+        d.mkdir(parents=True)
+        (d / "info.json").write_text(json.dumps(info))
+        if folder.startswith("shows/"):
+            (d / "Season 1").mkdir()
+            for e in (1, 2):
+                (d / "Season 1" / f"S01E0{e}.mkv").write_bytes(b"x" * 2048)
+        else:
+            (d / (d.name + ".mkv")).write_bytes(b"x" * 2048)
     (fx / "config.json").write_text(json.dumps({"tmdb_api_key": "qa-key"}))
     mb = f"http://127.0.0.1:{PORT_MOCK}"
     env = dict(os.environ, PORT=str(port), NIMBUS_DATA_DIR=str(fx / "data"), NIMBUS_CONFIG=str(fx / "config.json"),
@@ -46,11 +56,25 @@ def start(cmd, cwd, name, port):
     wait(f"http://127.0.0.1:{port}/api/status")
 
 
+LIBRARY = {
+    "movies/The Matrix (1999)": {"title": "The Matrix", "year": 1999, "tmdb_id": 603, "genres": ["Action", "Science Fiction"], "runtime": 136, "maturity": "15"},
+    "movies/Inception (2010)": {"title": "Inception", "year": 2010, "tmdb_id": 27205, "genres": ["Action", "Thriller"], "runtime": 148, "maturity": "12A"},
+    "movies/Parasite (2019)": {"title": "Parasite", "year": 2019, "tmdb_id": 496243, "genres": ["Comedy", "Thriller", "Drama"], "runtime": 132},
+    "movies/Up (2009)": {"title": "Up", "year": 2009, "tmdb_id": 14160, "genres": ["Animation", "Family", "Comedy"], "runtime": 96, "maturity": "U"},
+    "movies/Halloween (1978)": {"title": "Halloween", "year": 1978, "tmdb_id": 948, "genres": ["Horror"], "runtime": 91, "maturity": "18"},
+    "movies/Interstellar (2014)": {"title": "Interstellar", "year": 2014, "tmdb_id": 157336, "genres": ["Science Fiction", "Drama"], "runtime": 169},
+    "shows/Breaking Bad": {"title": "Breaking Bad", "year": 2008, "tmdb_id": 1396, "genres": ["Drama", "Crime"], "maturity": "18"},
+    "shows/Game of Thrones": {"title": "Game of Thrones", "year": 2011, "tmdb_id": 1399, "genres": ["Sci-Fi & Fantasy", "Drama"]},
+    "shows/The Simpsons": {"title": "The Simpsons", "year": 1989, "tmdb_id": 456, "genres": ["Animation", "Comedy"]},
+}
+LIBIDS = {}              # "{MATRIX}" etc. in a path -> that library title's id
 PIDS = {}                # server port -> the test profile's id there ("{P}" in a path)
 
 
 def get(port, path, body=None):
     path = path.replace("{P}", PIDS.get(port, ""))
+    for name, lid in LIBIDS.items():
+        path = path.replace("{" + name + "}", urllib.parse.quote(lid, safe=""))
     req = urllib.request.Request(f"http://127.0.0.1:{port}{path}")
     if body is not None:
         req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode(),
@@ -69,7 +93,8 @@ def get(port, path, body=None):
 # a hero list is built once and kept for 30 minutes: its items carry whatever card art happened to be cached at
 # that moment, so those fields are a matter of timing on either server
 HERO_SNAPSHOT = {"artCached", "backdropClean", "cardImage", "cardImageHd", "cardImageKind", "cardLogo", "cardNeedsTitle",
-                 "cardTier", "cardPinned", "tagsPending"}
+                 "cardTier", "cardPinned", "tagsPending", "tags", "ageRating", "descriptors", "runtime", "seasonsCount",
+                 "episodesCount"}
 SKIP = set(ART_KEYS)
 
 
@@ -110,7 +135,7 @@ def diff(path, a, b, out):
 def pending(j):
     if not isinstance(j, dict):
         return 0
-    p = j.get("pending")
+    p = j.get("pending") if "ids" not in j else 0     # the library filter's "pending" is part of its answer
     return (j.get("ratingPending") or 0) + (j.get("artPending") or 0) + (len(p) if isinstance(p, list) else 1 if p else 0)
 
 
@@ -237,6 +262,27 @@ CASES = [
     "/api/catalog/available-rows?page=movies&exclude=movie:603,tmdb:show:1399,x",
     "/api/catalog/available-rows?page=shows&own=3&perTitle=1",
     "/api/catalog/available-rows?page=home&recommend=0",
+    "/api/catalog/available-rows?page=home&perTitle=0&own=2",
+    "/api/catalog/available-rows?page=movies&recommend=0",
+    # artwork for the library's own titles
+    "/api/art?ids=movie:603&lib={MATRIX}&lib={BAD}&lib=nope",
+    "/api/art?lib={UP}&lib={SIMPSONS}&early=1",
+    # the library's own filter bar
+    "/api/library/filter",
+    "/api/library/filter?genres=Action",
+    "/api/library/filter?type=movie&genres=Comedy,Drama&from=2000&to=2015",
+    "/api/library/filter?type=show&genres=Drama&exclude=Crime",
+    "/api/library/filter?exclude=Horror,Animation&decade=1990s,2010s",
+    "/api/library/filter?cert=15,U",
+    "/api/library/filter?runtime=gt150,120-150",
+    "/api/library/filter?runtime=30-60&type=show",
+    "/api/library/filter?lang=en&score=8.3",
+    "/api/library/filter?country=US,KR&lang=en,ko",
+    "/api/library/filter?status=ended",
+    "/api/library/filter?status=ongoing,released",
+    "/api/library/filter?status=upcoming",
+    "/api/library/filter?sub=heist&subExclude=zombie",
+    "/api/library/filter?sub=wizards,nope",
     # recommendations: a profile with no signals, then ratings, settings and feedback
     "/api/recs?p={P}",
     "/api/recs?p=nobody",
@@ -301,6 +347,14 @@ def main():
     for port in (PORT_PY, PORT_RS):
         made = get(port, "/api/profiles", {"action": "create", "name": "Tester"})[1]
         PIDS[port] = [p_["id"] for p_ in made.get("profiles", []) if p_.get("name") == "Tester"][0]
+    for t_ in get(PORT_PY, "/api/library")[1].get("titles", []):
+        LIBIDS[t_["title"].split()[-1].upper()] = t_["id"]      # {MATRIX}, {BAD}, {UP} ...
+    for attempt in range(60):     # opening the library fetches its titles' ratings and card art in the background
+        libs = [get(port, "/api/library")[1] for port in (PORT_PY, PORT_RS)]
+        if not any(pending(x) for x in libs) and attempt:
+            break
+        time.sleep(1)
+    settled("/api/art?ids=" + ",".join(("show:" if k.startswith("shows/") else "movie:") + str(v["tmdb_id"]) for k, v in LIBRARY.items()))
     passed = failed = 0
     for path in CASES:
         if path == "IMAGES":

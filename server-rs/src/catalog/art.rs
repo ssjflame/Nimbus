@@ -466,11 +466,19 @@ impl Catalog {
 
     /// The recommended card + hero picture for a catalogue title (no local library art).
     pub fn card_fields(&self, a: Option<&Map<String, Value>>, key: Option<&str>) -> Map<String, Value> {
+        self.card_fields_local(a, None, key)
+    }
+
+    /// `local` = the library title (its own logo / backdrop / episode thumbs), used when TMDB has no picture.
+    pub fn card_fields_local(&self, a: Option<&Map<String, Value>>, local: Option<&Value>, key: Option<&str>) -> Map<String, Value> {
+        let none = Value::Null;
+        let local = local.unwrap_or(&none);
+        let lget = |k: &str| -> Value { local.get(k).filter(|v| truthy(Some(*v))).cloned().unwrap_or(Value::Null) };
         let empty = Map::new();
         let a = a.unwrap_or(&empty);
         let g = |k: &str| a.get(k).cloned().unwrap_or(Value::Null);
         let has = |k: &str| truthy(a.get(k));
-        let logo = if has("logoHd") { g("logoHd") } else if has("logo") { g("logo") } else { Value::Null };
+        let logo = if truthy(local.get("logo")) { lget("logo") } else if has("logoHd") { g("logoHd") } else if has("logo") { g("logo") } else { Value::Null };
         let has_logo = truthy(Some(&logo));
         let mut c = Map::new();
         for k in ["cardImage", "cardImageHd", "cardImageKind", "cardLogo"] {
@@ -502,6 +510,21 @@ impl Catalog {
             c.insert("cardImage".into(), clean_or_backdrop);
             c.insert("cardImageHd".into(), g("backdrop"));
             c.insert("cardImageKind".into(), json!("clean"));
+        } else {
+            let mut lb = lget("backdrop");
+            if lb.is_null() && local.get("type").and_then(|t| t.as_str()) == Some("show") {
+                lb = garr(local, "episodes").iter().map(|e| e.get("thumb").cloned().unwrap_or(Value::Null)).find(|t| truthy(Some(t))).unwrap_or(Value::Null);
+            }
+            if !lb.is_null() {
+                // a frame grabbed from the video has no title in it; a backdrop image file in the folder is unknown
+                let text = crate::util::py_str(Some(&lb));
+                let kind = if text.starts_with("/api/thumb") || text.contains("epthumb") { "frame" } else { "unknown" };
+                c.insert("cardImage".into(), lb.clone());
+                c.insert("cardImageHd".into(), lb);
+                c.insert("cardImageKind".into(), json!(kind));
+                c.insert("cardLogo".into(), local.get("logo").cloned().unwrap_or(Value::Null));
+                c.insert("cardNeedsTitle".into(), json!(!truthy(local.get("logo"))));
+            }
         }
         self.stable_card(key, &mut c, a);
         if has("hero") {
@@ -513,6 +536,12 @@ impl Catalog {
             c.insert("heroImageHd".into(), g("backdropText"));
             c.insert("heroKind".into(), json!("text"));
             c.insert("heroLogo".into(), Value::Null);
+        } else if truthy(local.get("backdrop")) {
+            let lb = lget("backdrop");
+            let frame = crate::util::py_str(Some(&lb)).starts_with("/api/thumb");
+            c.insert("heroImage".into(), lb.clone());
+            c.insert("heroImageHd".into(), lb);
+            c.insert("heroKind".into(), json!(if frame { "frame" } else { "unknown" }));
         }
         c
     }
@@ -609,9 +638,8 @@ impl Catalog {
 
     /// /api/art: ids like ["movie:603", "show:1399"] (max 40) -> {id: art + card fields}. Cached ones come back at
     /// once; the rest are fetched 16 at a time for up to `wait` seconds (`early`: stop sooner once some are done).
-    /// Returns (art, ids still loading). Library ids ("lib:…") are answered as not found: the Rust server has not
-    /// ported library artwork yet.
-    pub fn batch_art(self: &Arc<Self>, ids: &[String], wait: f64, early: Option<f64>) -> (Value, Vec<String>) {
+    /// Returns (art, ids still loading). Library ids ("lib:…") get the title's own pictures as a fallback.
+    pub fn batch_art(self: &Arc<Self>, ids: &[String], wait: f64, early: Option<f64>, library: &dyn Fn() -> Value) -> (Value, Vec<String>) {
         let mut uniq: Vec<String> = vec![];
         for i in ids {
             if !i.is_empty() && !uniq.contains(i) {
@@ -621,8 +649,29 @@ impl Catalog {
                 break;
             }
         }
+        // library ids ("lib:<title id>", also a merged copy's id) -> the title
+        let lib_val = if uniq.iter().any(|i| i.starts_with("lib:")) { library() } else { Value::Null };
+        let mut lib_titles: Vec<(String, &Value)> = vec![];
+        for i in uniq.iter().filter(|i| i.starts_with("lib:")) {
+            let tid = &i[4..];
+            let listed = |t: &Value, k: &str| garr(t, k).iter().any(|c| c.as_str() == Some(tid));
+            if let Some(t) = garr(&lib_val, "titles").iter().find(|t| gs(t, "id") == tid || listed(*t, "copies") || listed(*t, "merged")) {
+                lib_titles.push((i.clone(), t));
+            }
+        }
         let mut want: Vec<(String, String, i64)> = vec![];
         for i in &uniq {
+            if let Some((_, t)) = lib_titles.iter().find(|(l, _)| l == i) {
+                let tid = match t.get("tmdbId") {
+                    Some(Value::String(s)) => s.trim().parse::<i64>().ok(),
+                    Some(v) => v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)),
+                    None => None,
+                };
+                if let Some(tid) = tid.filter(|_| truthy(t.get("tmdbId"))) {
+                    want.push((i.clone(), if gs(t, "type") == "show" { "show".to_string() } else { "movie".to_string() }, tid));
+                }
+                continue;
+            }
             let mut parts = i.splitn(2, ':');
             let kind = parts.next().unwrap_or("");
             let num = parts.next().unwrap_or("");
@@ -680,11 +729,37 @@ impl Catalog {
                 }
             }
         }
+        for (i, t) in lib_titles.iter() {
+            // library ids also get the recommended card / hero picture
+            let w = want.iter().find(|w| &w.0 == i);
+            let a = w.and_then(|(_, kind, tid)| self.art_mem_get(&format!("{}:{}", kk(kind), tid)).or_else(|| self.cached_art(kind, *tid, false)));
+            let key = w.and_then(|(_, kind, tid)| Catalog::art_choice_key(kind, *tid));
+            let mut o = match out.get(i) {
+                Some(Value::Object(o)) if !o.is_empty() => o.clone(),
+                _ => self.art_entry(None),
+            };
+            o.insert("tmdbId".into(), t.get("tmdbId").cloned().unwrap_or(Value::Null));
+            for (k, v) in self.card_fields_local(a.as_ref(), Some(*t), key.as_deref()) {
+                o.insert(k, v);
+            }
+            for (k, v) in crate::libmeta::library_meta(self, t) {
+                o.insert(k, v);
+            }
+            if !o.contains_key("hd") {
+                o.insert("hd".into(), t.get("hd").cloned().unwrap_or(Value::Null)); // null = not measured yet
+            }
+            out.insert(i.clone(), Value::Object(o));
+        }
         for i in uniq.iter().filter(|i| i.starts_with("lib:")) {
-            out.insert(i.clone(), json!({"error": "not found"}));
+            if !lib_titles.iter().any(|(l, _)| l == i) {
+                out.insert(i.clone(), json!({"error": "not found"}));
+            }
         }
         let mut need: Vec<(String, i64)> = vec![];
         for (i, kind, tid) in &want {
+            if i.starts_with("lib:") {
+                continue;
+            }
             if let Some(Value::Object(o)) = out.get_mut(i) {
                 let a = self.art_mem_get(&format!("{}:{}", kk(kind), tid)).or_else(|| self.cached_art(kind, *tid, false));
                 for (k, v) in self.card_fields(a.as_ref(), Catalog::art_choice_key(kind, *tid).as_deref()) {
