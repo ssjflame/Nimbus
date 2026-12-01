@@ -1,7 +1,7 @@
 """Parental controls + activity over HTTP, for either server (no TMDB needed: the library titles here are unmatched,
 so they are "unrated" and addressed by lib:<id> keys).
 Run: python3 parental_http.py   or   NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 parental_http.py"""
-import http.client, json, os, sys, urllib.parse
+import socket, http.client, json, os, sys, urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness as H
 
@@ -30,8 +30,18 @@ def R(method, path, body=None, token=None, **k):
     return req(method, path, body, token=token, headers=hd, **k)
 os.environ["QA_LAN"] = "1"
 def _lan_ip():
-    try: return os.popen("hostname -I").read().split()[0]
-    except Exception: return "127.0.0.1"
+    k = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        k.connect(("192.0.2.1", 9))            # no packet is sent; works on Linux and macOS alike
+        ip = k.getsockname()[0]
+        return ip if ip and not ip.startswith("127.") else "127.0.0.1"
+    except Exception:
+        try:
+            return os.popen("hostname -I 2>/dev/null").read().split()[0]
+        except Exception:
+            return "127.0.0.1"
+    finally:
+        k.close()
 LAN = _lan_ip()
 def X(method, path, body=None):
     """Really another address: before accounts, only this computer manages."""
