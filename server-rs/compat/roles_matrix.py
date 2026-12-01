@@ -44,7 +44,7 @@ FILM = "movies/Test Film (2020)/Test Film (2020).mkv"
 SRT = "movies/Test Film (2020)/Test Film (2020).en.srt"
 RUST = bool(H.BIN)
 UNPORTED = set()
-RUST_SKIP = {("GET", "/api/link/info"), ("POST", "/api/vpn/settings"), ("POST", "/api/vpn/qbt/bind"), ("POST", "/api/vpn/connect")}   # open in the Python server (linked.py answers before the sign-in gate)
+RUST_SKIP = {("GET", "/api/link/info"), ("POST", "/api/vpn/settings"), ("POST", "/api/vpn/qbt/bind"), ("POST", "/api/vpn/connect"), ("POST", "/api/vpn/open")}   # open in the Python server (linked.py answers before the sign-in gate)
 # level: open < user < add < delete/admin ; local = this computer only (and an owner)
 G, P = "GET", "POST"
 ROUTES = [
@@ -108,6 +108,7 @@ ROUTES = [
  (G, "/api/selfcheck", None, "local"), (P, "/api/profiles/import", {}, "user"), (G, "/api/profiles/p1/export", None, "user"),
  (G, "/api/profiles/attach", None, "user"), (G, "/api/devices?all=1", None, "admin"),
  (P, "/api/awake/settings", {}, "local"), (P, "/api/awake/release", {}, "local"), (P, "/api/vpn/settings", {}, "local"), (P, "/api/vpn/connect", {}, "local"), (P, "/api/vpn/qbt/bind", {}, "local"),
+ (P, "/api/vpn/open", {}, "local"), (G, "/api/p2p/status", None, "admin"), (P, "/api/p2p/settings", {}, "admin"),
  (P, "/api/remote/test", {}, "local"), (P, "/api/reveal", {"path": "x"}, "local"), (P, "/api/remote/settings", {}, "local"),
 ]
 # who may do what
