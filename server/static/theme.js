@@ -242,6 +242,12 @@
       wrap.querySelectorAll("[data-home]").forEach((b) => b.classList.toggle("on", b.dataset.home === current.home));
       wrap.querySelector(".th-tint").classList.toggle("hidden", current.home !== "banner");
       wrap.querySelector(".th-glowf").classList.toggle("hidden", current.home === "plain");
+      // keep the sliders in step with the saved theme (Reset to default used to leave them where they were)
+      wrap.querySelectorAll("[data-range]").forEach((r) => {
+        if (document.activeElement === r) return;
+        const v = r.dataset.range === "tint" ? current.tint : r.dataset.range === "glow" ? current.glow : null;
+        if (v !== null && v !== undefined) r.value = String(Math.round(v * 100));
+      });
       wrap.querySelectorAll("[data-ov]").forEach((inp) => {
         const k = inp.dataset.ov, has = !!hexToRgb(current.overrides[k]);
         const fb = { accent: "--accent", bg: "--bg", surface: "--surface", text: "--text" }[k];
@@ -262,7 +268,11 @@
     wrap.querySelectorAll("[data-reset]").forEach((b) => b.onclick = () => set({ overrides: { [b.dataset.reset]: null } }));
     wrap.querySelectorAll("[data-home]").forEach((b) => b.onclick = () => set({ home: b.dataset.home }));
     wrap.querySelectorAll("[data-range]").forEach((r) => r.addEventListener("input", () => set({ [r.dataset.range]: +r.value / 100 })));
-    wrap.querySelector(".th-reset").onclick = () => { save(Object.assign({}, DEFAULT, { overrides: {} })); refresh(); };
+    wrap.querySelector(".th-reset").onclick = () => {
+      save(Object.assign({}, DEFAULT, { overrides: {} }));   // preset, base colour, overrides, home mode, tint and glow
+      refresh();
+      if (typeof window.reapplyAmbient === "function") window.reapplyAmbient();
+    };
     return wrap;
   }
 
