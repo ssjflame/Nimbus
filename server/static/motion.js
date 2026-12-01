@@ -45,6 +45,45 @@ window.NimbusMotion = (() => {
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watch); else watch();
 
+  // 3) Dialog manners, the same for every sheet in the app: focus moves into it when it opens, Tab stays inside,
+  //    and focus goes back to where it was when it closes. (Each sheet keeps its own Esc / click-outside handling.)
+  const SHEETS = ".acct-dlg-wrap, .avp-ov, .enc-wrap, .ls-dialog-wrap, .pc-scrim, .rq-sheet, .sec-sheet, .ap-wrap, .kb-overlay, .th-sheet-wrap, .rc-sheet-wrap, .review-wrap";
+  const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  const focusables = (root) => [...root.querySelectorAll(FOCUSABLE)].filter((x) => x.getClientRects().length);
+  const topSheet = () => { const all = [...document.querySelectorAll(SHEETS)].filter((x) => x.isConnected && x.getClientRects().length); return all[all.length - 1] || null; };
+  function manners() {
+    const back = new WeakMap();
+    new MutationObserver((muts) => {
+      for (const m of muts) {
+        for (const n of m.addedNodes) {
+          if (n.nodeType !== 1 || !n.matches(SHEETS)) continue;
+          back.set(n, document.activeElement);
+          setTimeout(() => {   // after the sheet's own autofocus, if it has one
+            if (!n.isConnected || n.contains(document.activeElement)) return;
+            const f = focusables(n);
+            const pick = f.find((x) => /^(INPUT|SELECT|TEXTAREA)$/.test(x.tagName)) || f.find((x) => !/close|✕/i.test((x.getAttribute("aria-label") || "") + x.textContent)) || f[0];
+            if (pick) pick.focus({ preventScroll: true });
+          }, 90);
+        }
+        for (const n of m.removedNodes) {
+          if (n.nodeType !== 1 || !back.has(n)) continue;
+          const prev = back.get(n);
+          if (prev && prev.isConnected && (document.activeElement === document.body || !document.activeElement)) { try { prev.focus({ preventScroll: true }); } catch {} }
+        }
+      }
+    }).observe(document.body, { childList: true });
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Tab") return;
+      const s = topSheet(); if (!s) return;
+      const f = focusables(s); if (!f.length) return;
+      const first = f[0], last = f[f.length - 1], cur = document.activeElement;
+      if (!s.contains(cur)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && cur === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && cur === last) { e.preventDefault(); first.focus(); }
+    });
+  }
+  if (document.body) manners(); else document.addEventListener("DOMContentLoaded", manners);
+
   const LABEL = { full: "Full", subtle: "Subtle", off: "Off" };
   const HINT = { full: "Pages, windows and rows glide into place.", subtle: "Gentle fades only — nothing slides or grows.", off: "No animation. Everything is simply there." };
   function mountSettings(body) {

@@ -28,12 +28,14 @@ window.NimbusSecurity = (() => {
     let state;
     try { state = await api("auth/state"); } catch (e) { return; }
     if (!state.setup || !state.signedIn) return;          // no accounts yet: nothing to secure
+    // The Account screen's Devices card is the one list of signed-in devices; only show ours when it isn't there.
+    const oneList = !!window.NimbusAccount?.enabled?.();
     const card = el(`<section class="set-card sec-card" id="securitySettings">
       <h3>Sign-in security <span class="sec-chip"></span></h3>
       <p class="set-sub">Extra protection for <b>${esc(state.user.name)}</b>’s account. Devices you’ve already connected stay signed in.</p>
       <div class="sec-2fa"></div>
-      <h4 class="sec-h">Where you’re signed in</h4>
-      <div class="sec-list sec-devices"></div>
+      ${oneList ? "" : `<h4 class="sec-h">Where you’re signed in</h4>
+      <div class="sec-list sec-devices"></div>`}
       <h4 class="sec-h">Recent sign-ins</h4>
       <div class="sec-list sec-notices"></div>
       <p class="set-sub sec-msg" role="status"></p>
@@ -105,12 +107,12 @@ window.NimbusSecurity = (() => {
 
     async function revoke(id, name) {
       if (!confirm(`Sign ${name} out of Nimbus? It will need to pair or sign in again.`)) return;
-      try { await api("devices/" + encodeURIComponent(id), undefined, "DELETE"); say(name + " was signed out."); lists(); } catch (e) { say(e.message, true); }
+      try { await api("devices/" + encodeURIComponent(id), undefined, "DELETE"); say(name + " was signed out."); lists(); window.NimbusAccount?.refresh?.(); } catch (e) { say(e.message, true); }
     }
     async function lists() {
       try {
         const dj = await api("devices"); const devs = Array.isArray(dj) ? dj : (dj.devices || []);
-        q(".sec-devices").innerHTML = devs.length ? devs.sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0)).map((d) => `<div class="sec-row">
+        if (q(".sec-devices")) q(".sec-devices").innerHTML = devs.length ? devs.sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0)).map((d) => `<div class="sec-row">
             <div><b>${esc(d.name)}</b>${d.current ? ` <span class="chip-ok">this device</span>` : ""}<span class="sec-dim">${esc(plat(d.platform))} · active ${ago(d.lastSeen || d.created || 0)}</span></div>
             <div class="sec-where">${d.via ? `<span class="sec-via sec-via-${esc(d.via)}">${esc(VIA[d.via] || d.via)}</span>` : ""}${d.lastIp ? `<code>${esc(d.lastIp)}</code>` : ""}</div>
             ${d.current ? "<span></span>" : `<button class="small-btn ghost" type="button" data-rev="${esc(d.id)}" data-name="${esc(d.name)}">Sign out</button>`}</div>`).join("")
