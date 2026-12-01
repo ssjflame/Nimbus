@@ -13,7 +13,7 @@ def call(method, path, body=None, headers=None, raw=False):
     hd.update(headers or {})
     rq = urllib.request.Request(f"http://127.0.0.1:{SP}{path}", data=data, method=method, headers=hd)
     try:
-        r = urllib.request.urlopen(rq, timeout=20); b = r.read(); return r.status, (b if raw else json.loads(b or b"{}")), dict(r.headers)
+        r = urllib.request.urlopen(rq, timeout=20); b = r.read(); return r.status, (b if raw else json.loads(b or b"{}")), {k.title(): v for k, v in r.headers.items()}
     except urllib.error.HTTPError as e:
         b = e.read()
         try: return e.code, json.loads(b or b"{}"), dict(e.headers)
