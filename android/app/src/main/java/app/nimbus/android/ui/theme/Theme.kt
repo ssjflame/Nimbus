@@ -30,13 +30,13 @@ val Accents: List<Triple<String, String, List<Color>>> = listOf(
 /** Nimbus look: near-black blue background, sky → blue → violet accent (same as the desktop wordmark).
  *  Accent and background follow the user's Appearance settings, so they are state-backed. */
 object Nimbus {
-    var Bg by mutableStateOf(Color(0xFF0F1218))
-    var Surface by mutableStateOf(Color(0xFF171B23))
-    var SurfaceHigh by mutableStateOf(Color(0xFF1F2530))
+    var Bg by mutableStateOf(Color(0xFF0C0F14))
+    var Surface by mutableStateOf(Color(0xFF151920))
+    var SurfaceHigh by mutableStateOf(Color(0xFF1D222B))
     val Line = Color(0x17FFFFFF)
     val Text = Color(0xFFFFFFFF)
-    val Dim = Color(0xFFAAB2C0)
-    val Faint = Color(0xFF7B8494)
+    val Dim = Color(0xFFA4ACB9)
+    val Faint = Color(0xFF6F7785)
     var Sky by mutableStateOf(Color(0xFF5AB8FF))
     var Blue by mutableStateOf(Color(0xFF5A9BFF))
     var Violet by mutableStateOf(Color(0xFF8F8CFF))
@@ -50,7 +50,7 @@ object Nimbus {
         when (background) {
             "black" -> { Bg = Color(0xFF000000); Surface = Color(0xFF101114); SurfaceHigh = Color(0xFF1A1C21) }
             "graphite" -> { Bg = Color(0xFF121212); Surface = Color(0xFF1B1B1D); SurfaceHigh = Color(0xFF26262A) }
-            else -> { Bg = Color(0xFF0F1218); Surface = Color(0xFF171B23); SurfaceHigh = Color(0xFF1F2530) }
+            else -> { Bg = Color(0xFF0C0F14); Surface = Color(0xFF151920); SurfaceHigh = Color(0xFF1D222B) }
         }
     }
 }
