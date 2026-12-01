@@ -33,15 +33,16 @@
     const el = h(`<div class="aw" id="keepAwake"><h4 class="aw-h">Keep this device awake</h4>
       <div class="aw-opts" role="radiogroup" aria-label="Keep this device awake">${MODES.map(([v, t, d]) => `
         <label class="aw-opt"><input type="radio" name="awMode" value="${v}"${st.mode === v ? " checked" : ""}>
-          <span><b>${t}</b><small>${d}</small></span></label>`).join("")}</div>
-      <label class="aw-gb"${st.mode === "big" ? "" : " hidden"}>Stay awake when more than
-        <input type="number" class="aw-num" min="1" max="500" step="1" value="${st.thresholdGb}" inputmode="numeric" aria-label="Size in GB"> GB is left to send</label>
+          <span><b>${t}</b><small>${d}</small></span></label>${v === "big" ? `
+        <label class="aw-gb"${st.mode === "big" ? "" : " hidden"}>Stay awake when more than
+          <input type="number" class="aw-num" min="1" max="500" step="1" value="${st.thresholdGb}" inputmode="numeric" aria-label="Size in GB"> GB is left to send</label>` : ""}`).join("")}</div>
       <p class="aw-status" aria-live="polite"></p>
       <button type="button" class="acct-ghost aw-release" hidden>Let it sleep</button>
       <p class="aw-err" role="alert" hidden></p>
       <p class="aw-note">A device that is asleep or switched off can't share. A laptop with its lid closed sleeps whatever is chosen here, unless it is on power with an external display. Only system sleep is held off; the screen still turns off as usual.</p></div>`);
     const status = el.querySelector(".aw-status"), rel = el.querySelector(".aw-release"), err = el.querySelector(".aw-err");
     const gb = el.querySelector(".aw-gb"), num = el.querySelector(".aw-num");
+    let last = st.thresholdGb;
     const paint = (s) => {
       if (!s || s.error) { if (s && s.error) { err.textContent = s.error; err.hidden = false; } return; }
       err.hidden = true;
@@ -56,8 +57,8 @@
     });
     num.onchange = async () => {
       const v = Math.round(Number(num.value));
-      if (!(v >= 1 && v <= 500)) { err.textContent = "Choose a size between 1 and 500 GB."; err.hidden = false; return; }
-      num.value = v;
+      if (!(v >= 1 && v <= 500)) { err.textContent = "Choose a size between 1 and 500 GB."; err.hidden = false; num.value = last; return; }
+      num.value = last = v;
       paint(await postJSON("/api/awake/settings", { thresholdGb: v }));
     };
     rel.onclick = async () => paint(await postJSON("/api/awake/release", {}));
