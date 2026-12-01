@@ -495,7 +495,7 @@ addEventListener("nimbus-sound-blocked", () => {
   if (!soundToastShown) { soundToastShown = true; toast("Safari blocked trailer sound — press 🔈 on a trailer to turn it on"); }
 });
 document.addEventListener("click", (e) => {
-  const b = e.target.closest(".mute-toggle");
+  const b = e.target.closest?.(".mute-toggle");
   if (!b) return;
   e.stopPropagation();
   TRAILER_MUTED = !TRAILER_MUTED;
@@ -1982,7 +1982,7 @@ function renderRowPage(app, params) {
 // pause/play for the hero and details trailers/previews. The button is there before anything starts:
 // pause first = don't start; play = start right now.
 document.addEventListener("click", (e) => {
-  const b = e.target.closest(".pp-toggle"); if (!b) return;
+  const b = e.target.closest?.(".pp-toggle"); if (!b) return;
   e.stopPropagation();
   const host = b.closest(".hero, #modal");
   if (!host) return;
@@ -4229,7 +4229,7 @@ const personLink = (p) => (p.id ? `<a class="person-link" href="${personHref(p)}
 const personChip = (p) => { const tag = p.id ? "a" : "span"; return `<${tag} class="md-person${p.id ? "" : " no-link"}"${p.id ? ` href="${personHref(p)}"` : ""}><span class="mp-ph">${p.photo ? `<img loading="lazy" src="${esc(p.photo)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('i'),{textContent:'?'}))">` : `<i>?</i>`}</span><span class="mp-tx"><b>${esc(p.name)}</b>${p.character ? `<small>${esc(p.character)}</small>` : ""}</span></${tag}>`; };
 // clicking a person inside the details modal remembers it so Back reopens it where you were
 document.addEventListener("click", (e) => {
-  const a = e.target.closest('a[href^="#/person/"]'); if (!a || e.metaKey || e.ctrlKey) return;
+  const a = e.target.closest?.('a[href^="#/person/"]'); if (!a || e.metaKey || e.ctrlKey) return;
   if ($("#modalWrap").classList.contains("open") && modalTitle) RETURN_MODAL[renderedHash || "#/"] = { t: modalTitle, scroll: $("#modalWrap").scrollTop };
   hidePreview(true);
 }, true);
@@ -4372,7 +4372,7 @@ document.addEventListener("keydown", (e) => {
     if (location.hash.startsWith("#/search")) { if (history.length > 1 && searchFrom) location.hash = searchFrom; else location.hash = "#/"; }
     return;
   }
-  if (e.target.matches("input, textarea, select")) { if (e.key === "Escape") e.target.blur(); return; }
+  if (e.target.matches?.("input, textarea, select")) { if (e.key === "Escape") e.target.blur(); return; }
   if (e.key === "Escape" && !e.defaultPrevented && $(".review-wrap")) { closeOverlays(); return; }
   if ($("#player").classList.contains("open") && P.video) {
     const v = P.video;
@@ -4922,6 +4922,7 @@ function pathLine(relPath) {
   return `<div class="path-line"><code title="${esc(p)}">${esc(p)}</code><button type="button" class="link-btn" data-copy="${esc(p)}">Copy</button><button type="button" class="link-btn" data-reveal="${esc(relPath)}">Show in Finder</button></div>`;
 }
 document.addEventListener("click", async (e) => {
+  if (!e.target.closest) return;   // synthetic events can target document/window
   const c = e.target.closest("[data-copy]"), r = e.target.closest("[data-reveal]");
   if (c) { e.stopPropagation(); copyText(c.dataset.copy); }
   if (r) {
