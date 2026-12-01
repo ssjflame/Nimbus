@@ -779,6 +779,148 @@ impl Catalog {
     }
 }
 
+/// "movie:603" / "show:1399" / "tv:1399" -> ("movie" | "tv", id)
+fn parse_art_key(key: &str) -> Option<(&'static str, i64)> {
+    let (kind, tid) = key.split_once(':')?;
+    let tid = tid.trim().parse::<i64>().ok().filter(|t| *t != 0)?;
+    Some((if kind == "show" || kind == "tv" { "tv" } else { "movie" }, tid))
+}
+
+impl Catalog {
+    /// Only TMDB / fanart.tv image URLs (the same hosts the candidates come from) can be pinned.
+    fn art_url_ok(&self, u: &str) -> bool {
+        let bases = ["https://image.tmdb.org/", "https://assets.fanart.tv/", self.img_base.as_str(), FANART_ASSETS];
+        bases.iter().any(|b| !b.is_empty() && u.starts_with(*b)) && u.chars().count() < 600 && !u.chars().any(|c| "\"'<> ".contains(c))
+    }
+
+    fn art_choice_with<R>(&self, f: impl FnOnce(&mut Map<String, Value>) -> R) -> R {
+        let mut st = self.art_choice.lock().unwrap_or_else(|e| e.into_inner());
+        if st.is_none() {
+            *st = Some(read_json(&self.data.join("artchoice.json")).as_object().cloned().unwrap_or_default());
+        }
+        let mut empty = Map::new();
+        f(st.as_mut().unwrap_or(&mut empty))
+    }
+
+    /// The host picks a picture for a title's cards: {key, url, urlHd?, kind: text|clean, logo?} or {key, reset: true}.
+    pub fn pin_card_art(&self, body: &Value) -> Result<Value, String> {
+        let (k, tid) = parse_art_key(&crate::util::py_str(body.get("key"))).ok_or_else(|| "Unknown title".to_string())?;
+        let key = format!("{}:{}", k, tid);
+        let save = |d: &mut Map<String, Value>| {
+            let _ = write_json(&self.data.join("artchoice.json"), &Value::Object(d.clone()));
+        };
+        if truthy(body.get("reset")) {
+            self.art_choice_with(|d| {
+                d.shift_remove(&key);
+                save(d);
+            });
+            self.art_mem.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+            return Ok(json!({"ok": true, "reset": true}));
+        }
+        let text = |f: &str| -> String { body.get(f).filter(|v| truthy(Some(*v))).map(|v| crate::util::py_str(Some(v))).unwrap_or_default() };
+        let url = text("url");
+        if !self.art_url_ok(&url) {
+            return Err("Pick one of the suggested pictures".into());
+        }
+        let mut hd = text("urlHd");
+        if hd.is_empty() || !self.art_url_ok(&hd) {
+            hd = url.clone();
+        }
+        let kind = if body.get("kind").and_then(|x| x.as_str()) == Some("text") { "text" } else { "clean" };
+        let logo = Some(text("logo")).filter(|l| !l.is_empty() && self.art_url_ok(l));
+        let mut rec = Map::new();
+        rec.insert("cardImage".into(), json!(url));
+        rec.insert("cardImageHd".into(), json!(hd));
+        rec.insert("cardImageKind".into(), json!(kind));
+        rec.insert("cardLogo".into(), if kind == "clean" { json!(logo) } else { Value::Null });
+        rec.insert("cardNeedsTitle".into(), json!(kind == "clean" && logo.is_none()));
+        let mut choice = Map::new();
+        for x in CARD_FIELDS {
+            choice.insert(x.into(), rec.get(x).cloned().unwrap_or(Value::Null));
+        }
+        rec.insert("tier".into(), json!(100));
+        rec.insert("pinned".into(), json!(true));
+        rec.insert("t".into(), json!(now() as i64));
+        self.art_choice_with(|d| {
+            d.insert(key.clone(), Value::Object(rec));
+            save(d);
+        });
+        Ok(json!({"ok": true, "choice": choice}))
+    }
+
+    /// Every picture that could be a title's card, for the host's artwork picker.
+    pub fn art_candidates(&self, key: &str) -> Result<Value, String> {
+        let (k, tid) = parse_art_key(key).ok_or_else(|| "Unknown title".to_string())?;
+        let key = format!("{}:{}", k, tid);
+        let mut out: Vec<Value> = vec![];
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut add = |url: Value, hd: Value, kind: &str, source: &str, label: String, w: Value, h: Value, votes: Value, lang: Value| {
+            if let Some(u) = url.as_str().filter(|u| !u.is_empty()) {
+                if seen.insert(u.to_string()) {
+                    let hd = if truthy(Some(&hd)) { hd } else { url.clone() };
+                    out.push(json!({"url": url, "urlHd": hd, "kind": kind, "source": source, "label": label, "width": w, "height": h, "votes": votes, "lang": lang}));
+                }
+            }
+        };
+        let path = format!("/{}/{}/images", k, tid);
+        let im = match self.tc(&path, &Catalog::art_params(), 14.0 * 86400.0) {
+            Ok(v) => v,
+            Err(_) => read_json(&self.tmdb.cache_path(&path, &super::params_of(&Catalog::art_params()))),
+        };
+        let a = self.pick_art(&im);
+        let logo = a.get("logo").cloned().unwrap_or(Value::Null);
+        if self.fanart_on() {
+            let _ = self.fanart_art(k, tid);
+        }
+        let fa_raw = read_json(&self.fanart_file(k, tid));
+        for x in garr(&fa_raw, if k == "movie" { "moviethumb" } else { "tvthumb" }).iter().take(24) {
+            let u = gs(x, "url");
+            if x.is_object() && !u.is_empty() {
+                let u = json!(if u.starts_with("http") { u.to_string() } else { format!("{}{}", FANART_ASSETS, u.trim_start_matches('/')) });
+                let likes = match x.get("likes") {
+                    Some(Value::String(s)) => s.trim().parse::<i64>().unwrap_or(0),
+                    Some(v) => v.as_i64().unwrap_or(0),
+                    None => 0,
+                };
+                add(u.clone(), u, "text", "fanart", "fanart.tv thumbnail".to_string(), json!(1000), json!(562), json!(likes), getn(x, "lang"));
+            }
+        }
+        let backs: Vec<&Value> = garr(&im, "backdrops").iter().filter(|b| truthy(b.get("file_path"))).collect();
+        let no_lang = |b: &Value| -> bool { matches!(b.get("iso_639_1"), None | Some(Value::Null)) || matches!(gs(b, "iso_639_1"), "" | "xx") && b.get("iso_639_1").map(|v| v.is_string()).unwrap_or(false) };
+        let rank = |x: &&Value, y: &&Value| -> std::cmp::Ordering {
+            let o = |f: &str| gf(y, f).partial_cmp(&gf(x, f)).unwrap_or(std::cmp::Ordering::Equal);
+            o("vote_average").then(o("vote_count")).then(o("width"))
+        };
+        let mut texts: Vec<&Value> = backs.iter().copied().filter(|b| !no_lang(*b)).collect();
+        texts.sort_by(rank);
+        for b in texts.into_iter().take(24) {
+            let lang = gs(b, "iso_639_1");
+            let label = if lang != "en" { format!("Key art ({})", lang) } else { "Key art".to_string() };
+            add(self.img(b.get("file_path"), "w780"), self.img(b.get("file_path"), "w1280"), "text", "tmdb-keyart", label, getn(b, "width"), getn(b, "height"), getn(b, "vote_count"), getn(b, "iso_639_1"));
+        }
+        let mut cleans: Vec<&Value> = backs.iter().copied().filter(|b| no_lang(*b)).collect();
+        cleans.sort_by(rank);
+        let label = if truthy(Some(&logo)) { "Still + logo" } else { "Still" };
+        for b in cleans.into_iter().take(24) {
+            add(self.img(b.get("file_path"), "w780"), self.img(b.get("file_path"), "w1280"), "clean", "tmdb-backdrop", label.to_string(), getn(b, "width"), getn(b, "height"), getn(b, "vote_count"), Value::Null);
+        }
+        let rec = self.art_choice_with(|d| d.get(&key).cloned()).filter(|r| truthy(Some(r)));
+        let current = match &rec {
+            Some(r) => {
+                let mut c = Map::new();
+                for x in CARD_FIELDS {
+                    c.insert(x.into(), getn(r, x));
+                }
+                Value::Object(c)
+            }
+            None => Value::Null,
+        };
+        let pinned = rec.as_ref().map(|r| truthy(r.get("pinned"))).unwrap_or(false);
+        Ok(json!({"key": key, "logo": logo, "candidates": out, "current": current, "pinned": pinned}))
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;

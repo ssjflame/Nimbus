@@ -267,6 +267,23 @@ CASES = [
     # artwork for the library's own titles
     "/api/art?ids=movie:603&lib={MATRIX}&lib={BAD}&lib=nope",
     "/api/art?lib={UP}&lib={SIMPSONS}&early=1",
+    # the host's artwork picker
+    "/api/art/candidates?key=movie:603",
+    "/api/art/candidates?key=show:1399",
+    "/api/art/candidates?key=tv:22",
+    "/api/art/candidates?key=movie:abc",
+    "/api/art/candidates",
+    ("/api/art/pin", {"key": "movie:603", "url": f"http://127.0.0.1:{PORT_MOCK}/t/p/w780/b3.jpg", "urlHd": f"http://127.0.0.1:{PORT_MOCK}/t/p/w1280/b3.jpg",
+                      "kind": "clean", "logo": f"http://127.0.0.1:{PORT_MOCK}/t/p/w500/l1.png"}),
+    ("/api/art/pin", {"key": "show:1399", "url": f"http://127.0.0.1:{PORT_MOCK}/t/p/w780/t2.jpg", "urlHd": "javascript:alert(1)", "kind": "text", "logo": "x"}),
+    ("/api/art/pin", {"key": "movie:603", "url": "http://example.com/a.jpg"}),
+    ("/api/art/pin", {"key": "nope", "url": "x"}),
+    "/api/art/candidates?key=movie:603",
+    "/api/art?ids=movie:603,show:1399&lib={MATRIX}",
+    "/api/catalog/details?type=movie&id=603",
+    ("/api/art/pin", {"key": "show:1399", "reset": True}),
+    ("/api/art/pin", {"key": "movie:603", "reset": 1}),
+    "/api/art?ids=movie:603,show:1399",
     # the library's own filter bar
     "/api/library/filter",
     "/api/library/filter?genres=Action",

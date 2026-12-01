@@ -1431,6 +1431,7 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
                 cat.warm_art(&keys, true);
                 return None;
             }
+            "/api/art/candidates" => return Some(crate::routes::ok_json(cat.art_candidates(&c.q("key")))),
             "/img" => return Some(cat.img_serve(c.req)),
             "/api/recs" => {
                 // ratings-driven recommendations (per profile)
@@ -1492,6 +1493,16 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
             _ => {}
         }
         return route(cat, c.req, &|| c.app.lib.scan(), c.can_manage && c.local());
+    }
+    if c.post() && c.path == "/api/art/pin" {
+        // the host picks the picture a title's cards use
+        if !c.can_manage {
+            return Some(Resp::error(403, "Only the host can change artwork"));
+        }
+        return Some(match c.body(100_000) {
+            Ok(body) => crate::routes::ok_json(cat.pin_card_art(&body)),
+            Err(e) => Resp::error(400, &e),
+        });
     }
     if c.post() && matches!(c.path, "/api/recs/rate" | "/api/recs/settings" | "/api/recs/feedback") {
         let body = match c.body(100_000) {
