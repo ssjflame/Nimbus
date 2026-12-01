@@ -2183,8 +2183,10 @@ def catalog_rows(page):
 # Each theme merges films and shows. own(d) decides from cached TMDB details whether a library title fits; fill is
 # where top-up titles come from (the recommender can replace these on the client via /api/recs?row=<key>).
 AVAIL_THEMES = [
-    ("popular", "Popular", lambda d, k: True,
+    ("popular", "Popular", lambda d, k: True,     # "Available" (library only): your most popular titles
      [("movie", "/movie/popular", {}), ("tv", "/tv/popular", {})]),
+    ("trending", "Trending", None,                # "Available + Recommended": what's trending this week (see available_rows)
+     [("movie", "/trending/movie/week", {}), ("tv", "/trending/tv/week", {})]),
     ("acclaimed", "Critically Acclaimed", lambda d, k: (d.get("vote_average") or 0) >= 7.8 and (d.get("vote_count") or 0) >= 1000,
      [("movie", "/movie/top_rated", {}), ("tv", "/tv/top_rated", {})]),
     ("hidden-gems", "Hidden Gems", lambda d, k: (d.get("vote_average") or 0) >= 7.3 and 300 <= (d.get("vote_count") or 0) <= 2000,
@@ -2232,9 +2234,10 @@ AVAIL_THEMES = [
       ("tv", "/discover/tv", {"with_genres": "10751|10762", "sort_by": "popularity.desc", "vote_count.gte": 50})]),
 ]
 AVAIL_ROW_LEN = 18
+AVAIL_META_THEMES = {"trending", "acclaimed", "hidden-gems", "popular"}   # rows not tied to a genre
 # which /api/recs row keys (catalogue registry keys + "popular") feed each theme; films first, then shows
 AVAIL_RECS = {
-    "popular": ["popular"], "acclaimed": ["top-movie", "top-tv"], "hidden-gems": ["hidden-gems"],
+    "popular": ["popular"], "trending": ["trending"], "acclaimed": ["top-movie", "top-tv"], "hidden-gems": ["hidden-gems"],
     "comedy": ["genre-movie-35", "genre-tv-35"], "action": ["genre-movie-28"], "scifi": ["genre-movie-878", "genre-tv-10765"],
     "thriller": ["genre-movie-53"], "drama": ["genre-tv-18"], "anime": ["anime-movie", "anime"],
     "feelgood": ["feelgood-films"], "crime": ["genre-movie-80", "genre-tv-80"], "animation": ["genre-movie-16"],
@@ -2247,10 +2250,43 @@ def _gids(d):
     return {g.get("id") for g in d.get("genres") or [] if isinstance(g, dict)} | set(d.get("genre_ids") or [])
 
 
-def available_rows(page="home", own_cap=0, exclude=(), recommend=True):
+def _theme_fit(own_fn, d, k):
+    """How well a title fits a genre theme: the position of the first of its genres (TMDB lists them most-relevant
+    first) that makes it qualify - 0 is its main genre. Themes that don't depend on genres score 1.5."""
+    if own_fn is None:
+        return 1.5
+    gl = [g for g in d.get("genres") or [] if isinstance(g, dict)]
+    try:
+        if own_fn(dict(d, genres=[], genre_ids=[]), k):
+            return 1.5
+        for i in range(len(gl)):
+            if own_fn(dict(d, genres=gl[:i + 1], genre_ids=[]), k):
+                return float(i)
+    except Exception:
+        pass
+    return float(len(gl) or 1)
+
+
+def _spread_titles(matches, per_title):
+    """matches: {title id: [(fit, theme index)]} -> {theme index: set(title ids)}. Each title goes to at most
+    per_title rows (0 = no limit): its best-fitting rows first, ties broken towards the row with fewest titles so far,
+    so rows stay as different from each other as possible."""
+    load, out = {}, {}
+    order = sorted(matches, key=lambda tid: len(matches[tid]))      # titles with fewer possible rows choose first
+    for tid in order:
+        cands = sorted(matches[tid], key=lambda fx: (fx[0], load.get(fx[1], 0), fx[1]))
+        for _fit, ti in (cands[:per_title] if per_title else cands):
+            out.setdefault(ti, set()).add(tid)
+            load[ti] = load.get(ti, 0) + 1
+    return out
+
+
+def available_rows(page="home", own_cap=0, exclude=(), recommend=True, rows_per_title=0):
     """Themed rows for the "Available" modes: each row is your library titles that fit the theme (all of them, or at
     most own_cap), then - when recommend - topped up to a full row with titles you don't have, marked
-    recommended. A recommended title appears in at most two rows. Library titles need a tmdbId to be placed."""
+    recommended. A recommended title appears in at most two rows; with rows_per_title (recommend only) each of
+    your titles appears in at most that many rows. Library titles need a tmdbId to be placed.
+    "Available" shows a Popular row (your most popular titles); "Available + Recommended" shows Trending instead."""
     kinds = {"movies": {"movie"}, "shows": {"tv"}}.get(page, {"movie", "tv"})
     titles = [t for t in scan_library().get("titles", []) if t.get("tmdbId")
               and ("tv" if t.get("type") == "show" else "movie") in kinds]
@@ -2278,25 +2314,45 @@ def available_rows(page="home", own_cap=0, exclude=(), recommend=True):
         except Exception as e:
             print("  ! TMDB available-row fill failed:", path, e)
             return []
+    themes = [th for th in AVAIL_THEMES if th[0] != ("popular" if recommend else "trending")]
+    trend = set()                         # (kind, tmdb id) trending this week - decides which of your titles are "Trending"
+    if recommend:
+        for k in ("movie", "tv"):
+            for pg in (1, 2, 3):
+                try:
+                    for r in tmdb_cached(f"/trending/{k}/week", {"page": pg}, ttl=6 * 3600).get("results") or []:
+                        trend.add((k, r.get("id")))
+                except (Offline, NoKey):
+                    break
+                except Exception as e:
+                    print("  ! TMDB trending failed:", e)
+                    break
     jobs = {}
     if recommend:
-        for key, _, _, srcs in AVAIL_THEMES:
+        for key, _, _, srcs in themes:
             for j in srcs:
                 if (j[0] in kinds):
                     jobs[(key, j[1], json.dumps(j[2], sort_keys=True))] = j
         with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
             got = dict(zip(jobs.keys(), ex.map(fill_src, jobs.values())))
-    used, rows, reg = {}, [], row_registry()
-    for key, title, own_fn, srcs in AVAIL_THEMES:
-        mine = []
+    def fits(key, own_fn, d, k):
+        if key == "trending":
+            return (k, d.get("id")) in trend
+        try:
+            return bool(own_fn(d, k))
+        except Exception:
+            return False
+    pop = {t["id"]: (d.get("popularity") or 0) for t, k, d in dets}
+    matches = {}                          # title id -> [(fit, theme index)]
+    for ti, (key, _title, own_fn, _srcs) in enumerate(themes):
         for t, k, d in dets:
-            try:
-                if own_fn(d, k):
-                    mine.append((d.get("popularity") or 0, t["id"]))
-            except Exception:
-                pass
-        mine.sort(reverse=True)
-        own = [i for _, i in mine]
+            if fits(key, own_fn, d, k):
+                fit = 0.5 if key == "trending" else _theme_fit(None if key in AVAIL_META_THEMES else own_fn, d, k)
+                matches.setdefault(t["id"], []).append((fit, ti))   # trending: right after the title's main genre
+    placed = _spread_titles(matches, rows_per_title if recommend else 0)
+    used, rows, reg = {}, [], row_registry()
+    for ti, (key, title, own_fn, srcs) in enumerate(themes):
+        own = sorted(placed.get(ti, ()), key=lambda i: (-pop.get(i, 0), str(i)))
         if own_cap:
             own = own[:own_cap]
         elif key == "popular":
@@ -2315,12 +2371,14 @@ def available_rows(page="home", own_cap=0, exclude=(), recommend=True):
                 if it["id"] in skip or used.get(it["id"], 0) >= 2 or it.get("released") is False:
                     continue
                 used[it["id"]] = used.get(it["id"], 0) + 1
-                fill.append(dict(it, recommended=True, reason=f"Popular in {title}" if key != "popular" else "Popular right now"))
+                fill.append(dict(it, recommended=True, reason=("Trending this week" if key == "trending" else "Popular right now" if key == "popular" else f"Popular in {title}")))
         if len(own) + len(fill) < (6 if recommend else 1):
             continue
-        recs = [r for r in AVAIL_RECS.get(key, []) if r == "popular" or (r in reg and reg[r][3] in kinds)]
+        recs = [r for r in AVAIL_RECS.get(key, []) if r in ("popular", "trending") or (r in reg and reg[r][3] in kinds)]
         if page != "home" and recs == ["popular"]:
             recs = ["popular-movie" if kinds == {"movie"} else "popular-tv"]
+        if page != "home" and recs == ["trending"]:
+            recs = ["trending-movie" if kinds == {"movie"} else "trending-tv"]
         rows.append({"key": key, "title": title, "own": own, "fill": fill, "recs": recs})
     return {"rows": rows, "libraryPlaced": len(dets), "libraryTotal": len(titles)}
 
@@ -7418,8 +7476,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self.send_json(res_)
                     if what == "available-rows":
                         cap = qs.get("own", "0")
+                        rpt = str(qs.get("perTitle", ""))       # "Allowed rows per movie/show" (0 = unlimited)
+                        if not rpt and qs.get("p") and qs.get("recommend", "1") != "0":
+                            try:                                    # default: the profile's Recommendations setting
+                                v = nimbus_recs.settings(_recs_pid(url)).get("ownRowsPerTitle", 2)
+                                rpt = "0" if v == "all" else str(int(v))
+                            except Exception:
+                                rpt = "2"
                         res_ = available_rows(qs.get("page", "home"), int(cap) if str(cap).isdigit() else 0,
-                                              [x for x in qs.get("exclude", "").split(",") if x], qs.get("recommend", "1") != "0")
+                                              [x for x in qs.get("exclude", "").split(",") if x], qs.get("recommend", "1") != "0",
+                                              max(0, min(10, int(rpt))) if rpt.isdigit() else 0)
                         return self.send_json(dict(res_, ratingPending=meta_pending(), artPending=art_pending()))
                     if what == "row":
                         return self.send_json(dict(catalog_row_page(qs.get("key", ""), qs.get("page", 1)), ratingPending=meta_pending(), artPending=art_pending()))
