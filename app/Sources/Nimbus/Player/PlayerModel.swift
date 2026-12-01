@@ -42,6 +42,11 @@ final class PlayerModel: ObservableObject {
     @Published var muted = false
     @Published var subDelay: Double = 0
     @Published var errorText: String?
+    /// "Try again" is offered (load watchdog fired or mpv reported an error).
+    @Published var canRetry = false
+    /// True from opening an item until its first frame is on screen (loading overlay with the title art).
+    @Published var loading = true
+    @Published var loadStage = "Loading…"
     @Published var hdrLabel: String?
 
     // tracks
@@ -104,6 +109,12 @@ final class PlayerModel: ObservableObject {
     private var markersRefetchedLate = false
     private var markersFetchLog = "–"
     private var lastScrubSeek = Date.distantPast
+    /// Load-stage timings for the ⌥⌘D HUD, seconds since `loadCurrent`.
+    private var loadStarted = Date()
+    private var loadTimings: [(String, Double)] = []
+    private var watchdog: Task<Void, Never>?
+    private var watchdogFired = false
+    private static let loadTimeout: UInt64 = 20
 
     var item: PlayItem { request.items[request.current] }
     var hasNext: Bool { request.current + 1 < request.items.count }
@@ -149,6 +160,12 @@ final class PlayerModel: ObservableObject {
         duration = 0
         buffering = true
         errorText = nil
+        canRetry = false
+        loading = true
+        loadStage = "Finding the file…"
+        loadStarted = Date()
+        loadTimings = []
+        startWatchdog()
         markers = Markers()
         nextCountdown = nil
         creditsDismissed = false
@@ -179,9 +196,12 @@ final class PlayerModel: ObservableObject {
         loadTask = Task { [weak self] in
             let src = await LocalMedia.shared.resolve(current, baseURL: self?.baseURL)
             guard let self, !Task.isCancelled, self.item.id == current.id, !self.closed else { return }
+            self.mark("resolved (\(src.kind.rawValue))")
             self.sourceKind = src.kind
             self.currentFile = src.url
+            self.loadStage = src.kind == .driveFile ? "Opening from Google Drive…" : "Opening…"
             self.mpv?.load(src.url, start: start, source: src.kind)
+            self.mark("loadfile sent")
         }
         fetchMarkers()
         fetchMediaInfo()
@@ -244,6 +264,8 @@ final class PlayerModel: ObservableObject {
     private func handle(_ event: MPVController.Event) {
         switch event {
         case .fileLoaded:
+            mark("file loaded")
+            loadStage = "Starting…"
             buffering = false
             mpv?.set("start", "none")
             addExternalSubtitles()
@@ -255,15 +277,56 @@ final class PlayerModel: ObservableObject {
             refreshTracks()
         case .endFile(let eof, let error):
             if let error {
+                mark("error: \(error)")
+                watchdog?.cancel()
+                loading = false
+                canRetry = true
                 errorText = "This file couldn't be played (\(error)). Check that Google Drive is still connected."
                 return
             }
             if eof { atEnd = true; updateSleepGuard(); finishedItem() }
         case .playbackRestart:
-            break
+            // First restart after a load = the first frame is up. Later ones are just seeks.
+            guard loading else { break }
+            mark("first frame")
+            loading = false
+            watchdog?.cancel()
+            if watchdogFired { errorText = nil; canRetry = false }      // it got there after all
         case .shutdown:
             break
         }
+    }
+
+    // MARK: loading, watchdog, retry
+
+    private func mark(_ stage: String) {
+        loadTimings.append((stage, Date().timeIntervalSince(loadStarted)))
+    }
+
+    /// If no frame shows within 20 s, say so (instead of an endless black screen) and offer "Try again".
+    /// Loading carries on underneath: if the first frame arrives later, the message disappears by itself.
+    private func startWatchdog() {
+        watchdog?.cancel()
+        watchdogFired = false
+        let itemId = item.id
+        watchdog = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.loadTimeout * 1_000_000_000)
+            guard let self, !Task.isCancelled, !self.closed, self.item.id == itemId, self.loading else { return }
+            self.watchdogFired = true
+            self.mark("watchdog (\(Self.loadTimeout) s)")
+            self.canRetry = true
+            self.errorText = self.sourceKind == .driveFile
+                ? "This is taking longer than usual. Google Drive may be slow to respond right now."
+                : "This is taking longer than usual to start."
+        }
+    }
+
+    /// "Try again": stop whatever mpv is stuck on and open the same item again from where you were.
+    func retry() {
+        guard !closed, let mpv else { return }
+        BarDetector.cancelAll()
+        mpv.command(["stop"])
+        loadCurrent(start: position > 1 ? position : request.start)
     }
 
     // MARK: controls
@@ -494,6 +557,8 @@ final class PlayerModel: ObservableObject {
                                 self.subtitleMode.label, self.targetSubMargin()))
             lines.append("aspect used: \(self.videoAspect.map { String(format: "%.4f", $0) } ?? "unknown")")
             lines.append("source: \(self.sourceKind.rawValue)  id: \(self.item.id)")
+            lines.append("load: " + (self.loadTimings.isEmpty ? "–" : self.loadTimings.map { String(format: "%@ %.2fs", $0.0, $0.1) }.joined(separator: " · ")) + (self.loading ? "  (still loading)" : ""))
+            lines.append("black bars: \(self.barsStatus)")
             lines.append(String(format: "cache: %.1f s ahead, until %.1f s, buffering: %@%@", self.cacheSeconds, self.cachedUntil,
                                 self.buffering ? "yes" : "no", self.cachePercent.map { " (\($0)%)" } ?? ""))
             let mk = self.markers
@@ -959,6 +1024,7 @@ final class PlayerModel: ObservableObject {
         hideTimer?.invalidate()
         subMarginTimer?.invalidate(); debugTimer?.invalidate()
         countdownTimer?.invalidate()
+        watchdog?.cancel()
         markerTask?.cancel()
         loadTask?.cancel()
         barsTask?.cancel()
