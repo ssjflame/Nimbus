@@ -651,6 +651,23 @@ private struct SubtitleFooter: View {
             }
             .help(model.subtitleMode == .nimbus ? "Your Nimbus subtitle style, also on built-in tracks"
                                                  : "Built-in tracks keep their own look and placement")
+            HStack(spacing: 8) {
+                Text("Position").font(.system(size: 13, weight: .semibold)).padding(.trailing, 4)
+                Text("Lower").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                Slider(value: Binding(get: { model.subtitleRaise }, set: { model.setSubtitleRaise($0) }),
+                       in: 0...SubtitlePlacement.maxUserRaisePercent, step: 1)
+                    .tint(model.accent)
+                    .controlSize(.small)
+                Text("Higher").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                Button { model.setSubtitleRaise(0) } label: {
+                    Image(systemName: "arrow.counterclockwise").font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(model.subtitleRaise == 0 ? 0.3 : 0.7))
+                }
+                .buttonStyle(.plain)
+                .disabled(model.subtitleRaise == 0)
+                .help("Default height")
+            }
+            .help(String(format: "Subtitles %.0f %% of the picture above the default", model.subtitleRaise))
             if model.subtitleTracks.contains(where: \.selected) {
                 HStack(spacing: 6) {
                     Text("Timing").font(.system(size: 13, weight: .semibold)).padding(.trailing, 4)
