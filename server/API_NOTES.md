@@ -952,7 +952,8 @@ Which profile: the device's lock (below), else the `X-Nimbus-Profile` header, el
 - `static/device.js` (Mac app only): a "This device" card on the Account page (server / connected to …, Switch server,
   Sign out, "Also use this Mac as a server", or an address box to connect elsewhere) and "On this Wi-Fi" chips under
   the Connect screen's address box. A plain browser never shows it.
-- Known gaps: mpv's own TLS connection isn't fingerprint-pinned (the web view and the app's requests are); no QR
+- Video over https is pinned too: mpv plays through the app's loopback `MediaProxy` (see app/BRIDGE.md).
+- Known gaps: no QR
   scanning on the Mac (a pasted `nimbus://pair?…` link works).
 - **Offline downloads on a client Mac (hook only, not built)**: planned bridge messages `download {items:[PlayItem]}`
   / `removeDownload {ids, scope:"device"}` and `window.NimbusApp.downloads = {<video id>: {state, bytes, total}}` with
