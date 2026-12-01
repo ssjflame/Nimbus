@@ -114,7 +114,7 @@
         <button type="button" class="acct-primary ao-ask-ok">Continue</button>
         <button type="button" class="acct-ghost ao-ask-no">Not now</button>
       </div>
-      <p class="ao-ask-foot">You can change this any time in Settings → Account → Keep Nimbus available.</p></div></div>`);
+      <p class="ao-ask-foot">You can change this any time in Settings → Devices &amp; sharing → Keep Nimbus available.</p></div></div>`);
     const close = () => { el.classList.add("out"); setTimeout(() => el.remove(), 180); document.removeEventListener("keydown", onKey, true); };
     const decline = () => { post({ action: "setBackgroundMode", asked: true }); close(); };
     const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); decline(); } };
