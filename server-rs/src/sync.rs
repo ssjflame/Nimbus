@@ -51,7 +51,7 @@ fn py_float(f: f64) -> String {
 }
 
 /// json.dumps(v, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-fn py_dumps_sorted(v: &Value, out: &mut String) {
+pub(crate) fn py_dumps_sorted(v: &Value, out: &mut String) {
     match v {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -1081,7 +1081,15 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
             // other devices: what changed since my cursor?
             let lim = qs_first(&req.query, "limit");
             let lim: i64 = if lim.is_empty() { 0 } else { lim.trim().parse().map_err(|_| "limit must be a number".to_string())? };
-            return Ok(Resp::json(&sync_pull(&app.data, &p, &qs_first(&req.query, "since"), lim)?, 200));
+            let mut out = sync_pull(&app.data, &p, &qs_first(&req.query, "since"), lim)?;
+            if qs_first(&req.query, "portable") == "1" {
+                // roaming profiles: only what travels between servers (server/handoff.py is_portable)
+                if let Some(ch) = out.get("changes").and_then(|v| v.as_array()).cloned() {
+                    out["changes"] = Value::Array(ch.into_iter().filter(|c| crate::handoff::is_portable(c.get("k"))).collect());
+                }
+                out["portable"] = json!(true);
+            }
+            return Ok(Resp::json(&out, 200));
         }
     }
     if c.post() {

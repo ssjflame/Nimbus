@@ -12,6 +12,7 @@ mod bars;
 mod catalog;
 mod episodes;
 mod features;
+mod handoff;
 mod http;
 mod legacystream;
 mod libmeta;
@@ -581,6 +582,8 @@ async fn main() {
     let app = Arc::new(App { cat: catalog::Catalog::new(data.clone(), config.clone()), accounts: Accounts::new(&data, BRAND, APP_VERSION, port), lib: library::Library::new(lib.clone(), data.clone(), config.clone()), data: data.clone(), config: config.clone(), static_dir: static_dir.clone() });
     features::init(&data, &static_dir);
     limits::init(&data, &app.accounts);
+    handoff::init(&data);
+    handoff::migrate(&app.accounts);
     linked::start(app.clone());
     if !util::readonly() {
         backup::start_scheduler(data.clone(), config.clone(), APP_VERSION);
