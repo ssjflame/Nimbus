@@ -398,7 +398,7 @@ class TvRemoteTest {
         assertEquals("", ui.sheet); at("Episodes")              // picking an episode closes the panel
 
         ui.sheet = "more"; tv.settle(3)                         // the remote's Menu key opens Quality
-        at("Original (best)"); tv.down()
+        at("Original file"); tv.down()
         ui.sheet = ""; tv.settle(3); at("Quality")
         done()
     }

@@ -254,7 +254,7 @@ private fun QualityButton(text: String, modifier: Modifier = Modifier, onClick: 
     val c = if (focused) Color(0xFF0F1218) else Color.White
     Row(
         modifier.clip(RoundedCornerShape(10.dp)).background(if (focused) Color.White else Color.Transparent).tvFocusKey("Quality", "player").clickable(interactionSource = src, indication = null, onClick = onClick)
-            .padding(horizontal = z.barPadH.dp, vertical = z.barPadV.dp).semantics { contentDescription = "Quality: $text" }.testTag("quality"),
+            .padding(horizontal = z.barPadH.dp, vertical = z.barPadV.dp).semantics { contentDescription = "Quality: $text" }.testTag("Quality"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, Modifier.border(1.5.dp, c.copy(alpha = 0.85f), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 2.dp), color = c, fontSize = z.barText.sp, fontWeight = FontWeight.Bold, maxLines = 1)
