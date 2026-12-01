@@ -44,6 +44,10 @@ In the app, the server's `/api/play` plan doesn't matter: the native player alwa
     title: "South Park", subtitle: "S10:E11 “Hell on Earth 2006”",
     season: 10, episode: 11, episodeTitle: "Hell on Earth 2006",
     thumb: "http://…/still.jpg" | null,
+    overview: "The town is excited when…" | null,                // episode synopsis  ┐ optional, for the player's
+    runtime: 23 | null,                                          // minutes           │ Episodes panel
+    progress: { t: 310.2, d: 1320, done: false } | null,         // saved position    │ (design/PLAYER_EPISODES.md)
+    remote: false,                                               // on a cloud folder ┘
     subtitles: [{ url: "/subs/…srt?s=1.0427", label: "English", lang: "en", offset: -3.7 }]   // offset = seconds added to cue times
   }],
   backdrop: "https://image.tmdb.org/…" | null

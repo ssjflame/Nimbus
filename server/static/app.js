@@ -3170,7 +3170,7 @@ function openPlayer(t, ep, from) {
         <div class="pl-vol"><button class="pl-btn" data-a="mute" title="Mute (m)">${I.vol}</button><input type="range" min="0" max="1" step="0.02" value="${store.get("volume", 1)}"></div>
         <div class="pl-name">${ep ? `<b>${esc(t.title)}</b><span>S${ep.season}:E${ep.episode} “${esc(ep.title)}”</span>` : `<b>${esc(t.title)}</b>`}</div>
         ${nxt ? `<button class="pl-btn" data-a="next" title="Next episode">${I.next}</button>` : ""}
-        ${ep ? `<button class="pl-btn" data-a="eps" title="Episodes">${I.eps}</button>` : ""}
+        ${ep ? `<button class="pl-btn" data-a="eps" title="Episodes (E)">${I.eps}</button>` : ""}
         <button class="pl-btn" data-a="subs" title="Subtitles">${I.subs}</button>
         ${CAN_MANAGE && MARKERS_OK !== false ? `<button class="pl-btn pl-marks-btn" data-a="marks" title="Intro &amp; credits markers">${FLAG_ICON}</button>` : ""}
         <button class="pl-btn" data-a="speed" title="Playback speed">${I.speed}</button>
@@ -3216,6 +3216,7 @@ function openPlayer(t, ep, from) {
     if (a === "mute") v.muted = !v.muted;
     if (a === "fs") toggleFs();
     if (a === "next") goNext();
+    if (a === "eps" && window.NimbusPlayerEps) return NimbusPlayerEps.toggle();   // compact side panel (playereps.js)
     if (a === "eps" || a === "subs" || a === "speed" || a === "marks") openMenu(a);
   };
   el.querySelector(".pl-vol input").oninput = (e) => { v.volume = +e.target.value; v.muted = v.volume === 0; store.set("volume", v.volume); };

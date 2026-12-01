@@ -80,6 +80,27 @@ struct PlayerView: View {
                 .zIndex(5)
             }
 
+            if model.showEpisodes {
+                // A click on the picture closes the panel; the top bar and the controls stay usable.
+                Color.black.opacity(0.001)
+                    .contentShape(Rectangle())
+                    .onTapGesture { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showEpisodes = false } }
+                    .padding(.top, 96)
+                    .padding(.bottom, 104)
+                HStack(alignment: .top, spacing: 0) {
+                    Spacer(minLength: 0)
+                    VStack(spacing: 0) {
+                        EpisodesPanel(model: model)
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(.top, 14)
+                .padding(.trailing, 14)
+                .padding(.bottom, 104)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+                .zIndex(6)
+            }
+
             // Skip Intro / Next Episode stay visible (and clickable) even when the controls are hidden.
             VStack {
                 Spacer()
@@ -215,6 +236,16 @@ private struct BottomArea: View {
                         Image(systemName: "forward.end.fill").font(.system(size: 22))
                     }
                     .buttonStyle(IconButtonStyle()).help("Next episode")
+                }
+
+                if model.hasEpisodes {
+                    Button {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { model.toggleEpisodes() }
+                    } label: {
+                        Image(systemName: model.showEpisodes ? "rectangle.stack.fill" : "rectangle.stack").font(.system(size: 21))
+                            .foregroundStyle(model.showEpisodes ? Theme.accent : Color.white)
+                    }
+                    .buttonStyle(IconButtonStyle()).help("Episodes (E)")
                 }
 
                 Menu {
@@ -984,6 +1015,218 @@ private struct LoadingOverlay: View {
 }
 
 /// White icons that dim slightly on press, like the Nimbus web player.
+// MARK: episodes panel (spec: design/PLAYER_EPISODES.md — the web player draws the same panel in playereps.js)
+
+/// Compact list of the show's episodes on the right edge of the player: season picker, small thumbnails,
+/// one-line titles, "E3 · 23 min", a two-line synopsis. E toggles it, ↑/↓ + Return pick, Esc closes.
+private struct EpisodesPanel: View {
+    @ObservedObject var model: PlayerModel
+    @ObservedObject private var theme = ThemeStore.shared
+
+    static let width: CGFloat = 336
+    static let rowHeight: CGFloat = 76
+
+    var body: some View {
+        let seasons = model.episodeSeasons
+        let season = model.shownEpisodeSeason
+        let rows = model.episodes(inSeason: season)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("Episodes")
+                    .font(.system(size: 13, weight: .heavy))
+                    .foregroundStyle(.white)
+                if seasons.count > 1 {
+                    Menu {
+                        ForEach(seasons, id: \.self) { s in
+                            Button {
+                                model.episodeSelection = nil
+                                model.episodeSeason = s
+                            } label: {
+                                if s == season { Label(PlayerModel.seasonName(s), systemImage: "checkmark") } else { Text(PlayerModel.seasonName(s)) }
+                            }
+                        }
+                    } label: {
+                        Text(PlayerModel.seasonName(season))
+                            .font(.system(size: 12.5, weight: .bold))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Capsule().fill(Color.white.opacity(0.1)))
+                    .help("Season")
+                } else {
+                    Text(PlayerModel.seasonName(season))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showEpisodes = false }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Theme.muted)
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(IconButtonStyle())
+                .help("Close (Esc)")
+            }
+            .padding(.leading, 14).padding(.trailing, 8)
+            .padding(.top, 10).padding(.bottom, 8)
+
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: 2) {
+                        ForEach(rows) { row in
+                            let progress = model.episodeProgress(for: row.item)
+                            EpisodeRow(item: row.item,
+                                       isCurrent: row.index == model.request.current,
+                                       isSelected: row.index == model.episodeSelection,
+                                       fraction: progress.fraction,
+                                       watched: progress.finished) {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.playEpisode(at: row.index) }
+                            }
+                            .id(row.index)
+                        }
+                        if rows.isEmpty {
+                            Text("No episodes in this season yet.")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.muted)
+                                .padding(14)
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 8)
+                }
+                .frame(maxHeight: max(Self.rowHeight, CGFloat(rows.count) * (Self.rowHeight + 2) + 8))
+                .onAppear { proxy.scrollTo(model.request.current, anchor: .center) }
+                .onChange(of: model.episodeSelection) { _, sel in
+                    if let sel { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(sel) } }
+                }
+                .onChange(of: season) { _, _ in
+                    if let first = rows.first(where: { $0.index == model.request.current }) ?? rows.first {
+                        proxy.scrollTo(first.index, anchor: .center)
+                    }
+                }
+            }
+        }
+        .frame(width: Self.width)
+        .background(Theme.elevated.opacity(0.92))
+        .background(.ultraThinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.07), lineWidth: 1))
+        .shadow(color: .black.opacity(0.5), radius: 24, x: 0, y: 12)
+    }
+}
+
+private struct EpisodeRow: View {
+    let item: PlayItem
+    let isCurrent: Bool
+    let isSelected: Bool
+    let fraction: Double
+    let watched: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    private var meta: String {
+        var parts: [String] = []
+        if let e = item.episode { parts.append("E\(e)") }
+        if let m = item.runtimeMinutes, m > 0 { parts.append("\(m) min") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var title: String {
+        if let t = item.episodeTitle, !t.isEmpty { return t }
+        if let e = item.episode { return "Episode \(e)" }
+        return item.subtitle
+    }
+
+    private var fill: Color {
+        if isCurrent { return Theme.accent.opacity(isSelected || hovering ? 0.24 : 0.16) }
+        return Color.white.opacity(isSelected || hovering ? 0.08 : 0)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 10) {
+                thumbnail
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(isCurrent ? Theme.accent : Color.white)
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(meta)
+                            .font(.system(size: 11.5, weight: .semibold))
+                        if item.remote {
+                            Image(systemName: "icloud")
+                                .font(.system(size: 10, weight: .semibold))
+                                .help("On Google Drive")
+                        }
+                    }
+                    .foregroundStyle(Theme.muted)
+                    if let overview = item.overview, !overview.isEmpty {
+                        Text(overview)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .frame(height: EpisodesPanel.rowHeight, alignment: .top)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(fill))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+
+    private var thumbnail: some View {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(Theme.panel2)
+            .frame(width: 110, height: 62)
+            .overlay {
+                if let thumb = item.thumb {
+                    AsyncImage(url: thumb) { img in img.resizable().scaledToFill() } placeholder: { Color.clear }
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if fraction > 0.01 && !watched {
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Color.white.opacity(0.3))
+                        Rectangle().fill(Theme.accent).frame(width: 110 * CGFloat(min(1, fraction)))
+                    }
+                    .frame(width: 110, height: 3)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if watched {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundStyle(Theme.onAccent)
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(Theme.accent))
+                        .padding(4)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if isCurrent {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Theme.accent)
+                        .padding(.horizontal, 5).padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.6)))
+                        .padding(5)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
 struct IconButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

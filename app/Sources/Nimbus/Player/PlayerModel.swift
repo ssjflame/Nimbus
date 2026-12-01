@@ -99,12 +99,24 @@ final class PlayerModel: ObservableObject {
     static let subtitleRaiseKey = "playerSubtitleRaise"
     @Published var showDebugHUD = false
     @Published var debugLines: [String] = []
-    @Published var showTrackMenu = false { didSet { if !showTrackMenu && subFinder != .closed { subFinder = .closed } } }
+    @Published var showTrackMenu = false {
+        didSet {
+            if !showTrackMenu && subFinder != .closed { subFinder = .closed }
+            if showTrackMenu && showEpisodes { showEpisodes = false }
+        }
+    }
     /// Subtitles tab → "Download subtitles…" (OpenSubtitles / SubDL through the Nimbus server).
     @Published var subFinder: SubFinderState = .closed
     @Published var isFullScreen = false
     @Published var markers = Markers()
     @Published var nextCountdown: Double?        // seconds left before auto-playing the next episode
+    /// The Episodes side panel (shows only): open state, the season it lists, and the keyboard highlight
+    /// (an index into `request.items`).
+    @Published var showEpisodes = false { didSet { if showEpisodes { showTrackMenu = false } else { episodeSelection = nil } } }
+    @Published var episodeSeason: Int?
+    @Published var episodeSelection: Int?
+    /// Positions reached during this session, by item id — the panel's progress bars and resume points.
+    @Published private(set) var sessionProgress: [String: EpisodeProgress] = [:]
     @Published var creditsDismissed = false
 
     private(set) var request: PlayRequest
@@ -814,6 +826,87 @@ final class PlayerModel: ObservableObject {
         cancelCountdown()
     }
 
+    // MARK: episodes panel
+
+    struct EpisodeProgress: Equatable {
+        var position: Double
+        var duration: Double
+        var finished: Bool
+        var fraction: Double { duration > 0 ? min(1, max(0, position / duration)) : 0 }
+    }
+
+    struct EpisodeEntry: Identifiable {
+        let index: Int          // position in `request.items`
+        let item: PlayItem
+        var id: Int { index }
+    }
+
+    /// The Episodes button and panel only exist for shows.
+    var hasEpisodes: Bool { item.season != nil && item.episode != nil }
+
+    /// Seasons in the queue, in order, Specials (season 0) last.
+    var episodeSeasons: [Int] {
+        var seen = Set<Int>(), out: [Int] = []
+        for it in request.items { if let s = it.season, seen.insert(s).inserted { out.append(s) } }
+        return out.filter { $0 != 0 } + out.filter { $0 == 0 }
+    }
+
+    /// The season the panel is listing: the one you picked, else the playing episode's.
+    var shownEpisodeSeason: Int { episodeSeason ?? item.season ?? episodeSeasons.first ?? 1 }
+
+    /// (index into `request.items`, item) for every episode of a season.
+    func episodes(inSeason season: Int) -> [EpisodeEntry] {
+        var out: [EpisodeEntry] = []
+        for (i, it) in request.items.enumerated() where it.season == season { out.append(EpisodeEntry(index: i, item: it)) }
+        return out
+    }
+
+    static func seasonName(_ season: Int) -> String { season == 0 ? "Specials" : "Season \(season)" }
+
+    /// Watched fraction (0…1) and finished flag for a row: this session's position if any, else what the page sent.
+    func episodeProgress(for it: PlayItem) -> (fraction: Double, finished: Bool) {
+        if it.id == item.id, duration > 0 { return (min(1, max(0, position / duration)), false) }
+        if let p = sessionProgress[it.id] { return (p.finished ? 1 : p.fraction, p.finished) }
+        return (it.watchedFraction, it.watched)
+    }
+
+    func toggleEpisodes() {
+        guard hasEpisodes else { return }
+        if !showEpisodes { episodeSeason = item.season }
+        showEpisodes.toggle()
+        poke()
+    }
+
+    /// ↑/↓ in the panel: move the highlight within the listed season (starts from the playing episode).
+    func moveEpisodeSelection(by delta: Int) {
+        let rows = episodes(inSeason: shownEpisodeSeason).map { $0.index }
+        guard !rows.isEmpty else { return }
+        let from = episodeSelection ?? request.current
+        let at = rows.firstIndex(of: from) ?? (delta > 0 ? -1 : rows.count)
+        episodeSelection = rows[min(rows.count - 1, max(0, at + delta))]
+    }
+
+    /// Return in the panel: play the highlighted episode.
+    func activateEpisodeSelection() {
+        if let sel = episodeSelection { playEpisode(at: sel) }
+    }
+
+    /// Switch to another episode without leaving the player. The current position is saved first.
+    func playEpisode(at index: Int) {
+        guard request.items.indices.contains(index) else { return }
+        guard index != request.current else { showEpisodes = false; return }
+        cancelCountdown()
+        reportProgress("pause")
+        let target = request.items[index]
+        var start = target.resumeAt ?? 0
+        if let p = sessionProgress[target.id] { start = (p.finished || p.fraction >= 0.95) ? 0 : p.position }
+        request.current = index
+        request.start = start
+        showEpisodes = false
+        loadCurrent(start: start)
+        poke()
+    }
+
     func playNext() {
         cancelCountdown()
         guard hasNext else { return }
@@ -1355,6 +1448,7 @@ final class PlayerModel: ObservableObject {
         guard duration > 0 else { return }
         let pos = forcePosition ?? position
         guard pos > 1 || event == "ended" else { return }
+        sessionProgress[item.id] = EpisodeProgress(position: pos, duration: duration, finished: event == "ended")
         bridge?.sendProgress(item: item, titleId: request.titleId, position: pos, duration: duration, event: event)
     }
 

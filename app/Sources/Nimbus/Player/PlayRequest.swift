@@ -18,6 +18,13 @@ struct PlayItem: Hashable {
     var localPath: String? = nil
     /// Skip-intro times set by hand in the Nimbus editor (`skipIntro` on the title/episode) — fallback markers.
     var editorIntro: ClosedRange<Double>? = nil
+    /// Extras for the player's Episodes panel (all optional; older pages don't send them).
+    var overview: String? = nil         // episode synopsis
+    var runtimeMinutes: Int? = nil
+    var resumeAt: Double? = nil         // saved position in seconds when playback was requested
+    var watchedFraction: Double = 0     // 0…1 of the episode already watched
+    var watched: Bool = false           // finished
+    var remote: Bool = false            // lives on a cloud folder (Google Drive)
     let title: String
     let subtitle: String    // "S10:E11 “Hell on Earth 2006”" or the year
     let season: Int?
@@ -84,6 +91,16 @@ struct PlayRequest {
                 thumb: url(raw["thumb"]),
                 subtitles: subs)
             if let lp = raw["localPath"] as? String, lp.hasPrefix("/") { it.localPath = lp }
+            if let o = raw["overview"] as? String, !o.isEmpty { it.overview = o }
+            if let rt = int(raw["runtime"]), rt > 0 { it.runtimeMinutes = rt }
+            it.remote = (raw["remote"] as? Bool) ?? false
+            if let pr = raw["progress"] as? [String: Any], let d = double(pr["d"]), d > 0 {
+                let t = max(0, double(pr["t"]) ?? 0)
+                it.watched = (pr["done"] as? Bool) ?? false
+                it.watchedFraction = it.watched ? 1 : min(1, t / d)
+                if !it.watched, t / d < 0.95 { it.resumeAt = t }
+                if it.runtimeMinutes == nil { it.runtimeMinutes = max(1, Int((d / 60).rounded())) }
+            }
             if let si = raw["skipIntro"] as? [String: Any], let e = double(si["end"]) {
                 let s = double(si["start"]) ?? 0
                 if e > s + 5 { it.editorIntro = s...e }
