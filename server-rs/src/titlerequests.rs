@@ -326,6 +326,17 @@ fn public(r: &Value, who: &str, approver: bool) -> Value {
     if truthy(r.get("reason")) {
         out["reason"] = r["reason"].clone();
     }
+    if let Some(rel) = r.get("release").filter(|x| x.is_object()) {
+        // a release the requester picked in Prowlarr: approvers can send it in one click
+        let mut o = json!({"title": rel.get("title").cloned().unwrap_or(json!("")), "size": rel.get("size"), "seeders": rel.get("seeders"),
+            "indexer": rel.get("indexer").cloned().unwrap_or(json!(""))});
+        if approver {
+            o["magnet"] = rel.get("magnet").cloned().unwrap_or(json!(""));
+            o["hasFile"] = json!(truthy(rel.get("dl")));
+            o["by"] = rel.get("by").cloned().unwrap_or(json!(""));
+        }
+        out["release"] = o;
+    }
     if approver && truthy(r.get("decidedBy")) {
         out["decidedBy"] = r["decidedBy"].clone();
     }
