@@ -49,9 +49,15 @@ def req(method, path, body=None, token=None, headers=None, raw=None, quote=True,
         c.putheader(k, v)
     c.endheaders()
     if data is not None:
-        c.send(data)
-    r = c.getresponse()
-    b = r.read()
+        try:
+            c.send(data)
+        except ConnectionResetError as e:
+            raise ConnectionResetError("%s while sending %s %s (%d bytes)" % (e, method, path[:90], len(data))) from None
+    try:
+        r = c.getresponse()
+        b = r.read()
+    except ConnectionResetError as e:   # say where (the CI log only shows the last lines)
+        raise ConnectionResetError("%s while reading the answer to %s %s (%s bytes sent)" % (e, method, path[:90], len(data or b""))) from None
     c.close()
     try:
         j = json.loads(b or b"null")
@@ -450,14 +456,13 @@ try:
     print("== write limit for members (server restarted with the real limits)")
     stop()
     start()
-    if m("GET", "/api/profiles")[0] == 401:   # only if the fuzz signed her out (a new device may be locked out of her profile)
-        s, j, _ = req("POST", "/api/auth/login", {"name": "Mallory", "password": "mallory password", "deviceName": "flood"}, headers=LAN)
-        MAL = j["token"] if s == 200 else MAL
-    mp = w["mal_pids"]()[0]   # the fuzz may have deleted (and re-made) her profiles
-    first = m("POST", "/api/state?p=" + mp, {"prefs": {"n": -1}})
-    codes = [first[0]] + [m("POST", "/api/state?p=" + mp, {"prefs": {"n": i}})[0] for i in range(659)]
-    check("600 writes a minute, then 429", codes[:600].count(200) == 600 and set(codes[600:]) == {429}, (codes.count(200), codes.count(429), sorted(set(codes)), first[1]))
-    check("reads still work for her", m("GET", "/api/library")[0] == 200)
+    # a fresh member (the fuzz may have signed Mallory out, deleted her profiles or tripped device limits on her)
+    _, FLD, _, fp = person("Flooder", "flooder password")
+    first = req("POST", "/api/state?p=" + fp, {"prefs": {"n": -1}}, token=FLD, headers=LAN)
+    codes = [first[0]] + [req("POST", "/api/state?p=" + fp, {"prefs": {"n": i}}, token=FLD, headers=LAN)[0] for i in range(659)]
+    k = codes.index(429) if 429 in codes else len(codes)   # setting her up (profile) already used a write or two
+    check("600 writes a minute, then 429", 595 <= k <= 600 and set(codes[:k]) == {200} and set(codes[k:]) == {429}, (codes.count(200), codes.count(429), sorted(set(codes)), first[1]))
+    check("reads still work for her", req("GET", "/api/library", token=FLD, headers=LAN)[0] == 200)
     check("the victim isn't limited by Mallory's flood", req("POST", "/api/state?p=" + vp, {"prefs": {"a": 1}}, token=VIC, headers=LAN)[0] == 200)
     codes = [req("POST", "/api/state?p=" + op, {"prefs": {"n": i}})[0] for i in range(700)]
     check("the owner is never limited", set(codes) == {200}, set(codes))
