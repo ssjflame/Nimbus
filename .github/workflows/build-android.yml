@@ -60,7 +60,7 @@ jobs:
         run: |
           set -o pipefail
           ./gradlew --no-daemon --stacktrace testDebugUnitTest -PnoShots 2>&1 | tee test.log | grep -E '^e: |FAILED|BUILD|Test.*FAILED|AssertionError|Exception|    at app\.nimbus|> Task :app:test' || true
-          grep -q 'BUILD SUCCESSFUL' test.log || { echo "::error::Android tests failed"; grep -E 'FAILED|AssertionError|ApiException' test.log | head -40 | while read -r l; do echo "::error::$l"; done; tail -80 test.log; tail -40 /tmp/nimbus-it/server.log || true; exit 1; }
+          grep -q 'BUILD SUCCESSFUL' test.log || { echo "::error::Android tests failed"; grep -E 'FAILED|AssertionError|ApiException' test.log | head -40 | while read -r l; do echo "::error::$l"; done; grep -h -A4 -E '<failure|<error' app/build/test-results/testDebugUnitTest/*.xml | cut -c1-600 | head -80 || true; tail -30 /tmp/nimbus-it/server.log || true; exit 1; }
 
       - name: Render screenshots of the real screens (Robolectric + Roborazzi)
         if: always()

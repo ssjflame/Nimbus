@@ -95,7 +95,7 @@ class ServerIntegrationTest {
         }
     }
 
-    @Test fun t01_ping_and_state_need_no_sign_in() = runBlocking {
+    @Test fun t01_ping_and_state_need_no_sign_in(): Unit = runBlocking<Unit> {
         val anon = NimbusApi(base!!, lanClient { null })
         val id = anon.ping()
         assertFalse("ping gives the server id", id.isNullOrEmpty())
@@ -104,7 +104,7 @@ class ServerIntegrationTest {
         try { anon.profiles(); throw AssertionError("profiles answered without a token") } catch (e: ApiException) { assertEquals(401, e.code) }
     }
 
-    @Test fun t02_pair_with_the_six_digit_code() = runBlocking {
+    @Test fun t02_pair_with_the_six_digit_code(): Unit = runBlocking<Unit> {
         val start = local.post("/api/pair/start", JsonObject(emptyMap()))
         val code = PairLink.normalizeCode(start.s("code") ?: "")
         assertNotNull("the server shows a 6-digit code: ${start.s("code")}", code)
@@ -120,13 +120,13 @@ class ServerIntegrationTest {
         assertTrue("this phone is in the device list as the current device", devices.any { it.s("name") == "Pixel 9" && it["current"].bool() && it.s("platform") == "android" })
     }
 
-    @Test fun t03_password_sign_in() = runBlocking {
+    @Test fun t03_password_sign_in(): Unit = runBlocking<Unit> {
         try { phone.login(OWNER, "wrong password", "Pixel"); throw AssertionError("wrong password accepted") } catch (e: ApiException) { assertEquals(401, e.code); assertEquals(null, e.twoFactor) }
         val r = NimbusApi(base!!, lanClient { null }).login(OWNER, PASSWORD, "Second phone")
         assertTrue(r.token.length > 20)
     }
 
-    @Test fun t04_profiles_and_avatars() = runBlocking {
+    @Test fun t04_profiles_and_avatars(): Unit = runBlocking<Unit> {
         var list = phone.profiles()
         if (list.isEmpty()) { phone.createProfile("Albert"); list = phone.profiles() }
         assertTrue("a profile exists after create", list.isNotEmpty())
@@ -160,7 +160,7 @@ class ServerIntegrationTest {
         assertTrue(phone.profiles().first { it.id == profile }.avatar.isNullOrEmpty())
     }
 
-    @Test fun t05_library_titles_parse() = runBlocking {
+    @Test fun t05_library_titles_parse(): Unit = runBlocking<Unit> {
         val lib = phone.library()
         assertTrue("the CI library has a film and a show: ${lib.map { it.title }}", lib.any { !it.isShow } && lib.any { it.isShow })
         val film = lib.first { !it.isShow }
@@ -173,7 +173,7 @@ class ServerIntegrationTest {
         phone.searchPeople("nobody")      // must not throw
     }
 
-    @Test fun t06_stream_with_the_token() = runBlocking {
+    @Test fun t06_stream_with_the_token(): Unit = runBlocking<Unit> {
         val film = phone.library().first { !it.isShow }
         val url = phone.mediaUrl(film.videoPath!!, token)
         val bare = OkHttpClient.Builder().addInterceptor { c -> c.proceed(c.request().newBuilder().header("Host", "192.168.1.50:" + base!!.substringAfterLast(':')).build()) }.build()
@@ -185,7 +185,7 @@ class ServerIntegrationTest {
         phone.get("/api/markers?id=" + app.nimbus.android.data.enc(film.videoPath!!))
     }
 
-    @Test fun t07_sync_round_trip() = runBlocking {
+    @Test fun t07_sync_round_trip(): Unit = runBlocking<Unit> {
         val film = phone.library().first { !it.isShow }
         var saved: String? = null
         val eng = SyncEngine(object : SyncPersistence { override fun read() = saved; override fun write(text: String) { saved = text } }, "android-it")
@@ -211,18 +211,18 @@ class ServerIntegrationTest {
         assertTrue(other.keys("item/mylist/").contains("item/mylist/${film.id}"))
     }
 
-    @Test fun t08_requests() = runBlocking {
+    @Test fun t08_requests(): Unit = runBlocking<Unit> {
         val mine = try { phone.requests() } catch (e: ApiException) { Assume.assumeTrue("requests not on this server yet (${e.code})", false); emptyList() }
         assertTrue(mine.isEmpty() || mine[0].s("status") != null)
     }
 
-    @Test fun t09_parental_lock_fields() = runBlocking {
+    @Test fun t09_parental_lock_fields(): Unit = runBlocking<Unit> {
         val me = phone.parentalMe(profile)
         assertTrue("parental/me lists this account's profiles", me["profiles"].arr().any { it.obj()?.s("id") == profile })
         assertTrue(me.containsKey("locked") && me.containsKey("lockedHasPin") && me.containsKey("restricted"))
     }
 
-    @Test fun t10_two_factor_sign_in() = runBlocking {
+    @Test fun t10_two_factor_sign_in(): Unit = runBlocking<Unit> {
         val begin = phone.post("/api/auth/2fa/begin", buildJsonObject { put("password", PASSWORD) })
         val secret = begin.s("secret") ?: throw AssertionError("2fa/begin has no secret: $begin")
         val on = phone.post("/api/auth/2fa/enable", buildJsonObject { put("code", totp(secret)) })
