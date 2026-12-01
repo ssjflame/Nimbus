@@ -68,8 +68,8 @@ fun Wordmark(size: Int = 34, modifier: Modifier = Modifier) {
 @Composable
 fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
     Button(
-        onClick = onClick, enabled = enabled && !busy, modifier = modifier.height(54.dp),
-        shape = RoundedCornerShape(50), colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0F1218), disabledContainerColor = Color(0x33FFFFFF)),
+        onClick = onClick, enabled = enabled && !busy, modifier = modifier.height(50.dp),
+        shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0F1218), disabledContainerColor = Color(0x33FFFFFF)),
     ) {
         if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = Nimbus.Blue, strokeWidth = 2.5.dp)
         else Text(text, style = MaterialTheme.typography.labelLarge)
@@ -79,7 +79,7 @@ fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean 
 @Composable
 fun QuietButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     OutlinedButton(
-        onClick = onClick, modifier = modifier.height(52.dp), shape = RoundedCornerShape(50),
+        onClick = onClick, modifier = modifier.height(50.dp), shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, Nimbus.Line), colors = ButtonDefaults.outlinedButtonColors(contentColor = Nimbus.Text),
     ) { Text(text, style = MaterialTheme.typography.labelLarge) }
 }
@@ -98,8 +98,8 @@ fun TitleCard(t: Title, width: Dp, rank: Int? = null, progress: Float? = null, p
     val usePoster = poster && t.poster != null
     Column((if (fill) Modifier.fillMaxWidth() else Modifier.width(width)).scale(if (focused) 1.06f else 1f)) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(if (usePoster) 2f / 3f else 16f / 9f).clip(RoundedCornerShape(10.dp)).background(Nimbus.SurfaceHigh)
-                .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
+            Modifier.fillMaxWidth().aspectRatio(if (usePoster) 2f / 3f else 16f / 9f).clip(RoundedCornerShape(8.dp)).background(Nimbus.SurfaceHigh)
+                .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(8.dp))
                 .clickable(interactionSource = src, indication = null, onClick = onClick),
         ) {
             AsyncImage(model = api?.abs(if (usePoster) t.poster else t.wide), contentDescription = t.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -198,7 +198,7 @@ fun AgeBadge(text: String) {
 @Composable
 fun WideButton(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, primary: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     Button(
-        onClick = onClick, enabled = enabled, modifier = modifier.height(48.dp), shape = RoundedCornerShape(10.dp),
+        onClick = onClick, enabled = enabled, modifier = modifier.height(50.dp), shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(containerColor = if (primary) Color.White else Nimbus.SurfaceHigh, contentColor = if (primary) Color(0xFF0F1218) else Nimbus.Text, disabledContainerColor = Nimbus.SurfaceHigh, disabledContentColor = Nimbus.Dim),
         contentPadding = PaddingValues(horizontal = 14.dp),
     ) {

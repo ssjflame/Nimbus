@@ -435,8 +435,8 @@ fun WhoIsWatching(profiles: List<Profile>?, error: String?, avatarOf: (Profile) 
             Spacer(Modifier.height(28.dp))
             if (profiles == null && error == null) Box(Modifier.height(140.dp)) { Loading() }
             if (profiles != null) BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val per = when { maxWidth < 380.dp -> 2; maxWidth < 600.dp -> 3; maxWidth < 900.dp -> 4; else -> 5 }
-                val tile = ((maxWidth - 22.dp * (per - 1)) / per).coerceAtMost(132.dp)
+                val per = when { maxWidth < 300.dp -> 2; maxWidth < 600.dp -> 3; maxWidth < 900.dp -> 4; else -> 5 }
+                val tile = ((maxWidth - 22.dp * (per - 1)) / per).coerceAtMost(if (per == 3) 100.dp else 132.dp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(22.dp), maxItemsInEachRow = per) {
                     profiles.take(10).forEach { p ->
                         val src = remember { MutableInteractionSource() }

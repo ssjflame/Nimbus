@@ -15,6 +15,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.nimbus.android.NimbusApp
@@ -31,6 +33,11 @@ import app.nimbus.android.ui.main.layoutFor
 import app.nimbus.android.ui.onboarding.WelcomeScreen
 import app.nimbus.android.ui.onboarding.WhoIsWatching
 import app.nimbus.android.ui.theme.NimbusTheme
+import app.nimbus.android.ui.player.PlayerActions
+import app.nimbus.android.ui.player.PlayerOverlay
+import app.nimbus.android.ui.player.PlayerUiState
+import app.nimbus.android.ui.player.Quality
+import app.nimbus.android.ui.player.TrackOption
 import coil.Coil
 import coil.ImageLoader
 import coil.decode.DataSource
@@ -136,7 +143,7 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_03_home() = shot("phone_03_home") { MainShell(WindowSizeClass.calculateFromSize(DpSize(412.dp, 915.dp))) }
     @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_04_film() = shot("phone_04_film") { DetailScreen(titles(1..1, true)[0], data(), phone) { } }
     @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_05_show() = shot("phone_05_show") { DetailScreen(titles(0..0, true)[0], data(), phone) { } }
-    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_06_request() = shot("phone_06_request") { DetailScreen(titles(7..7, false)[0], data(), phone) { } }
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_06_request() = shot("phone_06_request") { DetailScreen(titles(15..15, false)[0], data(), phone) { } }
     @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_07_you() = shot("phone_07_you") { SettingsScreen(data(), phone) { } }
     @Test @Config(qualifiers = "w412dp-h240dp-420dpi") fun phone_08_bars() = shot("phone_08_bottom_bars") {
         androidx.compose.foundation.layout.Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
@@ -145,6 +152,29 @@ class ScreenshotTest {
             NimbusBottomBar(Tab.Search, true, true) { }
         }
     }
+    private val playerState get() = PlayerUiState().apply {
+        title = "Glass Harbour"; subtitle = "S1 E3  Chapter 3"; position = 754.0; duration = 2710.0; playing = true; hasNext = true; skipLabel = "Skip intro"
+        audio = listOf(TrackOption("0:0", "English · 5.1", true), TrackOption("1:0", "Japanese · Stereo", false))
+        subtitles = listOf(TrackOption("2:0", "English", true), TrackOption("3:0", "English · SDH", false), TrackOption("4:0", "Romanian", false))
+    }
+    private val noActions = object : PlayerActions {
+        override fun back() {} ; override fun toggle() {} ; override fun seekBy(seconds: Int) {} ; override fun seekTo(seconds: Double) {} ; override fun skip() {} ; override fun next() {}
+        override fun pickAudio(id: String) {} ; override fun pickSubtitle(id: String?) {} ; override fun setSubSize(v: String) {} ; override fun setSubPos(v: String) {}
+        override fun setSpeed(v: Float) {} ; override fun setFill(v: Boolean) {} ; override fun setQuality(q: Quality) {}
+        override fun brightness(delta: Float) = 0.5f ; override fun volume(delta: Float) = 0.5f
+    }
+    @Composable private fun FakeVideo(content: @Composable () -> Unit) = androidx.compose.foundation.layout.Box(
+        androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(androidx.compose.ui.graphics.Color(0xFF27496D), androidx.compose.ui.graphics.Color(0xFF8A3D5C)))),
+    ) { content() }
+    @Test @Config(qualifiers = "w915dp-h412dp-land-420dpi") fun phone_09_player() = shot("phone_09_player") { FakeVideo { PlayerOverlay(playerState, noActions) } }
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi") fun tv_02_player() = shot("tv_02_player") { FakeVideo { PlayerOverlay(playerState, noActions) } }
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi") fun tv_03_details() = shot("tv_03_details") {
+        DetailScreen(titles(1..1, true)[0], data(), layoutFor(androidx.compose.material3.windowsizeclass.WindowWidthSizeClass.Expanded, 0, true, true)) { }
+    }
+    @Test @Config(qualifiers = "w840dp-h900dp-420dpi") fun fold_03_details() = shot("fold_03_details_unfolded") {
+        DetailScreen(titles(0..0, true)[0], data(), layoutFor(androidx.compose.material3.windowsizeclass.WindowWidthSizeClass.Medium, 0, true, false)) { }
+    }
+
     @Test @Config(qualifiers = "w840dp-h900dp-420dpi") fun fold_01_home() = shot("fold_01_home_unfolded") { MainShell(WindowSizeClass.calculateFromSize(DpSize(840.dp, 900.dp))) }
     @Test @Config(qualifiers = "w840dp-h900dp-420dpi") fun fold_02_profiles() = shot("fold_02_profiles_unfolded") { WhoIsWatching(profiles, null, { null }, { }, { }, { }) }
     @Test @Config(qualifiers = "w1280dp-h800dp-land-240dpi") fun tablet_01_home() = shot("tablet_01_home") { MainShell(WindowSizeClass.calculateFromSize(DpSize(1280.dp, 800.dp))) }

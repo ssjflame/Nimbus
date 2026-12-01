@@ -54,5 +54,17 @@ class MainActivity : ComponentActivity() {
         intent?.dataString?.let { PairLink.parse(it) }?.let { pendingLink = it }
     }
 
-    override fun onResume() { super.onResume(); (application as NimbusApp).let { if (loaded) it.syncNow() } }
+    private val askNotifications = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+
+    /** Android 13+: ask once (after sign-in) so download progress can show in the notification shade. */
+    private fun maybeAskNotifications() {
+        val app = application as NimbusApp
+        if (android.os.Build.VERSION.SDK_INT < 33 || !app.session.current.signedIn || app.session.current.flag("askedNotif", false)) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        if (packageManager.hasSystemFeature("android.software.leanback")) return
+        app.session.setPref("askedNotif", "1")
+        try { askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) } catch (e: Exception) { }
+    }
+
+    override fun onResume() { super.onResume(); (application as NimbusApp).let { if (loaded) { it.syncNow(); maybeAskNotifications() } } }
 }

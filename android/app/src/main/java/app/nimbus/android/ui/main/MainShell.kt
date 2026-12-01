@@ -83,7 +83,7 @@ class BrowseData {
 
 /** Window width → sizes. Shared with tests and the TV layout. */
 fun layoutFor(width: WindowWidthSizeClass, columns: Int, poster: Boolean, tv: Boolean): Layout = when (width) {
-    WindowWidthSizeClass.Compact -> Layout(true, false, 16.dp, 148.dp, 150.dp)
+    WindowWidthSizeClass.Compact -> Layout(true, false, 18.dp, 148.dp, 150.dp)
     WindowWidthSizeClass.Medium -> Layout(false, false, 24.dp, 200.dp, 180.dp)
     else -> Layout(false, true, if (tv) 48.dp else 32.dp, if (tv) 264.dp else 232.dp, 210.dp)
 }.copy(columns = columns, poster = poster, tv = tv)
