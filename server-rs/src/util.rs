@@ -5,6 +5,12 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// NIMBUS_READONLY=1: a shadow/inspection run. Only GET/HEAD are served, nothing is written into library folders,
+/// and nothing reaches out (p2p, port mapping, mDNS, scheduled backups are all off).
+pub fn readonly() -> bool {
+    matches!(std::env::var("NIMBUS_READONLY").as_deref(), Ok("1") | Ok("true") | Ok("yes"))
+}
+
 pub fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }

@@ -115,10 +115,19 @@ fn mime_for(path: &Path) -> &'static str {
 
 /// The old host-only rule used before accounts exist: this computer itself.
 fn p2p_enabled(config: &Path) -> bool {
+    if util::readonly() {
+        return false;
+    }
     if matches!(std::env::var("NIMBUS_P2P").as_deref(), Ok("0") | Ok("off") | Ok("false")) {
         return false;
     }
     load_config(config)["remote"]["p2p"] != json!(false)
+}
+
+/// The answer for an /api/ route the Rust core doesn't have yet. The web app sees "unported": true and tells the
+/// user to switch back to the Python core in Settings -> Advanced.
+fn unported_resp() -> Resp {
+    Resp::json(&json!({"error": "Not available on the Rust core yet - switch back to Python in Settings -> Advanced.", "unported": true}), 404)
 }
 
 fn legacy_local(req: &Req) -> bool {
@@ -195,7 +204,7 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
             return Ok(Resp::json(&json!({"url": cfg.get("prowlarr_url").and_then(|v| v.as_str()).unwrap_or(""), "configured": truthy(cfg.get("prowlarr_api_key"))}), 200));
         }
         if path.starts_with("/api/") {
-            return Ok(Resp::json(&json!({"error": "Unknown endpoint - not ported to the Rust server yet (see server-rs/COMPAT.md)", "unported": true}), 404));
+            return Ok(unported_resp());
         }
         // static files (single-page app: unknown paths -> index.html)
         let index = app.static_dir.join("index.html");
@@ -218,7 +227,7 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
         if !can_manage {
             return Ok(Resp::error(403, &format!("Adding and editing titles only works on the computer running {}", BRAND)));
         }
-        return Ok(Resp::error(404, "Unknown endpoint - not ported to the Rust server yet (see server-rs/COMPAT.md)"));
+        return Ok(unported_resp());
     }
     Ok(Resp::error(404, "Unknown endpoint"))
 }
@@ -360,6 +369,9 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
     let (parts, body) = request.into_parts();
     let method = parts.method.as_str().to_uppercase();
     let head = method == "HEAD";
+    if util::readonly() && method != "GET" && !head {
+        return plain_error(403, "Read-only shadow run: changes are disabled.", false);
+    }
     let mut headers: HashMap<String, String> = HashMap::new();
     for (k, v) in parts.headers.iter() {
         if let Ok(s) = v.to_str() {
@@ -493,7 +505,21 @@ async fn main() {
     security::init(&data, BRAND);
     let app = Arc::new(App { cat: catalog::Catalog::new(data.clone(), config.clone()), accounts: Accounts::new(&data, BRAND, APP_VERSION, port), lib: library::Library::new(lib.clone(), data.clone(), config.clone()), data: data.clone(), config: config.clone(), static_dir: static_dir.clone() });
     features::init(&data, &static_dir);
-    backup::start_scheduler(data.clone(), config.clone(), APP_VERSION);
+    if !util::readonly() {
+        backup::start_scheduler(data.clone(), config.clone(), APP_VERSION);
+    } else {
+        println!("  READ-ONLY shadow run: GET/HEAD only, no p2p / port mapping / mDNS / backups");
+    }
+    // the Mac app passes its pid: quit when it goes away so no orphan server keeps the port
+    if let Some(ppid) = std::env::var("NIMBUS_PARENT_PID").ok().and_then(|p| p.parse::<u32>().ok()).filter(|p| *p > 1) {
+        #[cfg(unix)]
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if std::os::unix::process::parent_id() != ppid {
+                std::process::exit(0);
+            }
+        });
+    }
     println!("{} (Rust port, experimental) on http://{}:{}", BRAND, host, port);
     println!("  data:    {}", data.display());
     println!("  library: {}", lib.display());
@@ -553,7 +579,9 @@ async fn main() {
             is_setup: Arc::new(move || a1.accounts.is_setup()),
             server_info: Arc::new(move || a2.accounts.server_info()),
         });
-        remote::start();
+        if !util::readonly() {
+            remote::start();
+        }
     }
     // on the way out: stop announcing the server and take our port-forward rule off the router
     tokio::spawn(async {
