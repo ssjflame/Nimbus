@@ -373,6 +373,30 @@ def profile_user(pid):
     return get_user(owner) if owner else None
 
 
+# Which profiles a request may use. handoff.py replaces the default ("the caller's own") so a device can be limited
+# to a list, or given a profile that belongs to another account.
+_profile_access = [None]
+
+
+def set_profile_access(fn):
+    _profile_access[0] = fn
+
+
+def may_use_profile(a, pid):
+    fn = _profile_access[0]
+    if fn is not None:
+        try:
+            return bool(fn(a, pid))
+        except Exception:
+            return False
+    return owns_profile(a.uid, pid)
+
+
+def list_devices():
+    with _lock:
+        return [dict(x) for x in _load()["devices"]]
+
+
 def request_profile(h):
     """Profile id named by this request's ?p= (already checked to belong to the caller), or ''."""
     q = urllib.parse.urlparse(h.path).query
@@ -708,7 +732,7 @@ def gate(h):
             return True
         if url.query:   # a profile id in the query must be one of this user's profiles
             pids = urllib.parse.parse_qs(url.query, keep_blank_values=True).get("p") or []
-            if any(not owns_profile(a.uid, pid) for pid in pids):
+            if any(not may_use_profile(a, pid) for pid in pids):
                 _drain(h)
                 _send(h, {"error": "Unknown profile"}, 403)
                 return True

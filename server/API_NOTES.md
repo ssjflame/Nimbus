@@ -1217,3 +1217,51 @@ or `{profile: "choose"}` (a limited device that hasn't opened a profile yet). Tr
   `both` / `forwards`: a kept transform on `#app` turns every `position: fixed` child into page-relative.
   Sheets listed in `SHEETS` (motion.js) get focus on open, a Tab trap and focus back on close; corner notices
   (`.sec-toast`, `.acct-nudge`) move to a free corner instead of covering primary buttons or the focused field.
+
+## Profiles on devices, hand-off codes, roaming profiles (handoff.py)
+
+Needs accounts (409 before an owner exists). All calls need sign-in. State lives in `DATA/handoff.json`.
+
+**Which profiles a device may use.** Every device is `all` (its account's profiles plus any it was given; the default) or
+`listed` (only the listed profiles, which may belong to another account - a family TV, a phone given the Family profile).
+`GET /api/profiles` answers exactly that set (`given: true` marks a profile that isn't the account's own) and every `?p=` and
+`X-Nimbus-Profile` is checked against it. A given profile can be used (state, sync, play) but not renamed or deleted from
+that device. A `listed` device can't create profiles unless its account has none yet (a new person's first device).
+Only the top two ranks, or this computer, may change a device's set:
+
+| Call | Answer |
+|---|---|
+| `GET /api/handoff/devices` | `{devices:[{id,name,platform,userId,userName,mode,profiles,extra}], newDevices}` |
+| `POST /api/handoff/devices/<deviceId>` `{mode:"all"\|"listed", profiles:[pid]}` | the entry (`all` + profiles = extra profiles given to it) |
+| `POST /api/handoff/settings` `{newDevices:"all"\|"ask"}` | with `ask`, devices signed in from now on start `listed` and empty |
+| `GET /api/handoff/me` | `{device:{id,mode}\|null, profiles:[…usable here], canApprove, canManage}` |
+
+**Hand-off ("add my profile to this device").**
+1. The new device: `POST /api/handoff/request` `{profile?: pid|uuid}` → `{id, code:"482 913", expires}`. Show the code. Poll
+   `GET /api/handoff/request?id=` → `{status: pending|approved|denied|expired, profile?}`.
+2. An approver: `GET /api/handoff/pending` → `{requests:[{id, deviceName, platform, userName, hint:"…13", profile?, expires}]}`
+   (devices of the same account see their own account's requests; top two ranks and this computer see all), then
+   `POST /api/handoff/approve` `{code, profile: pid}` - or `{id, profile?}` without typing the code for same-account approvers,
+   top two ranks and this computer. `POST /api/handoff/deny` `{id}`.
+3. Who may approve: a device that itself may use that profile (so a phone can add it to a TV; the server isn't needed), the
+   top two ranks, or this computer. A requester can't approve its own request.
+Codes: 6 digits, 5 minutes, single use, one live request per device; 5 wrong codes (server-wide) kill the live ones.
+
+**Roaming ("Bring my profile").** The client carries the profile; servers never contact each other.
+- Every profile has a stable `uuid` (in `/api/profiles`).
+- `GET /api/profiles/export?p=<pid>` → `{bundle}`: `{v:1, kind:"nimbus-profile", uuid, name, color, face, kids,
+  avatar:{ref}|{data:<base64>, type}, portable:[{k,v,t}], exported, source:{id,name}, sig}`.
+- `POST /api/profiles/import` `{bundle, into?: pid}` (≤ 6 MB) → `{ok, profile, created, merged:{applied,superseded,rejected}}`.
+  The profile is created under the caller's own account (10 at most); a profile with the same uuid in that account is merged
+  into instead. The picture is checked and stored again; names are cleaned; only portable keys are taken; `kids` is never
+  loosened; the receiving account's parental limits apply as to any profile. `sig` is checked only when a bundle returns to the
+  server that made it.
+- `GET /api/profiles/find?uuid=` → `{known, here, mine, canRequest, count}` for the onboarding question "is your profile
+  already on this server?" (no names before approval). `canRequest` → use the hand-off flow above.
+- Portable keys: `rating/*`, `like/*`, `pref/*`, `list/*`, `item/*`. Not portable: `progress/*`, `play/*` (file paths differ per
+  server). `GET /api/sync?p=&since=&portable=1` returns only portable keys; `POST /api/sync` takes them as usual. To keep a
+  roaming profile equal everywhere, a client pulls the portable view from each server it is signed in to and pushes what it
+  got to the others (same merge rules: newest wins, list titles merge per title).
+
+Onboarding for a new person (3 steps): sign in → "Bring my profile" (the app exports from a server it already has it on and
+imports here) or "Create a profile" → on further devices, show the hand-off code and approve from a device that has it.
