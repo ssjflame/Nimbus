@@ -32,6 +32,7 @@ final class PlayerWindowManager: NSObject {
         NSApp.activate()
         installKeyMonitor()
         // Closing the Nimbus window while something plays stops the player (and saves progress).
+        removeCloseObserver()
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                                                                object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.closeAll() }
@@ -79,6 +80,9 @@ final class PlayerWindowManager: NSObject {
             model.toggleDebugHUD(); return nil                  // ⌥⌘D: subtitle debug HUD
         }
         if event.modifierFlags.intersection([.command, .control, .option]).isEmpty == false { return event }
+        // Holding a key: only seeking and volume repeat. A held Space/K/M/F/Z/S/N would flicker pause, mute or full
+        // screen on and off, and a held Esc closed the player and then whatever was open behind it.
+        if event.isARepeat, ![123, 124, 125, 126].contains(event.keyCode), !model.showTrackMenu { return nil }
         model.poke()
         if model.showTrackMenu {                                 // the settings panel is open: it gets the keys
             if event.keyCode == 53 {                             // Esc closes the panel, not the player

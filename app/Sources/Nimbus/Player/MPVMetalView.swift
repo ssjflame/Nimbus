@@ -120,4 +120,8 @@ struct MPVVideoView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: MPVMetalView, context: Context) {}
+
+    static func dismantleNSView(_ nsView: MPVMetalView, coordinator: ()) {
+        nsView.onSizeSettled = nil
+    }
 }

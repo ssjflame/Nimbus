@@ -31,6 +31,9 @@ enum EscapeGuard {
     }
 
     private static func decide(_ event: NSEvent) -> Bool {
+        // A held Esc auto-repeats: the first press does its job (close the player / a modal), the repeats must not
+        // carry on closing whatever is behind it.
+        if event.isARepeat { return true }
         guard let window = event.window ?? NSApp.keyWindow else { return false }
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
