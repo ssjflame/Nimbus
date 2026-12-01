@@ -236,6 +236,7 @@ internal fun DevicesCard() {
     var devices by remember { mutableStateOf<List<kotlinx.serialization.json.JsonObject>>(emptyList()) }
     var pair by remember { mutableStateOf<kotlinx.serialization.json.JsonObject?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var removing by remember { mutableStateOf<kotlinx.serialization.json.JsonObject?>(null) }
     suspend fun load() { devices = try { (app.api?.get("/api/devices")?.get("devices") as? kotlinx.serialization.json.JsonArray)?.mapNotNull { it.obj() } ?: emptyList() } catch (e: Exception) { emptyList() } }
     LaunchedEffect(Unit) { load() }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Nimbus.Surface).padding(18.dp)) {
@@ -243,10 +244,18 @@ internal fun DevicesCard() {
         devices.forEach { d ->
             Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(d.s("name") ?: "Device", color = Nimbus.Text, fontWeight = FontWeight.SemiBold)
-                    Text(if (d["current"]?.toString() == "true") "This device" else (d.s("platform") ?: ""), color = Nimbus.Dim, fontSize = 12.sp)
+                    Text(d.s("name") ?: "Device", color = Nimbus.Text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(if (d["current"]?.toString() == "true") "This device" else (d.s("platform") ?: ""), color = Nimbus.Dim, fontSize = 12.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
-                if (d["current"]?.toString() != "true") TextButton(onClick = {
+                if (d["current"]?.toString() != "true") TextButton(onClick = { removing = d }) { Text("Remove", color = Nimbus.Red) }
+            }
+        }
+        removing?.let { d ->      // removing signs that device out: ask first
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { removing = null }, containerColor = Nimbus.SurfaceHigh, title = { Text("Remove ${d.s("name") ?: "this device"}?") },
+                text = { Text("It is signed out and needs the 6-digit code to come back.") },
+                dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+                confirmButton = { TextButton(onClick = { removing = null
                     scope.launch {
                         try {
                             val api = app.api ?: return@launch
@@ -256,8 +265,8 @@ internal fun DevicesCard() {
                         } catch (e: Exception) { }
                         load()
                     }
-                }) { Text("Remove", color = Nimbus.Red) }
-            }
+                }) { Text("Remove", color = Nimbus.Red) } },
+            )
         }
         Spacer(Modifier.height(12.dp))
         QuietButton("Add another device") {
