@@ -9319,6 +9319,24 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
     request_queue_size = 128   # the default (5) drops/resets connections when a page fires dozens of requests at once
 
+    def shutdown_request(self, request):
+        """Lingering close. An early refusal (403, 413, 429) can leave part of the request body unread; closing a
+        socket with unread input makes the kernel send a reset, and on macOS that reset can arrive before the
+        client has read the answer, so it sees "connection reset" instead of the refusal. Stop writing first,
+        then discard what is still coming for a moment (bounded: 0.5 s, 1 MB) before closing."""
+        try:
+            request.shutdown(socket.SHUT_WR)
+            request.settimeout(0.05)
+            deadline, left = time.time() + 0.5, 1 << 20
+            while left > 0 and time.time() < deadline:
+                chunk = request.recv(min(65536, left))
+                if not chunk:
+                    break
+                left -= len(chunk)
+        except OSError:
+            pass
+        self.close_request(request)
+
 
 # Exit codes the launch scripts understand (no traceback, never an error dialog):
 EXIT_HANDED_OFF, EXIT_OLDER, EXIT_NO_PORT = 10, 11, 12
