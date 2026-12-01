@@ -53,7 +53,7 @@ data class Title(
                 card = o.s("cardImage"),
                 logo = o.s("cardLogo") ?: o.s("logo") ?: o.s("tmdbLogo"),
                 rating = o["rating"].dbl(),
-                ageRating = o.s("ageRating"),
+                ageRating = o.s("ageRating") ?: o["ageRating"].obj()?.s("cert"),   // the server sends {cert, system}
                 available = o["available"].bool(),
                 videoPath = o.s("videoPath"),
                 runtime = o["runtime"].int(),
@@ -78,8 +78,16 @@ data class Row(val key: String, val title: String, val items: List<Title>, val t
 
 data class Profile(val id: String, val name: String, val color: Int, val face: Int, val kids: Boolean, val avatar: String? = null, val locked: Boolean = false)
 
-data class ServerInfo(val id: String, val name: String, val fingerprint: String?)
+data class ServerInfo(val id: String, val name: String, val fingerprint: String?, val urls: List<String> = emptyList())
 
 data class AuthResult(val token: String, val userName: String, val role: String, val server: ServerInfo?)
 
-class ApiException(val code: Int, message: String) : Exception(message)
+/** `twoFactor`: "required" (send the 6-digit code with the password) or "setup-required" (the owner demands two-factor first). */
+class ApiException(val code: Int, message: String, val twoFactor: String? = null, val restricted: Boolean = false) : Exception(message)
+
+data class QualityOption(val id: String, val label: String, val detail: String, val direct: Boolean)
+
+/** What /api/stream/start answered: `direct` = the file itself, otherwise an HLS playlist the server converts on the fly. */
+data class StreamStart(val url: String, val direct: Boolean, val session: String?, val quality: String, val label: String, val duration: Double?)
+
+data class Person(val id: Int, val name: String, val photo: String?, val knownFor: String)

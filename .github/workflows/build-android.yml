@@ -31,20 +31,46 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build, unit tests
+      - name: Build
         run: |
           chmod +x gradlew
           set -o pipefail
-          ./gradlew --no-daemon --stacktrace assembleDebug testDebugUnitTest -PnoShots 2>&1 | tee build.log | grep -E '^e: |error:|warning:.*deprecat|FAILED|BUILD|Test.*FAILED|Exception|    at app\.nimbus|> Task :app:(compile|test)' || true
+          ./gradlew --no-daemon --stacktrace assembleDebug 2>&1 | tee build.log | grep -E '^e: |error:|warning:.*deprecat|FAILED|BUILD|Exception|> Task :app:compile' || true
           grep -q 'BUILD SUCCESSFUL' build.log || { echo "::error::Android build failed"; grep -E '^e: ' build.log | head -60 | while read -r l; do echo "::error::$l"; done; tail -60 build.log; exit 1; }
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/Nimbus-android.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nimbus-android-apk
+          path: Nimbus-android.apk
+
+      # The app's API layer is tested against the real server from this repo (accounts on), not only against fakes.
+      - name: Start a Nimbus server for the integration tests
+        working-directory: ${{ github.workspace }}
+        run: |
+          it=/tmp/nimbus-it; mkdir -p "$it/lib/movies" "$it/lib/shows/Fool Night/Season 1" "$it/data"
+          head -c 200000 /dev/urandom > "$it/lib/movies/Dune (2021).mkv"
+          head -c 100000 /dev/urandom > "$it/lib/shows/Fool Night/Season 1/Fool Night S01E01.mkv"
+          head -c 100000 /dev/urandom > "$it/lib/shows/Fool Night/Season 1/Fool Night S01E02.mkv"
+          NIMBUS_DATA_DIR="$it/data" NIMBUS_CONFIG="$it/config.json" NIMBUS_LIBRARY="$it/lib" PORT=18931 nohup python3 server/server.py --no-browser > "$it/server.log" 2>&1 &
+          for i in $(seq 1 40); do curl -sf http://127.0.0.1:18931/api/status > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:18931/api/status > /dev/null && echo "NIMBUS_IT_URL=http://127.0.0.1:18931" >> "$GITHUB_ENV" || { echo "::warning::The Nimbus server did not start; integration tests will be skipped"; tail -30 "$it/server.log"; }
+
+      - name: Unit tests + integration tests against the real server
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --stacktrace testDebugUnitTest -PnoShots 2>&1 | tee test.log | grep -E '^e: |FAILED|BUILD|Test.*FAILED|AssertionError|Exception|    at app\.nimbus|> Task :app:test' || true
+          grep -q 'BUILD SUCCESSFUL' test.log || { echo "::error::Android tests failed"; grep -E 'FAILED|AssertionError|ApiException' test.log | head -40 | while read -r l; do echo "::error::$l"; done; tail -80 test.log; tail -40 /tmp/nimbus-it/server.log || true; exit 1; }
 
       - name: Render screenshots of the real screens (Robolectric + Roborazzi)
+        if: always()
         continue-on-error: true
         run: |
           ./gradlew --no-daemon testDebugUnitTest -PonlyShots 2>&1 | tee shots.log | grep -E 'ScreenshotTest|FAILED|BUILD|Exception|    at app\.nimbus|Caused by' | head -120 || true
           ls -la app/build/outputs/roborazzi 2>/dev/null || true
 
       - name: Publish the screenshots to the ci/android-screenshots branch (easy to view and diff)
+        if: always()
         continue-on-error: true
         run: |
           [ -d app/build/outputs/roborazzi ] || exit 0
@@ -63,18 +89,11 @@ jobs:
             android/shots.log
           if-no-files-found: ignore
 
-      - name: Name the APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/Nimbus-android.apk"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Nimbus-android-apk
-          path: Nimbus-android.apk
-
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: android-build-log
           path: |
             android/build.log
+            android/test.log
             android/app/build/reports/

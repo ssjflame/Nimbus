@@ -37,14 +37,17 @@ object Http {
     private val JSON_TYPE = "application/json".toMediaType()
 
     /** `tokenFor`: the bearer token is only ever attached to requests for the server's own host. */
-    fun client(fingerprint: String?, serverHost: () -> String?, token: () -> String?): OkHttpClient {
+    fun client(fingerprint: String?, serverHost: () -> String?, token: () -> String?, profile: () -> String? = { null }, connectSeconds: Long = 8): OkHttpClient {
         val b = OkHttpClient.Builder()
-            .connectTimeout(8, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).writeTimeout(40, TimeUnit.SECONDS)
+            .connectTimeout(connectSeconds, TimeUnit.SECONDS).readTimeout(if (connectSeconds <= 3) 4 else 40, TimeUnit.SECONDS).writeTimeout(40, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val req = chain.request()
                 val t = token()
                 if (t != null && req.url.host == serverHost() && req.header("Authorization") == null) {
-                    chain.proceed(req.newBuilder().header("Authorization", "Bearer $t").build())
+                    val b2 = req.newBuilder().header("Authorization", "Bearer $t")
+                    // parental limits are applied per profile on the server; say which profile is watching
+                    profile()?.let { if (req.header("X-Nimbus-Profile") == null) b2.header("X-Nimbus-Profile", it) }
+                    chain.proceed(b2.build())
                 } else chain.proceed(req)
             }
         if (fingerprint != null) {
@@ -79,7 +82,7 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
                         429 -> "Too many tries. Wait a few minutes and try again"
                         else -> "The server answered with an error (${res.code})"
                     }
-                    throw ApiException(res.code, msg)
+                    throw ApiException(res.code, msg, o?.s("twoFactor"), o?.get("restricted").bool())
                 }
                 o ?: JsonObject(emptyMap())
             }
@@ -113,15 +116,31 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
         return AuthResult(
             token = o.s("token") ?: throw ApiException(500, "The server didn't send a sign-in token"),
             userName = u?.s("name") ?: "", role = u?.s("role") ?: "member",
-            server = s?.let { ServerInfo(it.s("id") ?: "", it.s("name") ?: "Nimbus", PairLink.normalizeFingerprint(it.s("fingerprint"))) },
+            server = s?.let { serverInfo(it) },
         )
     }
+
+    private fun serverInfo(it: JsonObject) = ServerInfo(
+        it.s("id") ?: "", it.s("name") ?: "Nimbus", PairLink.normalizeFingerprint(it.s("fingerprint")),
+        it["urls"].arr().mapNotNull { u -> u.obj()?.s("url")?.trimEnd('/') },
+    )
+
+    /** The server's id, name, certificate fingerprint and every address it can be reached on (home Wi-Fi first). */
+    suspend fun serverInfo(): ServerInfo? = authState()["server"].obj()?.let { serverInfo(it) }
+
+    /** Unauthenticated reachability probe: the id of whatever Nimbus server answers at this address. */
+    suspend fun ping(): String? = get("/api/ping").s("id")
 
     suspend fun claim(code: String, deviceName: String): AuthResult =
         auth(post("/api/pair/claim", buildJsonObject { put("code", code); put("deviceName", deviceName); put("platform", "android") }))
 
-    suspend fun login(name: String, password: String, deviceName: String): AuthResult =
-        auth(post("/api/auth/login", buildJsonObject { put("name", name); put("password", password); put("deviceName", deviceName); put("platform", "android") }))
+    /** `code`: the 6-digit two-factor code, or a recovery code ("xxxxx-xxxxx"), when the account asks for one. */
+    suspend fun login(name: String, password: String, deviceName: String, code: String? = null): AuthResult =
+        auth(post("/api/auth/login", buildJsonObject {
+            put("name", name); put("password", password); put("deviceName", deviceName); put("platform", "android")
+            val c = code?.trim().orEmpty()
+            if (c.isNotEmpty()) { if (c.count { it.isDigit() } == 6 && c.all { it.isDigit() || it == ' ' }) put("code", c.filter { it.isDigit() }) else put("recovery", c) }
+        }))
 
     suspend fun acceptInvite(code: String, password: String, deviceName: String): AuthResult =
         auth(post("/api/auth/invite/accept", buildJsonObject { put("code", code); put("password", password); put("deviceName", deviceName); put("platform", "android") }))
@@ -133,6 +152,17 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
         val o = it.obj() ?: return@mapNotNull null
         Profile(o.s("id") ?: return@mapNotNull null, o.s("name") ?: "Profile", o["color"].int() ?: 0, o["face"].int() ?: 0, o["kids"].bool(), o.s("avatar"), o["pin"].bool() || o["locked"].bool())
     }
+
+    suspend fun updateProfile(id: String, fields: JsonObject): JsonObject =
+        post("/api/profiles", JsonObject(fields + mapOf("action" to kotlinx.serialization.json.JsonPrimitive("update"), "id" to kotlinx.serialization.json.JsonPrimitive(id))))
+    /** `base64`: a square JPEG/PNG (the app crops to 512 px first). */
+    suspend fun uploadAvatar(profileId: String, base64: String): JsonObject = post("/api/profiles/${enc(profileId)}/avatar", buildJsonObject { put("data", base64) })
+    suspend fun removeAvatar(profileId: String): JsonObject = post("/api/profiles/${enc(profileId)}/avatar", buildJsonObject { put("remove", true) })
+
+    // ---- parental controls (the server enforces them; the app only needs to lock / unlock the device to a profile)
+    suspend fun parentalMe(profile: String?): JsonObject = get("/api/parental/me" + (if (profile != null) "?p=${enc(profile)}" else ""))
+    suspend fun parentalEnter(profile: String, pin: String? = null): JsonObject = post("/api/parental/enter", buildJsonObject { put("profile", profile); if (pin != null) put("pin", pin) })
+    suspend fun parentalLeave(pin: String?): JsonObject = post("/api/parental/leave", buildJsonObject { if (pin != null) put("pin", pin) })
 
     suspend fun createProfile(name: String): JsonObject = post("/api/profiles", buildJsonObject { put("action", "create"); put("name", name.take(20)); put("color", (0..5).random()) })
 
@@ -148,6 +178,11 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
     suspend fun catalogRows(page: String): List<Row> = rows(get("/api/catalog/rows?page=${enc(page)}"))
     suspend fun library(): List<Title> = get("/api/library")["titles"].arr().mapNotNull { it.obj()?.let(Title::from) }
     suspend fun search(q: String): List<Title> = get("/api/catalog/search?q=${enc(q)}")["results"].arr().mapNotNull { it.obj()?.let(Title::from) }
+    /** People who match a search (only asked for when the People tab is open). */
+    suspend fun searchPeople(q: String): List<Person> = get("/api/catalog/search?q=${enc(q)}&people=1")["people"].arr().mapNotNull {
+        val o = it.obj() ?: return@mapNotNull null
+        Person(o["id"].int() ?: return@mapNotNull null, o.s("name") ?: return@mapNotNull null, o.s("photo"), o.s("knownFor") ?: "")
+    }
     suspend fun details(type: String, tmdbId: Int): JsonObject = get("/api/catalog/details?type=${enc(type)}&id=$tmdbId")
     suspend fun state(profile: String): JsonObject = get("/api/state?p=${enc(profile)}")
     suspend fun listAction(profile: String, body: JsonObject): JsonObject = post("/api/lists?p=${enc(profile)}", body)
@@ -169,6 +204,34 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
     suspend fun syncPull(profile: String, since: String?): JsonObject =
         get("/api/sync?p=${enc(profile)}" + (if (since != null) "&since=${enc(since)}" else "") + "&limit=1000")
     suspend fun syncPush(profile: String, body: JsonObject): JsonObject = post("/api/sync?p=${enc(profile)}", body)
+
+    // ---- on-the-fly conversion (Quality menu)
+    suspend fun qualities(videoPath: String): List<QualityOption> = get("/api/stream/qualities?video=${enc(videoPath)}")["options"].arr().mapNotNull {
+        val o = it.obj() ?: return@mapNotNull null
+        QualityOption(o.s("id") ?: return@mapNotNull null, o.s("label") ?: "", o.s("detail") ?: "", o["direct"].bool())
+    }
+
+    /** `client`: a stable id for this player, so switching quality replaces the old stream instead of adding one. */
+    suspend fun streamStart(videoPath: String, quality: String, startSeconds: Double, client: String, kbps: Int? = null): StreamStart {
+        val o = post("/api/stream/start", buildJsonObject {
+            put("video", videoPath); put("quality", quality); put("start", startSeconds); put("client", client)
+            if (kbps != null) put("kbps", kbps)
+        })
+        return StreamStart(
+            url = abs(o.s("url")) ?: throw ApiException(500, "The server didn't say where the stream is"),
+            direct = o["direct"].bool(), session = o.s("session"), quality = o.s("quality") ?: quality, label = o.s("label") ?: quality, duration = o["duration"].dbl(),
+        )
+    }
+    suspend fun streamStop(session: String) { try { post("/api/stream/stop", buildJsonObject { put("session", session) }) } catch (_: Exception) {} }
+
+    /** Where a profile's picture lives: "" = the classic colour + face tile (null here), "lib:<id>" = built-in, "up:<file>" = uploaded photo. */
+    fun avatarUrl(avatar: String?): String? = when {
+        avatar.isNullOrEmpty() -> null
+        avatar.startsWith("lib:") -> "$baseUrl/avatars/${enc(avatar.removePrefix("lib:"))}.svg"
+        avatar.startsWith("up:") -> "$baseUrl/api/avatars/u/${enc(avatar.removePrefix("up:"))}"
+        avatar.startsWith("http://") || avatar.startsWith("https://") || avatar.startsWith("/") -> abs(avatar)
+        else -> null
+    }
 
     /** Direct-play url for ExoPlayer; `?t=` because some players can't send headers on every range request. */
     fun mediaUrl(videoPath: String, token: String?): String =

@@ -19,6 +19,7 @@ data class Session(
     val profileId: String? = null, val profileName: String? = null, val deviceId: String = "",
     val profileKids: Boolean = false, val gridColumns: Int = 0,   // 0 = automatic (3 on phones)
     val profileAvatar: String? = null,
+    val urls: List<String> = emptyList(),          // every address of the server (home Wi-Fi, internet, Tailscale): the app uses whichever answers
     val prefs: Map<String, String> = emptyMap(),   // appearance + advanced settings, e.g. accent, bar, gridCard, subSize
 ) {
     fun pref(key: String, default: String): String = prefs[key] ?: default
@@ -47,6 +48,7 @@ class SessionStore(private val ctx: Context, private val scope: CoroutineScope) 
             profileId = p[k("profileId")], profileName = p[k("profileName")], deviceId = dev,
             profileKids = p[k("profileKids")] == "1", gridColumns = p[k("gridColumns")]?.toIntOrNull() ?: 0,
             profileAvatar = p[k("profileAvatar")],
+            urls = (p[k("urls")] ?: "").split('\n').filter { it.startsWith("http") },
             prefs = (p[k("prefs")] ?: "").split('\n').mapNotNull { l -> l.indexOf('=').takeIf { it > 0 }?.let { l.substring(0, it) to l.substring(it + 1) } }.toMap(),
         )
     }
@@ -62,6 +64,7 @@ class SessionStore(private val ctx: Context, private val scope: CoroutineScope) 
                 put("profileId", s.profileId); put("profileName", s.profileName); put("deviceId", s.deviceId)
                 put("profileKids", if (s.profileKids) "1" else null); put("gridColumns", s.gridColumns.toString())
                 put("profileAvatar", s.profileAvatar)
+                put("urls", s.urls.joinToString("\n").ifEmpty { null })
                 put("prefs", s.prefs.entries.joinToString("\n") { it.key + "=" + it.value.replace("\n", " ") })
             }
         }
