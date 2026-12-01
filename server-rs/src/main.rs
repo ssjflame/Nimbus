@@ -8,6 +8,7 @@ mod http;
 mod library;
 mod qr;
 mod state;
+mod sync;
 mod util;
 
 use accounts::{Accounts, Auth, Gate};
@@ -130,6 +131,12 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
         }
         if path == "/api/lists" {
             return Ok(Resp::json(&json!({"lists": state::get_state(&app.data, &p)["lists"]}), 200));
+        }
+        if path == "/api/sync" {
+            // other devices: what changed since my cursor?
+            let lim = qs_first(&req.query, "limit");
+            let lim: i64 = if lim.is_empty() { 0 } else { lim.trim().parse().map_err(|_| "limit must be a number".to_string())? };
+            return Ok(Resp::json(&sync::sync_pull(&app.data, &p, &qs_first(&req.query, "since"), lim)?, 200));
         }
         if path == "/api/library" {
             let mut lib = app.lib.scan();
@@ -267,6 +274,13 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
         }
         if path == "/api/lists" {
             return Ok(Resp::json(&state::list_action(&app.data, &p, &body_json(req, 100_000)?)?, 200));
+        }
+        if path == "/api/sync" {
+            // other devices: here is what I changed (maybe offline)
+            if req.body.len() > 4_000_000 {
+                return Err("Too big".into());
+            }
+            return Ok(Resp::json(&sync::sync_push(&app.data, &p, &body_json(req, 4_000_000)?)?, 200));
         }
         if !can_manage {
             return Ok(Resp::error(403, &format!("Adding and editing titles only works on the computer running {}", BRAND)));
