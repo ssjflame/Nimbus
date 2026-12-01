@@ -19,7 +19,10 @@ import time
 import urllib.parse
 from pathlib import Path
 
-ROLES = ("owner", "admin", "member")
+ROLES = ("owner", "coowner", "admin", "member")   # highest rank first
+_RANK = {"owner": 3, "coowner": 2, "admin": 1, "member": 0}
+PERMS = ("canAddToServer", "canDeleteFromServer", "canManageUsers")
+MAX_PROFILES_PER_ACCOUNT = 15
 TOKEN_COOKIE = "nimbus_token"
 MAX_USERS = 50
 MAX_DEVICES_PER_USER = 30
@@ -63,8 +66,8 @@ class Auth(object):
         return self.user["role"] if self.user else None
 
     @property
-    def admin(self):
-        return bool(self.user) and self.user["role"] in ("owner", "admin")
+    def admin(self):   # may add to / edit the library
+        return has_perm(self.user, "canAddToServer")
 
 
 # ---------------------------------------------------------------- storage
@@ -234,8 +237,100 @@ def _token_hash(token):
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def rank(user):
+    """3 owner, 2 co-owner, 1 admin, 0 member, -1 nobody. A user may only change users of strictly lower rank."""
+    return _RANK.get(user.get("role"), 0) if user else -1
+
+
+def perms(user):
+    """Effective permissions: defaults from the role, then per-user switches set by an owner / co-owner."""
+    if not user:
+        return {k: False for k in PERMS}
+    r = rank(user)
+    out = {"canAddToServer": r >= 1, "canDeleteFromServer": r >= 2, "canManageUsers": r >= 2}
+    if r < 3:   # the owner always has everything
+        for k, v in (user.get("perms") or {}).items():
+            if k in out and isinstance(v, bool):
+                out[k] = v
+        if r < 2:
+            out["canManageUsers"] = False   # managing people is for the owner and co-owners only
+    return out
+
+
+def has_perm(user, perm):
+    return bool(perms(user).get(perm))
+
+
+def current_user(h):
+    """The signed-in user record for this request (the owner for this computer itself), or None.
+    None also when accounts aren't set up - check accounts_active(h) to tell the two apart."""
+    a = getattr(h, "auth", None)
+    return a.user if a is not None else None
+
+
+def accounts_active(h=None):
+    a = getattr(h, "auth", None) if h is not None else None
+    return a.active if a is not None else is_setup()
+
+
+def get_user(uid):
+    with _lock:
+        return _find_user(_load(), uid=uid)
+
+
+def list_users():
+    with _lock:
+        return [dict(u) for u in _load()["users"]]
+
+
+def profile_user(pid):
+    """The user record that owns profile pid, or None."""
+    load = _deps.get("load_profiles")
+    if not load:
+        return None
+    owner = next((p.get("owner") for p in load() if p.get("id") == pid), None)
+    return get_user(owner) if owner else None
+
+
+def request_profile(h):
+    """Profile id named by this request's ?p= (already checked to belong to the caller), or ''."""
+    q = urllib.parse.urlparse(h.path).query
+    return (urllib.parse.parse_qs(q).get("p") or [""])[0] if q else ""
+
+
+# Hook points for features built on accounts (parental controls, activity, requests):
+#   add_request_check(fn): fn(handler, url, path) runs after sign-in is settled, before the endpoint. Return None to
+#       let the request through, or (status, message) to refuse it (e.g. a stream a restricted profile may not watch).
+#   add_json_filter(fn): fn(handler, path, obj) -> obj runs on every JSON response; return the object (changed or not).
+#       Use it to drop titles a user / profile may not see from catalogue, library, search, recs and details replies.
+_request_checks = []
+_json_filters = []
+
+
+def add_request_check(fn):
+    if fn not in _request_checks:
+        _request_checks.append(fn)
+
+
+def add_json_filter(fn):
+    if fn not in _json_filters:
+        _json_filters.append(fn)
+
+
+def filter_json(h, obj):
+    if not _json_filters:
+        return obj
+    path = urllib.parse.unquote(urllib.parse.urlparse(h.path).path)
+    for fn in list(_json_filters):
+        try:
+            obj = fn(h, path, obj)
+        except Exception:
+            pass
+    return obj
+
+
 def _public_user(u):
-    return {"id": u["id"], "name": u["name"], "role": u["role"]}
+    return {"id": u["id"], "name": u["name"], "role": u["role"], "rank": rank(u), "perms": perms(u)}
 
 
 def _find_user(d, uid=None, name=None):
@@ -375,11 +470,25 @@ def identify(h, url=None):
 
 def can_manage(h, legacy):
     """Library/settings management. Before setup: the old host-only rule. After: this computer (acting as the owner)
-    or a signed-in owner/admin."""
+    or a signed-in user with canAddToServer (owner, co-owner, admin by default)."""
     a = getattr(h, "auth", None)
     if a is None or not a.active:
         return legacy
     return a.admin
+
+
+def can_use_prowlarr(h, legacy):
+    """Prowlarr search / grab. Before setup: this computer only. After: also any signed-in user with canAddToServer."""
+    a = getattr(h, "auth", None)
+    if a is None or not a.active:
+        return legacy
+    if not a.admin:
+        return False
+    if a.local or a.loopback:
+        return legacy
+    origin = h.headers.get("Origin")   # a signed-in device elsewhere: same-site browser requests or native apps only
+    host = h.headers.get("Host", "").lower()
+    return not origin or origin.lower() in ("http://" + host, "https://" + host)
 
 
 def profile_owner(h):
@@ -484,6 +593,12 @@ def gate(h):
             if any(not owns_profile(a.uid, pid) for pid in pids):
                 _drain(h)
                 _send(h, {"error": "Unknown profile"}, 403)
+                return True
+        for fn in list(_request_checks):
+            no = fn(h, url, path)
+            if no:
+                _drain(h)
+                _send(h, {"error": str(no[1])}, int(no[0]))
                 return True
         return False
     except AuthError as e:
@@ -662,10 +777,15 @@ def _need_user(a):
         raise AuthError(401, "Sign in first.")
 
 
-def _need_admin(a):
+def _need_manager(a):
     _need_user(a)
-    if not a.admin:
-        raise AuthError(403, "Only the server's owner or an admin can do that.")
+    if not has_perm(a.user, "canManageUsers"):
+        raise AuthError(403, "Only the server's owner or a co-owner can do that.")
+
+
+def _lower(a, user):
+    if rank(user) >= rank(a.user):
+        raise AuthError(403, "You can only change people below your own role.")
 
 
 def _state(h, a):
@@ -774,8 +894,8 @@ def _route(h, a, url, path):
     if path == "/api/auth/settings" and m == "POST":
         body = _body(h)
         _need_user(a)
-        if a.role != "owner":
-            raise AuthError(403, "Only the server's owner can change this.")
+        if rank(a.user) < 2:
+            raise AuthError(403, "Only the server's owner or a co-owner can change this.")
         with _lock:
             d = _load()
             if "requireLocalSignIn" in body:
@@ -851,7 +971,7 @@ def _route(h, a, url, path):
 
     # ---- users
     if path == "/api/users" and m == "GET":
-        _need_admin(a)
+        _need_manager(a)
         with _lock:
             d = _load()
             now = time.time()
@@ -859,6 +979,7 @@ def _route(h, a, url, path):
             users = []
             for u in d["users"]:
                 x = _public_user(u)
+                x["canEdit"] = rank(u) < rank(a.user)
                 x["created"] = u.get("created")
                 x["pending"] = not u.get("pw")
                 x["devices"] = sum(1 for dv in d["devices"] if dv["userId"] == u["id"])
@@ -869,15 +990,15 @@ def _route(h, a, url, path):
 
     if path == "/api/users" and m == "POST":
         body = _body(h)
-        _need_admin(a)
+        _need_manager(a)
         name = _clean_name(body.get("name"))
         role = body.get("role") or "member"
         if not name:
             raise AuthError(400, "Give the person a name.")
-        if role not in ("admin", "member"):
-            raise AuthError(400, "Role must be admin or member.")
-        if role == "admin" and a.role != "owner":
-            raise AuthError(403, "Only the owner can add admins.")
+        if role not in ("coowner", "admin", "member"):
+            raise AuthError(400, "Role must be coowner, admin or member.")
+        if _RANK[role] >= rank(a.user):
+            raise AuthError(403, "You can only add people below your own role.")
         with _lock:
             d = _load()
             if _find_user(d, name=name):
@@ -886,6 +1007,8 @@ def _route(h, a, url, path):
                 raise AuthError(400, "This server has reached its limit of %d accounts." % MAX_USERS)
             user = {"id": _new_id("u", {u["id"] for u in d["users"]}), "name": name, "role": role,
                     "created": int(time.time()), "pw": None}
+            if isinstance(body.get("perms"), dict):
+                user["perms"] = {k: v for k, v in body["perms"].items() if k in PERMS and isinstance(v, bool)}
             d["users"].append(user)
             inv = _new_invite(d, user)
             _save()
@@ -898,12 +1021,13 @@ def _route(h, a, url, path):
         uid, sub = mu.group(1), mu.group(2)
         if m in ("POST", "PATCH", "DELETE"):
             body = _body(h)
-        _need_admin(a)
+        _need_manager(a)
         with _lock:
             d = _load()
             user = _find_user(d, uid=uid)
             if not user:
                 raise AuthError(404, "Unknown user.")
+            _lower(a, user)
             if sub and m == "POST":   # a fresh invite code for someone who hasn't joined yet
                 if user.get("pw"):
                     raise AuthError(409, "That person has already joined.")
@@ -912,20 +1036,22 @@ def _route(h, a, url, path):
                 return _send(h, {"invite": {"code": _fmt_invite(inv["code"]), "expires": int(inv["expires"])}})
             if not sub and m == "PATCH":
                 role = body.get("role")
-                if a.role != "owner":
-                    raise AuthError(403, "Only the owner can change roles.")
-                if user["role"] == "owner" or role not in ("admin", "member"):
-                    raise AuthError(400, "Role must be admin or member.")
-                user["role"] = role
+                if role is not None:
+                    if role not in ("coowner", "admin", "member"):
+                        raise AuthError(400, "Role must be coowner, admin or member.")
+                    if _RANK[role] >= rank(a.user):
+                        raise AuthError(403, "You can only give roles below your own.")
+                    user["role"] = role
+                if "perms" in body:
+                    if not isinstance(body["perms"], dict) or any(k not in PERMS or not isinstance(v, bool)
+                                                                 for k, v in body["perms"].items()):
+                        raise AuthError(400, "Unknown permission.")
+                    p = dict(user.get("perms") or {})
+                    p.update(body["perms"])
+                    user["perms"] = p
                 _save()
                 return _send(h, {"user": _public_user(user)})
             if not sub and m == "DELETE":
-                if user["role"] == "owner":
-                    raise AuthError(403, "The owner's account can't be removed here.")
-                if user["id"] == a.uid:
-                    raise AuthError(400, "Delete your own account from your account settings.")
-                if user["role"] == "admin" and a.role != "owner":
-                    raise AuthError(403, "Only the owner can remove an admin.")
                 d["users"].remove(user)
                 d["devices"] = [x for x in d["devices"] if x["userId"] != uid]
                 d["invites"] = [i for i in d["invites"] if i["userId"] != uid]
@@ -950,7 +1076,11 @@ def _route(h, a, url, path):
         with _lock:
             d = _load()
             dev = next((x for x in d["devices"] if x["id"] == md.group(1)), None)
-            if not dev or (dev["userId"] != a.uid and a.role != "owner"):
+            mine = bool(dev) and dev["userId"] == a.uid
+            if dev and not mine:   # owner / co-owners may sign out devices of people below them
+                target = _find_user(d, uid=dev["userId"])
+                mine = has_perm(a.user, "canManageUsers") and rank(target) < rank(a.user)
+            if not dev or not mine:
                 raise AuthError(404, "Unknown device.")
             d["devices"].remove(dev)
             _save()
