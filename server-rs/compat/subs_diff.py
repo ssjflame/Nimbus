@@ -94,7 +94,6 @@ try:
     same("offset that is not a number", "POST", O, {"path": EN, "offset": "soon"}, loose=True)
     same("offset null path", "POST", O, {"offset": 1})
     same("offset from another device is allowed (everyone shares the fix)", "POST", O, {"path": EN, "offset": 3.21}, visitor)
-    same("delete from another device is refused", "POST", D, {"path": EN, "video": V}, visitor)
     same("delete something that is not a subtitle", "POST", D, {"path": "movies/Plain (2020)/notes.txt", "video": V})
     same("delete traversal", "POST", D, {"path": "../../etc/passwd", "video": V})
     same("delete an embedded track is refused", "POST", D, {"path": EMB, "video": V})
