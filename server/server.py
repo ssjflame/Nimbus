@@ -2682,7 +2682,28 @@ def title_tags(d, kw=None):
     return moods_for(kw, [g.get("name") for g in d.get("genres", []) if g.get("name")])
 
 
+_KIND_ALIASES = {"show": "show", "tv": "show", "series": "show", "movie": "movie", "film": "movie"}
+
+
+def catalog_kind(value):
+    """"show" or "movie" from a ?type= value. TMDB and other clients say "tv"; that used to be read as a film, so
+    /movie/<show id> came back 404 from TMDB and the details answered 500 (Sherlock 19885, South Park 2190)."""
+    k = _KIND_ALIASES.get(str(value or "movie").strip().lower())
+    if k is None:
+        raise ValueError("type is show (or tv) or movie")
+    return k
+
+
+class NotOnTmdb(Exception):
+    pass
+
+
 def catalog_details(kind, tid):
+    kind = catalog_kind(kind)
+    try:
+        tid = int(tid)
+    except (TypeError, ValueError):
+        raise ValueError("Which title?") from None
     is_show = kind == "show"
     k = "tv" if is_show else "movie"
     params = {"append_to_response": "credits,videos,recommendations,release_dates,content_ratings,images,keywords",
@@ -2691,9 +2712,22 @@ def catalog_details(kind, tid):
     if fanart_on() and fanart_cached(k, tid) is None and net_online():
         fa_fut = _tc_pool.submit(fanart_art, k, tid)   # fanart.tv in parallel with TMDB, not after it
     try:
-        d = tmdb_cached(f"/{k}/{int(tid)}", params, ttl=3 * 86400)
-    except Offline:   # offline: details cached by an older version (without keywords) still do
-        d = tmdb_cached(f"/{k}/{int(tid)}", dict(params, append_to_response=params["append_to_response"].replace(",keywords", "")), ttl=3 * 86400)
+        try:
+            d = tmdb_cached(f"/{k}/{int(tid)}", params, ttl=3 * 86400)
+        except Offline:   # offline: details cached by an older version (without keywords) still do
+            d = tmdb_cached(f"/{k}/{int(tid)}", dict(params, append_to_response=params["append_to_response"].replace(",keywords", "")), ttl=3 * 86400)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise NotOnTmdb("TMDB doesn't have that %s." % ("show" if is_show else "film")) from None
+        raise
+    if not isinstance(d, dict):
+        raise NotOnTmdb("TMDB doesn't have that %s." % ("show" if is_show else "film"))
+    d = {key: v for key, v in d.items() if v is not None}   # TMDB sends null for missing parts; .get(x, default) must apply
+    for key in ("credits", "images", "videos", "keywords", "content_ratings", "release_dates", "recommendations"):
+        if not isinstance(d.get(key, {}), dict):
+            d.pop(key)
+        elif isinstance(d.get(key), dict):
+            d[key] = {kk: vv for kk, vv in d[key].items() if vv is not None}
     base = norm(d, k) or {"id": f"tmdb:{kind}:{tid}", "tmdbId": int(tid), "type": kind, "title": d.get("title") or d.get("name", ""),
                           "genres": [], "catalog": True, "available": False}
     base["backdropLarge"] = img(d.get("backdrop_path"), "w1280")
@@ -8587,7 +8621,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         rows_ = catalog_rows(qs.get("page", "home"))
                         return self.send_json({"rows": rows_, "ratingPending": meta_pending(), "artPending": art_pending()})
                     if what == "details":
-                        return self.send_json(catalog_details(qs.get("type", "movie"), qs["id"]))
+                        try:
+                            return self.send_json(catalog_details(qs.get("type", "movie"), qs["id"]))
+                        except NotOnTmdb as e:
+                            return self.send_error_json(404, str(e))
                     if what == "hero":
                         return self.send_json({"items": hero_candidates(qs.get("page", "home"))})
                     if what == "person":

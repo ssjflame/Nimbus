@@ -887,8 +887,8 @@ def gate(h, url, path):
             if g[0] == "lib":
                 ok = ref_allowed(h, qs.get(g[1], ""), url=url)
             elif g[0] == "tmdb":
-                # /api/catalog/details treats anything but type=show as a film: mirror it exactly
-                kind = g[1][1:] if g[1].startswith("=") else ("show" if qs.get(g[1]) == "show" else "movie")
+                # /api/catalog/details: show / tv / series are a show, anything else a film (server.catalog_kind)
+                kind = g[1][1:] if g[1].startswith("=") else ("show" if str(qs.get(g[1]) or "").strip().lower() in ("show", "tv", "series") else "movie")
                 ok = ref_allowed(h, kind=kind, tmdb=qs.get(g[2]), url=url)
             else:
                 ok = ref_allowed(h, qs.get(g[1]) or None, kind="show", tmdb=qs.get(g[2]) or None, url=url)

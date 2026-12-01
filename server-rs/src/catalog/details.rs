@@ -211,6 +211,7 @@ impl Catalog {
     }
 
     pub fn catalog_details(self: &Arc<Self>, kind: &str, tid_s: &str) -> CRes<Value> {
+        let kind = catalog_kind(kind)?;
         let is_show = kind == "show";
         let k = if is_show { "tv" } else { "movie" };
         let tid: i64 = tid_s.trim().parse().map_err(|_| bad_int(tid_s))?;
@@ -237,6 +238,10 @@ impl Catalog {
             }
             Err(e) => return Err(e),
         };
+        if !d.is_object() {
+            return Err(CErr::NotFound);
+        }
+        let d = strip_nulls(d);   // TMDB sends null for missing parts; .get(x, default) must apply (as server.py)
         let mut base = match self.norm(&d, Some(k)) {
             Some(n) => n,
             None => {
@@ -451,5 +456,56 @@ impl Catalog {
             let _ = write_json(&file, &all);
         }
         Ok(items)
+    }
+}
+
+
+/// "show" or "movie" from a ?type= value (server.py catalog_kind). TMDB and other clients say "tv"; that used to be
+/// read as a film, so /movie/<show id> came back 404 and the details answered 500 (Sherlock 19885, South Park 2190).
+pub fn catalog_kind(value: &str) -> CRes<&'static str> {
+    let v = value.trim().to_ascii_lowercase();
+    match if v.is_empty() { "movie" } else { v.as_str() } {
+        "show" | "tv" | "series" => Ok("show"),
+        "movie" | "film" => Ok("movie"),
+        _ => Err(CErr::Msg("type is show (or tv) or movie".to_string())),
+    }
+}
+
+/// Top-level null keys dropped; the appended sub-objects (credits, images, ...) dropped unless they are objects,
+/// and their own null keys dropped too.
+fn strip_nulls(d: Value) -> Value {
+    let m = match d {
+        Value::Object(m) => m,
+        other => return other,
+    };
+    let mut out = Map::new();
+    for (k, v) in m {
+        if v.is_null() {
+            continue;
+        }
+        if matches!(k.as_str(), "credits" | "images" | "videos" | "keywords" | "content_ratings" | "release_dates" | "recommendations") {
+            if let Value::Object(sub) = v {
+                out.insert(k, Value::Object(sub.into_iter().filter(|(_, x)| !x.is_null()).collect()));
+            }
+            continue;
+        }
+        out.insert(k, v);
+    }
+    Value::Object(out)
+}
+
+#[cfg(test)]
+mod kind_tests {
+    use super::*;
+
+    #[test]
+    fn kinds_and_nulls() {
+        assert_eq!(catalog_kind("tv").ok(), Some("show"));
+        assert_eq!(catalog_kind(" Show ").ok(), Some("show"));
+        assert_eq!(catalog_kind("").ok(), Some("movie"));
+        assert_eq!(catalog_kind("film").ok(), Some("movie"));
+        assert!(catalog_kind("podcast").is_err());
+        let d = strip_nulls(json!({"name": "Sherlock", "created_by": null, "episode_run_time": [], "credits": {"cast": null, "crew": []}, "images": []}));
+        assert_eq!(d, json!({"name": "Sherlock", "episode_run_time": [], "credits": {"crew": []}}));
     }
 }

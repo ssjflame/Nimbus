@@ -1180,10 +1180,10 @@ pub fn handle(app: &App, req: &Req, a: &Auth, ctx: &Ctx) -> Option<Resp> {
             ok = match g {
                 GateKind::Lib(p) => ref_allowed(app, &ctx.layers, Some(q(p).as_str()), None, None),
                 GateKind::Tmdb(t, id) => {
-                    // /api/catalog/details treats anything but type=show as a film: mirror it exactly
+                    // /api/catalog/details: show / tv / series are a show, anything else a film (catalog_kind)
                     let kind = match t.strip_prefix('=') {
                         Some(fixed) => fixed.to_string(),
-                        None => if q(t) == "show" { "show".to_string() } else { "movie".to_string() },
+                        None => if matches!(q(t).trim().to_ascii_lowercase().as_str(), "show" | "tv" | "series") { "show".to_string() } else { "movie".to_string() },
                     };
                     ref_allowed(app, &ctx.layers, None, Some(kind.as_str()), Some(q(id).as_str()))
                 }
