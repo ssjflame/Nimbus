@@ -270,6 +270,10 @@ impl Transcoder {
     pub fn has_videotoolbox(&self) -> bool {
         self.caps().h264_videotoolbox
     }
+    /// the library id of the video a stream was started for
+    pub fn session_video(&self, sid: &str) -> Option<String> {
+        lock(&self.sessions).get(sid).map(|x| x.rel.clone())
+    }
     /// conversions running right now (bar scans wait for them)
     pub fn busy(&self) -> bool {
         !lock(&self.sessions).is_empty()
@@ -1118,7 +1122,23 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
     }
     let tc = get(&c.app.data, &c.app.config);
     let admin = c.settings_ok() || (c.a.active && c.a.local);
+    // parental controls: converting a film is playing it - same rule, re-checked on every playlist and segment
+    let layers = crate::parental::layers_for(c.app, c.req, c.a);
+    let blocked = |video: Option<&str>| -> bool {
+        !layers.is_empty() && !video.map(|v| crate::parental::ref_allowed(c.app, &layers, Some(v), None, None)).unwrap_or(false)
+    };
+    let refuse = || Some(Resp::error(403, "Not available on this profile"));
     if c.get() {
+        if c.path == "/api/stream/qualities" {
+            if blocked(Some(&c.q("video"))) {
+                return refuse();
+            }
+        } else if !matches!(c.path, "/api/stream/settings" | "/api/stream/status") && !layers.is_empty() {
+            let sid = c.path["/api/stream/".len()..].split('/').next().unwrap_or("");
+            if blocked(tc.session_video(sid).as_deref()) {
+                return refuse(); // also when the stream id is unknown: fail closed for restricted viewers
+            }
+        }
         return route_get(&tc, &c.app.lib, c.path, c.query, admin);
     }
     if c.post() {
@@ -1130,6 +1150,9 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
             Ok(b) => b,
             Err(e) => return Some(Resp::error(400, &e)),
         };
+        if c.path == "/api/stream/start" && blocked(body.get("video").and_then(|v| v.as_str())) {
+            return refuse();
+        }
         return route_post(&tc, &c.app.lib, c.path, &body, &owner_id, &c.req.peer, admin);
     }
     None
