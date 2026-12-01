@@ -33,6 +33,8 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         case "playback":
             // The page's own player (#player <video>) started/stopped — trailers and previews never send this.
             PlaybackSleepGuard.shared.set(.web, playing: (msg["playing"] as? Bool) ?? false)
+        case "logoStyle":
+            DockIcon.apply(msg["style"] as? String)
         case "log":
             NSLog("Nimbus page: %@", String(describing: msg["message"] ?? ""))
         default:
