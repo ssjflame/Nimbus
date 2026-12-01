@@ -2,6 +2,8 @@
    Nimbus – personal streaming front end
    Change the name here if you want your own brand:                    */
 const BRAND = "Nimbus";
+// Mac app marker: the app also adds this at document start, but the <html> element may not exist yet then.
+if (window.NimbusApp && window.NimbusApp.native) document.documentElement.classList.add("in-mac-app");
 const APP_VERSION = 12;   // must match APP_VERSION in server.py
 const WORDMARK = BRAND.toUpperCase();   // text fallback for the name
 /* Brand artwork lives in ONE place: swap these files (or paths) to change the logo everywhere —
