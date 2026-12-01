@@ -78,6 +78,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     var requestRow by remember(t0.id) { mutableStateOf<kotlinx.serialization.json.JsonObject?>(null) }
     var sendTo by remember(t0.id) { mutableStateOf<List<kotlinx.serialization.json.JsonObject>?>(null) }
     var cancelling by remember(t0.id) { mutableStateOf(false) }
+    var cancelError by remember(t0.id) { mutableStateOf<String?>(null) }
     var askDownload by remember(t0.id) { mutableStateOf<List<DownloadItem>?>(null) }   // always confirmed first: what, how big, how much room
     var canFind by remember(t0.id) { mutableStateOf(false) }                             // the server says who may search Prowlarr
     var find by remember(t0.id) { mutableStateOf(false) }
@@ -96,11 +97,14 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
         CancelRequestDialog(row, onCancel = { which ->
             cancelling = false
             scope.launch {
+                cancelError = null
+                try { api?.cancelRequest(row.s("id") ?: "", which) } catch (e: Exception) { cancelError = e.message ?: "Couldn't cancel" }
+                // whatever happened, show what the server now says (never an error text as the request's status)
                 try {
-                    api?.cancelRequest(row.s("id") ?: "", which)
                     val again = api?.requests()?.firstOrNull { it.s("id") == row.s("id") && it["mine"].bool() && requestOpen(it.s("status")) }
-                    requestRow = again; requested = if (again == null) null else "Requested"
-                } catch (e: Exception) { requested = e.message ?: "Couldn't cancel" }
+                    requestRow = again
+                    requested = again?.let { requestStatusLabel(it.s("status")).let { l -> if (l == "Waiting") "Requested" else l } }
+                } catch (e: Exception) { }
             }
         }, onDismiss = { cancelling = false })
     }
@@ -175,6 +179,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 if (requestRow != null && requestOpen(requestRow?.s("status"))) {
                     TextButton(onClick = { cancelling = true }) { Text("Cancel request", color = Nimbus.Dim) }
                 }
+                cancelError?.let { Text(it, color = Nimbus.Red, fontSize = 12.sp) }
                 Spacer(Modifier.height(6.dp))
                 Text(if (t.released) "It isn't on your server yet. Whoever runs it will see your request." else "Not released yet.", color = Nimbus.Faint, fontSize = 12.sp)
             }
