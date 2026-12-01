@@ -566,7 +566,9 @@ final class PlayerModel: ObservableObject {
 
     private var lastSubPos: Double = 100
     private func updateSubPos() {
-        let v = (targetSubPos() * 10).rounded() / 10
+        var v = (targetSubPos() * 10).rounded() / 10
+        if !v.isFinite { v = 100 }
+        v = min(max(v, SubtitlePlacement.minSubPos), 110)
         guard v != lastSubPos else { return }
         lastSubPos = v
         mpv?.set("sub-pos", String(format: "%.1f", v))
