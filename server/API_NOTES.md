@@ -558,3 +558,33 @@ Keys are the same title ids the front end already stores (`movie:123`, `tv:456`,
   - `set {key, ids:[...]}` — exactly these lists contain the title (the "+" popover)
 - Same rules as My List: anyone using a profile (visitors included) can manage that profile's lists.
 - Backups include lists automatically (they live in the per-profile state file).
+
+## Ratings + recommendations (recs.py) — per profile, `?p=<profile id>` on every call
+
+**Ratings (1–10, replaces 👍).** One rating per film or per whole show (never per episode).
+- Stored in the profile state: `GET /api/state` now also returns `ratings: {<title id>: 1..10}` and
+  `ratedAt: {<title id>: epoch}`. Title id = the id the web uses (`tmdb:movie:123`, `tmdb:show:456`, or a library id).
+- `POST /api/recs/rate?p=` `{id, rating: 1..10 | null, type?: "movie"|"show", tmdbId?}` → `{ok, ratings}`.
+  `null` clears. Ratings ≥ 8 also set `likes[id]=true` (the old "liked" row keeps working); lower/cleared unset it.
+- Existing 👍 likes are migrated once as rating 8 (`ratingsMigrated: true` in state).
+- Ratings live in the state file, so backups include them.
+
+**Recommendations.**
+- `GET /api/recs?p=&row=<rowKey>&count=20&exclude=<id,id,...>` →
+  `{row, title, items: [catalog item + {recommended: true, reason: "Because you rated Sherlock 9" | "Fans of Dark Comedy" | "Wild card: acclaimed Korean drama", score}], ownTitlesPerRow, pending}`
+  - `rowKey` = any key from the catalogue row registry (`hidden-gems`, `top-movie`, `anime`, `genre-movie-35`,
+    `feelgood-films`, `korean-tv`, …) plus `popular` (films + shows combined) and `for-you` (no theme).
+    Items match the row's theme (its genres / language / kind / quality bounds).
+  - Never returns: titles in the library, in any of the profile's lists, rated ≤ 4 or marked not interested,
+    unreleased titles. A title appears in at most 2 different rows per page build (rows asked within ~15 min).
+  - `exclude` = ids already on screen (e.g. the row's own library titles).
+  - Stable: a row's picks are cached per profile and only ~25% rotate on refresh (daily, or sooner when
+    ratings/library/lists change). `pending: true` = the taste profile is still being built (first run); retry soon.
+- `GET /api/recs/profile?p=` → `{signals: {ratings, library, lists, watched}, top: {genres, keywords, people,
+  decades, languages: [{name, weight (−1..1)}]}, recent: [{text, at}], samples: [items with reason], settings,
+  refreshedAt, building}`
+- `POST /api/recs/settings?p=` `{wildcardShare: 0..0.5 (default 0.15), ownTitlesPerRow: "all" | 0..40,
+  freshness: 0..1 (default 0.3), excludeGenres: [genre names], includeAnime: bool (default true),
+  maturityMax: null | "U"|"PG"|"12"|"15"|"18", reset?: true}` → `{ok, settings}`. `reset: true` wipes the taste
+  cache, feedback and settings (ratings are kept).
+- `POST /api/recs/feedback?p=` `{id, action: "not_interested" | "seen" | "undo"}` → `{ok}` — hidden from all recs.
