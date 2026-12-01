@@ -26,11 +26,12 @@
 .prow-pill:focus-within, .prow-pill:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
 .prow-pill svg { width: 13px; height: 13px; flex: none; transition: transform .3s var(--spring); pointer-events: none; }
 .prow-pill-k { color: var(--text-dim); }
-.prow-pill select { appearance: none; -webkit-appearance: none; height: 30px; width: auto; border: 0; background: none; padding: 0 2px 0 0; color: var(--text);
-  font: inherit; font-weight: 600; cursor: pointer; outline: none; field-sizing: content; max-width: 150px; text-overflow: ellipsis; }
+.prow-pill-v { color: var(--text); font-weight: 600; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.prow-pill select { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer;
+  appearance: none; -webkit-appearance: none; border: 0; border-radius: inherit; font: inherit; font-size: 16px; color: var(--text); background: transparent; }
 .prow-pill select option { background: var(--bg-elev); color: var(--text); }
-.prow-pill:has(select:not([name=sort]) option:checked:not([value=""])) { background: var(--text-soft); border-color: var(--text-soft); }
-.prow-pill:has(select:not([name=sort]) option:checked:not([value=""])) :is(.prow-pill-k, select, svg) { color: var(--bg); }
+.prow-pill.is-set { background: var(--text-soft); border-color: var(--text-soft); }
+.prow-pill.is-set :is(.prow-pill-k, .prow-pill-v, svg) { color: var(--bg); }
 .prow-more-f.on { background: var(--text-soft); border-color: var(--text-soft); color: var(--bg); }
 .prow-more-f.on svg { transform: rotate(180deg); }
 .prow-more-f[data-n]:not([data-n=""])::after { content: attr(data-n); display: inline-grid; place-items: center; min-width: 18px; height: 18px; border-radius: 999px;
@@ -161,3 +162,14 @@
 .md-newep-go { flex: none; display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 16px; border-radius: 999px; font-weight: 700; }
 .md-newep-go svg { width: 16px; height: 16px; }
 @media (max-width: 700px) { .md-newep { flex-wrap: wrap; } .md-newep-go { width: 100%; justify-content: center; } }
+
+/* Episodes of a show you don't have: one collapsible section per season */
+.prow-season { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-2); margin: 0 0 12px; overflow: hidden; }
+.prow-season > summary { display: flex; align-items: center; gap: 10px; padding: 12px 16px; cursor: pointer; list-style: none; font-size: 15px; }
+.prow-season > summary::-webkit-details-marker { display: none; }
+.prow-season > summary::before { content: ""; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .15s; opacity: .8; }
+.prow-season[open] > summary::before { transform: rotate(45deg); }
+.prow-season > summary span { color: var(--text-dim); font-size: 13px; }
+.prow-season > summary:hover { background: rgba(var(--surface-rgb),.5); }
+.prow-season-body { padding: 4px 16px 12px; }
+.prow-season-body .prow-group { margin-top: 8px; }

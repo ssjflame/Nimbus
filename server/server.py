@@ -4249,14 +4249,32 @@ def live_title_id(tid):
     raise ValueError("Unknown title")
 
 
-def _show_context(tid):
-    """(library title, TMDB show payload, local (season, episode) pairs) for a show id."""
+def _show_context(tid, tmdb=None):
+    """(title, TMDB show payload, local (season, episode) pairs) for a show. tid is a library id or a
+    catalogue id ("tmdb:show:123"); tmdb is a TMDB tv id fallback. Shows you don't have get a stand-in
+    title with inLibrary False and no local episodes."""
+    m = re.fullmatch(r"tmdb:(?:show|tv):([0-9]{1,9})", tid or "")
+    if m:
+        tmdb, tid = m.group(1), ""
+    tmdb = str(tmdb or "")
+    if tmdb and not re.fullmatch(r"[0-9]{1,9}", tmdb):
+        raise ValueError("That show isn't on TMDB.")
     t = find_title(tid) if tid else None
     if t is None and tid:
         moved = follow_moves(tid)
         t = find_title(moved) if moved else None
+    if t is None and tmdb:   # catalogue show: use the library copy if you have it, else a stand-in
+        t = next((x for x in scan_library()["titles"] if x.get("type") == "show" and str(x.get("tmdbId") or "") == tmdb), None)
+        if t is None:
+            show = tmdb_cached(f"/tv/{int(tmdb)}", ttl=6 * 3600)
+            if not isinstance(show, dict) or not show.get("name"):
+                raise ValueError("Couldn't load this show from TMDB. Try again in a moment.")
+            stand_in = {"id": f"tmdb:show:{int(tmdb)}", "type": "show", "title": show.get("name"),
+                        "year": (show.get("first_air_date") or "")[:4], "tmdbId": int(tmdb), "episodes": [],
+                        "inLibrary": False}
+            return stand_in, show, []
     if not t or t.get("type") != "show":
-        raise ValueError("Unknown title")
+        raise ValueError("Nimbus couldn't find this show. Refresh the page and try again.")
     local = [(e["season"], e["episode"]) for e in t.get("episodes") or []
              if type(e.get("season")) is int and type(e.get("episode")) is int]
     if not t.get("tmdbId"):
@@ -4265,10 +4283,11 @@ def _show_context(tid):
     return t, show, local
 
 
-def show_missing(tid):
-    t, show, local = _show_context(tid)
+def show_missing(tid, tmdb=None):
+    t, show, local = _show_context(tid, tmdb)
+    in_lib = t.get("inLibrary", True)
     if not show:
-        return {"matched": False, "missing": [], "newCount": 0, "missingCount": 0}
+        return {"matched": False, "inLibrary": in_lib, "id": t["id"], "missing": [], "newCount": 0, "missingCount": 0}
     seasons = {}
     newest = max([s for s, _ in local] or [0])
     for sn in episodes_mod.needed_seasons(show, local):
@@ -4276,8 +4295,9 @@ def show_missing(tid):
             seasons[sn] = tmdb_cached(f"/tv/{int(t['tmdbId'])}/season/{sn}", ttl=6 * 3600 if sn >= newest else 3 * 86400)
         except Exception:
             continue
-    out = episodes_mod.missing(show, seasons, local)
-    out.update(matched=True, id=t["id"], label=episodes_mod.span_label([m for m in out["missing"] if m["new"]] or out["missing"]))
+    out = episodes_mod.missing(show, seasons, local, all_aired=not in_lib)
+    out.update(matched=True, inLibrary=in_lib, id=t["id"],
+               label=episodes_mod.span_label([m for m in out["missing"] if m["new"]] or out["missing"]))
     return out
 
 
@@ -4290,7 +4310,7 @@ def _search_names(t, show):
 
 
 def show_find(kind, url):
-    t, show, local = _show_context(qs_get(url, "id"))
+    t, show, local = _show_context(qs_get(url, "id"), qs_get(url, "tmdb"))
     cfg = load_config()
     names = _search_names(t, show)
     year = ((show or {}).get("first_air_date") or "")[:4] or t.get("year")
@@ -4302,7 +4322,7 @@ def show_find(kind, url):
         season, episode = int(qs_get(url, "season")), int(qs_get(url, "episode"))
     except ValueError:
         raise ValueError("Pick a season and episode.") from None
-    info = show_missing(t["id"]) if show else {}
+    info = show_missing(t["id"], t.get("tmdbId")) if show else {}
     absolute = next((m["absolute"] for m in info.get("missing", []) if m["season"] == season and m["episode"] == episode), None)
     return prowlarr.episode_search(cfg, names, season, episode, absolute, bool(info.get("anime")),
                                    packs=qs_get(url, "packs") in ("1", "true"))
@@ -7529,7 +7549,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(data)
                 return
             if path == "/api/shows/missing":   # aired episodes you don't have (banner inside the show modal)
-                return self.send_json(show_missing(qs_get(url, "id")))
+                return self.send_json(show_missing(qs_get(url, "id"), qs_get(url, "tmdb")))
             if path in ("/api/prowlarr/episode", "/api/prowlarr/complete"):
                 if not self.can_use_prowlarr():
                     return self.send_error_json(403, "Prowlarr is available on the computer running Nimbus.")

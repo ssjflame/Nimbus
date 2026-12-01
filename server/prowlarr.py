@@ -97,16 +97,30 @@ def _result(row):
     details = row.get("infoUrl")
     if not _web_url(details):
         details = row.get("commentUrl")
-    magnet = row.get("magnetUrl") or row.get("downloadUrl") or ""
-    if not isinstance(magnet, str) or not re.match(r"magnet:\?xt=urn:bt(?:ih|mh):[a-z0-9]+(?:&|$)", magnet, re.I):
-        magnet = ""
+    magnet = _magnet(row, title)
     return {
         "title": title, "indexer": row.get("indexer") or "", "protocol": row.get("protocol"),
         "size": _count(row.get("size")), "seeders": _count(row.get("seeders")),
         "leechers": _count(row.get("leechers")), "date": row.get("publishDate"),
         "details": details if _web_url(details) else "", "magnet": magnet,
-        "_dl": row.get("downloadUrl") if not magnet and row.get("protocol") == "torrent" else None,
+        "_dl": row.get("downloadUrl") if not magnet and row.get("protocol") in ("torrent", None) else None,
     }
+
+
+_MAGNET = re.compile(r"magnet:\?xt=urn:bt(?:ih|mh):[a-z0-9]+(?:&|$)", re.I)
+
+
+def _magnet(row, title):
+    """Magnet link for a result: magnetUrl, else a magnet in guid/downloadUrl (public trackers such as
+    The Pirate Bay put it there), else one built from infoHash."""
+    for k in ("magnetUrl", "guid", "downloadUrl"):
+        v = row.get(k)
+        if isinstance(v, str) and _MAGNET.match(v.strip()):
+            return v.strip()
+    h = row.get("infoHash")
+    if isinstance(h, str) and (re.fullmatch(r"[0-9a-fA-F]{40}", h.strip()) or re.fullmatch(r"[A-Za-z2-7]{32}", h.strip())):
+        return "magnet:?xt=urn:btih:" + h.strip().lower() + "&dn=" + urllib.parse.quote(title.strip()[:200])
+    return ""
 
 
 # Short-lived map from an opaque result id to the .torrent link Prowlarr gave us in a search.
@@ -122,6 +136,22 @@ def _same_service(url, base):
     return bool(u and b and u.scheme == b.scheme and u.hostname == b.hostname and u.port == b.port)
 
 
+def _rebase(url, base):
+    """The URL to fetch for a result's downloadUrl, or None. Links on the configured service are used
+    as they are. Prowlarr's download proxy (<urlBase>/<indexerId>/download?...) is often spelled with
+    another host (localhost / 127.0.0.1 / the machine's name or IP): it's always sent to the configured
+    base, so a result can never make Nimbus contact any other host."""
+    if _same_service(url, base):
+        return url
+    u, b = _web_url(url), _web_url(base)
+    if not u or not b:
+        return None
+    prefix = b.path.rstrip("/")
+    if not re.fullmatch(re.escape(prefix) + r"/[0-9]{1,9}/download", u.path or ""):
+        return None
+    return urllib.parse.urlunsplit((b.scheme, b.netloc, u.path, u.query, ""))
+
+
 def _attach(rows, base):
     now = time.time()
     with _GRABS_LOCK:
@@ -130,7 +160,8 @@ def _attach(rows, base):
         for row in rows:
             dl = row.pop("_dl", None)
             row["grab"] = ""
-            if isinstance(dl, str) and _same_service(dl, base):
+            dl = _rebase(dl, base) if isinstance(dl, str) else None
+            if dl:
                 gid = secrets.token_urlsafe(12)
                 _GRABS[gid] = (dl, now + _GRAB_TTL)
                 row["grab"] = gid
@@ -168,7 +199,7 @@ def grab(config, gid, folder, opener=None):
             data = response.read(_TORRENT_MAX + 1)
     except urllib.error.HTTPError as err:
         loc = err.headers.get("Location", "") if err.headers else ""
-        if 300 <= err.code < 400 and re.match(r"magnet:\?xt=urn:bt(?:ih|mh):[a-z0-9]+(?:&|$)", loc, re.I):
+        if 300 <= err.code < 400 and _MAGNET.match(loc):
             return {"magnet": loc}
         if 300 <= err.code < 400:
             raise ProwlarrError("The indexer redirected the download somewhere Nimbus won't follow.") from None

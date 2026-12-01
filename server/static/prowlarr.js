@@ -32,10 +32,21 @@ window.NimbusProwlarr = (() => {
       <option value="">Any</option>${values.map((v) => `<option>${esc(v)}</option>`).join("")}</select></label>`;
   }
 
-  // Quick filter: a Nimbus filter pill wrapping a native select (keyboard + VoiceOver friendly).
+  // Quick filter: a Nimbus filter pill. The native select is stretched invisibly over the whole pill,
+  // so a click anywhere on it opens the system menu (Safari/WKWebView won't open a select from a
+  // <label> click), the menu is never clipped, and keyboard + VoiceOver keep working.
   function pill(name, label, values) {
-    return `<label class="prow-pill"><span class="prow-pill-k">${label}</span><select name="${name}" aria-label="${label}">
+    return `<label class="prow-pill"><span class="prow-pill-k">${label}</span><span class="prow-pill-v">Any</span><select name="${name}" aria-label="${label}">
       <option value="">Any</option>${values.map((v) => `<option>${esc(v)}</option>`).join("")}</select>${I.down}</label>`;
+  }
+  function syncPills(root) {
+    root.querySelectorAll(".prow-pill select").forEach((sel) => {
+      const v = sel.closest(".prow-pill").querySelector(".prow-pill-v");
+      const opt = sel.options[sel.selectedIndex];
+      const text = opt ? opt.textContent : "";
+      if (v && v.textContent !== text) v.textContent = text;
+      sel.closest(".prow-pill").classList.toggle("is-set", sel.name !== "sort" && !!sel.value && sel.closest(".prow-filters") !== null);
+    });
   }
 
   function number(name, label, step = 1) {
@@ -45,7 +56,7 @@ window.NimbusProwlarr = (() => {
   async function request(path, params, signal) {
     const response = await fetch(`/api/prowlarr/${path}${params ? "?" + new URLSearchParams(params) : ""}`, { cache: "no-store", signal });
     const body = await response.json();
-    if (!response.ok) throw new Error(body.error || "Prowlarr request failed.");
+    if (!response.ok) throw new Error(body.error === "Unknown title" ? "Nimbus couldn't find this title. Refresh the page and try again." : (body.error || "Prowlarr request failed."));
     return body;
   }
 
@@ -90,7 +101,7 @@ window.NimbusProwlarr = (() => {
         <button class="btn btn-accent prow-go" type="submit">${I.search}<span>Search</span></button>
       </form>
       <div class="prow-search-source" hidden>
-        <label class="prow-pill"><span class="prow-pill-k">Search indexer</span><select aria-label="Search indexer">
+        <label class="prow-pill"><span class="prow-pill-k">Search indexer</span><span class="prow-pill-v">Settings default</span><select aria-label="Search indexer">
           <option value="">Settings default</option></select>${I.down}</label>
       </div>
       <form class="prow-filters" hidden>
@@ -99,7 +110,7 @@ window.NimbusProwlarr = (() => {
           ${pill("source", "Source", Object.keys(tags.source))}
           ${pill("range", "HDR", Object.keys(tags.range))}
           ${pill("audio", "Audio", Object.keys(tags.audio))}
-          <label class="prow-pill"><span class="prow-pill-k">Sort</span><select name="sort" aria-label="Sort"><option value="seeds">Most seeders</option><option value="newest">Newest</option><option value="smallest">Smallest</option><option value="largest">Largest</option><option value="indexer">Indexer order</option></select>${I.down}</label>
+          <label class="prow-pill"><span class="prow-pill-k">Sort</span><span class="prow-pill-v">Most seeders</span><select name="sort" aria-label="Sort"><option value="seeds">Most seeders</option><option value="newest">Newest</option><option value="smallest">Smallest</option><option value="largest">Largest</option><option value="indexer">Indexer order</option></select>${I.down}</label>
           <button class="prow-pill prow-more-f" type="button" aria-expanded="false">More filters ${I.down}</button>
           <button class="prow-reset" type="reset" hidden>Reset</button>
         </div>
@@ -237,7 +248,9 @@ window.NimbusProwlarr = (() => {
     query.onsubmit = (event) => { event.preventDefault(); search(); };
     searchIndexer.onchange = search;
     filters.oninput = () => { limit = 50; render(); };
-    filters.onreset = () => requestAnimationFrame(() => { limit = 50; render(); });
+    filters.onreset = () => requestAnimationFrame(() => { limit = 50; syncPills(wrap); render(); });
+    wrap.addEventListener("change", (e) => { if (e.target && e.target.closest && e.target.closest(".prow-pill")) syncPills(wrap); });
+    new MutationObserver(() => syncPills(wrap)).observe(searchSource.querySelector("select"), { childList: true });   // options load later
     more.onclick = () => { limit += 50; render(); };
 
     // Prefer the canonical TMDB name even when a local library entry has an edited display title.
@@ -301,7 +314,7 @@ window.NimbusProwlarr = (() => {
   const MISSING = new Map();   // title id -> Promise of /api/shows/missing
   function missingInfo(t, fresh) {
     if (fresh || !MISSING.has(t.id)) {
-      MISSING.set(t.id, fetch(`/api/shows/missing?id=${encodeURIComponent(t.id)}`, { cache: "no-store" })
+      MISSING.set(t.id, fetch(`/api/shows/missing?id=${encodeURIComponent(t.id)}${t.tmdbId ? `&tmdb=${encodeURIComponent(t.tmdbId)}` : ""}`, { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null)).catch(() => null));
     }
     return MISSING.get(t.id);
@@ -313,7 +326,7 @@ window.NimbusProwlarr = (() => {
   async function missingBanner(t, body) {
     if (!t || t.type !== "show" || !t.available || !body) return;
     const info = await missingInfo(t);
-    if (!info || !info.matched || !info.missingCount || !body.isConnected) return;
+    if (!info || !info.matched || info.inLibrary === false || !info.missingCount || !body.isConnected) return;
     body.querySelector(".md-newep")?.remove();
     const n = info.newCount, total = info.missingCount;
     const head = n ? `${n} new episode${n === 1 ? "" : "s"} available` : `${total} missing episode${total === 1 ? "" : "s"}`;
@@ -328,6 +341,8 @@ window.NimbusProwlarr = (() => {
   }
 
   function openFinder(title, mode, sourceButton) {
+    const inLib = !String(title.id || "").startsWith("tmdb:");   // catalogue shows you don't have use "tmdb:show:<id>"
+    const ref = (extra) => Object.assign({ id: title.id }, title.tmdbId ? { tmdb: title.tmdbId } : {}, extra || {});
     const wrap = h(`<div class="review-wrap"><section class="review prow-sheet prow-finder" role="dialog" aria-modal="true" aria-labelledby="prowf-title">
       <button class="md-close" type="button" data-x aria-label="Close">${I.x}</button>
       <div class="prow-head">
@@ -338,7 +353,7 @@ window.NimbusProwlarr = (() => {
           <a class="btn btn-accent" href="#/settings?section=prowlarr">Open Settings</a>
         </div>
         <div class="prow-pills prow-modes" role="tablist">
-          <button type="button" class="prow-pill" role="tab" data-mode="episodes">Missing episodes</button>
+          <button type="button" class="prow-pill" role="tab" data-mode="episodes">${inLib ? "Missing episodes" : "Episodes"}</button>
           <button type="button" class="prow-pill" role="tab" data-mode="complete">Complete seasons</button>
         </div>
       </div>
@@ -392,7 +407,17 @@ window.NimbusProwlarr = (() => {
       setState("loading", "Checking which episodes you're missing…");
       const info = await missingInfo(title, true);
       if (my !== run) return;
-      if (!info || !info.matched) { setState("empty", "Match this show on TMDB first, so Nimbus knows which episodes exist."); return; }
+      if (!info) { setState("error", "Couldn't load this show's episodes. Try again in a moment."); return; }
+      if (!info.matched) {
+        setState("empty", "Match this show on TMDB first, so Nimbus knows which episodes exist.");
+        if (inLib && typeof openEditor === "function") {
+          const fix = h(`<p class="prow-gempty"><button type="button" class="btn btn-accent">${I.edit || ""}<span>Fix match</span></button></p>`);
+          fix.querySelector("button").onclick = () => { close.click(); openEditor(title); };
+          groups.append(fix);
+        }
+        return;
+      }
+      if (info.inLibrary === false) return allEpisodes(my, info);
       if (!info.missing.length) {
         setState("empty", `You're up to date.${info.next?.airDate ? ` Next: ${epCode(info.next)} on ${niceDate(info.next.airDate)}.` : ""}${info.earlierSeasons?.length ? ` Earlier seasons not in your library: ${info.earlierSeasons.join(", ")} — try Complete seasons.` : ""}`);
         return;
@@ -405,7 +430,7 @@ window.NimbusProwlarr = (() => {
         const go = async () => {
           g.loading();
           try {
-            const r = await request("episode", { id: title.id, season: m.season, episode: m.episode }, ctl.signal);
+            const r = await request("episode", ref({ season: m.season, episode: m.episode }), ctl.signal);
             if (my === run) g.fill(r.results, { empty: "No release of this exact episode yet. Indexers can lag a few hours after airing." });
           } catch (e) { if (my === run && !ctl.signal.aborted) g.fail(e.message); }
         };
@@ -419,12 +444,45 @@ window.NimbusProwlarr = (() => {
         jobs.push(async () => {
           g.loading();
           try {
-            const r = await request("episode", { id: title.id, season: s, episode: eps[0].episode, packs: 1 }, ctl.signal);
+            const r = await request("episode", ref({ season: s, episode: eps[0].episode, packs: 1 }), ctl.signal);
             if (my === run) g.fill(r.results, { empty: "No season pack found yet." });
           } catch (e) { if (my === run && !ctl.signal.aborted) g.fail(e.message); }
         });
       });
       for (const job of jobs) { if (my !== run || ctl.signal.aborted) return; await job(); }   // one at a time: easy on indexers
+    }
+
+    // A show you don't have: every aired episode, by season (newest open), searched only when asked.
+    function allEpisodes(my, info) {
+      const bySeason = new Map();
+      info.missing.forEach((m) => { if (!bySeason.has(m.season)) bySeason.set(m.season, []); bySeason.get(m.season).push(m); });
+      const seasons = [...bySeason.keys()].sort((a, b) => b - a);
+      if (!seasons.length) { setState("empty", "No episodes have aired yet."); return; }
+      setState("", `${info.missingCount} episode${info.missingCount === 1 ? "" : "s"} across ${seasons.length} season${seasons.length === 1 ? "" : "s"} · search the ones you want`);
+      seasons.forEach((sn, idx) => {
+        const eps = bySeason.get(sn).slice().sort((a, b) => b.episode - a.episode);
+        const sec = h(`<details class="prow-season"${idx === 0 ? " open" : ""}><summary><b>${sn === 0 ? "Specials" : `Season ${sn}`}</b><span>${eps.length} episode${eps.length === 1 ? "" : "s"}</span></summary><div class="prow-season-body"></div></details>`);
+        const body = sec.querySelector(".prow-season-body");
+        if (sn > 0) {
+          const pk = group(`Season ${sn} pack`, "Every episode of the season in one download");
+          pk.idle("Search season pack", async () => {
+            pk.loading();
+            try { const r = await request("episode", ref({ season: sn, episode: eps[eps.length - 1].episode, packs: 1 }), ctl.signal); if (my === run) pk.fill(r.results, { empty: "No season pack found. Try Complete seasons." }); }
+            catch (e) { if (my === run && !ctl.signal.aborted) pk.fail(e.message); }
+          });
+          body.append(pk);
+        }
+        eps.forEach((m) => {
+          const g = group(`${esc(epCode(m))}${m.title ? ` · ${esc(m.title)}` : ""}${m.new ? ` <span class="prow-new">New</span>` : ""}`, m.airDate ? `Aired ${esc(niceDate(m.airDate))}` : "");
+          g.idle("Search", async () => {
+            g.loading();
+            try { const r = await request("episode", ref({ season: m.season, episode: m.episode }), ctl.signal); if (my === run) g.fill(r.results, { empty: "No release of this exact episode found." }); }
+            catch (e) { if (my === run && !ctl.signal.aborted) g.fail(e.message); }
+          });
+          body.append(g);
+        });
+        groups.append(sec);
+      });
     }
 
     async function complete(my) {
@@ -442,7 +500,7 @@ window.NimbusProwlarr = (() => {
         }
       };
       try {
-        const r = await request("complete", { id: title.id }, ctl.signal);
+        const r = await request("complete", ref(), ctl.signal);
         if (my !== run) return;
         paint(r);
         const n = r.groups.reduce((a, g) => a + g.results.length, 0);
@@ -453,7 +511,7 @@ window.NimbusProwlarr = (() => {
             const b = h(`<button type="button" class="prow-pill">S${String(s).padStart(2, "0")}</button>`);
             b.onclick = async () => {
               b.disabled = true; b.classList.add("on");
-              try { const x = await request("complete", { id: title.id, season: s }, ctl.signal); if (my === run) paint({ groups: x.groups.filter((g) => g.key === `s${s}`) }, true); }
+              try { const x = await request("complete", ref({ season: s }), ctl.signal); if (my === run) paint({ groups: x.groups.filter((g) => g.key === `s${s}`) }, true); }
               catch (e) { setState("error", e.message); }
             };
             extra.append(b);
@@ -479,7 +537,7 @@ window.NimbusProwlarr = (() => {
         wrap.querySelector(".prow-setup a").focus();
         return;
       }
-      show(mode === "complete" ? "complete" : "episodes");
+      show(mode === "complete" || (!inLib && mode !== "episodes") ? "complete" : "episodes");
     }).catch((e) => { if (!ctl.signal.aborted) setState("error", e.message); });
   }
 

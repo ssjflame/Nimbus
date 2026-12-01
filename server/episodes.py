@@ -24,13 +24,14 @@ def _date(value):
 
 
 # ---------------------------------------------------------------- missing episodes
-def missing(show, seasons, local_eps, today=None):
+def missing(show, seasons, local_eps, today=None, all_aired=False):
     """show: TMDB /tv/{id} payload. seasons: {season_number: TMDB /tv/{id}/season/{n} payload}.
     local_eps: iterable of (season, episode) on disk. Returns the summary the page shows.
 
     Counted as missing: gaps inside seasons you have, and everything aired after your newest
     episode (including newer seasons). Whole earlier seasons you never had are listed separately
-    so a show you started at season 10 doesn't shout "300 missing"."""
+    so a show you started at season 10 doesn't shout "300 missing".
+    all_aired=True (a show you don't have at all): every aired episode is listed."""
     today = today or datetime.date.today()
     have = {(int(s), int(e)) for s, e in local_eps}
     have_seasons = {s for s, _ in have}
@@ -62,7 +63,7 @@ def missing(show, seasons, local_eps, today=None):
             continue
         after_newest = newest is not None and (sn, en) > newest
         in_owned = sn in have_seasons
-        if not (after_newest or in_owned):
+        if not (after_newest or in_owned or all_aired):
             earlier.add(sn)
             continue
         out.append({"season": sn, "episode": en, "title": ep.get("name") or "", "airDate": d.isoformat(),
