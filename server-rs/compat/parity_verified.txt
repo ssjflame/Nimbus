@@ -75,3 +75,5 @@
 /api/p2p/status	p2p
 /api/p2p/settings	p2p
 /api/browse	accounts
+/api/link/*	linked
+/linked/	linked
