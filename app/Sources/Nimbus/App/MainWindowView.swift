@@ -19,6 +19,10 @@ struct MainWindowView: View {
                 content
                 if let player = model.player {
                     PlayerView(model: player)
+                        // A new PlayerModel must get a new video view: SwiftUI would otherwise reuse the old
+                        // MPVMetalView (makeNSView not called again) and the new player never attaches to a layer
+                        // — a black screen that never starts.
+                        .id(ObjectIdentifier(player))
                         .transition(.opacity)
                         .zIndex(1)
                 }

@@ -116,6 +116,9 @@ final class PlayerModel: ObservableObject {
     private var pausedForCache = false
     /// mpv reached the end of the file (keep-open: it sits paused-ish on the last frame).
     private var atEnd = false
+    /// The item `finishedItem` already handled: both `eof-reached` and END_FILE(eof) can report the same ending,
+    /// and handling it twice skipped an episode (or closed the player after auto-playing the next one).
+    private var finishedItemId: String?
     private var isSeeking = false
     private var loadTask: Task<Void, Never>?
     private var markersRefetchedLate = false
@@ -201,6 +204,7 @@ final class PlayerModel: ObservableObject {
         mpv?.set("video-crop", "")
         pausedForCache = false
         atEnd = false
+        finishedItemId = nil
         updateSleepGuard()
         isSeeking = false
         cachePercent = nil
@@ -265,7 +269,7 @@ final class PlayerModel: ObservableObject {
         case "eof-reached":
             // keep-open=yes: mpv pauses on the last frame instead of ending the file
             if (value as? Bool) == true { atEnd = true; updateSleepGuard(); finishedItem() }
-            else if (value as? Bool) == false, atEnd { atEnd = false; updateSleepGuard() }
+            else if (value as? Bool) == false, atEnd { atEnd = false; finishedItemId = nil; updateSleepGuard() }
         case "sub-delay":
             if let v = value as? Double { subDelay = v }
         case "video-params/primaries":
@@ -785,6 +789,8 @@ final class PlayerModel: ObservableObject {
     }
 
     private func finishedItem() {
+        guard finishedItemId != item.id else { return }
+        finishedItemId = item.id
         reportProgress("ended", forcePosition: duration)
         if hasNext && !creditsDismissed {
             playNext()
@@ -1249,6 +1255,7 @@ final class PlayerModel: ObservableObject {
         hideTimer?.invalidate()
         subMarginTimer?.invalidate(); debugTimer?.invalidate()
         countdownTimer?.invalidate()
+        osdTimer?.invalidate(); styleOverrideTimer?.invalidate()
         watchdog?.cancel()
         markerTask?.cancel()
         loadTask?.cancel()
