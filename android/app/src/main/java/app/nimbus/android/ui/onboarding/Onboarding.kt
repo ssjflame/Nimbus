@@ -358,7 +358,7 @@ private fun Connect(
             checking = null
             if (good != null) { picked = s.copy(urls = listOf(good) + s.urls.filter { it != good }); onAddress(good) }
             else if (s.urls.none { it.startsWith("http://") }) { picked = s; onError("${s.name} only accepts secure connections. Scan the QR code shown on it to connect.") }
-            else { picked = null; onError("Found ${s.name}, but $why. On that computer open Nimbus → Settings → Remote access and switch on \"Home Wi-Fi\", then tap it again.") }
+            else { picked = null; onError("Found ${s.name}, but $why. On that computer open Nimbus → Settings → Devices & sharing → Remote access and switch on \"Home Wi-Fi\", then tap it again.") }
         }
     }
     val found by remember { Discovery.servers(ctx) }.collectAsState(initial = emptyList())
@@ -384,8 +384,8 @@ private fun Connect(
     val p = picked
     Header(
         if (p != null) "Connect to ${p.name}" else "Connect to your server",
-        if (p != null) "On ${p.name} open Settings → Account → Add a device, then type the 6-digit code it shows."
-        else "On the server open Settings → Account → Add a device. Scan its QR code or type the 6-digit code.", onBack,
+        if (p != null) "On ${p.name} open Settings → Devices & sharing → Add one of my devices, then type the 6-digit code it shows."
+        else "On the server open Settings → Devices & sharing → Add one of my devices. Scan its QR code or type the 6-digit code.", onBack,
     )
     if (found.isNotEmpty()) {
         Text("ON THIS WI-FI", Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 8.dp), color = Nimbus.Faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
