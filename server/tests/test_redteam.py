@@ -360,7 +360,10 @@ try:
     check("profiles per person are capped", n_prof <= 10, n_prof)
     made = sum(m("POST", "/api/lists?p=" + mp, {"action": "create", "title": "L%d" % i})[0] == 200 for i in range(70))
     check("lists per profile are capped", made <= 50, made)
-    s, j, _ = m("POST", "/api/state?p=" + mp, {"progress": {("movies/x%d.mp4" % i): {"t": 1, "d": 2} for i in range(60000)}})
+    try:   # 2.3 MB: refused before it is read, so the server may hang up while it is still being sent (macOS)
+        m("POST", "/api/state?p=" + mp, {"progress": {("movies/x%d.mp4" % i): {"t": 1, "d": 2} for i in range(60000)}})
+    except OSError:
+        pass
     kb = sum(os.path.getsize(p) for p in glob.glob(data + "/state/*")) // 1024
     check("state can't be bloated", kb < 6000, kb)
 
