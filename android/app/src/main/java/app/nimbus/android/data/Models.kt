@@ -85,7 +85,9 @@ data class Row(val key: String, val title: String, val items: List<Title>, val t
 
 data class Profile(val id: String, val name: String, val color: Int, val face: Int, val kids: Boolean, val avatar: String? = null, val locked: Boolean = false)
 
-data class ServerInfo(val id: String, val name: String, val fingerprint: String?, val urls: List<String> = emptyList())
+/** `p2pId` / `p2pRelay`: the zero-setup tunnel to this server (iroh), when it offers one. */
+data class ServerInfo(val id: String, val name: String, val fingerprint: String?, val urls: List<String> = emptyList(),
+                      val p2pId: String? = null, val p2pRelay: String? = null)
 
 data class AuthResult(val token: String, val userName: String, val role: String, val server: ServerInfo?)
 

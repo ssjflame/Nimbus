@@ -123,6 +123,7 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
     private fun serverInfo(it: JsonObject) = ServerInfo(
         it.s("id") ?: "", it.s("name") ?: "Nimbus", PairLink.normalizeFingerprint(it.s("fingerprint")),
         it["urls"].arr().mapNotNull { u -> u.obj()?.s("url")?.trimEnd('/') },
+        Failover.cleanId(it["p2p"].obj()?.s("id")), it["p2p"].obj()?.get("relays").arr().firstNotNullOfOrNull { r -> r.str()?.takeIf { x -> x.startsWith("http") } },
     )
 
     /** The server's id, name, certificate fingerprint and every address it can be reached on (home Wi-Fi first). */

@@ -21,6 +21,7 @@ data class Session(
     val profileAvatar: String? = null,
     val urls: List<String> = emptyList(),          // every address of the server (home Wi-Fi, internet, Tailscale): the app uses whichever answers
     val prefs: Map<String, String> = emptyMap(),   // appearance + advanced settings, e.g. accent, bar, gridCard, subSize
+    val p2pId: String? = null, val p2pRelay: String? = null,   // zero-setup tunnel (iroh): used when no address answers
 ) {
     fun pref(key: String, default: String): String = prefs[key] ?: default
     fun flag(key: String, default: Boolean): Boolean = prefs[key]?.let { it == "1" } ?: default
@@ -53,6 +54,7 @@ class SessionStore(private val ctx: Context, private val scope: CoroutineScope, 
             profileKids = p[k("profileKids")] == "1", gridColumns = p[k("gridColumns")]?.toIntOrNull() ?: 0,
             profileAvatar = p[k("profileAvatar")],
             urls = (p[k("urls")] ?: "").split('\n').filter { it.startsWith("http") },
+            p2pId = p[k("p2pId")], p2pRelay = p[k("p2pRelay")],
             prefs = (p[k("prefs")] ?: "").split('\n').mapNotNull { l -> l.indexOf('=').takeIf { it > 0 }?.let { l.substring(0, it) to l.substring(it + 1) } }.toMap(),
         )
     }
@@ -70,6 +72,7 @@ class SessionStore(private val ctx: Context, private val scope: CoroutineScope, 
                 put("profileKids", if (s.profileKids) "1" else null); put("gridColumns", s.gridColumns.toString())
                 put("profileAvatar", s.profileAvatar)
                 put("urls", s.urls.joinToString("\n").ifEmpty { null })
+                put("p2pId", s.p2pId); put("p2pRelay", s.p2pRelay)
                 put("prefs", s.prefs.entries.joinToString("\n") { it.key + "=" + it.value.replace("\n", " ") })
             }
         }

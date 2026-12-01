@@ -19,6 +19,7 @@ data class SavedServer(
     val profileUuid: String?, val pColor: String?, val pFace: String?,
     /** Relay bookkeeping for the roaming profile: cursors per direction and the changes already carried across. */
     val cursors: Map<String, String> = emptyMap(), val relayed: List<String> = emptyList(),
+    val p2pId: String? = null, val p2pRelay: String? = null,
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("key", key); put("baseUrl", baseUrl); put("token", token); put("fingerprint", fingerprint); put("serverName", serverName)
@@ -26,12 +27,14 @@ data class SavedServer(
         put("profileId", profileId); put("profileName", profileName); put("profileAvatar", profileAvatar); put("profileKids", profileKids)
         put("profileUuid", profileUuid); put("pColor", pColor); put("pFace", pFace)
         put("cursors", JsonObject(cursors.mapValues { JsonPrimitive(it.value) })); put("relayed", JsonArray(relayed.map { JsonPrimitive(it) }))
+        put("p2pId", p2pId); put("p2pRelay", p2pRelay)
     }
 
     /** The session to switch to; device id and this device's own settings stay as they are. */
     fun toSession(now: Session): Session = now.copy(
         baseUrl = baseUrl, token = token, fingerprint = fingerprint, serverName = serverName, serverId = serverId, userName = userName, role = role,
         urls = urls, profileId = profileId, profileName = profileName, profileAvatar = profileAvatar, profileKids = profileKids,
+        p2pId = p2pId, p2pRelay = p2pRelay,
         prefs = now.prefs + listOfNotNull(pColor?.let { "pColor" to it }, pFace?.let { "pFace" to it }),
     )
 
@@ -39,14 +42,15 @@ data class SavedServer(
         fun keyOf(s: Session): String = s.serverId?.takeIf { it.isNotEmpty() } ?: (s.baseUrl ?: "")
 
         fun of(s: Session, uuid: String?, old: SavedServer?): SavedServer? {
-            val base = s.baseUrl ?: return null
             val token = s.token ?: return null
             if (s.standalone) return null       // "Nimbus on this phone" isn't a server to sign in to
+            // never the tunnel's local address (its port changes): a real one, the tunnel is opened again when needed
+            val base = s.baseUrl?.takeIf { !Failover.isTunnel(it) } ?: Failover.keep(s.urls).firstOrNull() ?: s.baseUrl ?: return null
             return SavedServer(
                 keyOf(s), base, token, s.fingerprint, s.serverName, s.serverId, s.userName, s.role, s.urls,
                 s.profileId, s.profileName, s.profileAvatar, s.profileKids,
                 uuid ?: (if (old != null && old.profileId == s.profileId) old.profileUuid else null), s.prefs["pColor"], s.prefs["pFace"],
-                old?.cursors ?: emptyMap(), old?.relayed ?: emptyList(),
+                old?.cursors ?: emptyMap(), old?.relayed ?: emptyList(), s.p2pId, s.p2pRelay,
             )
         }
 
@@ -58,7 +62,7 @@ data class SavedServer(
                 o["urls"].arr().mapNotNull { it.str() }, o.s("profileId"), o.s("profileName"), o.s("profileAvatar"), o["profileKids"].bool(),
                 o.s("profileUuid"), o.s("pColor"), o.s("pFace"),
                 o["cursors"].obj()?.mapNotNull { (k, v) -> v.str()?.let { k to it } }?.toMap() ?: emptyMap(),
-                o["relayed"].arr().mapNotNull { it.str() },
+                o["relayed"].arr().mapNotNull { it.str() }, Failover.cleanId(o.s("p2pId")), o.s("p2pRelay"),
             )
         }
     }

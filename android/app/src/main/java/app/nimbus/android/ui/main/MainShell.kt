@@ -125,7 +125,9 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
     var stack by rememberSaveable { mutableStateOf(listOf<String>()) }     // details opened from details keep a back stack
     val data = remember(session.profileId) { BrowseData() }
 
-    LaunchedEffect(data, app.libraryVersion.value, data.reload) {
+    // reloads when the app moves to another address of the server (home Wi-Fi ↔ mobile data ↔ the tunnel) too, so a
+    // screen that couldn't load a moment ago fills in by itself
+    LaunchedEffect(data, app.libraryVersion.value, data.reload, session.baseUrl) {
         app.sync?.onChange = { data.version++ }
         val api = app.api ?: return@LaunchedEffect
         // a sign-in that the server no longer accepts goes back to the sign-in screen; an unreachable server keeps what is
