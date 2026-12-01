@@ -8,6 +8,10 @@ on:
         description: "Short run (smaller library, fewer repeats)"
         type: boolean
         default: false
+      big:
+        description: "Titles in the big library (default 2000)"
+        type: string
+        default: ""
 
 concurrency:
   group: bench-server-rs-${{ github.ref }}
@@ -39,6 +43,7 @@ jobs:
         working-directory: server-rs
         env:
           BENCH_QUICK: ${{ inputs.quick && '1' || '' }}
+          BENCH_BIG: ${{ inputs.big }}
         run: python3 bench/bench.py
       - name: The numbers again, as JSON (for reading back from the log)
         if: always()

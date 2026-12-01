@@ -284,7 +284,7 @@ pub fn on_scan(titles: &[Value]) -> usize {
 }
 
 fn library_titles(app: &App) -> Vec<Value> {
-    app.lib.scan()["titles"].as_array().cloned().unwrap_or_default()
+    app.lib.scan_shared()["titles"].as_array().cloned().unwrap_or_default()
 }
 
 fn reconcile(app: &App) {

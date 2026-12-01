@@ -171,6 +171,15 @@ fn peers(status: Option<&str>) -> Vec<Value> {
     peers_map(&mut s).values().filter(|p| status.map(|w| p["status"] == w).unwrap_or(true)).cloned().collect()
 }
 
+/// Whether any linked device is active (when none is, `merge` returns the scan unchanged).
+pub fn any_active() -> bool {
+    if app().is_none() {
+        return false;
+    }
+    let mut s = st();
+    peers_map(&mut s).values().any(active)
+}
+
 fn peer(pid: &str) -> Option<Value> {
     let mut s = st();
     peers_map(&mut s).get(pid).cloned()
@@ -721,7 +730,7 @@ fn is_shared(t: &Value, pid: &str, sh: &Value) -> bool {
 }
 
 fn local_titles() -> Vec<Value> {
-    app().map(|a| a.lib.scan_local()["titles"].as_array().cloned().unwrap_or_default()).unwrap_or_default()
+    app().map(|a| a.lib.scan_local_shared().0["titles"].as_array().cloned().unwrap_or_default()).unwrap_or_default()
 }
 
 /// Own titles that have a file and are shared with this peer (never anything merged in from other peers).

@@ -451,7 +451,10 @@ type RootCache = HashMap<(String, PathBuf, String), (f64, Vec<Value>, Value)>;
 #[derive(Default)]
 struct Cache {
     at: f64,
-    val: Option<Value>,
+    /// shared, never mutated once stored: readers take an `Arc` instead of deep-copying thousands of titles
+    val: Option<Arc<Value>>,
+    /// bumped every time `val` is replaced (lets answers built from a scan be cached until the next one)
+    stamp: u64,
     secs: f64,
     gen: u64,
     bg: bool,
@@ -642,13 +645,34 @@ impl Library {
         crate::linked::merge(self.scan_local())
     }
 
+    /// The same as `scan`, without copying: with no linked device online it is the cached scan itself. Read-only.
+    pub fn scan_shared(&self) -> Arc<Value> {
+        let (v, _) = self.scan_shared_stamped();
+        v
+    }
+
+    /// `scan_shared` plus a stamp that changes whenever the answer may have (a new scan, or linked devices online).
+    /// `None` stamp = not cacheable (titles from linked devices merged in).
+    pub fn scan_shared_stamped(&self) -> (Arc<Value>, Option<u64>) {
+        let (v, stamp) = self.scan_local_shared();
+        if crate::linked::any_active() {
+            return (Arc::new(crate::linked::merge((*v).clone())), None);
+        }
+        (v, Some(stamp))
+    }
+
     /// This server's own library, without linked devices' titles (what linked devices are given).
     pub fn scan_local(&self) -> Value {
+        (*self.scan_local_shared().0).clone()
+    }
+
+    /// `scan_local` without copying, with the scan's stamp.
+    pub fn scan_local_shared(&self) -> (Arc<Value>, u64) {
         let mut c = self.inner.cache.lock().unwrap_or_else(|e| e.into_inner());
         let t = now();
         if let Some(v) = &c.val {
             if t - c.at < 3.0 {
-                return v.clone();
+                return (v.clone(), c.stamp);
             }
             if c.secs > SCAN_SLOW {
                 let v = v.clone();
@@ -661,19 +685,20 @@ impl Library {
                         let t0 = now();
                         let val = inner.do_scan(&mut rc);
                         crate::titlerequests::on_scan(val["titles"].as_array().map(|a| a.as_slice()).unwrap_or(&[]));
-        crate::markers::on_scan(val["titles"].as_array().map(|a| a.as_slice()).unwrap_or(&[]));
+                        crate::markers::on_scan(val["titles"].as_array().map(|a| a.as_slice()).unwrap_or(&[]));
                         let mut c = inner.cache.lock().unwrap_or_else(|e| e.into_inner());
                         if c.gen == gen {
                             c.at = now();
                             c.secs = now() - t0;
-                            c.val = Some(val);
+                            c.val = Some(Arc::new(val));
+                            c.stamp += 1;
                             c.roots = rc;
                         }
                         c.bg = false;
                         c.bg_at = now();
                     });
                 }
-                return v;
+                return (v, c.stamp);
             }
         }
         let mut rc = std::mem::take(&mut c.roots);
@@ -684,8 +709,10 @@ impl Library {
         c.roots = rc;
         c.at = now();
         c.secs = now() - t;
+        let val = Arc::new(val);
         c.val = Some(val.clone());
-        val
+        c.stamp += 1;
+        (val, c.stamp)
     }
 
     /// Forget the cached scan (after anything that adds, edits or renames files).
@@ -694,6 +721,7 @@ impl Library {
         let mut c = self.inner.cache.lock().unwrap_or_else(|e| e.into_inner());
         c.at = 0.0;
         c.val = None;
+        c.stamp += 1;
         c.roots.clear();
         c.gen += 1;
     }
@@ -1523,6 +1551,35 @@ pub fn srt_to_vtt(text: &str) -> String {
 
 // ---- HTTP endpoints (plugged in through routes.rs) ----
 
+/// What a serialised /api/library answer depends on.
+#[derive(Clone, PartialEq, Eq)]
+struct LibKey {
+    stamp: u64,
+    meta: u64,
+    pending: usize,
+    slot: u64,
+    can_manage: bool,
+    can_admin: bool,
+    can_delete: bool,
+}
+
+fn lib_cache() -> &'static Mutex<Vec<(LibKey, Arc<Vec<u8>>)>> {
+    static C: OnceLock<Mutex<Vec<(LibKey, Arc<Vec<u8>>)>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn lib_cache_get(k: &LibKey) -> Option<Arc<Vec<u8>>> {
+    lib_cache().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(kk, _)| kk == k).map(|(_, b)| b.clone())
+}
+
+fn lib_cache_put(k: LibKey, b: Vec<u8>) {
+    let mut c = lib_cache().lock().unwrap_or_else(|e| e.into_inner());
+    // only answers for the current scan / meta are worth keeping; at most one per kind of caller
+    c.retain(|(kk, _)| kk.stamp == k.stamp && kk.meta == k.meta && kk.slot == k.slot && kk != &k);
+    c.truncate(7);
+    c.push((k, Arc::new(b)));
+}
+
 pub fn endpoints(c: &crate::routes::Ctx) -> Option<crate::http::Resp> {
     if !(c.get() && matches!(c.path, "/api/library" | "/api/library/sizes")) {
         return None;
@@ -1541,15 +1598,28 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
     let (owner, p) = (c.owner.clone(), c.p.clone());
     if c.get() {
         if path == "/api/library" {
-            let mut lib = app.lib.scan();
+            let can_admin = if a.active { a.can("settings") } else { can_manage }; // accounts.py can_admin: perms["settings"] (device limits apply)
+            let can_delete = if a.active { a.can("delete") } else { can_manage };
+            let (scan, stamp) = app.lib.scan_shared_stamped();
+            // The answer only changes with a new scan, new cached ratings/tags, or the caller's rights: reuse the
+            // serialised bytes until one of those changes (and at least every 10 s, so missing ratings get queued
+            // again). Saves a deep copy, the meta layer and serialising thousands of titles on every request.
+            let key = stamp.map(|st| LibKey { stamp: st, meta: app.cat.meta_gen(), pending: app.cat.meta_pending(), slot: (now() / 10.0) as u64, can_manage, can_admin, can_delete });
+            if let Some(k) = &key {
+                if let Some(b) = lib_cache_get(k) {
+                    return Ok(Resp { status: 200, headers: Resp::json(&Value::Null, 200).headers, body: crate::http::Body::Bytes((*b).clone()) });
+                }
+            }
+            let mut lib = (*scan).clone();
+            drop(scan);
             lib["artPending"] = json!(0);
             // cached age ratings / tags / counts on top of the scan, as the Python server does (libmeta.rs)
             let pending = crate::libmeta::layer(&app.cat, &mut lib);
             lib["ratingPending"] = json!(pending);
             lib["canManage"] = json!(can_manage);
             // server settings (owner / co-owner once accounts exist) and deleting from the library
-            lib["canAdmin"] = json!(if a.active { a.can("settings") } else { can_manage }); // accounts.py can_admin: perms["settings"] (device limits apply)
-            lib["canDelete"] = json!(if a.active { a.can("delete") } else { can_manage });
+            lib["canAdmin"] = json!(can_admin);
+            lib["canDelete"] = json!(can_delete);
             lib["version"] = json!(crate::APP_VERSION);
             lib["online"] = json!(true);
             if !can_manage {
@@ -1563,7 +1633,14 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
                 lib["reviewCount"] = json!(groups);
                 lib["reviewFiles"] = json!(files);
             }
-            return Ok(Resp::json(&lib, 200));
+            let resp = Resp::json(&lib, 200);
+            if let (Some(mut k), crate::http::Body::Bytes(b)) = (key, &resp.body) {
+                // the meta layer may have just queued look-ups (pending changed): key on the state after it
+                k.meta = app.cat.meta_gen();
+                k.pending = app.cat.meta_pending();
+                lib_cache_put(k, b.clone());
+            }
+            return Ok(resp);
         }
         if path == "/api/library/sizes" {
             // per-title / per-episode file sizes for Library -> Select

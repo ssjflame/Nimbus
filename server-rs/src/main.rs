@@ -482,6 +482,8 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
         }
     };
     let range = headers.get("range").cloned();
+    let accept_enc = headers.get("accept-encoding").cloned().unwrap_or_default();
+    let peer_ip = peer.clone();
     let req = Req {
         method,
         path: percent_decode(parts.uri.path(), false),
@@ -510,8 +512,56 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
     }
     match resp.body {
         Body::File { path, cache } => send_file(path, cache, range, head, resp.headers).await,
-        Body::Bytes(data) => plain(resp.status, resp.headers, data, head),
+        Body::Bytes(data) => {
+            let (headers, data) = maybe_gzip(resp.status, resp.headers, data, head, &accept_enc, &peer_ip);
+            plain(resp.status, headers, data, head)
+        }
         Body::Stream(reader) => send_stream(resp.status, resp.headers, reader, head),
+    }
+}
+
+/// Big text answers (the library, catalogue rows) are gzipped for clients on other devices that accept it: a
+/// 2,000-title library is several MB of JSON and a tenth of that compressed. Never on this computer (loopback has no
+/// bandwidth to save), never twice, never for small answers. The body the client reads is unchanged.
+fn maybe_gzip(status: u16, mut headers: Vec<(String, String)>, data: Vec<u8>, head: bool, accept: &str, peer: &str) -> (Vec<(String, String)>, Vec<u8>) {
+    const MIN: usize = 32 * 1024;
+    if head || status != 200 || data.len() < MIN || peer.starts_with("127.") || peer == "::1" {
+        return (headers, data);
+    }
+    let gz_ok = accept.split(',').any(|p| {
+        let mut it = p.split(';');
+        let name = it.next().unwrap_or("").trim();
+        let q0 = it.any(|x| matches!(x.trim().replace(' ', "").as_str(), "q=0" | "q=0.0" | "q=0.00" | "q=0.000"));
+        name.eq_ignore_ascii_case("gzip") && !q0
+    });
+    if !gz_ok {
+        return (headers, data);
+    }
+    let mut textual = false;
+    for (k, v) in headers.iter() {
+        if k.eq_ignore_ascii_case("content-encoding") {
+            return (headers, data);
+        }
+        if k.eq_ignore_ascii_case("content-type") {
+            let v = v.to_ascii_lowercase();
+            textual = v.starts_with("application/json") || v.starts_with("text/") || v.starts_with("application/javascript") || v.starts_with("image/svg");
+        }
+    }
+    if !textual {
+        return (headers, data);
+    }
+    use std::io::Write;
+    let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(data.len() / 6), flate2::Compression::fast());
+    if enc.write_all(&data).is_err() {
+        return (headers, data);
+    }
+    match enc.finish() {
+        Ok(z) if z.len() < data.len() => {
+            headers.push(("Content-Encoding".into(), "gzip".into()));
+            headers.push(("Vary".into(), "Accept-Encoding".into()));
+            (headers, z)
+        }
+        _ => (headers, data),
     }
 }
 
@@ -711,5 +761,25 @@ mod tests {
         assert_eq!(parse_range("bytes=0-5000", 1000), Ok(Some((0, 999))));
         assert_eq!(parse_range("bytes=1000-", 1000), Err(()));
         assert_eq!(parse_range("items=0-1", 1000), Ok(None));
+    }
+
+    #[test]
+    fn gzip_only_big_text_for_other_devices() {
+        let json_h = || vec![("Content-Type".to_string(), "application/json; charset=utf-8".to_string())];
+        let big: Vec<u8> = format!("[{}]", vec!["{\"title\":\"Night Orbit\"}"; 4000].join(",")).into_bytes();
+        let (h, z) = maybe_gzip(200, json_h(), big.clone(), false, "gzip, deflate, br", "192.168.1.20");
+        assert!(h.iter().any(|(k, v)| k == "Content-Encoding" && v == "gzip"));
+        assert!(z.len() < big.len() / 5);
+        use std::io::Read;
+        let mut back = vec![];
+        flate2::read::GzDecoder::new(&z[..]).read_to_end(&mut back).unwrap();
+        assert_eq!(back, big);
+        // this computer, small answers, no gzip in Accept-Encoding, gzip;q=0, not text, HEAD: unchanged
+        assert_eq!(maybe_gzip(200, json_h(), big.clone(), false, "gzip", "127.0.0.1").1, big);
+        assert_eq!(maybe_gzip(200, json_h(), b"{}".to_vec(), false, "gzip", "10.0.0.2").1, b"{}".to_vec());
+        assert_eq!(maybe_gzip(200, json_h(), big.clone(), false, "br", "10.0.0.2").1, big);
+        assert_eq!(maybe_gzip(200, json_h(), big.clone(), false, "gzip;q=0", "10.0.0.2").1, big);
+        assert_eq!(maybe_gzip(200, vec![("Content-Type".into(), "video/mp4".into())], big.clone(), false, "gzip", "10.0.0.2").1, big);
+        assert_eq!(maybe_gzip(200, json_h(), big.clone(), true, "gzip", "10.0.0.2").1, big);
     }
 }

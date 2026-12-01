@@ -380,7 +380,7 @@ fn build_plan(app: &App, items: Option<&Value>, scope: &Value) -> Result<Plan, S
     if wanted.len() > 5000 {
         return Err("Too many items at once.".into());
     }
-    let scan = app.lib.scan();
+    let scan = app.lib.scan_shared();
     let none = vec![];
     let titles = scan.get("titles").and_then(|v| v.as_array()).unwrap_or(&none);
     let planner = Planner::new(app, titles);
@@ -620,7 +620,7 @@ fn execute(app: &App, items: Option<&Value>, confirm: Option<&Value>, token: Opt
     if typed.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase() != phrase.to_lowercase() {
         return Err(format!("Type \"{}\" to confirm.", phrase));
     }
-    let scan = app.lib.scan();
+    let scan = app.lib.scan_shared();
     let planner = Planner::new(app, scan.get("titles").and_then(|v| v.as_array()).map(|a| a.as_slice()).unwrap_or(&[]));
     let (mut done, mut failed): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
     let (mut freed, mut trashed, mut removed) = (0u64, 0u64, 0u64);

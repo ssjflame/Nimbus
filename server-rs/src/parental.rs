@@ -1023,13 +1023,13 @@ pub fn title_for_ref(app: &App, reference: &str) -> Option<Value> {
     if r.is_empty() {
         return None;
     }
-    let lib = app.lib.scan();
+    let lib = app.lib.scan_shared();
     if r.starts_with(crate::linked::ID_PREFIX) {
         return crate::linked::title_for_ref(lib["titles"].as_array().map(|a| a.as_slice()).unwrap_or(&[]), reference);
     }
-    let mut best: Option<Value> = None;
+    let mut best: Option<&Value> = None;
     let mut best_len: i64 = -1;
-    for t in lib["titles"].as_array().cloned().unwrap_or_default() {
+    for t in lib["titles"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
         let mut ids: Vec<String> = vec![];
         if let Some(i) = t.get("id").and_then(|v| v.as_str()) {
             ids.push(i.to_string());
@@ -1044,16 +1044,16 @@ pub fn title_for_ref(app: &App, reference: &str) -> Option<Value> {
                 continue;
             }
             if i == r {
-                return Some(t);
+                return Some(t.clone());
             }
             let base = i.split("/~show/").next().unwrap_or("").to_string();
             if (r == base || r.starts_with(&format!("{}/", base))) && (base.len() as i64) > best_len {
                 best_len = base.len() as i64;
-                best = Some(t.clone());
+                best = Some(t);
             }
         }
     }
-    best
+    best.cloned()
 }
 
 /// Is a title addressed by library id / file path / TMDB id visible to this request? Unknown refs fail closed.
