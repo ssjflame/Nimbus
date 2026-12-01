@@ -7,6 +7,8 @@
 //!   POST /api/stream/start   {video, quality, audio, channels, subs: {burn: idx}, start, kbps, client}
 //!   GET  /api/stream/<id>/master.m3u8 | video.m3u8 | seg-<n>.ts
 //!   POST /api/stream/stop    {session}
+//!   Auto (adaptive): the master lists a ladder; each step has v-<name>.m3u8 and s-<name>-<n>.ts and is converted
+//!   only while a player is asking for it (all steps cut at the same 4 s boundaries, so players switch cleanly).
 //!   GET  /api/stream/qualities?video=   GET|POST /api/stream/settings   GET /api/stream/status
 use crate::http::Resp;
 use crate::util::{now, quote, read_json, token_urlsafe, truthy, write_json};
@@ -24,6 +26,8 @@ const IDLE_KILL: f64 = 45.0; // seconds without a request -> stop ffmpeg (the se
 const IDLE_DROP: f64 = 600.0; // seconds without a request -> forget the session and delete its files
 const AHEAD: i64 = 40; // segments ffmpeg may run ahead of the viewer before it is paused (~2.5 min)
 const BEHIND: i64 = 15; // segments kept behind the viewer
+const GRACE: f64 = 8.0; // adaptive: seconds a step nobody asks for any more keeps converting
+const AUTO_STEPS: [&str; 4] = ["480p", "720p", "1080p", "2160p"];
 const WAIT: f64 = 40.0; // seconds a segment request waits for ffmpeg
 const TEXT_SUB_CODECS: [&str; 7] = ["subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"];
 
@@ -169,8 +173,230 @@ struct Session {
     ch: i64,
     ab: i64,
     fps: f64,
+    /// "seg-" for a single stream, "s-<step>-" for a step of an adaptive ladder
+    prefix: String,
     run: Mutex<Run>,
     last: Mutex<f64>,
+}
+
+/// Auto: one viewer, several steps of the same film. Only the step a player is asking for is converted; a step
+/// nobody asks for any more is stopped after GRACE seconds. Counts as one conversion.
+struct Ladder {
+    id: String,
+    rel: String,
+    owner: String,
+    client: String,
+    dir: PathBuf,
+    names: Vec<String>,
+    first: String,
+    steps: HashMap<String, Arc<Session>>,
+    current: Mutex<String>,
+    seen: Mutex<HashMap<String, f64>>,
+    last: Mutex<f64>,
+}
+
+/// What the reaper, the concurrency cap and the status list count as one conversion.
+#[derive(Clone)]
+enum Unit {
+    One(Arc<Session>),
+    Lad(Arc<Ladder>),
+}
+
+impl Unit {
+    fn id(&self) -> &str {
+        match self {
+            Unit::One(s) => &s.id,
+            Unit::Lad(l) => &l.id,
+        }
+    }
+    fn owner(&self) -> &str {
+        match self {
+            Unit::One(s) => &s.owner,
+            Unit::Lad(l) => &l.owner,
+        }
+    }
+    fn client(&self) -> &str {
+        match self {
+            Unit::One(s) => &s.client,
+            Unit::Lad(l) => &l.client,
+        }
+    }
+    fn rel(&self) -> &str {
+        match self {
+            Unit::One(s) => &s.rel,
+            Unit::Lad(l) => &l.rel,
+        }
+    }
+    fn last(&self) -> f64 {
+        match self {
+            Unit::One(s) => s.last(),
+            Unit::Lad(l) => l.last(),
+        }
+    }
+    fn touch(&self) {
+        match self {
+            Unit::One(s) => s.touch(),
+            Unit::Lad(l) => *lock(&l.last) = now(),
+        }
+    }
+    fn running(&self) -> bool {
+        match self {
+            Unit::One(s) => s.running(),
+            Unit::Lad(l) => l.steps.values().any(|s| s.running()),
+        }
+    }
+    fn stop_proc(&self) {
+        match self {
+            Unit::One(s) => s.stop_proc(),
+            Unit::Lad(l) => l.stop_proc(),
+        }
+    }
+    fn throttle(&self) {
+        match self {
+            Unit::One(s) => {
+                let mut r = lock(&s.run);
+                s.throttle(&mut r);
+            }
+            Unit::Lad(l) => l.throttle(),
+        }
+    }
+    fn trim(&self) {
+        let one = |s: &Arc<Session>| {
+            let want = lock(&s.run).want;
+            s.trim(want);
+        };
+        match self {
+            Unit::One(s) => one(s),
+            Unit::Lad(l) => l.steps.values().for_each(one),
+        }
+    }
+    fn close(&self) {
+        match self {
+            Unit::One(s) => s.close(),
+            Unit::Lad(l) => {
+                l.stop_proc();
+                let _ = std::fs::remove_dir_all(&l.dir);
+            }
+        }
+    }
+    fn public(&self, encoder: &str) -> Value {
+        match self {
+            Unit::One(s) => s.public(encoder),
+            Unit::Lad(l) => l.public(encoder),
+        }
+    }
+}
+
+impl Ladder {
+    fn head(&self) -> &Arc<Session> {
+        &self.steps[&self.first]
+    }
+    fn last(&self) -> f64 {
+        self.steps.values().map(|s| s.last()).fold(*lock(&self.last), f64::max)
+    }
+    fn stop_proc(&self) {
+        for s in self.steps.values() {
+            s.stop_proc();
+        }
+    }
+    fn seen_at(&self, name: &str) -> f64 {
+        lock(&self.seen).get(name).copied().unwrap_or(0.0)
+    }
+    fn throttle(&self) {
+        let t = now();
+        let current = lock(&self.current).clone();
+        for (name, s) in &self.steps {
+            if s.running() {
+                if *name != current && t - self.seen_at(name) > GRACE {
+                    s.stop_proc();
+                } else {
+                    let mut r = lock(&s.run);
+                    s.throttle(&mut r);
+                }
+            }
+        }
+    }
+    fn master(&self, keep: &str) -> String {
+        let q = if keep.is_empty() { String::new() } else { format!("?{}", keep) };
+        let mut out: Vec<String> = vec!["#EXTM3U".into(), "#EXT-X-VERSION:3".into(), "#EXT-X-INDEPENDENT-SEGMENTS".into()];
+        // players start on the first one listed
+        let order = std::iter::once(&self.first).chain(self.names.iter().filter(|n| **n != self.first));
+        for name in order {
+            let s = &self.steps[name];
+            let codecs = if arr(s.probe.get("audio")).is_empty() { "avc1.640028" } else { "avc1.640028,mp4a.40.2" };
+            out.push(format!("#EXT-X-STREAM-INF:BANDWIDTH={},AVERAGE-BANDWIDTH={},RESOLUTION={}x{},CODECS=\"{}\"",
+                             ((s.vb as f64 * 1.25 + s.ab as f64) * 1000.0) as i64, (s.vb + s.ab) * 1000, s.w, s.h, codecs));
+            out.push(format!("v-{}.m3u8{}", name, q));
+        }
+        out.join("\n") + "\n"
+    }
+    fn public(&self, encoder: &str) -> Value {
+        let f = self.head();
+        let renditions: Vec<Value> = self
+            .names
+            .iter()
+            .map(|n| {
+                let s = &self.steps[n];
+                json!({"id": n, "label": label(n), "width": s.w, "height": s.h, "kbps": s.vb + s.ab, "url": format!("/api/stream/{}/v-{}.m3u8", self.id, n)})
+            })
+            .collect();
+        json!({"session": self.id, "url": format!("/api/stream/{}/master.m3u8", self.id), "quality": "auto", "label": "Auto",
+               "adaptive": true, "current": lock(&self.current).clone(), "width": f.w, "height": f.h, "kbps": f.vb + f.ab,
+               "duration": f.duration, "segment": SEG, "direct": false, "channels": f.ch, "encoder": encoder,
+               "video": self.rel, "renditions": renditions})
+    }
+}
+
+/// Ladder steps that make sense for a source of this (effective) height, smallest first.
+fn auto_steps(eff: i64) -> Vec<String> {
+    AUTO_STEPS.iter().filter(|name| **name == "480p" || eff == 0 || ladder(name).map(|l| l.0 as f64 <= eff as f64 * 1.12).unwrap_or(false)).map(|s| s.to_string()).collect()
+}
+
+/// Sound tracks, and picture subtitles (PGS / VobSub / DVB) that can be drawn into a converted picture.
+fn tracks_json(probe: &Value, ai: Option<i64>, burn: Option<i64>) -> Value {
+    let au = arr(probe.get("audio"));
+    let ai = match ai {
+        Some(i) if i >= 0 && (i as usize) < au.len() => i,
+        _ => 0,
+    };
+    let lang_of = |v: &Value| v.get("lang").and_then(|l| l.as_str()).filter(|l| !l.is_empty()).unwrap_or("und").to_string();
+    let shown = |lang: &str| if lang != "und" { lang.to_uppercase() } else { "Unknown".to_string() };
+    let mut audio = vec![];
+    for (i, a) in au.iter().enumerate() {
+        let lang = lang_of(a);
+        let chn = match vi(a.get("channels")) {
+            0 => 2,
+            c => c,
+        };
+        let mut lab = format!("{} · {}", shown(&lang), match chn {
+            6 => "5.1".to_string(),
+            8 => "7.1".to_string(),
+            2 => "Stereo".to_string(),
+            n => format!("{} ch", n),
+        });
+        let title = a.get("title").and_then(|v| v.as_str()).unwrap_or("");
+        if !title.is_empty() && title.chars().count() < 30 {
+            lab.push_str(" · ");
+            lab.push_str(title);
+        }
+        audio.push(json!({"index": i, "lang": lang, "label": lab, "channels": chn, "selected": i as i64 == ai}));
+    }
+    let mut pics = vec![];
+    for (i, sb) in arr(probe.get("subs")).iter().enumerate() {
+        if !truthy(sb.get("text")) {
+            let lang = lang_of(sb);
+            let forced = truthy(sb.get("forced"));
+            pics.push(json!({"index": i, "lang": lang, "forced": forced, "label": format!("{}{}", shown(&lang), if forced { " (Forced)" } else { "" }),
+                             "selected": burn == Some(i as i64)}));
+        }
+    }
+    json!({"audioTracks": audio, "pictureSubtitles": pics, "burn": burn})
+}
+
+fn merge(into: &mut Value, from: Value) {
+    if let (Some(a), Value::Object(b)) = (into.as_object_mut(), from) {
+        a.extend(b);
+    }
 }
 
 pub struct Transcoder {
@@ -180,6 +406,9 @@ pub struct Transcoder {
     config: PathBuf,
     root: PathBuf,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    ladders: Mutex<HashMap<String, Arc<Ladder>>>,
+    /// (file, subtitle stream) -> the canvas size picture subtitles were drawn for
+    canvas: Mutex<HashMap<(String, i64), (i64, i64)>>,
     caps: Mutex<Option<Caps>>,
     hdr: Mutex<HashMap<String, bool>>,
     probes: Mutex<HashMap<String, Value>>,
@@ -196,7 +425,7 @@ pub fn any_busy() -> bool {
 
 /// how many conversions have a running ffmpeg right now
 pub fn running_count() -> usize {
-    TC.get().map(|t| t.all().iter().filter(|s| s.running()).count()).unwrap_or(0)
+    TC.get().map(|t| t.units().iter().filter(|u| u.running()).count()).unwrap_or(0)
 }
 
 /// The one converter of this server (made on first use; its temp folder is nimbus-stream-<pid>).
@@ -213,6 +442,8 @@ pub fn get(data: &Path, config: &Path) -> Arc<Transcoder> {
             config: config.to_path_buf(),
             root,
             sessions: Mutex::new(HashMap::new()),
+            ladders: Mutex::new(HashMap::new()),
+            canvas: Mutex::new(HashMap::new()),
             caps: Mutex::new(None),
             hdr: Mutex::new(HashMap::new()),
             probes: Mutex::new(HashMap::new()),
@@ -277,11 +508,11 @@ impl Transcoder {
     }
     /// the library id of the video a stream was started for
     pub fn session_video(&self, sid: &str) -> Option<String> {
-        lock(&self.sessions).get(sid).map(|x| x.rel.clone())
+        self.find(sid).map(|u| u.rel().to_string())
     }
     /// conversions running right now (bar scans wait for them)
     pub fn busy(&self) -> bool {
-        !lock(&self.sessions).is_empty()
+        !lock(&self.sessions).is_empty() || !lock(&self.ladders).is_empty()
     }
 
     // ---- settings
@@ -521,17 +752,62 @@ impl Transcoder {
             }
             opts.push(json!({"id": "auto", "label": "Auto", "detail": "fits your connection"}));
         }
-        Ok(json!({"video": video_rel, "height": h, "width": w, "options": opts, "settings": self.settings(), "canConvert": can}))
+        let mut out = json!({"video": video_rel, "height": h, "width": w, "options": opts, "settings": self.settings(), "canConvert": can});
+        merge(&mut out, tracks_json(&p, None, None)); // picture subtitles only show in a converted stream: players offer them here
+        Ok(out)
     }
 
     // ---- sessions
-    fn all(&self) -> Vec<Arc<Session>> {
-        lock(&self.sessions).values().cloned().collect()
+    fn units(&self) -> Vec<Unit> {
+        let mut out: Vec<Unit> = lock(&self.sessions).values().cloned().map(Unit::One).collect();
+        out.extend(lock(&self.ladders).values().cloned().map(Unit::Lad));
+        out
     }
 
-    fn drop_session(&self, s: &Arc<Session>) {
-        lock(&self.sessions).remove(&s.id);
-        s.close();
+    fn find(&self, sid: &str) -> Option<Unit> {
+        if let Some(s) = lock(&self.sessions).get(sid) {
+            return Some(Unit::One(s.clone()));
+        }
+        lock(&self.ladders).get(sid).cloned().map(Unit::Lad)
+    }
+
+    fn drop_unit(&self, u: &Unit) {
+        lock(&self.sessions).remove(u.id());
+        lock(&self.ladders).remove(u.id());
+        u.close();
+    }
+
+    /// (width, height) the picture-subtitle stream idx was drawn for, or (0, 0) when the file doesn't say.
+    fn sub_canvas(&self, f: &Path, idx: i64) -> (i64, i64) {
+        let key = (f.to_string_lossy().into_owned(), idx);
+        if let Some(wh) = lock(&self.canvas).get(&key) {
+            return *wh;
+        }
+        let mut wh = (0, 0);
+        if let Some(fp) = &self.ffprobe {
+            let mut cmd = Command::new(fp);
+            cmd.args(["-v", "error", "-select_streams", &format!("s:{}", idx), "-show_entries", "stream=width,height", "-of", "csv=p=0"]).arg(f);
+            if let Some(out) = run_out(cmd, Duration::from_secs(120)) {
+                let mut it = out.trim_start().split(|c: char| !c.is_ascii_digit());
+                if let (Some(Ok(w)), Some(Ok(h))) = (it.next().map(|x| x.parse::<i64>()), it.next().map(|x| x.parse::<i64>())) {
+                    wh = (w, h);
+                }
+            }
+        }
+        lock(&self.canvas).insert(key, wh);
+        wh
+    }
+
+    /// Filter graph that draws picture subtitles (PGS / VobSub / DVB) onto the finished SDR frame. The video is
+    /// shrunk and tone-mapped FIRST, so the subtitle keeps its own colours; the subtitle canvas is fitted to the
+    /// frame's width and sits on its bottom edge.
+    fn image_graph(&self, s: &Session, burn: i64, start: f64) -> String {
+        let v = &s.probe["video"];
+        let (sw, sh) = (vi(v.get("width")), vi(v.get("height")));
+        let (cw, ch) = self.sub_canvas(&s.f, burn);
+        let (tw, th) = if cw <= 0 || ch <= 0 || (cw, ch) == (sw, sh) { (s.w, s.h) } else { (s.w, even(s.w as f64 * ch as f64 / cw as f64).max(2)) };
+        format!("[0:v:0]{}[v0];[0:s:{}]scale={}:{}:flags=bilinear[sb];[v0][sb]overlay=x=(W-w)/2:y=H-h:eof_action=pass:format=auto,format=yuv420p[v]",
+                self.video_filter(s, start), burn, tw, th)
     }
 
     /// A tiny helper that outlives a crash / force-quit of the server and removes its ffmpegs and temp files.
@@ -555,9 +831,9 @@ impl Transcoder {
     }
 
     /// Keep at most maxConcurrent ffmpegs: stop one nobody is watching, else refuse.
-    fn make_room(&self, me: &Arc<Session>) -> Result<(), String> {
+    fn make_room(&self, me: &str) -> Result<(), String> {
         let limit = self.max_concurrent();
-        let mut others: Vec<Arc<Session>> = self.all().into_iter().filter(|s| s.id != me.id && s.running()).collect();
+        let mut others: Vec<Unit> = self.units().into_iter().filter(|u| u.id() != me && u.running()).collect();
         while others.len() >= limit {
             others.sort_by(|a, b| a.last().partial_cmp(&b.last()).unwrap_or(std::cmp::Ordering::Equal));
             let idle = others.remove(0);
@@ -574,7 +850,7 @@ impl Transcoder {
     fn start_at(&self, s: &Arc<Session>, n: i64) -> Result<(), String> {
         let _one = lock(&self.starting);
         s.stop_proc();
-        self.make_room(s)?;
+        self.make_room(&s.id)?; // the steps of a ladder share its id: together they are one conversion
         self.ensure_watchdog();
         if let Ok(rd) = std::fs::read_dir(&s.dir) {
             for e in rd.flatten() {
@@ -643,22 +919,20 @@ impl Transcoder {
         if enc == "h264_videotoolbox" {
             add(&["-hwaccel", "videotoolbox"]); // on a Mac, let the video chip decode too (4K HEVC is heavy in software)
         }
-        if start > 0.0 {
-            add(&["-ss", &format!("{:.3}", start)]);
-        }
+        // always seek, even to 0: that makes every run (and every step of an adaptive ladder) count time the same way
+        add(&["-ss", &format!("{:.3}", start)]);
         add(&["-i", &s.f.to_string_lossy()]);
-        let vfc = self.video_filter(s, start);
         if image_burn {
-            add(&["-filter_complex", &format!("[0:v:0][0:s:{}]overlay[b];[b]{}[v]", s.burn.unwrap_or(0), vfc), "-map", "[v]"]);
+            add(&["-filter_complex", &self.image_graph(s, s.burn.unwrap_or(0), start), "-map", "[v]"]);
         } else {
-            add(&["-map", "0:v:0", "-vf", &vfc]);
+            add(&["-map", "0:v:0", "-vf", &self.video_filter(s, start)]);
         }
         if !au.is_empty() {
             add(&["-map", &format!("0:a:{}", ai)]);
         }
         let gop = ((s.fps * SEG).round_ties_even() as i64).max(1);
         add(&["-c:v", enc, "-b:v", &format!("{}k", s.vb), "-maxrate", &format!("{}k", (s.vb as f64 * 1.25) as i64),
-              "-bufsize", &format!("{}k", s.vb * 2), "-profile:v", "high",
+              "-bufsize", &format!("{}k", s.vb * 2), "-profile:v", "high", "-bf", "0", // no B-frames: nothing is shifted at the start, so steps line up exactly
               "-force_key_frames", "expr:gte(t,n_forced*4)", "-g", &(gop * 2).to_string()]);
         if enc == "libx264" {
             add(&["-preset", "veryfast", "-sc_threshold", "0", "-threads", "0"]);
@@ -671,9 +945,10 @@ impl Transcoder {
         add(&["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
               "-max_muxing_queue_size", "2048", "-muxdelay", "0", "-muxpreload", "0",
               "-output_ts_offset", &format!("{:.3}", start),
-              "-f", "hls", "-hls_time", "4", "-hls_list_size", "0", "-hls_segment_type", "mpegts",
+              "-f", "hls", "-hls_time", "3.5", // cut at every forced keyframe even if the film starts a few frames late
+               "-hls_list_size", "0", "-hls_segment_type", "mpegts",
               "-hls_flags", "temp_file+independent_segments", "-start_number", &n.to_string(),
-              "-hls_segment_filename", &s.dir.join("seg-%d.ts").to_string_lossy(), &s.dir.join(format!("run-{}.m3u8", n)).to_string_lossy()]);
+              "-hls_segment_filename", &s.dir.join(format!("{}%d.ts", s.prefix)).to_string_lossy(), &s.dir.join(format!("run-{}.m3u8", n)).to_string_lossy()]);
         cmd
     }
 
@@ -747,11 +1022,16 @@ impl Transcoder {
         let mut total = 0;
         if let Ok(rd) = std::fs::read_dir(&self.root) {
             for d in rd.flatten() {
-                if let Ok(inner) = std::fs::read_dir(d.path()) {
+                // <session>/seg-N.ts, and <session>/<step>/s-<step>-N.ts for an adaptive ladder
+                let mut dirs = vec![d.path()];
+                while let Some(dir) = dirs.pop() {
+                    let Ok(inner) = std::fs::read_dir(&dir) else { continue };
                     for e in inner.flatten() {
                         let name = e.file_name().to_string_lossy().into_owned();
-                        if name.starts_with("seg-") && name.ends_with(".ts") {
+                        if name.ends_with(".ts") {
                             total += e.metadata().map(|m| m.len()).unwrap_or(0);
+                        } else if dir == d.path() && e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                            dirs.push(e.path());
                         }
                     }
                 }
@@ -764,31 +1044,29 @@ impl Transcoder {
         loop {
             std::thread::sleep(Duration::from_secs(5));
             let t = now();
-            for s in self.all() {
-                let idle = t - s.last();
+            for u in self.units() {
+                let idle = t - u.last();
                 if idle > IDLE_DROP {
-                    self.drop_session(&s);
-                } else if idle > IDLE_KILL && s.running() {
-                    s.stop_proc();
-                } else if s.running() {
-                    let mut r = lock(&s.run);
-                    s.throttle(&mut r);
+                    self.drop_unit(&u);
+                } else if idle > IDLE_KILL && u.running() {
+                    u.stop_proc();
+                } else if u.running() {
+                    u.throttle();
                 }
             }
             let cap = (vi(self.settings().get("maxTempMB")).max(1) as u64) * 1024 * 1024;
             if self.temp_bytes() > cap {
-                let mut all = self.all();
+                let mut all = self.units();
                 all.sort_by(|a, b| a.last().partial_cmp(&b.last()).unwrap_or(std::cmp::Ordering::Equal));
-                for s in all {
+                for u in all {
                     if self.temp_bytes() as f64 <= cap as f64 * 0.8 {
                         break;
                     }
-                    if s.running() && t - s.last() < IDLE_KILL {
-                        let want = lock(&s.run).want;
-                        s.trim(want);
+                    if u.running() && t - u.last() < IDLE_KILL {
+                        u.trim();
                         continue;
                     }
-                    self.drop_session(&s);
+                    self.drop_unit(&u);
                 }
             }
         }
@@ -810,16 +1088,22 @@ impl Transcoder {
         let src_w = vi(probe["video"].get("width"));
         let eff = if src_w != 0 { src_h.max(src_w * 9 / 16) } else { src_h };
         let kbps = body.get("kbps").and_then(|v| v.as_f64()).filter(|k| *k > 0.0);
-        let q = self.resolve_quality(body.get("quality"), eff, kind, kbps).map_err(|e| bad(&e))?;
+        let mut asked = body.get("quality").filter(|v| truthy(Some(v))).cloned().unwrap_or_else(|| json!("default"));
+        if asked == "default" {
+            let k = if kind == "loopback" || kind == "private" { "lanDefault" } else { "remoteDefault" };
+            asked = self.settings().get(k).cloned().unwrap_or_else(|| json!("original"));
+        }
+        let adaptive = asked == "auto" && body.get("adaptive") != Some(&Value::Bool(false)) && self.caps().ffmpeg;
+        let q = self.resolve_quality(Some(&asked), eff, kind, kbps).map_err(|e| bad(&e))?;
         let client: String = match body.get("client") {
             Some(v) if truthy(Some(v)) => crate::util::py_str(Some(v)).chars().take(80).collect(),
             _ => String::new(),
         };
         if !client.is_empty() {
             // one stream per player: switching quality replaces the old one
-            for s in self.all() {
-                if s.client == client && s.owner == owner {
-                    self.drop_session(&s);
+            for u in self.units() {
+                if u.client() == client && u.owner() == owner {
+                    self.drop_unit(&u);
                 }
             }
         }
@@ -836,40 +1120,73 @@ impl Transcoder {
         let want6 = body.get("channels").and_then(is_json_int) == Some(6);
         let burn = body.get("subs").and_then(|v| v.as_object()).and_then(|o| o.get("burn")).and_then(is_json_int);
         let sid = token_urlsafe(18);
-        let s = Arc::new(Session::new(&self.root, sid.clone(), f, video_rel, &q, audio, want6, burn, probe, owner, &client));
-        lock(&self.sessions).insert(sid, s.clone());
+        // `s` is the stream that starts converting now: the only one, or the first step of an adaptive ladder
+        let (unit, s) = if adaptive {
+            let names = auto_steps(eff);
+            let mut first = if names.contains(&q) { q.clone() } else if q == "saver" { "480p".to_string() } else { names.last().cloned().unwrap_or_else(|| "480p".into()) };
+            if kbps.is_none() && names.iter().any(|n| n == "720p") {
+                first = "720p".into(); // speed unknown: start in the middle and let the player move
+            }
+            let mut steps = HashMap::new();
+            for name in &names {
+                steps.insert(name.clone(), Arc::new(Session::new(&self.root, sid.clone(), f.clone(), video_rel, name, audio, want6, burn, probe.clone(), owner, &client, true)));
+            }
+            let lad = Arc::new(Ladder {
+                id: sid.clone(),
+                rel: video_rel.to_string(),
+                owner: owner.to_string(),
+                client: client.clone(),
+                dir: self.root.join(&sid),
+                names,
+                first: first.clone(),
+                steps,
+                current: Mutex::new(first.clone()),
+                seen: Mutex::new(HashMap::new()),
+                last: Mutex::new(now()),
+            });
+            lock(&self.ladders).insert(sid, lad.clone());
+            lock(&lad.seen).insert(first, now());
+            let head = lad.head().clone();
+            (Unit::Lad(lad), head)
+        } else {
+            let s = Arc::new(Session::new(&self.root, sid.clone(), f, video_rel, &q, audio, want6, burn, probe, owner, &client, false));
+            lock(&self.sessions).insert(sid, s.clone());
+            (Unit::One(s.clone()), s)
+        };
         let n = (s.count - 1).min((start_at / SEG).floor() as i64);
         lock(&s.run).want = n;
         if let Err(e) = self.start_at(&s, n) {
             // warm-up refused: the server is full
-            self.drop_session(&s);
+            self.drop_unit(&unit);
             return Err((503, e));
         }
-        let mut out = s.public(self.encoder());
+        let mut out = unit.public(self.encoder());
         out["start"] = json!(start_at);
         out["subtitles"] = json!(s.text_subs()); // the converted stream carries no subtitle tracks: add these (WebVTT) beside it
+        merge(&mut out, tracks_json(&s.probe, s.audio, s.burn)); // change one by starting again at the position
         Ok(out)
     }
 
     pub fn stop(&self, sid: &str, owner: &str) -> bool {
-        let s = match lock(&self.sessions).get(sid) {
-            Some(s) if s.owner == owner => s.clone(),
-            _ => return false,
-        };
-        self.drop_session(&s);
-        true
+        match self.find(sid) {
+            Some(u) if u.owner() == owner => {
+                self.drop_unit(&u);
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn status(&self) -> Value {
         let enc = self.encoder();
         let sessions: Vec<Value> = self
-            .all()
+            .units()
             .iter()
-            .map(|s| {
-                let mut p = s.public(enc);
-                p["running"] = json!(s.running());
-                p["idle"] = json!((now() - s.last()) as i64);
-                p["owner"] = json!(s.owner);
+            .map(|u| {
+                let mut p = u.public(enc);
+                p["running"] = json!(u.running());
+                p["idle"] = json!((now() - u.last()) as i64);
+                p["owner"] = json!(u.owner());
                 p
             })
             .collect();
@@ -878,12 +1195,51 @@ impl Transcoder {
 
     /// One file of a session: the playlists or a segment.
     pub fn serve(&self, sid: &str, name: &str, query: &str) -> Resp {
-        let Some(s) = lock(&self.sessions).get(sid).cloned() else {
+        let Some(unit) = self.find(sid) else {
             return Resp::error(404, "That stream has ended. Press play again.");
         };
-        s.touch();
+        unit.touch();
         let keep = query.split('&').find(|p| p.starts_with("t=") && p.len() > 2).unwrap_or("");
         let hls = "application/vnd.apple.mpegurl";
+        let sent = |r: Result<Option<PathBuf>, (u16, String)>| match r {
+            Ok(Some(p)) => match std::fs::read(&p) {
+                Ok(raw) => Resp::bytes(raw, "video/mp2t").with_header("Cache-Control", "no-store"),
+                Err(_) => Resp::error(404, "Past the end"),
+            },
+            Ok(None) => Resp::error(404, "Past the end"),
+            Err((code, msg)) => Resp::error(code, &msg),
+        };
+        let s = match unit {
+            Unit::One(s) => s,
+            Unit::Lad(l) => {
+                if name == "master.m3u8" {
+                    return Resp::bytes(l.master(keep).into_bytes(), hls).with_header("Cache-Control", "no-store");
+                }
+                let step_ok = |q: &str| (2..=6).contains(&q.len()) && q.bytes().all(|c| c.is_ascii_digit() || c.is_ascii_lowercase());
+                if let Some(q) = name.strip_prefix("v-").and_then(|r| r.strip_suffix(".m3u8")).filter(|q| step_ok(q)) {
+                    if let Some(step) = l.steps.get(q) {
+                        return Resp::bytes(step.playlist(keep).into_bytes(), hls).with_header("Cache-Control", "no-store");
+                    }
+                }
+                let seg = name.strip_prefix("s-").and_then(|r| r.strip_suffix(".ts")).and_then(|r| r.rsplit_once('-'))
+                    .filter(|(q, d)| step_ok(q) && !d.is_empty() && d.len() <= 7 && d.bytes().all(|c| c.is_ascii_digit()));
+                let Some((q, d)) = seg else { return Resp::error(400, "Unknown stream file") };
+                let Some(step) = l.steps.get(q) else { return Resp::error(400, "Unknown stream file") };
+                let t = now();
+                *lock(&l.last) = t;
+                lock(&l.seen).insert(q.to_string(), t);
+                *lock(&l.current) = q.to_string();
+                let out = self.segment(step, d.parse().unwrap_or(-1));
+                *lock(&l.last) = now();
+                for (other, o) in &l.steps {
+                    // the step the player left: let it finish its thought, then stop
+                    if other != q && o.running() && now() - l.seen_at(other) > GRACE {
+                        o.stop_proc();
+                    }
+                }
+                return sent(out);
+            }
+        };
         if name == "master.m3u8" {
             return Resp::bytes(s.master(keep).into_bytes(), hls).with_header("Cache-Control", "no-store");
         }
@@ -892,14 +1248,7 @@ impl Transcoder {
         }
         let num = name.strip_prefix("seg-").and_then(|r| r.strip_suffix(".ts")).filter(|d| !d.is_empty() && d.len() <= 7 && d.bytes().all(|c| c.is_ascii_digit()));
         let Some(num) = num else { return Resp::error(400, "Unknown stream file") };
-        match self.segment(&s, num.parse().unwrap_or(-1)) {
-            Ok(Some(p)) => match std::fs::read(&p) {
-                Ok(raw) => Resp::bytes(raw, "video/mp2t").with_header("Cache-Control", "no-store"),
-                Err(_) => Resp::error(404, "Past the end"),
-            },
-            Ok(None) => Resp::error(404, "Past the end"),
-            Err((code, msg)) => Resp::error(code, &msg),
-        }
+        sent(self.segment(&s, num.parse().unwrap_or(-1)))
     }
 }
 
@@ -912,10 +1261,12 @@ pub fn video_file(lib: &crate::library::Library, video_rel: &str) -> Result<Path
 
 impl Session {
     #[allow(clippy::too_many_arguments)]
-    fn new(root: &Path, id: String, f: PathBuf, rel: &str, quality: &str, audio: Option<i64>, want6: bool, burn: Option<i64>, probe: Value, owner: &str, client: &str) -> Session {
+    fn new(root: &Path, id: String, f: PathBuf, rel: &str, quality: &str, audio: Option<i64>, want6: bool, burn: Option<i64>, probe: Value, owner: &str, client: &str, step: bool) -> Session {
         let duration = vf(probe.get("duration"));
         let count = if duration > 0.0 { ((duration / SEG).ceil() as i64).max(1) } else { 1 };
-        let dir = root.join(&id);
+        // a step of an adaptive ladder lives in <session>/<step>/ and names its segments s-<step>-N.ts
+        let dir = if step { root.join(&id).join(quality) } else { root.join(&id) };
+        let prefix = if step { format!("s-{}-", quality) } else { "seg-".to_string() };
         let _ = std::fs::create_dir_all(&dir);
         let v = &probe["video"];
         let sw = match vi(v.get("width")) {
@@ -963,8 +1314,10 @@ impl Session {
             h: even(sh as f64 * scale),
             vb,
             ch,
-            ab: if ch == 6 { 384 } else { ab },
+            // the same sound on every step of a ladder, so a switch is never heard
+            ab: if ch == 6 { 384 } else if step { 128 } else { ab },
             fps,
+            prefix,
             run: Mutex::new(Run { proc: None, run_start: 0, want: 0, paused: false, prod: -1 }),
             last: Mutex::new(now()),
         }
@@ -990,7 +1343,7 @@ impl Session {
     }
 
     fn seg_path(&self, n: i64) -> PathBuf {
-        self.dir.join(format!("seg-{}.ts", n))
+        self.dir.join(format!("{}{}.ts", self.prefix, n))
     }
 
     /// Highest finished segment of the current run, or run_start-1.
@@ -1022,7 +1375,7 @@ impl Session {
         if let Ok(rd) = std::fs::read_dir(&self.dir) {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
-                if let Some(k) = name.strip_prefix("seg-").and_then(|x| x.strip_suffix(".ts")).and_then(|x| x.parse::<i64>().ok()) {
+                if let Some(k) = name.strip_prefix(self.prefix.as_str()).and_then(|x| x.strip_suffix(".ts")).and_then(|x| x.parse::<i64>().ok()) {
                     if k < want - BEHIND {
                         let _ = std::fs::remove_file(e.path());
                     }
@@ -1075,7 +1428,7 @@ impl Session {
         for i in 0..self.count {
             let d = if i < self.count - 1 { SEG } else { (self.duration - SEG * (self.count - 1) as f64).max(0.1) };
             out.push(format!("#EXTINF:{:.3},", d));
-            out.push(format!("seg-{}.ts{}", i, q));
+            out.push(format!("{}{}.ts{}", self.prefix, i, q));
         }
         out.push("#EXT-X-ENDLIST".into());
         out.join("\n") + "\n"
@@ -1232,5 +1585,14 @@ mod tests {
         assert_eq!(even(1280.0), 1280);
         assert_eq!(ladder("saver"), Some((720, 1300, 96)));
         assert_eq!(label("2160p"), "4K");
+        assert_eq!(auto_steps(1080), vec!["480p", "720p", "1080p"]);
+        assert_eq!(auto_steps(0).len(), 4);
+        assert_eq!(auto_steps(360), vec!["480p"]);
+        let t = tracks_json(&json!({"audio": [{"lang": "en", "channels": 6}, {"channels": 2, "title": "Commentary"}], "subs": [{"text": true}, {"lang": "ro", "forced": true}]}), Some(1), Some(1));
+        assert_eq!(t["audioTracks"][0]["label"], "EN · 5.1");
+        assert_eq!(t["audioTracks"][1]["label"], "Unknown · Stereo · Commentary");
+        assert_eq!(t["audioTracks"][1]["selected"], true);
+        assert_eq!(t["pictureSubtitles"], json!([{"index": 1, "lang": "ro", "forced": true, "label": "RO (Forced)", "selected": true}]));
+        assert_eq!(tracks_json(&json!({}), None, None), json!({"audioTracks": [], "pictureSubtitles": [], "burn": null}));
     }
 }
