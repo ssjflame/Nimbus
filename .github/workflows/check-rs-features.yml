@@ -1,0 +1,40 @@
+name: server-rs features check (manual)
+
+# Quick feedback for work on a branch: a debug build of the Rust server, its unit tests, and whatever
+# server-rs/compat/features_ci.sh runs (the Python server's HTTP tests for parental controls, requests, avatars...).
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: rs-features-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server-rs
+          cache-on-failure: true
+          shared-key: rs-catalog-dev
+      - name: Build (debug)
+        run: cargo build 2>&1 | grep -v '^\s*Compiling\|^\s*Downloaded\|^\s*Downloading' | tail -n 250; test ${PIPESTATUS[0]} -eq 0
+      - name: Unit tests
+        run: cargo test 2>&1 | tail -n 120; test ${PIPESTATUS[0]} -eq 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Feature tests against the Rust binary
+        run: |
+          set -o pipefail
+          cd compat
+          if [ -f features_ci.sh ]; then NIMBUS_SERVER_BIN=../target/debug/nimbus-server bash features_ci.sh 2>&1 | tail -n 300; fi
+      - name: Server logs when something failed
+        if: failure()
+        run: tail -n 40 compat/env/*/qa_server.log || true
