@@ -130,12 +130,12 @@ def main():
         print("== adaptive Auto")
         c, s = req("POST", "/api/stream/start", {"video": A, "quality": "auto", "client": "ad"})
         ids = [r["id"] for r in s.get("renditions", [])] if c == 200 else []
-        check("auto -> adaptive ladder 480p + 720p for a 720p file", c == 200 and s.get("adaptive") is True and ids == ["480p", "720p"], s)
+        check("auto -> adaptive ladder saver + 480p + 720p for a 720p file", c == 200 and s.get("adaptive") is True and ids == ["saver", "480p", "720p"], s)
         sid = s["session"]
         c, m = req("GET", "/api/stream/%s/master.m3u8?t=TOK" % sid, raw=True)
         ml = m.decode().splitlines() if c == 200 else []
         vs = [l for l in ml if l.startswith("v-")]
-        check("master lists both steps, 720p first (speed unknown), token kept", vs == ["v-720p.m3u8?t=TOK", "v-480p.m3u8?t=TOK"], ml)
+        check("master lists every step, 720p first (speed unknown), token kept", vs == ["v-720p.m3u8?t=TOK", "v-saver.m3u8?t=TOK", "v-480p.m3u8?t=TOK"], ml)
         check("master carries bandwidth + resolution per step", sum("RESOLUTION=1280x720" in l or "RESOLUTION=854x480" in l or "RESOLUTION=852x480" in l for l in ml) == 2, ml)
         c, pl = req("GET", "/api/stream/%s/v-480p.m3u8?t=TOK" % sid, raw=True)
         segs = [l for l in pl.decode().splitlines() if l.startswith("s-480p-")] if c == 200 else []
@@ -158,10 +158,10 @@ def main():
         r = subprocess.run(["ffmpeg", "-v", "error", "-i", B + s["url"], "-t", "5", "-f", "null", "-"], capture_output=True, text=True, timeout=200)
         check("a real HLS client plays the adaptive master", r.returncode == 0 and not r.stderr.strip(), r.stderr[:300])
         c, o = req("POST", "/api/stream/start", {"video": A, "quality": "auto", "adaptive": False, "kbps": 2500, "client": "ad2"})
-        check("adaptive:false keeps the old single pick", c == 200 and not o.get("adaptive") and o["quality"] == "saver", o.get("quality"))
+        check("adaptive:false keeps the old single pick", c == 200 and not o.get("adaptive") and o["quality"] == "480p", o.get("quality"))
         req("POST", "/api/stream/stop", {"session": o["session"]})
         c, o = req("POST", "/api/stream/start", {"video": A, "quality": "auto", "kbps": 1500, "client": "ad"})
-        check("slow line: the ladder starts on 480p", c == 200 and o["current"] == "480p", o.get("current"))
+        check("slow line: the ladder starts on Data saver", c == 200 and o["current"] == "saver", o.get("current"))
         # one conversion against the cap, even while two steps overlap
         req("POST", "/api/stream/settings", {"maxConcurrent": 1})
         sid = o["session"]

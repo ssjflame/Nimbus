@@ -27,7 +27,8 @@ const IDLE_DROP: f64 = 600.0; // seconds without a request -> forget the session
 const AHEAD: i64 = 40; // segments ffmpeg may run ahead of the viewer before it is paused (~2.5 min)
 const BEHIND: i64 = 15; // segments kept behind the viewer
 const GRACE: f64 = 8.0; // adaptive: seconds a step nobody asks for any more keeps converting
-const AUTO_STEPS: [&str; 4] = ["480p", "720p", "1080p", "2160p"];
+const AUTO_STEPS: [&str; 5] = ["saver", "480p", "720p", "1080p", "2160p"];
+const PREF_CHOICES: [&str; 9] = ["auto", "highest", "1080p", "720p", "480p", "saver", "datasaver", "original", "2160p"];
 const WAIT: f64 = 40.0; // seconds a segment request waits for ffmpeg
 const TEXT_SUB_CODECS: [&str; 7] = ["subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"];
 
@@ -38,7 +39,7 @@ fn ladder(name: &str) -> Option<(i64, i64, i64)> {
         "1080p" => Some((1080, 6000, 160)),
         "720p" => Some((720, 3000, 128)),
         "480p" => Some((480, 1200, 96)),
-        "saver" => Some((720, 1300, 96)), // "Data saver": 720p at about 1.5 Mbit/s all in
+        "saver" => Some((360, 600, 64)), // "Data saver": 360p at about 0.7 Mbit/s all in
         _ => None,
     }
 }
@@ -52,6 +53,7 @@ fn label(q: &str) -> &str {
         "480p" => "480p",
         "saver" => "Data saver",
         "auto" => "Auto",
+        "highest" => "Highest",
         other => other,
     }
 }
@@ -349,7 +351,24 @@ impl Ladder {
 
 /// Ladder steps that make sense for a source of this (effective) height, smallest first.
 fn auto_steps(eff: i64) -> Vec<String> {
-    AUTO_STEPS.iter().filter(|name| **name == "480p" || eff == 0 || ladder(name).map(|l| l.0 as f64 <= eff as f64 * 1.12).unwrap_or(false)).map(|s| s.to_string()).collect()
+    AUTO_STEPS.iter().filter(|name| **name == "saver" || **name == "480p" || eff == 0 || ladder(name).map(|l| l.0 as f64 <= eff as f64 * 1.12).unwrap_or(false)).map(|s| s.to_string()).collect()
+}
+
+/// A profile's Settings choice -> a quality id start() understands, or None.
+fn norm_pref(v: Option<&Value>) -> Option<String> {
+    let s = v?.as_str()?;
+    if !PREF_CHOICES.contains(&s) {
+        return None;
+    }
+    Some(if s == "datasaver" { "saver".into() } else { s.to_string() })
+}
+
+fn file_kbps(f: &Path, probe: &Value) -> f64 {
+    let dur = vf(probe.get("duration"));
+    match std::fs::metadata(f) {
+        Ok(m) if dur > 0.0 => m.len() as f64 * 8.0 / 1000.0 / dur,
+        _ => 0.0,
+    }
 }
 
 /// Sound tracks, and picture subtitles (PGS / VobSub / DVB) that can be drawn into a converted picture.
@@ -519,8 +538,8 @@ impl Transcoder {
     pub fn settings(&self) -> Value {
         let cfg = read_json(&self.config);
         let mut out = Map::new();
-        out.insert("lanDefault".into(), json!("original"));
-        out.insert("remoteDefault".into(), json!("1080p"));
+        out.insert("lanDefault".into(), json!("auto"));
+        out.insert("remoteDefault".into(), json!("auto"));
         out.insert("maxConcurrent".into(), json!(2));
         out.insert("hardware".into(), json!(true));
         out.insert("maxTempMB".into(), json!(4096));
@@ -540,7 +559,7 @@ impl Transcoder {
         let mut cur = self.settings();
         for k in ["lanDefault", "remoteDefault"] {
             if let Some(v) = b.get(k) {
-                let ok = v.as_str().map(|s| s == "original" || s == "auto" || ORDER.contains(&s)).unwrap_or(false);
+                let ok = v.as_str().map(|s| s == "original" || s == "auto" || s == "highest" || ORDER.contains(&s)).unwrap_or(false);
                 if !ok {
                     return Err("Unknown quality".into());
                 }
@@ -708,8 +727,8 @@ impl Transcoder {
         if q == "auto" {
             q = "1080p".into();
             if let Some(k) = kbps {
-                q = "480p".into();
-                for name in ["2160p", "1080p", "720p", "saver", "480p"] {
+                q = "saver".into();
+                for name in ["2160p", "1080p", "720p", "480p", "saver"] {
                     let (_, vb, ab) = ladder(name).unwrap_or((0, 0, 0));
                     if (vb + ab) as f64 <= 0.7 * k {
                         q = name.into();
@@ -717,6 +736,9 @@ impl Transcoder {
                     }
                 }
             }
+        }
+        if q == "highest" {
+            q = "original".into();
         }
         if q != "original" && ladder(&q).is_none() {
             return Err("Unknown quality".into());
@@ -1090,8 +1112,29 @@ impl Transcoder {
         let kbps = body.get("kbps").and_then(|v| v.as_f64()).filter(|k| *k > 0.0);
         let mut asked = body.get("quality").filter(|v| truthy(Some(v))).cloned().unwrap_or_else(|| json!("default"));
         if asked == "default" {
+            if let Some(p) = norm_pref(body.get("profileQuality")) {
+                asked = json!(p); // Settings -> Playback for this profile
+            }
+        }
+        if asked == "default" {
             let k = if kind == "loopback" || kind == "private" { "lanDefault" } else { "remoteDefault" };
-            asked = self.settings().get(k).cloned().unwrap_or_else(|| json!("original"));
+            asked = self.settings().get(k).cloned().unwrap_or_else(|| json!("auto"));
+        }
+        if asked == "datasaver" {
+            asked = json!("saver");
+        }
+        let direct_ok = body.get("direct").and_then(|v| v.as_bool());
+        if asked == "highest" {
+            asked = json!(if direct_ok != Some(false) { "original" } else { "2160p" });
+        }
+        let mut auto_direct = false;
+        if asked == "auto" && direct_ok == Some(true) && (kind == "loopback" || kind == "private") {
+            // Auto at home: the file itself when the line can carry it
+            let fk = file_kbps(&f, &probe);
+            auto_direct = match kbps {
+                None => true,
+                Some(k) => fk == 0.0 || k >= 1.5 * fk,
+            };
         }
         let adaptive = asked == "auto" && body.get("adaptive") != Some(&Value::Bool(false)) && self.caps().ffmpeg;
         let q = self.resolve_quality(Some(&asked), eff, kind, kbps).map_err(|e| bad(&e))?;
@@ -1108,10 +1151,16 @@ impl Transcoder {
             }
         }
         let start_at = body.get("start").and_then(|v| v.as_f64()).filter(|x| *x > 0.0).unwrap_or(0.0);
-        if q == "original" {
-            return Ok(json!({"session": null, "url": format!("/media/{}", quote(video_rel)), "quality": "original", "label": "Original",
-                             "width": src_w, "height": src_h, "duration": vf(probe.get("duration")), "direct": true,
-                             "video": video_rel, "start": start_at}));
+        if q == "original" || auto_direct {
+            let mut out = json!({"session": null, "url": format!("/media/{}", quote(video_rel)), "quality": "original", "label": "Original",
+                                 "width": src_w, "height": src_h, "duration": vf(probe.get("duration")), "direct": true,
+                                 "video": video_rel, "start": start_at});
+            if auto_direct {
+                out["auto"] = json!(true);
+                out["label"] = json!("Auto · Original");
+                out["fallback"] = json!({"quality": "auto", "direct": false});
+            }
+            return Ok(out);
         }
         if !self.caps().ffmpeg {
             return Err(bad("Converting needs ffmpeg on the server (brew install ffmpeg)"));
@@ -1123,7 +1172,7 @@ impl Transcoder {
         // `s` is the stream that starts converting now: the only one, or the first step of an adaptive ladder
         let (unit, s) = if adaptive {
             let names = auto_steps(eff);
-            let mut first = if names.contains(&q) { q.clone() } else if q == "saver" { "480p".to_string() } else { names.last().cloned().unwrap_or_else(|| "480p".into()) };
+            let mut first = if names.contains(&q) { q.clone() } else { names.last().cloned().unwrap_or_else(|| "480p".into()) };
             if kbps.is_none() && names.iter().any(|n| n == "720p") {
                 first = "720p".into(); // speed unknown: start in the middle and let the player move
             }
@@ -1511,6 +1560,19 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
         if c.path == "/api/stream/start" && blocked(body.get("video").and_then(|v| v.as_str())) {
             return refuse();
         }
+        let mut body = body;
+        if c.path == "/api/stream/start" && body.is_object() {
+            let unset = match body.get("quality") {
+                None | Some(Value::Null) => true,
+                Some(Value::String(q)) => q.is_empty() || q == "default",
+                _ => false,
+            };
+            let pid = body.get("profile").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if unset && crate::state::state_file(&c.app.data, &pid).is_some() {
+                // Settings -> Playback
+                body["profileQuality"] = crate::state::get_state(&c.app.data, &pid)["prefs"].get("playback.quality").cloned().unwrap_or(Value::Null);
+            }
+        }
         return route_post(&tc, &c.app.lib, c.path, &body, &owner_id, &c.req.peer, admin);
     }
     None
@@ -1583,11 +1645,13 @@ mod tests {
     fn sizes() {
         assert_eq!(even(853.33), 852);
         assert_eq!(even(1280.0), 1280);
-        assert_eq!(ladder("saver"), Some((720, 1300, 96)));
+        assert_eq!(ladder("saver"), Some((360, 600, 64)));
         assert_eq!(label("2160p"), "4K");
-        assert_eq!(auto_steps(1080), vec!["480p", "720p", "1080p"]);
-        assert_eq!(auto_steps(0).len(), 4);
-        assert_eq!(auto_steps(360), vec!["480p"]);
+        assert_eq!(auto_steps(1080), vec!["saver", "480p", "720p", "1080p"]);
+        assert_eq!(auto_steps(0).len(), 5);
+        assert_eq!(auto_steps(360), vec!["saver", "480p"]);
+        assert_eq!(norm_pref(Some(&json!("datasaver"))), Some("saver".to_string()));
+        assert_eq!(norm_pref(Some(&json!("8k"))), None);
         let t = tracks_json(&json!({"audio": [{"lang": "en", "channels": 6}, {"channels": 2, "title": "Commentary"}], "subs": [{"text": true}, {"lang": "ro", "forced": true}]}), Some(1), Some(1));
         assert_eq!(t["audioTracks"][0]["label"], "EN · 5.1");
         assert_eq!(t["audioTracks"][1]["label"], "Unknown · Stereo · Commentary");

@@ -8,6 +8,13 @@ player can seek anywhere: asking for a segment that isn't there restarts ffmpeg 
   GET  /api/stream/<id>/master.m3u8 | video.m3u8 | seg-<n>.ts
   Auto (adaptive): the master lists a ladder; each step has v-<name>.m3u8 and s-<name>-<n>.ts and is converted
   only while a player is asking for it (all steps cut at the same 4 s boundaries, so players switch cleanly).
+  Auto is the default (settings lanDefault/remoteDefault = "auto"). The ladder runs from Data saver (360p) up to
+  the step that fits the source; with {"direct": true} (the player can decode the file itself) Auto on the home
+  network plays the original file untouched when the connection can carry it, and the answer carries
+  "auto": true + "fallback" so the player moves to the ladder by itself if it starts to stall.
+  "highest" = the original file (or, with {"direct": false}, the top step that fits the source).
+  "default" (or no quality) = the profile's Settings choice prefs["playback.quality"] (server.py passes it in),
+  else the server default for where the viewer is.
   POST /api/stream/stop    {session}
   GET  /api/stream/qualities?video=   GET|POST /api/stream/settings
 
@@ -32,12 +39,12 @@ LADDER = {
     "1080p": (1080, 6000, 160),
     "720p": (720, 3000, 128),
     "480p": (480, 1200, 96),
-    "saver": (720, 1300, 96),     # "Data saver": 720p at about 1.5 Mbit/s all in
+    "saver": (360, 600, 64),      # "Data saver": 360p at about 0.7 Mbit/s all in
 }
 ORDER = ["2160p", "1080p", "720p", "480p", "saver"]
 LABELS = {"original": "Original", "2160p": "4K", "1080p": "1080p", "720p": "720p", "480p": "480p",
-          "saver": "Data saver", "auto": "Auto"}
-DEFAULTS = {"lanDefault": "original", "remoteDefault": "1080p", "maxConcurrent": 2, "hardware": True,
+          "saver": "Data saver", "auto": "Auto", "highest": "Highest"}
+DEFAULTS = {"lanDefault": "auto", "remoteDefault": "auto", "maxConcurrent": 2, "hardware": True,
             "maxTempMB": 4096}
 IDLE_KILL = 45          # seconds without a request -> stop ffmpeg (the segments stay)
 IDLE_DROP = 600         # seconds without a request -> forget the session and delete its files
@@ -45,7 +52,8 @@ AHEAD = 40              # segments ffmpeg may run ahead of the viewer before it 
 BEHIND = 15             # segments kept behind the viewer
 WAIT = 40               # seconds a segment request waits for ffmpeg
 GRACE = 8               # adaptive: seconds a step nobody asks for any more keeps converting
-AUTO_STEPS = ["480p", "720p", "1080p", "2160p"]
+AUTO_STEPS = ["saver", "480p", "720p", "1080p", "2160p"]
+PREF_CHOICES = ("auto", "highest", "1080p", "720p", "480p", "saver", "datasaver", "original", "2160p")
 
 _ctx = {}
 _lock = threading.RLock()
@@ -98,7 +106,7 @@ def set_settings(body):
     cur = settings()
     for k in ("lanDefault", "remoteDefault"):
         if k in body:
-            if body[k] not in ("original", "auto") + tuple(ORDER):
+            if body[k] not in ("original", "auto", "highest") + tuple(ORDER):
                 raise ValueError("Unknown quality")
             cur[k] = body[k]
     if "maxConcurrent" in body:
@@ -193,12 +201,14 @@ def resolve_quality(quality, src_h, kind="private", kbps=None):
     if q == "auto":
         q = "1080p"
         if kbps:
-            q = "480p"
-            for name in ("2160p", "1080p", "720p", "saver", "480p"):
+            q = "saver"
+            for name in ("2160p", "1080p", "720p", "480p", "saver"):
                 h, vb, ab = LADDER[name]
                 if (vb + ab) <= 0.7 * float(kbps):
                     q = name
                     break
+    if q == "highest":
+        q = "original"
     if q != "original" and q not in LADDER:
         raise ValueError("Unknown quality")
     if q in ("2160p", "1080p", "720p", "480p") and src_h:      # never upscale: fall to the step that fits the source
@@ -668,11 +678,26 @@ class Ladder(object):
                                 "url": "/api/stream/%s/v-%s.m3u8" % (self.id, n)} for n in self.names]}
 
 
+def norm_pref(v):
+    """A profile's Settings choice -> a quality id start() understands, or None."""
+    if not isinstance(v, str) or v not in PREF_CHOICES:
+        return None
+    return "saver" if v == "datasaver" else v
+
+
+def _file_kbps(f, probe):
+    try:
+        dur = float(probe.get("duration") or 0)
+        return (os.path.getsize(str(f)) * 8 / 1000.0 / dur) if dur > 0 else 0
+    except (OSError, ValueError, TypeError):
+        return 0
+
+
 def auto_steps(eff):
     """Ladder steps that make sense for a source of this (effective) height, smallest first."""
     out = []
     for name in AUTO_STEPS:
-        if name == "480p" or not eff or LADDER[name][0] <= eff * 1.12:
+        if name in ("saver", "480p") or not eff or LADDER[name][0] <= eff * 1.12:
             out.append(name)
     return out
 
@@ -814,8 +839,19 @@ def start(body, owner="", kind="private", handler=None):
     kbps = float(kbps) if isinstance(kbps, (int, float)) and kbps > 0 else None
     asked = body.get("quality") or "default"
     if asked == "default":
+        asked = norm_pref(body.get("profileQuality")) or ""
+    if asked in ("default", ""):
         s0 = settings()
         asked = s0["lanDefault"] if kind in ("loopback", "private") else s0["remoteDefault"]
+    if asked == "datasaver":
+        asked = "saver"
+    direct_ok = body.get("direct")
+    if asked == "highest":
+        asked = "original" if direct_ok is not False else "2160p"
+    auto_direct = False
+    if asked == "auto" and direct_ok is True and kind in ("loopback", "private"):
+        file_kbps = _file_kbps(f, probe)            # Auto at home: the file itself when the line can carry it
+        auto_direct = not kbps or not file_kbps or kbps >= 1.5 * file_kbps
     adaptive = asked == "auto" and body.get("adaptive") is not False and bool(caps()["ffmpeg"])
     q = resolve_quality(asked, eff, kind, kbps)
     client = str(body.get("client") or "")[:80]
@@ -827,10 +863,15 @@ def start(body, owner="", kind="private", handler=None):
                 s.close()
     start_at = body.get("start")
     start_at = float(start_at) if isinstance(start_at, (int, float)) and start_at > 0 else 0.0
-    if q == "original":
-        return {"session": None, "url": _ctx["media_url"](f), "quality": "original", "label": "Original",
-                "width": src_w, "height": src_h, "duration": float(probe.get("duration") or 0), "direct": True,
-                "video": video_rel, "start": start_at}
+    if q == "original" or auto_direct:
+        out = {"session": None, "url": _ctx["media_url"](f), "quality": "original", "label": "Original",
+               "width": src_w, "height": src_h, "duration": float(probe.get("duration") or 0), "direct": True,
+               "video": video_rel, "start": start_at}
+        if auto_direct:
+            out["auto"] = True
+            out["label"] = "Auto · Original"
+            out["fallback"] = {"quality": "auto", "direct": False}
+        return out
     if not caps()["ffmpeg"]:
         raise ValueError("Converting needs ffmpeg on the server (brew install ffmpeg)")
     opts = {"audio": body.get("audio") if isinstance(body.get("audio"), int) else None,
@@ -839,7 +880,7 @@ def start(body, owner="", kind="private", handler=None):
     sid = secrets.token_urlsafe(18)
     if adaptive:
         names = auto_steps(eff)
-        first = q if q in names else ("480p" if q == "saver" else names[-1])
+        first = q if q in names else names[-1]
         if not kbps and "720p" in names:
             first = "720p"                    # speed unknown: start in the middle and let the player move
         s = Ladder(sid, f, video_rel, names, first, opts, probe, owner, client)
