@@ -599,6 +599,10 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
     let (owner, p) = (c.owner.clone(), c.p.clone());
     if c.get() {
         if path == "/api/profiles" {
+            if c.a.active {
+                // the signed-in person's profiles, narrowed or widened for this device (handoff.rs)
+                return Ok(Resp::json(&json!({ "profiles": crate::handoff::visible(&app.accounts, c.a) }), 200));
+            }
             let profiles: Vec<Value> = ensure_uuids(&app.data).into_iter().filter(|p| owner.is_none() || p.get("owner").and_then(|v| v.as_str()) == owner.as_deref()).collect();
             return Ok(Resp::json(&json!({ "profiles": profiles }), 200));
         }
@@ -615,12 +619,13 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
             if body.get("action").and_then(|v| v.as_str()) == Some("delete") && owner.is_none() && !can_manage {
                 return Ok(Resp::error(403, &format!("Profiles can only be deleted on the computer running {}", crate::BRAND)));
             }
-            let mut res = profile_action(&app.data, &body, owner.as_deref())?;
-            if c.a.active && c.a.user.is_some() && res.is_object() {
-                // with accounts the answer lists the profiles with their uuids (server/handoff.py after_profile_action)
-                let ps: Vec<Value> = ensure_uuids(&app.data).into_iter().filter(|p| owner.is_none() || p.get("owner").and_then(|v| v.as_str()) == owner.as_deref()).collect();
-                res["profiles"] = json!(ps);
+            if let Err(e) = crate::handoff::check_profile_action(&app.accounts, c.a, &body) {
+                return Ok(Resp::error(403, &e)); // a device limited to chosen profiles (handoff.rs)
             }
+            let had: Vec<String> = load_profiles(&app.data).iter().filter_map(|p| p.get("id").and_then(|v| v.as_str()).map(String::from)).collect();
+            let res = profile_action(&app.data, &body, owner.as_deref())?;
+            // with accounts the answer lists what this device may use, with uuids (handoff.rs after_profile_action)
+            let res = crate::handoff::after_profile_action(&app.accounts, c.a, &body, res, &had);
             return Ok(Resp::json(&res, 200));
         }
         if path == "/api/state" {

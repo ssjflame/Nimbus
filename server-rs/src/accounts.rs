@@ -1134,7 +1134,7 @@ impl Accounts {
         }
         if !req.query.is_empty() {
             if let Some(pids) = parse_qs(&req.query, true).get("p") {
-                if pids.iter().any(|pid| !self.owns_profile(a.uid(), pid)) {
+                if pids.iter().any(|pid| !crate::handoff::may_use(self, &a, pid)) {
                     return Gate::Done(Resp::error(403, "Unknown profile"));
                 }
             }
@@ -1755,6 +1755,11 @@ impl Accounts {
         }
         let mut g = self.lock();
         self.load(&mut g).users.iter().find(|u| u.id == uid).cloned()
+    }
+
+    /// The data folder this server keeps accounts.json in (handoff.rs).
+    pub fn data_path(&self) -> &Path {
+        &self.data_dir
     }
 
     /// Every device record (limits.rs).

@@ -150,6 +150,17 @@ fn profiles_of(uid: Option<&str>) -> Vec<Value> {
     profiles().into_iter().filter(|p| p.get("owner").and_then(|o| o.as_str()) == uid && uid.is_some()).collect()
 }
 
+/// Every profile record this device could name: its account's own, plus the ones handed to it (handoff.rs).
+fn device_profiles(a: &Auth) -> Vec<Value> {
+    let own = profiles_of(a.uid());
+    let given: Vec<String> = match &a.device {
+        Some(d) if !d.id.is_empty() => crate::handoff::entry_of(d).1,
+        _ => return own,
+    };
+    let extra: Vec<Value> = profiles().into_iter().filter(|p| given.contains(&pid_of(p)) && !own.iter().any(|o| pid_of(o) == pid_of(p))).collect();
+    own.into_iter().chain(extra).collect()
+}
+
 fn pid_of(p: &Value) -> String {
     py_str(p.get("id"))
 }
@@ -218,7 +229,11 @@ fn rec_of(s: &mut St, dev: &Device) -> Map<String, Value> {
 
 #[derive(Clone, Default)]
 pub struct Limits {
+    /// the device's list when an owner / admin LOCKED it to chosen profiles (a "limited" device), else None
     pub allowed: Option<Vec<String>>,
+    /// the profiles handoff.rs lets the device use at all (None = no narrowing); a newly signed-in device has an
+    /// empty list without being "limited"
+    pub usable: Option<Vec<String>>,
     pub no_update: bool,
     pub no_settings: bool,
     pub kids: bool,
@@ -239,16 +254,48 @@ fn norm(rec: &Map<String, Value>) -> Limits {
         no_update: truthy(rec.get("noUpdate")),
         no_settings: truthy(rec.get("noSettings")),
         kids: truthy(rec.get("kidsDevice")),
+        usable: None,
     }
+}
+
+/// A list stored here by the first version of this module moves into handoff.rs, once. Call with the lock held.
+fn migrate_allowed(s: &mut St, dev: &Device, rec: &mut Map<String, Value>) {
+    let ap: Vec<String> = match rec.get("allowedProfiles").and_then(|v| v.as_array()) {
+        Some(l) => l.iter().map(|x| py_str(Some(x))).collect(),
+        None => return,
+    };
+    crate::handoff::store(&dev.id, "listed", &ap);
+    rec.remove("allowedProfiles");
+    rec.insert("lockProfiles".into(), Value::Bool(true));
+    rec.insert("c".into(), json!(dev.created.unwrap_or(0)));
+    s.map("devices").insert(dev.id.clone(), Value::Object(rec.clone()));
+    s.save();
+}
+
+/// The limits of a device record, with the profile list from handoff.rs (THE one place that stores it).
+fn norm_dev(rec: &Map<String, Value>, dev: &Device) -> Limits {
+    let mut l = norm(rec);
+    let (mode, pids) = crate::handoff::entry_of(dev);
+    l.usable = if mode == "listed" { Some(pids) } else { None };
+    l.allowed = if truthy(rec.get("lockProfiles")) { l.usable.clone() } else { None };
+    l
+}
+
+fn limits_of_dev(dev: &Device) -> Limits {
+    let r = {
+        let mut s = st();
+        let mut r = rec_of(&mut s, dev);
+        if r.get("allowedProfiles").map(|v| v.is_array()).unwrap_or(false) {
+            migrate_allowed(&mut s, dev, &mut r);
+        }
+        r
+    };
+    norm_dev(&r, dev)
 }
 
 fn limits_of(a: &Auth) -> Limits {
     match &a.device {
-        Some(d) if !d.id.is_empty() => {
-            let mut s = st();
-            let r = rec_of(&mut s, d);
-            norm(&r)
-        }
+        Some(d) if !d.id.is_empty() => limits_of_dev(d),
         _ => Limits::default(), // this computer is never limited
     }
 }
@@ -309,14 +356,14 @@ pub fn perms_filter(device: &Device, mut perms: Map<String, Value>) -> Map<Strin
 
 /// {trusted, limited, limits}: added to every public device record.
 pub fn device_summary(dev: &Device) -> Map<String, Value> {
+    if st().file.is_none() {
+        return Map::new();
+    }
+    let l = limits_of_dev(dev);
     let r = {
         let mut s = st();
-        if s.file.is_none() {
-            return Map::new();
-        }
         rec_of(&mut s, dev)
     };
-    let l = norm(&r);
     let mut m = Map::new();
     m.insert("trusted".into(), Value::Bool(truthy(r.get("trusted"))));
     m.insert("limited".into(), Value::Bool(l.limited()));
@@ -387,7 +434,7 @@ fn aware(req: &Req) -> bool {
 /// None when this device may use profile p now, else the refusal body (always a 403).
 fn access(a: &Auth, p: &Value, lim: &Limits, trusted: bool, aware: bool) -> Option<Value> {
     let pid = pid_of(p);
-    if let Some(al) = &lim.allowed {
+    if let Some(al) = &lim.usable {
         if !al.contains(&pid) {
             return Some(json!({"error": "This device can't use that profile.", "limit": "profile", "profile": pid}));
         }
@@ -491,7 +538,7 @@ pub fn pre(acc: &Accounts, req: &Req) -> Pre {
     if !hp.is_empty() {
         pids.push(hp);
     }
-    let mine = profiles_of(a.uid());
+    let mine = device_profiles(&a);
     let named: Vec<&Value> = pids.iter().filter_map(|x| mine.iter().find(|p| pid_of(p) == *x)).collect();
     if !named.is_empty() {
         let tr = trusted(&a);
@@ -792,46 +839,58 @@ fn set_device(acc: &Accounts, a: &Auth, b: &Value) -> R {
         return Err((403, json!({"error": "You can only limit devices of people ranked below you."})));
     }
     let own: Vec<String> = profiles_of(Some(&dev.user_id)).iter().map(pid_of).collect();
+    let bo = b.as_object().cloned().unwrap_or_default();
+    // the profile list itself is stored by handoff.rs (one source of truth); here only "locked or not"
+    let mut lock_change: Option<Option<Vec<String>>> = None;
+    if bo.contains_key("allowedProfiles") {
+        match bo.get("allowedProfiles") {
+            Some(Value::Null) | None => {
+                let (_, pids) = crate::handoff::entry_of(&dev);
+                crate::handoff::store(&dev.id, "all", &pids.into_iter().filter(|x| !own.contains(x)).collect::<Vec<_>>());
+                lock_change = Some(None);
+            }
+            Some(Value::Array(l)) if l.len() <= 20 => {
+                let mut ap: Vec<String> = l.iter().map(|x| py_str(Some(x))).collect();
+                if ap.iter().any(|x| !own.contains(x)) {
+                    return Err(bad("Those profiles don't belong to this device's account.", 400));
+                }
+                ap.sort();
+                ap.dedup();
+                crate::handoff::store(&dev.id, "listed", &ap);
+                lock_change = Some(Some(ap));
+            }
+            _ => return Err(bad("allowedProfiles is a list of profile ids, or null.", 400)),
+        }
+    }
     let mut s = st();
     let mut r = rec_of(&mut s, &dev);
     r.insert("c".into(), json!(dev.created.unwrap_or(0)));
-    if let Some(bo) = b.as_object() {
-        if bo.contains_key("allowedProfiles") {
-            match bo.get("allowedProfiles") {
-                Some(Value::Null) | None => {
-                    r.remove("allowedProfiles");
-                }
-                Some(Value::Array(l)) if l.len() <= 20 => {
-                    let mut ap: Vec<String> = l.iter().map(|x| py_str(Some(x))).collect();
-                    if ap.iter().any(|x| !own.contains(x)) {
-                        return Err(bad("Those profiles don't belong to this device's account.", 400));
-                    }
-                    ap.sort();
-                    ap.dedup();
-                    r.insert("allowedProfiles".into(), json!(ap));
-                }
-                _ => return Err(bad("allowedProfiles is a list of profile ids, or null.", 400)),
-            }
+    if let Some(lc) = &lock_change {
+        r.remove("allowedProfiles");
+        if lc.is_none() {
+            r.remove("lockProfiles");
+        } else {
+            r.insert("lockProfiles".into(), Value::Bool(true));
         }
-        for k in LIMIT_KEYS {
-            if let Some(v) = bo.get(k) {
-                match v {
-                    Value::Bool(true) => {
-                        r.insert(k.into(), Value::Bool(true));
-                    }
-                    Value::Bool(false) => {
-                        r.remove(k);
-                    }
-                    _ => return Err(bad(&format!("{} is true or false.", k), 400)),
+    }
+    for k in LIMIT_KEYS {
+        if let Some(v) = bo.get(k) {
+            match v {
+                Value::Bool(true) => {
+                    r.insert(k.into(), Value::Bool(true));
                 }
+                Value::Bool(false) => {
+                    r.remove(k);
+                }
+                _ => return Err(bad(&format!("{} is true or false.", k), 400)),
             }
         }
     }
-    let lim = norm(&r);
+    let lim = norm_dev(&r, &dev);
     s.map("devices").insert(dev.id.clone(), Value::Object(r));
     let key = format!("dev:{}:{}", dev.id, dev.created.unwrap_or(0));
     let c = s.map("current");
-    if let (Some(cur), Some(al)) = (c.get(&key).and_then(|v| v.as_str()).map(String::from), &lim.allowed) {
+    if let (Some(cur), Some(al)) = (c.get(&key).and_then(|v| v.as_str()).map(String::from), &lim.usable) {
         if !al.contains(&cur) {
             c.remove(&key);
         }
