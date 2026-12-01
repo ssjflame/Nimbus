@@ -59,6 +59,8 @@ def literals(folder, ext):
             text = open(os.path.join(folder, name), encoding="utf-8", errors="replace").read()
         except OSError:
             continue
+        if ext == ".rs" and name == "unported.rs":   # a table of who-may-call rules for routes with NO port: not "written"
+            continue
         own = GATEKEEPERS.get(name[:-len(ext)])
         for m in LIT.finditer(text):
             r = m.group(1)
