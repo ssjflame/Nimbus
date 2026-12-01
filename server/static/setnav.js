@@ -11,7 +11,7 @@ window.NimbusSetNav = (() => {
     if (n.matches(".acct-sections, #securitySettings, #parentalSettings")) return "account";
     if (n.matches(".th-section")) return "appearance";
     if (n.matches(".nl-audio, .q-settings, .enc-defaults") || /^Playback/.test(title(n))) return "playback";
-    if (n.matches(".fx-data, .set-foot, #diagSettings")) return "advanced";
+    if (n.matches(".fx-data, .set-foot, #diagSettings, #coreSettings")) return "advanced";
     return "library";
   }
   const keyOf = (n) => n.id || (n.querySelector(":scope > .acct-devs") ? "acct-devices" : "");

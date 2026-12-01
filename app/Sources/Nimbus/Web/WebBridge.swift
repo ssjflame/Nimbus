@@ -76,6 +76,12 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             if let v = msg["stayAwake"] as? Bool { AlwaysOn.shared.stayAwake = v }
             if (msg["asked"] as? Bool) == true { AlwaysOn.shared.markAsked() }
             pushAlwaysOn()
+        case "getServerCore":
+            pushServerCore()
+        case "setServerCore":
+            // Only this Mac's own pages choose which core runs this Mac's server.
+            guard !RemoteAuth.isClient, let s = msg["core"] as? String, let core = ServerCore(rawValue: s) else { return }
+            AppModel.shared.setServerCore(core)
         case "log":
             NSLog("Nimbus page: %@", String(describing: msg["message"] ?? ""))
         default:
@@ -124,6 +130,16 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// `window.NimbusApp.alwaysOn` (open at login, keep sharing, stay awake) and an event for the page.
     func pushAlwaysOn() {
         evaluate("window.NimbusApp && (Object.assign(window.NimbusApp, \(BridgeScripts.jsJSON(AlwaysOn.shared.pageInfo))), document.dispatchEvent(new CustomEvent('nimbus:alwayson')));")
+    }
+
+    /// `window.NimbusApp.serverCore` ({chosen, active, rustAvailable, override?, fallback?}) and an event for the page.
+    func pushServerCore() {
+        evaluate("window.NimbusApp && (window.NimbusApp.serverCore = \(BridgeScripts.jsJSON(AppModel.shared.serverCoreInfo)), document.dispatchEvent(new CustomEvent('nimbus:servercore')));")
+    }
+
+    static func broadcastServerCore() {
+        all = all.filter { $0.bridge != nil }
+        all.forEach { $0.bridge?.pushServerCore() }
     }
 
     static func broadcastAlwaysOn() {

@@ -63,6 +63,16 @@ If `url` is missing the app builds `<origin>/media/<path>`.
 | `revealInFinder` | `path` (absolute) | shows the file in Finder |
 | `log` | `message` | written to the app log (Console.app, "Nimbus page") |
 
+### Server core (`core.js`)
+`window.NimbusApp.serverCore = {chosen: "python"|"rust", active, rustAvailable, bundled, override?, fallback?}`,
+refreshed with the `nimbus:servercore` event (after `getServerCore`, when the server is up, and when Rust falls back).
+- `{action: "getServerCore"}` → the app pushes `serverCore`.
+- `{action: "setServerCore", core: "python"|"rust"}` → saved in UserDefaults `serverCore` and this Mac's server is
+  restarted with that core (this Mac's own pages only, never a server it is connected to). `NIMBUS_CORE` in the
+  app's environment overrides the choice; `Resources/server-core-default` (`rust` in `Nimbus-rust.app`) is the
+  build's default. The Rust binary is `Resources/server-rs/nimbus-server`; if it won't start, doesn't answer within
+  20 s or stops twice, the app starts Python instead and sets `fallback` to the reason.
+
 ### Keep Nimbus available (`alwayson.js`)
 `window.NimbusApp.alwaysOn = {available, loginItem, loginItemStatus: "enabled"|"needsApproval"|"off", keepSharing, stayAwake, asked}`,
 refreshed with the `nimbus:alwayson` event (on every page load and after each change).

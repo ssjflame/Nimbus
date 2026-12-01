@@ -5864,6 +5864,7 @@ function manageSettings(body) {
   window.NimbusParental?.mountSettings(body.querySelector(".set-card:last-of-type"));
   window.NimbusLinked?.mountSettings(body);     // linked devices: pooled libraries (linked.js)
   window.NimbusDiag?.mountSettings(body);       // Settings → Diagnostics, last card (diag.js)
+  window.NimbusCore?.mountSettings(body);       // Settings → Advanced → Server core: Python / Rust (core.js)
   const faState = (j) => {
     faChip.innerHTML = j.fanart ? `<span class="chip-ok">● fanart.tv on</span>` : `<span class="chip-na">off</span>`;
     fa.querySelectorAll(".fa-k").forEach((s) => { s.innerHTML = j[s.dataset.k] ? `<span class="chip-ok">saved</span>` : ""; });

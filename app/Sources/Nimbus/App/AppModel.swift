@@ -41,6 +41,9 @@ final class AppModel: ObservableObject {
     }
     /// True while running the server bundled inside the app (the normal, update-friendly setup).
     @Published private(set) var usingBundledServer = false
+    /// The core actually running (python / rust) and, when Rust gave up this session, why.
+    @Published private(set) var activeCore: ServerCore = .python
+    @Published private(set) var coreFallbackReason: String?
     /// The native player currently shown over the web UI (nil = browsing).
     @Published var player: PlayerModel?
     /// Whether the main window is in macOS full screen.
@@ -275,7 +278,9 @@ final class AppModel: ObservableObject {
         }
         usingBundledServer = true
         folder = dataDir
-        startServer(ServerController(folder: serverDir, dataDir: dataDir, extraEnvironment: env))
+        // The Rust core can't copy data over from an old Nimbus folder yet: that first start always uses Python.
+        let core: ServerCore = env["NIMBUS_MIGRATE_FROM"] != nil ? .python : ServerCore.preferred
+        startServer(ServerController(folder: serverDir, dataDir: dataDir, extraEnvironment: env, core: core))
     }
 
     private func useFolder(_ url: URL) {
@@ -286,9 +291,18 @@ final class AppModel: ObservableObject {
     }
 
     private func startServer(_ controller: ServerController) {
+        activeCore = controller.core
+        coreFallbackReason = nil
+        controller.onCoreFallback = { [weak self] reason in
+            guard let self else { return }
+            self.activeCore = .python
+            self.coreFallbackReason = reason
+            WebBridge.broadcastServerCore()
+        }
         controller.onStateChange = { [weak self] state in
             guard let self else { return }
             self.serverState = state
+            if case .running = state { WebBridge.broadcastServerCore() }
             if case .running(_, let owned) = state, !owned { self.registerDriveWithRunningServer() }
         }
         server = controller
@@ -317,6 +331,26 @@ final class AppModel: ObservableObject {
                 controller.start()
             }
         }
+    }
+
+    /// Settings → Advanced: what the page shows about the server core.
+    var serverCoreInfo: [String: Any] {
+        var info: [String: Any] = [
+            "chosen": ServerCore.chosen.rawValue,
+            "active": activeCore.rawValue,
+            "rustAvailable": ServerCore.rustAvailable,
+            "bundled": usingBundledServer,
+        ]
+        if let o = ServerCore.override { info["override"] = o.rawValue }
+        if let r = coreFallbackReason { info["fallback"] = r }
+        return info
+    }
+
+    /// Settings → Advanced "Server core": save the choice and restart this Mac's server with it.
+    func setServerCore(_ core: ServerCore) {
+        ServerCore.saved = core
+        guard usingBundledServer, core != activeCore || coreFallbackReason != nil else { WebBridge.broadcastServerCore(); return }
+        switchSource()
     }
 
     func restartServer() {
