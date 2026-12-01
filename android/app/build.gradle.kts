@@ -54,7 +54,9 @@ android {
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
                 it.maxHeapSize = "2g"
                 // screenshot tests are slow: plain unit tests run with -PnoShots
-                if (project.hasProperty("noShots")) it.exclude("**/shots/**") else if (project.hasProperty("onlyShots")) it.include("**/shots/**")
+                if (project.hasProperty("noShots")) it.filter { excludeTestsMatching("app.nimbus.android.shots.*") }
+                else if (project.hasProperty("onlyShots")) it.filter { includeTestsMatching("app.nimbus.android.shots.*") }
+                it.testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.SHORT; showStackTraces = true }
             }
         }
     }
