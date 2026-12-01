@@ -35,6 +35,45 @@ class NimbusApp : Application(), ImageLoaderFactory {
 
     val downloads by lazy { app.nimbus.android.downloads.DownloadStore(this) }
 
+    /** "Nimbus on this phone": the folders the user picked on this device, scanned and served through the same API as a real server. */
+    val local by lazy { app.nimbus.android.local.LocalLibrary(this) }
+    private var localServer: app.nimbus.android.local.LocalServer? = null
+    /** Bumped when the on-device library changes (scan finished, artwork arrived) so the browse screens reload. */
+    val libraryVersion = androidx.compose.runtime.mutableStateOf(0)
+
+    /** Makes this phone its own library and signs the app in to it. Keeps whatever was set up here before. */
+    fun startStandalone() {
+        session.update {
+            it.copy(baseUrl = "http://127.0.0.1:${local.port}", token = local.token, fingerprint = null, urls = emptyList(), serverName = "This phone",
+                serverId = "local-" + local.token.take(12), userName = "", role = "owner", profileId = null, profileName = null, profileAvatar = null)
+        }
+        ensureLocal()
+    }
+
+    /** Standalone mode needs the loopback server running before any screen asks for data. Safe to call often. */
+    @Synchronized fun ensureLocal() {
+        if (!session.current.standalone) return
+        if (localServer?.isAlive != true) {
+            val srv = try { app.nimbus.android.local.LocalServer(this, local, local.port).apply { start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, true) } }
+                catch (e: Exception) { try { app.nimbus.android.local.LocalServer(this, local, 0).apply { start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, true) } } catch (e2: Exception) { return } }
+            localServer = srv
+            local.port = srv.listeningPort
+            local.onChange = { scope.launch { libraryVersion.value++ } }
+            rescanLocal()
+        }
+        val base = "http://127.0.0.1:${localServer?.listeningPort ?: local.port}"
+        if (session.current.baseUrl != base) session.update { it.copy(baseUrl = base) }
+    }
+
+    /** Walks the chosen folders again and fetches missing artwork, off the main thread. */
+    fun rescanLocal() {
+        Thread { try { local.scan(); local.enrich() } catch (e: Exception) { } }.apply { isDaemon = true; name = "nimbus-local-scan" }.start()
+    }
+
+    /** Downloads make no sense when the films are already on this phone, and are off by default on TV boxes (little storage). */
+    val canDownloadHere: Boolean get() = !session.current.standalone &&
+        !session.current.flag("noDownloads", packageManager.hasSystemFeature("android.software.leanback"))
+
     /** Titles handed between screens (details/player) without re-fetching. */
     val titles = HashMap<String, Title>()
 
@@ -64,6 +103,7 @@ class NimbusApp : Application(), ImageLoaderFactory {
      */
     suspend fun reconnect(): Boolean = reconnectLock.withLock {
         val s = session.current
+        if (s.standalone) { ensureLocal(); return@withLock true }
         val base = s.baseUrl ?: return@withLock false
         lastReconnect = System.currentTimeMillis()
         for (u in (listOf(base) + s.urls).distinct()) {
@@ -167,6 +207,7 @@ class NimbusApp : Application(), ImageLoaderFactory {
         }
 
     fun syncNow() {
+        if (session.current.standalone) return       // one device, nothing to sync with: the local copy is the truth
         val api = api ?: return
         val eng = sync ?: return
         val pid = session.current.profileId ?: return

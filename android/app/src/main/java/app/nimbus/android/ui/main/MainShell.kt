@@ -1,5 +1,8 @@
 package app.nimbus.android.ui.main
 
+import androidx.compose.ui.graphics.graphicsLayer
+import app.nimbus.android.ui.Appear
+import app.nimbus.android.ui.Motion
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -99,7 +102,7 @@ fun MainShell(size: WindowSizeClass) {
     var stack by rememberSaveable { mutableStateOf(listOf<String>()) }     // details opened from details keep a back stack
     val data = remember(session.profileId) { BrowseData() }
 
-    LaunchedEffect(data) {
+    LaunchedEffect(data, app.libraryVersion.value) {
         app.sync?.onChange = { data.version++ }
         val api = app.api ?: return@LaunchedEffect
         try { data.library = api.library() } catch (e: ApiException) { if (e.code == 401) { app.session.signOut(); return@LaunchedEffect } }
@@ -114,19 +117,22 @@ fun MainShell(size: WindowSizeClass) {
 
     val content: @Composable (Modifier) -> Unit = { m ->
         Box(m.fillMaxSize()) {
-            when (tab) {
-                Tab.Home -> HomeScreen(data, layout, open) { tab = Tab.Settings }
-                Tab.Search -> SearchScreen(layout, open)
-                Tab.Lists -> ListScreen(data, layout, open)
-                Tab.Downloads -> DownloadsScreen(data, layout, open)
-                Tab.Settings -> SettingsScreen(data, layout, open)
+            // changing tab: the new page fades in with a slight rise (Motion.Base); Home itself stays put so its scroll isn't lost
+            if (tab == Tab.Home) HomeScreen(data, layout, open) { tab = Tab.Settings }
+            else Appear(tab) {
+                when (tab) {
+                    Tab.Search -> SearchScreen(layout, open)
+                    Tab.Lists -> ListScreen(data, layout, open)
+                    Tab.Downloads -> DownloadsScreen(data, layout, open)
+                    else -> SettingsScreen(data, layout, open)
+                }
             }
         }
     }
 
     if (layout.compact) {
         // phone / cover screen: bottom tabs, details take the whole screen
-        if (detail != null) key(detail.id) { DetailScreen(detail, data, layout, open) { back() } }
+        if (detail != null) key(detail.id) { Appear(detail.id, rise = 40f) { DetailScreen(detail, data, layout, open) { back() } } }
         else Box(Modifier.fillMaxSize().background(Nimbus.Bg)) {
             val floating = session.pref("bar", "minimal") == "floating"
             content(Modifier.padding(bottom = if (floating) 0.dp else 52.dp).then(if (floating) Modifier else Modifier.navigationBarsPadding()))
@@ -176,8 +182,10 @@ fun NimbusBottomBar(tab: Tab, floating: Boolean = false, labels: Boolean = true,
                     Modifier.weight(1f).fillMaxHeight().clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { onTab(t) },
                     horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
                 ) {
-                    Icon(if (sel) t.icon else t.outline, t.label, tint = if (sel) Color.White else Nimbus.Faint, modifier = Modifier.size(24.dp))
-                    if (labels) Text(t.label, color = if (sel) Color.White else Nimbus.Faint, fontSize = 10.sp, maxLines = 1, fontWeight = if (sel) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal, modifier = Modifier.padding(top = 3.dp))
+                    val tint by androidx.compose.animation.animateColorAsState(if (sel) Color.White else Nimbus.Faint, androidx.compose.animation.core.tween(Motion.Fast), label = "tab")
+                    val lift by androidx.compose.animation.core.animateFloatAsState(if (sel) 1.08f else 1f, androidx.compose.animation.core.tween(Motion.Fast), label = "tabScale")
+                    Icon(if (sel) t.icon else t.outline, t.label, tint = tint, modifier = Modifier.size(24.dp).graphicsLayer { scaleX = lift; scaleY = lift })
+                    if (labels) Text(t.label, color = tint, fontSize = 10.sp, maxLines = 1, fontWeight = if (sel) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal, modifier = Modifier.padding(top = 3.dp))
                 }
             }
         }

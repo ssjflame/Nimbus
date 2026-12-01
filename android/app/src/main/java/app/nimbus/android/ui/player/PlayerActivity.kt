@@ -280,7 +280,9 @@ class PlayerActivity : ComponentActivity() {
         // "Streaming quality" in Settings: Original, or let the server shrink the film as it streams (always, or only on mobile data)
         val wanted = if (app.awayFromHome) app.session.current.pref("quality", "original") else "original"
         sideSubs = emptyList(); subsChosen = false; ui.switching = false
-        if (local != null) {
+        val onPhone = if (app.session.current.standalone) app.local.uris[path] else null      // "Nimbus on this phone": play the file where it is
+        if (onPhone != null) { ui.local = true; engine.load(onPhone.toString(), startMs) }
+        else if (local != null) {
             sideSubs = app.downloads.localSubs(path).map { (f, label, lang) -> SideSub(android.net.Uri.fromFile(f).toString(), label, lang) }
             engine.load(android.net.Uri.fromFile(local).toString(), startMs, sideSubs)
         } else {
@@ -296,7 +298,7 @@ class PlayerActivity : ComponentActivity() {
                 else { hlsSession = r.session; ui.qualityId = r.quality; r.duration?.takeIf { it > 0 }?.let { knownDuration = it }; engine.load(r.url, startMs, sideSubs) }
             }
         }
-        if (local == null) lifecycleScope.launch {
+        if (local == null && onPhone == null) lifecycleScope.launch {
             val opts = try { api.qualities(path) } catch (e: Exception) { emptyList() }
             if (videoPath == path) ui.qualities = opts.filter { it.id != "auto" }
         }
@@ -314,7 +316,7 @@ class PlayerActivity : ComponentActivity() {
     /** Phones often can't decode TrueHD/DTS audio (or some video): ask the server to convert on the fly, from where we were. */
     private fun convertOnServer(): Boolean {
         val app = application as NimbusApp
-        if (hlsSession != null || app.downloads.localFile(videoPath) != null) return false      // already converted, or an offline file
+        if (hlsSession != null || app.downloads.localFile(videoPath) != null || app.session.current.standalone) return false      // already converted, or an offline file
         // the best quality the server offers that isn't the untouched file (the list leaves out steps above the source)
         val id = ui.qualities.firstOrNull { !it.direct }?.id ?: "1080p"
         changeQuality(id, announce = false)

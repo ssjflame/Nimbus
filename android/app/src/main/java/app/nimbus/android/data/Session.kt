@@ -24,6 +24,8 @@ data class Session(
 ) {
     fun pref(key: String, default: String): String = prefs[key] ?: default
     fun flag(key: String, default: Boolean): Boolean = prefs[key]?.let { it == "1" } ?: default
+    /** "Nimbus on this phone": the app is its own library (LocalServer on 127.0.0.1) instead of talking to another device. */
+    val standalone get() = serverId?.startsWith("local-") == true
     val signedIn get() = !baseUrl.isNullOrEmpty() && !token.isNullOrEmpty()
 }
 

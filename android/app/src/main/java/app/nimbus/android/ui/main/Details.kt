@@ -123,7 +123,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 val d = downloads.firstOrNull { it.videoPath == t.videoPath }
                 val buttons: @Composable (Modifier) -> Unit = { m ->
                     WideButton(playLabel, Icons.Filled.PlayArrow, true, m) { playTitle(ctx, app, t, playable) }
-                    if (!t.isShow) {
+                    if (!t.isShow && app.canDownloadHere) {
                         Spacer(Modifier.size(8.dp))
                         WideButton(dlLabel(t.videoPath), if (d?.done == true) Icons.Filled.Check else Icons.Outlined.FileDownload, false, m, enabled = d == null || d.error != null) { download(t.videoPath, t.year?.toString() ?: "") }
                     }
@@ -146,7 +146,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                     inList = !inList; app.syncNow()
                 }
                 IconAction(if (rating != null) Icons.Filled.Star else Icons.Outlined.StarBorder, if (rating != null) "$rating / 10" else "Rate", tint = if (rating != null) Nimbus.Sky else Nimbus.Text) { rate = true }
-                if (t.isShow && playable != null) IconAction(Icons.Outlined.FileDownload, "Season") {
+                if (t.isShow && playable != null && app.canDownloadHere) IconAction(Icons.Outlined.FileDownload, "Season") {
                     t.episodes.filter { it.season == season }.forEach { e -> if (downloads.none { it.videoPath == e.videoPath }) download(e.videoPath, "S${e.season} E${e.episode} · ${e.title}") }
                 }
             }
@@ -196,7 +196,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                             minutes(e.runtime)?.let { Text(it, color = Nimbus.Faint, fontSize = 12.sp) }
                             if (e.description.isNotBlank()) Text(e.description, color = Nimbus.Dim, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
-                        if (e.videoPath != null) IconButton(onClick = { download(e.videoPath, "S${e.season} E${e.episode} · ${e.title}") }, enabled = d == null || d.error != null) {
+                        if (e.videoPath != null && app.canDownloadHere) IconButton(onClick = { download(e.videoPath, "S${e.season} E${e.episode} · ${e.title}") }, enabled = d == null || d.error != null) {
                             when {
                                 d == null -> Icon(Icons.Outlined.FileDownload, "Download", tint = Nimbus.Dim)
                                 d.done -> Icon(Icons.Filled.CheckCircle, "Downloaded", tint = Nimbus.Ok)

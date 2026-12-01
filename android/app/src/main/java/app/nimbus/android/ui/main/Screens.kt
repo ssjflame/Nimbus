@@ -75,6 +75,7 @@ import app.nimbus.android.data.dbl
 import app.nimbus.android.data.int
 import app.nimbus.android.data.obj
 import app.nimbus.android.data.s
+import app.nimbus.android.ui.LOW_STORAGE_BYTES
 import app.nimbus.android.ui.Loading
 import app.nimbus.android.ui.Pill
 import app.nimbus.android.ui.PrimaryButton
@@ -149,6 +150,14 @@ fun DownloadsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
             }
             Spacer(Modifier.height(6.dp))
             Text("${gb(used)} used by Nimbus  ·  ${gb(free)} free on this device", color = Nimbus.Dim, fontSize = 12.sp)
+            val tvBox = LocalContext.current.packageManager.hasSystemFeature("android.software.leanback")
+            val warn = when {
+                app.session.current.standalone -> "Your films are already on this device, so there's nothing to download here."
+                !app.canDownloadHere -> if (tvBox) "TV boxes have little storage, so downloads are off on this device. Turn them on under You → Advanced." else "Downloads are off on this device (You → Advanced)."
+                free < LOW_STORAGE_BYTES -> "This device has little free space. Films are large: consider linking a device with more storage."
+                else -> null
+            }
+            if (warn != null) Text(warn, color = if (free < LOW_STORAGE_BYTES && app.canDownloadHere) Nimbus.Red else Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp))
         }
         if (list.isEmpty()) Text("Nothing downloaded yet. Open a film or episode and tap Download to watch it without a connection.", Modifier.padding(layout.gutter), color = Nimbus.Dim)
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = layout.gutter, vertical = 8.dp)) {

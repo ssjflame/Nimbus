@@ -102,7 +102,7 @@ fun TitleCard(t: Title, width: Dp, rank: Int? = null, progress: Float? = null, p
         Box(
             Modifier.fillMaxWidth().aspectRatio(if (usePoster) 2f / 3f else 16f / 9f).clip(RoundedCornerShape(8.dp)).background(Nimbus.SurfaceHigh)
                 .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(8.dp))
-                .clickable(interactionSource = src, indication = null, onClick = onClick),
+                .pressScale(src).clickable(interactionSource = src, indication = null, onClick = onClick),
         ) {
             AsyncImage(model = api?.abs(if (usePoster) t.poster else t.wide), contentDescription = t.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             if (t.card == null && !usePoster) {   // plain backdrop: no title baked in, so write it

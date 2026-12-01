@@ -224,8 +224,7 @@ private fun Hero(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
 /** Shimmering placeholders in the shape of Home, so first load never shows a blank screen or a spinner. */
 @Composable
 fun HomeSkeleton(layout: Layout) {
-    val pulse by rememberInfiniteTransition(label = "sk").animateFloat(0.5f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "p")
-    Column(Modifier.fillMaxSize().alpha(pulse)) {
+    Column(Modifier.fillMaxSize().shimmer()) {
         Box(Modifier.fillMaxWidth().then(if (layout.compact) Modifier.aspectRatio(0.9f) else Modifier.height(380.dp)).background(Nimbus.Surface))
         repeat(2) {
             Box(Modifier.padding(start = layout.gutter, top = 22.dp).width(170.dp).height(16.dp).clip(RoundedCornerShape(6.dp)).background(Nimbus.Surface))
