@@ -160,6 +160,7 @@
     const s = p.settings || {};
     const sig = p.signals || {};
     const own = s.ownTitlesPerRow === "all" || s.ownTitlesPerRow == null ? "all" : String(s.ownTitlesPerRow);
+    const perTitle = s.ownRowsPerTitle === "all" ? "all" : String(s.ownRowsPerTitle == null ? 2 : s.ownRowsPerTitle);
     const tops = p.top || {};
     const empty = !Object.values(tops).some((l) => l && l.length);
     box.innerHTML = `
@@ -174,18 +175,20 @@
         <label>Wild cards <output>${Math.round((s.wildcardShare ?? 0.15) * 100)}%</output><input type="range" name="wildcardShare" min="0" max="50" step="5" value="${Math.round((s.wildcardShare ?? 0.15) * 100)}"><small>Acclaimed picks outside your usual taste</small></label>
         <label>Freshness <output>${Math.round((s.freshness ?? 0.3) * 100)}%</output><input type="range" name="freshness" min="0" max="100" step="10" value="${Math.round((s.freshness ?? 0.3) * 100)}"><small>How much newer titles are favoured</small></label>
         <label>Your titles per row<select name="ownTitlesPerRow">${[["all", "All of them"], ["0", "None — only recommendations"], ["3", "Up to 3"], ["5", "Up to 5"], ["10", "Up to 10"], ["20", "Up to 20"]].map(([v, l]) => `<option value="${v}"${v === own ? " selected" : ""}>${l}</option>`).join("")}</select><small>In “Available + Recommended” mode</small></label>
+        <label>Allowed rows per movie/show<select name="ownRowsPerTitle">${[...Array.from({ length: 10 }, (_, i) => [String(i + 1), i ? `${i + 1} rows` : "1 row"]), ["all", "Unlimited"]].map(([v, l]) => `<option value="${v}"${v === perTitle ? " selected" : ""}>${l}</option>`).join("")}</select><small>How many Home rows each of your titles can appear in</small></label>
         <label>Maturity limit<select name="maturityMax">${CERTS.map(([v, l]) => `<option value="${v}"${(s.maturityMax || "") === v ? " selected" : ""}>${l}</option>`).join("")}</select><small>For recommended titles</small></label>
         <label class="rc-check"><input type="checkbox" name="includeAnime"${s.includeAnime === false ? "" : " checked"}> Include anime</label>
       </div>
       <div class="rc-genres"><span>Never recommend:</span>${GENRES.map((g) => `<button type="button" class="rc-chip${(s.excludeGenres || []).includes(g) ? " on" : ""}" data-g="${esc(g)}">${esc(g)}</button>`).join("")}</div>
       <div class="rc-actions"><button type="button" class="rc-reset">Reset taste profile</button><small>Clears “not interested”, controls and cached picks. Your ratings stay.</small></div>`;
-    const send = debounce((patch) => post("/api/recs/settings", patch).then(() => refresh(box, true)).catch(() => say("Couldn't save")), 400);
+    // saved -> Home's "Available + Recommended" rows rebuild in place (app.js listens for nimbus:recs-changed)
+    const send = debounce((patch) => post("/api/recs/settings", patch).then(() => { document.dispatchEvent(new CustomEvent("nimbus:recs-changed")); refresh(box, true); }).catch(() => say("Couldn't save")), 400);
     box.querySelectorAll("input[type=range]").forEach((r) => r.addEventListener("input", () => {
       r.previousElementSibling.textContent = r.value + "%";
       send({ [r.name]: +r.value / 100 });
     }));
     box.querySelectorAll("select").forEach((sel) => sel.addEventListener("change", () => {
-      send({ [sel.name]: sel.name === "ownTitlesPerRow" ? (sel.value === "all" ? "all" : +sel.value) : (sel.value || null) });
+      send({ [sel.name]: sel.name === "ownTitlesPerRow" || sel.name === "ownRowsPerTitle" ? (sel.value === "all" ? "all" : +sel.value) : (sel.value || null) });
     }));
     box.querySelector("input[name=includeAnime]").addEventListener("change", (e) => send({ includeAnime: e.target.checked }));
     box.querySelectorAll(".rc-chip").forEach((c) => c.addEventListener("click", () => {

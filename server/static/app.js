@@ -2398,12 +2398,12 @@ const avBump = () => { STATE.recsTick = (STATE.recsTick || 0) + 1; };
 // ratings (recs.js fires nimbus:rated), Not interested, and the Recommendations settings all rebuild the rows next visit
 ["nimbus:recs", "nimbus:recs-changed", "nimbus:ratings", "nimbus:rated"].forEach((ev) => { addEventListener(ev, avBump); document.addEventListener(ev, avBump); });
 document.addEventListener("click", (e) => { if (e.target.closest?.('[data-a="notint"]')) avBump(); }, true);
-document.addEventListener("change", (e) => { if (["ownTitlesPerRow", "wildcardShare", "freshness", "maturityMax", "includeAnime"].includes(e.target?.name) || e.target?.closest?.(".rc-genres, [data-recs-settings]")) avBump(); }, true);
+document.addEventListener("change", (e) => { if (["ownTitlesPerRow", "ownRowsPerTitle", "wildcardShare", "freshness", "maturityMax", "includeAnime"].includes(e.target?.name) || e.target?.closest?.(".rc-genres, [data-recs-settings]")) avBump(); }, true);
 async function availableRowsData(page, mode) {
   const k = page + "|" + mode, hit = AV_ROWS[k], sig = avSig();
   if (hit && hit.sig === sig && Date.now() - hit.at < AV_TTL) return hit.rows;
   const listKeys = (STATE.lists || []).flatMap((l) => (l.items || []).map((x) => x.key)).filter(Boolean);
-  const j = await fetchJSON(`/api/catalog/available-rows?page=${page}&own=0&recommend=${mode === "rec" ? 1 : 0}&exclude=${encodeURIComponent(listKeys.slice(0, 300).join(","))}`, 45000);
+  const j = await fetchJSON(`/api/catalog/available-rows?page=${page}&own=0&recommend=${mode === "rec" ? 1 : 0}${mode === "rec" && PROFILE ? `&p=${encodeURIComponent(PROFILE.id)}` : ""}&exclude=${encodeURIComponent(listKeys.slice(0, 300).join(","))}`, 45000);
   if (j.error) throw new Error(j.error);
   let rows = (j.rows || []).map((r) => ({ ...r, own: r.own.map((id) => getAny(id)).filter((t) => t && t.available) }));
   if (mode === "rec" && PROFILE) {
