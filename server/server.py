@@ -7789,6 +7789,9 @@ def stream_get(h, path, url):
     except KeyError as e:
         h.send_error_json(404, str(e.args[0]) if e.args else "That stream has ended")
         return True
+    except PermissionError as e:
+        h.send_error_json(403, str(e))
+        return True
     if data is None:
         h.send_error_json(404, "Past the end")
     elif isinstance(data, bytes):
