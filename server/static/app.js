@@ -434,18 +434,21 @@ function grabFrame(url) {
 }
 
 /* ---------------------------------------------------------------- intro */
+let introZoomed = () => {};
+const INTRO_ZOOM = new Promise((res) => { introZoomed = res; });
 async function intro() {
   const box = $("#intro");
   $("#navLogo").innerHTML = wordmarkImg();
   document.title = BRAND;
   let seen = false;
   try { seen = sessionStorage.getItem("ember.intro"); sessionStorage.setItem("ember.intro", "1"); } catch {}
-  if (!SHOW_INTRO || seen) { box.remove(); return; }
+  if (!SHOW_INTRO || seen) { box.remove(); introZoomed(); return; }
   const logo = $("#introLogo");
   logo.innerHTML = wordmarkImg();
   let skipped = false;
   box.onclick = () => { skipped = true; };
   await sleep(1300);
+  introZoomed();   // boot starts drawing the page underneath now (the zoom itself runs on the compositor)
   if (!skipped) { logo.classList.add("zoom"); await sleep(850); }
   box.classList.add("done");
   setTimeout(() => box.remove(), 700);
@@ -586,6 +589,7 @@ function artOf(t) {
 function pickCard(t) { const o = {}; for (const f of CARD_KEYS) if (t[f] !== undefined) o[f] = t[f]; return o; }
 /** true while /api/art may still answer for this title (show a quiet placeholder instead of guessing) */
 const artPending = (t) => { const k = artKey(t); return !!k && ONLINE && !ART.has(k) && !hasArt(t.art) && t.artCached !== true; };
+const ART_SINCE = new Map();
 function requestArt(t) {
   const k = artKey(t);
   if (!k || ART.has(k) || !ONLINE) return;
@@ -598,15 +602,16 @@ async function flushArt() {
   const keys = [...ART_Q].slice(0, 40);
   keys.forEach((k) => ART_Q.delete(k));
   if (!keys.length) return;
-  let map = null, offline = false;
+  let map = null, offline = false, still = new Set();
   for (const url of artApi ? [artApi] : ["/api/art?ids=", "/api/catalog/art?ids="]) {
     try {
-      const r = await fetch(url + keys.join(","));
+      const r = await fetch(url + keys.join(",") + (url.startsWith("/api/art?") ? "&early=1" : ""));
       if (!r.ok || !(r.headers.get("content-type") || "").includes("json")) continue;
       const j = await r.json();
       if (j.offline || j.error === "offline") { offline = true; setOnline(false); break; }
       if (j.error) break;
       map = j.art && typeof j.art === "object" && !Array.isArray(j.art) ? j.art : j;
+      still = new Set(Array.isArray(j.pending) ? j.pending : []);
       artApi = url;
       break;
     } catch {}
@@ -614,6 +619,12 @@ async function flushArt() {
   for (const k of keys) {
     const a0 = map && (map[k] || map[k.replace(/^show:/, "tv:")]);
     if (a0) { artSet(k, normArt(a0)); artNotify(k); continue; }
+    // still being looked up (the server sent the finished cards back without waiting for this one): ask again shortly;
+    // that doesn't count as a failed try until it has been ~20 s
+    if (still.has(k) || still.has(k.replace(/^show:/, "tv:"))) {
+      const t0 = ART_SINCE.get(k) || (ART_SINCE.set(k, Date.now()), Date.now());
+      if (Date.now() - t0 < 20000) { setTimeout(() => { if (!ART.has(k)) { ART_Q.add(k); if (!artTimer) artTimer = setTimeout(flushArt, 40); } }, 500); continue; }
+    }
     // not ready yet (the server answers after ~6 s with whatever it has): ask again a few times, then give up
     const n = (ART_TRIES.get(k) || 0) + 1;
     ART_TRIES.set(k, n);
@@ -1032,7 +1043,7 @@ function bindHover(cardEl, t, opts = {}) {
     if (performance.now() < PV.scrollUntil) return;
     clearTimeout(PV.timer); clearTimeout(PV.hideTimer); clearTimeout(PV.pre);
     const rt = resolve(t);
-    if (ONLINE && rt.tmdbId && !previewSource(rt)) PV.pre = setTimeout(() => catalogDetails(rt.type, rt.tmdbId), 150);   // warm the trailer key
+    if (ONLINE && rt.tmdbId) PV.pre = setTimeout(() => catalogDetails(rt.type, rt.tmdbId), 150);   // hover intent: details (and the trailer key) are ready before the click
     PV.timer = setTimeout(() => { PV.timer = null; if (performance.now() < PV.scrollUntil) return; showPreview(cardEl, t, opts); }, PV.el?.classList.contains("show") ? 120 : 420);
   });
   cardEl.addEventListener("mouseleave", (e) => {
@@ -1338,8 +1349,19 @@ function rowEl(title, items, opts = {}) {
     measure();                // exact lap/base from the DOM (whole-pixel steps would leave the rest position off the gutter)
     offset += LP.base; apply(false);
   };
+  // Rows fetch their extra pages only once they're on (or within a screen of) the screen: a page of 17 rows used to
+  // fire ~45 requests and build ~1000 cards the moment it opened, fighting the pictures you're actually looking at.
+  let rowNear = !opts.loadMore || !("IntersectionObserver" in window);
+  if (!rowNear) {
+    const nearIO = new IntersectionObserver((es) => {
+      if (!es.some((e) => e.isIntersecting)) return;
+      nearIO.disconnect(); rowNear = true;
+      if (!LP.done && offset > maxOff() - view() * 2.5) loadMore();
+    }, { rootMargin: "70% 0px" });
+    nearIO.observe(row);
+  }
   const loadMore = async () => {
-    if (LP.done || LP.loading) return;
+    if (LP.done || LP.loading || !rowNear) return;
     LP.loading = true;
     try {
       const got = await opts.loadMore(++LP.page);        // an array, or {items, end} when a page can be all duplicates
@@ -1539,13 +1561,26 @@ async function loadCatalog1(page) {
   if (CAT_ROWS[page]) return CAT_ROWS[page];
   if (!ONLINE) return [];
   try {
-    const j = await (await fetch("/api/catalog/rows?page=" + page)).json();
+    const use = (rows) => { rows.forEach((r) => r.items.forEach((it) => CAT.set(it.id, it))); return (CAT_ROWS[page] = rows); };
+    const live = fetch("/api/catalog/rows?page=" + page).then((r) => r.json());
+    // The last answer is kept on this device: when the server takes more than a moment (first launch of the day, a
+    // slow link to TMDB) the page is drawn from it at once, and the fresh rows are used from the next visit on.
+    const kept = store.get("rows." + page, null);
+    if (kept && kept.v === APP_VERSION && Array.isArray(kept.rows) && kept.rows.length && Date.now() - kept.at < 3 * 86400e3) {
+      const first = await Promise.race([live.catch(() => null), new Promise((res) => setTimeout(() => res("slow"), 450))]);
+      if (first === "slow") {
+        live.then((j) => { if (j && Array.isArray(j.rows) && j.rows.length && !j.error) { use(j.rows); store.set("rows." + page, { v: APP_VERSION, at: Date.now(), rows: j.rows }); } }).catch(() => {});
+        NO_KEY = false; CAT_ERROR = "";
+        return use(kept.rows);
+      }
+    }
+    const j = await live;
     if (j.offline || j.error === "offline") { setOnline(false); CAT_ERROR = ""; return []; }
     if (j.error === "no_key") { NO_KEY = true; CAT_ERROR = ""; return []; }
     if (j.error) { CAT_ERROR = j.error; return []; }
     NO_KEY = false; CAT_ERROR = "";
-    j.rows.forEach((r) => r.items.forEach((it) => CAT.set(it.id, it)));
-    return (CAT_ROWS[page] = j.rows);
+    if (j.rows.length) store.set("rows." + page, { v: APP_VERSION, at: Date.now(), rows: j.rows });
+    return use(j.rows);
   } catch { CAT_ERROR = `Couldn't talk to the ${BRAND} server.`; return []; }
 }
 /* ---------------------------------------------------------------- trailers (YouTube, Netflix-style)
@@ -5880,12 +5915,17 @@ function avatarSVG(p) {
 async function loadProfiles() {
   try { PROFILES = (await (await fetch("/api/profiles", { cache: "no-store" })).json()).profiles || []; } catch { PROFILES = []; }
 }
+let BOOT_STATE = null;
 async function selectProfile(p, quiet) {
   if (!quiet) SFX.select();
   flushState();
   PROFILE = p;
   store.set("profile", p.id);
-  try { STATE = await (await fetch("/api/state?p=" + encodeURIComponent(p.id), { cache: "no-store" })).json(); }
+  try {
+    const pre = BOOT_STATE && BOOT_STATE.id === p.id ? BOOT_STATE.req : null;   // boot fetched it during the intro
+    BOOT_STATE = null;
+    STATE = await (pre || fetch("/api/state?p=" + encodeURIComponent(p.id), { cache: "no-store" }).then((r) => r.json()));
+  }
   catch { STATE = { progress: {}, mylist: [], likes: {}, plays: {}, prefs: {} }; }
   STATE.prefs = STATE.prefs || {};
   if (window.NimbusTheme) {   // per-profile colour scheme (theme.js)
@@ -6021,9 +6061,17 @@ addEventListener("popstate", () => PROFILE && route());
   const p = PROFILES.find((x) => x.id === saved);
   // fetch the home rows while the intro plays instead of after it (they're the slowest call on a cold start)
   if (p && /^#?\/?$/.test(location.hash || "")) loadCatalog("home").catch(() => {});
-  await introDone;
-  if (p) { await selectProfile(p, true); }
-  else showProfileGate();
+  if (p) {   // same for the saved profile's state, the Shows / Movies rows and the hero list: all in flight during the intro
+    const pg = { "#/shows": "shows", "#/movies": "movies" }[(location.hash || "").split("?")[0]];
+    if (pg) loadCatalog(pg).catch(() => {});
+    BOOT_STATE = { id: p.id, req: fetch("/api/state?p=" + encodeURIComponent(p.id), { cache: "no-store" }).then((r) => r.json()) };
+    BOOT_STATE.req.catch(() => {});
+    try { if (/^#?\/?$|^#\/(shows|movies)/.test(location.hash || "")) heroPopFetch(pg || "home"); } catch {}
+  }
+  // a saved profile's page is drawn underneath the last moments of the intro (data was fetched during it), so it's
+  // already painted, pictures included, when the intro lifts
+  if (p) { await INTRO_ZOOM; const drawn = selectProfile(p, true).catch((e) => console.warn(e)); await introDone; await drawn; }
+  else { await introDone; showProfileGate(); }
 })();
 
 
