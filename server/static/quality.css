@@ -2,7 +2,7 @@
 .pl-menu .q-detail { margin-left: auto; color: var(--text-faint, rgba(255,255,255,.5)); font-size: 12.5px; }
 .pl-menu .q-note { padding: 10px 20px 6px; color: var(--text-faint, rgba(255,255,255,.5)); font-size: 12.5px; max-width: 300px; line-height: 1.4; }
 .pl-menu button.on { color: var(--text, #fff); }
-.pl-menu button.on > span::before { content: "✓ "; color: var(--accent); }
+/* the tick itself comes from style.css (.pl-menu button.on::before); a second one here doubled it */
 .q-settings .q-help { color: var(--text-dim); font-size: 13.5px; margin: 2px 0 12px; }
 .q-settings .q-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--border, rgba(255,255,255,.08)); }
 .q-settings .q-row span { display: flex; flex-direction: column; gap: 2px; font-size: 14px; min-width: 0; }

@@ -1565,6 +1565,20 @@ final class PlayerModel: ObservableObject {
 
     // MARK: progress (→ Nimbus web page → server, exactly like the web player)
 
+    // MARK: versions (the same film on linked devices)
+
+    var versions: [VersionOption] { request.versions }
+
+    /// Plays another copy of this film from the same position. The page owns the library, so it is asked to
+    /// switch: it saves the position (shared between copies) and sends a fresh play request for the other copy.
+    func switchVersion(_ v: VersionOption) {
+        guard !v.selected else { return }
+        reportProgress("pause")
+        guard let data = try? JSONSerialization.data(withJSONObject: [request.titleId, v.path]),
+              let args = String(data: data, encoding: .utf8) else { return }
+        bridge?.evaluate("window.NimbusLinked && NimbusLinked.playVersion && NimbusLinked.playVersion.apply(null, \(args))")
+    }
+
     func reportProgress(_ event: String, forcePosition: Double? = nil) {
         guard duration > 0 else { return }
         let pos = forcePosition ?? position
