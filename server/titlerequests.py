@@ -1,0 +1,470 @@
+"""Title requests: anyone signed in can ask for a film or show the server doesn't have yet.
+
+People with "add to the server" rights (owner / co-owner / admin, or anyone given canAddToServer) see every request and
+approve or decline it; a request flips to "available" by itself once the title shows up in the library.
+
+Who is asking: with accounts set up it is the signed-in user ("u:<id>"); before that it is the profile ("p:<id>") and
+the computer running Nimbus is the approver. Stored in DATA/requests.json. Python 3.9, standard library only.
+"""
+import json
+import os
+import re
+import threading
+import time
+
+STATUSES = ("pending", "approved", "declined", "available")
+DEFAULT_LIMIT = 10          # open (pending) requests one person may have at a time
+MAX_LIMIT = 100
+MAX_REQUESTS = 2000         # hard cap on the file; the oldest closed requests are dropped first
+NEWS_DAYS = 14              # how long "because you asked" stays on a fulfilled request
+_APPROVER_ROLES = ("owner", "coowner", "admin")
+
+_lock = threading.RLock()
+_deps = {}
+_file = [None]
+_cache = {"mtime": None, "data": None}
+
+
+class RequestError(Exception):
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code, self.msg = code, msg
+
+
+def init(data_dir, **deps):
+    """deps: scan() -> library dict, details(kind, tmdb_id) -> {title, year, poster} or None,
+    profiles() -> [profile], legacy_manage(handler) -> bool, allowed(handler, kind, tmdb_id, details) -> bool (optional,
+    parental limits)."""
+    _file[0] = os.path.join(str(data_dir), "requests.json")
+    _deps.clear()
+    _deps.update(deps)
+    _cache.update(mtime=None, data=None)
+
+
+# ---------------------------------------------------------------- storage
+def _blank():
+    return {"requests": [], "settings": {"limit": DEFAULT_LIMIT}, "seq": 0}
+
+
+def _load():
+    path = _file[0]
+    try:
+        m = os.stat(path).st_mtime_ns
+    except OSError:
+        m = None
+    if _cache["data"] is not None and _cache["mtime"] == m:
+        return _cache["data"]
+    d = _blank()
+    if m is not None:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                d["requests"] = [r for r in raw.get("requests") or [] if isinstance(r, dict) and r.get("id")]
+                if isinstance(raw.get("settings"), dict):
+                    d["settings"].update(raw["settings"])
+                d["seq"] = int(raw.get("seq") or 0)
+        except (OSError, ValueError):
+            pass
+    _cache.update(mtime=m, data=d)
+    return d
+
+
+def _save():
+    d = _cache["data"]
+    path = _file[0]
+    if len(d["requests"]) > MAX_REQUESTS:
+        closed = sorted((r for r in d["requests"] if r["status"] in ("declined", "available")), key=lambda r: r.get("updated", 0))
+        drop = {r["id"] for r in closed[:len(d["requests"]) - MAX_REQUESTS]}
+        d["requests"] = [r for r in d["requests"] if r["id"] not in drop]
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, path)
+    try:
+        _cache["mtime"] = os.stat(path).st_mtime_ns
+    except OSError:
+        _cache["mtime"] = None
+
+
+def limit():
+    with _lock:
+        try:
+            return max(1, min(MAX_LIMIT, int(_load()["settings"].get("limit") or DEFAULT_LIMIT)))
+        except (TypeError, ValueError):
+            return DEFAULT_LIMIT
+
+
+# ---------------------------------------------------------------- who is asking
+def _auth(h):
+    return getattr(h, "auth", None)
+
+
+def can_approve(h):
+    """May this request approve / decline (i.e. add things to the server)?"""
+    a = _auth(h)
+    if a is None or not getattr(a, "active", False):
+        fn = _deps.get("legacy_manage")
+        return bool(fn and fn(h))
+    u = getattr(a, "user", None)
+    if not u:
+        return False
+    perms = u.get("perms") or u.get("permissions") or {}
+    if "canAddToServer" in perms:
+        return bool(perms["canAddToServer"])
+    return u.get("role") in _APPROVER_ROLES
+
+
+def _who(h, pid):
+    """(key, display name) for the requester, or raise."""
+    a = _auth(h)
+    if a is not None and getattr(a, "active", False):
+        u = getattr(a, "user", None)
+        if not u:
+            raise RequestError(401, "Sign in first.")
+        return "u:" + str(u["id"]), str(u.get("name") or "Someone")
+    prof = None
+    try:
+        prof = next((p for p in (_deps["profiles"]() or []) if p.get("id") == pid), None)
+    except Exception:
+        prof = None
+    if not prof:
+        raise RequestError(400, "Pick a profile first.")
+    return "p:" + str(prof["id"]), str(prof.get("name") or "Someone")
+
+
+# ---------------------------------------------------------------- library matching
+def _owned(titles):
+    """{(kind, tmdbId): set of seasons you have (empty set for films)} for everything playable in the library."""
+    out = {}
+    for t in titles or []:
+        tid = t.get("tmdbId")
+        if not tid or t.get("available") is False:
+            continue
+        kind = "show" if t.get("type") == "show" else "movie"
+        if kind == "show" and not (t.get("episodes") or t.get("seasons")):
+            continue
+        try:
+            key = (kind, int(tid))
+        except (TypeError, ValueError):
+            continue
+        seasons = out.setdefault(key, set())
+        if kind == "show":
+            for s in t.get("seasons") or {e.get("season") for e in t.get("episodes") or []}:
+                if isinstance(s, int):
+                    seasons.add(s)
+    return out
+
+
+def _fulfilled(r, owned):
+    have = owned.get((r["kind"], r["tmdbId"]))
+    if have is None:
+        return False
+    want = r.get("seasons")
+    return not want or all(s in have for s in want)
+
+
+def on_scan(titles):
+    """Library scan hook: flip open requests to "available" when their title (and wanted seasons) are in the library."""
+    with _lock:
+        d = _load()
+        todo = [r for r in d["requests"] if r["status"] in ("pending", "approved")]
+        if not todo:
+            return 0
+        owned = _owned(titles)
+        n, now = 0, int(time.time() * 1000)
+        for r in todo:
+            if _fulfilled(r, owned):
+                r.update(status="available", updated=now, availableAt=now, seen=[])
+                n += 1
+        if n:
+            _save()
+        return n
+
+
+def _reconcile():
+    fn = _deps.get("scan")
+    if not fn:
+        return
+    with _lock:
+        if not any(r["status"] in ("pending", "approved") for r in _load()["requests"]):
+            return
+    try:
+        on_scan((fn() or {}).get("titles") or [])
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------- views
+def _public(r, who, approver):
+    mine = any(b["who"] == who for b in r["by"])
+    by = [{"name": b["name"], "note": b.get("note", ""), "t": b.get("t"), "me": b["who"] == who}
+          for b in r["by"] if approver or b["who"] == who]
+    out = {"id": r["id"], "key": "tmdb:%s:%d" % (r["kind"], r["tmdbId"]), "tmdbId": r["tmdbId"], "kind": r["kind"],
+           "title": r.get("title", ""), "year": r.get("year"), "poster": r.get("poster"), "seasons": r.get("seasons"),
+           "status": r["status"], "created": r.get("created"), "updated": r.get("updated"), "mine": mine,
+           "by": by, "wanted": len(r["by"]), "others": len(r["by"]) - (1 if mine else 0)}
+    if r.get("reason"):
+        out["reason"] = r["reason"]
+    if approver and r.get("decidedBy"):
+        out["decidedBy"] = r["decidedBy"]
+    if r["status"] == "available" and mine:
+        at = r.get("availableAt") or r.get("updated") or 0
+        out["availableAt"] = at
+        out["fresh"] = (time.time() * 1000 - at) < NEWS_DAYS * 86400 * 1000
+        out["unseen"] = who not in (r.get("seen") or [])
+    return out
+
+
+def listing(h, pid):
+    _reconcile()
+    approver = can_approve(h)
+    try:
+        who, _name = _who(h, pid)
+    except RequestError:
+        if not approver:
+            raise
+        who = ""
+    with _lock:
+        d = _load()
+        rows = [r for r in d["requests"] if approver or any(b["who"] == who for b in r["by"])]
+        rows.sort(key=lambda r: -(r.get("updated") or 0))
+        out = [_public(r, who, approver) for r in rows]
+        mine_open = sum(1 for r in d["requests"] if r["status"] == "pending" and any(b["who"] == who for b in r["by"]))
+        lim = limit()
+    return {"requests": out, "canApprove": approver, "limit": lim, "open": mine_open,
+            "pending": sum(1 for r in out if r["status"] == "pending") if approver else 0}
+
+
+# ---------------------------------------------------------------- actions
+def _seasons(v):
+    if v in (None, "", [], "all"):
+        return None
+    if not isinstance(v, list) or len(v) > 100:
+        raise RequestError(400, "Pick the seasons you want.")
+    out = sorted({int(s) for s in v if isinstance(s, int) and not isinstance(s, bool) and 0 <= s <= 999})
+    if not out:
+        raise RequestError(400, "Pick the seasons you want.")
+    return out
+
+
+def _text(v, n):
+    return re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f]+", "", str(v or ""))).strip()[:n]
+
+
+def create(h, pid, body):
+    if not isinstance(body, dict):
+        raise RequestError(400, "Expected a request.")
+    kind = body.get("kind") or body.get("type")
+    kind = "show" if kind in ("show", "tv") else "movie" if kind == "movie" else None
+    tid = body.get("tmdbId")
+    if kind is None or isinstance(tid, bool) or not isinstance(tid, int) or not 0 < tid < 10 ** 9:
+        raise RequestError(400, "That title can't be requested.")
+    seasons = _seasons(body.get("seasons")) if kind == "show" else None
+    note = _text(body.get("note"), 280)
+    who, name = _who(h, pid)
+    approver = can_approve(h)
+
+    det = None
+    try:
+        det = _deps["details"](kind, tid) if _deps.get("details") else None
+    except Exception:
+        det = None
+    allowed = _deps.get("allowed")
+    if allowed and not allowed(h, kind, tid, det):
+        raise RequestError(403, "That title isn't allowed on this account.")
+    title = _text((det or {}).get("title") or body.get("title"), 200)
+    if not title:
+        raise RequestError(400, "That title can't be requested right now.")
+    year = (det or {}).get("year") or body.get("year")
+    year = year if isinstance(year, int) and not isinstance(year, bool) and 1870 <= year <= 2200 else None
+    poster = (det or {}).get("poster")
+    if not poster:
+        p = body.get("poster")
+        poster = p if isinstance(p, str) and len(p) < 400 and re.match(r"^(https://image\.tmdb\.org/|/)[^\s\"'<>]*$", p) else None
+
+    owned = {}
+    try:
+        owned = _owned((_deps["scan"]() or {}).get("titles") or []) if _deps.get("scan") else {}
+    except Exception:
+        owned = {}
+    probe = {"kind": kind, "tmdbId": tid, "seasons": seasons}
+    if _fulfilled(probe, owned):
+        raise RequestError(409, "That's already in the library.")
+
+    now = int(time.time() * 1000)
+    with _lock:
+        d = _load()
+        r = next((x for x in d["requests"] if x["kind"] == kind and x["tmdbId"] == tid and x["status"] != "available"), None)
+        if r is not None and any(b["who"] == who for b in r["by"]) and r["status"] in ("pending", "approved"):
+            me = next(b for b in r["by"] if b["who"] == who)
+            changed = False
+            if note and note != me.get("note"):
+                me["note"] = note
+                changed = True
+            if kind == "show":
+                merged = _merge_seasons(r.get("seasons"), seasons)
+                if merged != r.get("seasons"):
+                    r["seasons"] = merged
+                    changed = True
+            if changed:
+                r["updated"] = now
+                _save()
+            return {"request": _public(r, who, approver), "merged": True}
+        if not approver:
+            mine_open = sum(1 for x in d["requests"] if x["status"] == "pending" and any(b["who"] == who for b in x["by"]))
+            if mine_open >= limit():
+                raise RequestError(429, "You already have %d requests waiting. Wait for one to be answered first." % mine_open)
+        entry = {"who": who, "name": name, "note": note, "t": now}
+        if r is not None:   # someone else already asked (or it was declined before): join it
+            r["by"] = [b for b in r["by"] if b["who"] != who] + [entry]
+            if kind == "show":
+                r["seasons"] = _merge_seasons(r.get("seasons"), seasons)
+            if r["status"] == "declined":
+                r.update(status="pending", prevReason=r.pop("reason", ""), decidedBy=None)
+            r["updated"] = now
+            _save()
+            return {"request": _public(r, who, approver), "merged": True}
+        d["seq"] = int(d.get("seq") or 0) + 1
+        r = {"id": "r%d" % d["seq"], "kind": kind, "tmdbId": tid, "title": title, "year": year, "poster": poster,
+             "seasons": seasons, "status": "pending", "by": [entry], "created": now, "updated": now}
+        d["requests"].append(r)
+        _save()
+        return {"request": _public(r, who, approver), "merged": False}
+
+
+def _merge_seasons(a, b):
+    """None means "everything"; asking for everything wins."""
+    if a is None or b is None:
+        return None
+    return sorted(set(a) | set(b))
+
+
+def _find(d, rid):
+    r = next((x for x in d["requests"] if x["id"] == rid), None)
+    if r is None:
+        raise RequestError(404, "That request is gone.")
+    return r
+
+
+def decide(h, pid, rid, body):
+    """Approver: {status: approved|declined|available|pending, reason}."""
+    if not can_approve(h):
+        raise RequestError(403, "Only people who can add to the server can answer requests.")
+    status = (body or {}).get("status")
+    if status not in STATUSES:
+        raise RequestError(400, "Unknown status.")
+    reason = _text((body or {}).get("reason"), 280)
+    try:
+        who, name = _who(h, pid)
+    except RequestError:
+        who, name = "", "Host"
+    now = int(time.time() * 1000)
+    with _lock:
+        d = _load()
+        r = _find(d, rid)
+        r.update(status=status, updated=now, decidedBy=name)
+        if status == "declined":
+            r["reason"] = reason
+        else:
+            r.pop("reason", None)
+        if status == "available":
+            r.update(availableAt=now, seen=[])
+        _save()
+        return {"request": _public(r, who, True)}
+
+
+def withdraw(h, pid, rid):
+    """Requester takes their own ask back (the request goes when nobody wants it any more); approvers can remove it."""
+    approver = can_approve(h)
+    try:
+        who, _n = _who(h, pid)
+    except RequestError:
+        if not approver:
+            raise
+        who = ""
+    with _lock:
+        d = _load()
+        r = _find(d, rid)
+        mine = any(b["who"] == who for b in r["by"])
+        if mine and (len(r["by"]) > 1 or not approver):
+            r["by"] = [b for b in r["by"] if b["who"] != who]
+        elif approver:
+            r["by"] = []
+        else:
+            raise RequestError(403, "That isn't your request.")
+        if not r["by"]:
+            d["requests"] = [x for x in d["requests"] if x["id"] != rid]
+        else:
+            r["updated"] = int(time.time() * 1000)
+        _save()
+    return {"ok": True}
+
+
+def seen(h, pid, body):
+    ids = (body or {}).get("ids")
+    if not isinstance(ids, list):
+        raise RequestError(400, "Expected ids.")
+    who, _n = _who(h, pid)
+    ids = {str(i) for i in ids[:500]}
+    with _lock:
+        d = _load()
+        n = 0
+        for r in d["requests"]:
+            if r["id"] in ids and r["status"] == "available" and any(b["who"] == who for b in r["by"]):
+                s = r.setdefault("seen", [])
+                if who not in s:
+                    s.append(who)
+                    n += 1
+        if n:
+            _save()
+    return {"ok": True, "seen": n}
+
+
+def set_settings(h, body):
+    if not can_approve(h):
+        raise RequestError(403, "Only people who can add to the server can change this.")
+    v = (body or {}).get("limit")
+    if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= MAX_LIMIT:
+        raise RequestError(400, "Pick a limit between 1 and %d." % MAX_LIMIT)
+    with _lock:
+        d = _load()
+        d["settings"]["limit"] = v
+        _save()
+    return {"limit": v}
+
+
+# ---------------------------------------------------------------- HTTP
+def handles(path):
+    return path == "/api/requests" or path.startswith("/api/requests/")
+
+
+def route(h, method, path, pid, read_body):
+    """Returns (code, json). read_body() -> parsed JSON body (called at most once, only for writes)."""
+    try:
+        rest = path[len("/api/requests"):].strip("/")
+        if method in ("GET", "HEAD"):
+            if rest:
+                raise RequestError(404, "Unknown endpoint")
+            return 200, listing(h, pid)
+        try:
+            body = read_body() if method != "DELETE" else {}
+        except (ValueError, UnicodeError):
+            raise RequestError(400, "Expected JSON.")
+        if method == "POST":
+            if not rest:
+                return 200, create(h, pid, body)
+            if rest == "seen":
+                return 200, seen(h, pid, body)
+            if rest == "settings":
+                return 200, set_settings(h, body)
+            if isinstance(body, dict) and body.get("withdraw") is True:   # for clients that can't send DELETE
+                return 200, withdraw(h, pid, rest)
+            return 200, decide(h, pid, rest, body)
+        if method == "PATCH" and rest:
+            return 200, decide(h, pid, rest, body)
+        if method == "DELETE" and rest:
+            return 200, withdraw(h, pid, rest)
+        raise RequestError(404, "Unknown endpoint")
+    except RequestError as e:
+        return e.code, {"error": e.msg}
