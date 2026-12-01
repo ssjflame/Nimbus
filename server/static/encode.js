@@ -15,7 +15,7 @@
   const escH = (s) => (g("esc") || ((x) => String(x ?? "")))(s);
   const ico = (k) => (g("I") || {})[k] || "";
   const say = (m) => { const t = g("toast"); if (t) t(m); };
-  const isHost = () => document.body.classList.contains("can-manage");
+  const isHost = () => document.body.classList.contains("can-admin");   // /api/encode/* is owner / co-owner only
 
   /* ------------------------------------------------------------ formatting */
   const num = (x) => (x == null || x === "" || isNaN(+x) ? null : +x);

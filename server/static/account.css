@@ -253,7 +253,7 @@ body.srv-beside #nav .logo { margin-right: 62px; }
 .acct-role { height: 34px; padding: 0 10px; border-radius: 999px; font: inherit; font-size: 13px; color: var(--text-soft); background: transparent; border: 1px solid rgba(var(--text-rgb, 255,255,255), .18); }
 
 /* members only watch: hide the tools they can't use */
-body.acct-member .add-btn, body.acct-member .enc-nav { display: none !important; }
+body.acct-member .lib-btn, body.acct-member .enc-nav { display: none !important; }
 
 /* ------------------------------------------------------------ profile picker: up to 15 profiles, wrapping centred rows */
 .gate { display: flex; padding: 84px 20px 40px; }

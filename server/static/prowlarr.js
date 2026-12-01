@@ -554,12 +554,14 @@ window.NimbusProwlarr = (() => {
     }).catch((e) => { if (!ctl.signal.aborted) setState("error", e.message); });
   }
 
+  // Who gets the Prowlarr buttons: this computer, or (with accounts) anyone signed in who may add to the server.
   function onHost() {
-    return ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+    if (["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) return true;
+    return document.body.classList.contains("can-manage") && !!window.NimbusAccount?.state?.()?.setup;
   }
 
   function mountSettings(after, jump) {
-    if (!onHost()) return;
+    if (!document.body.classList.contains("can-admin")) return;   // the connection itself: owner / co-owner
     const card = h(`<section class="set-card prow-settings" id="prowlarrSettings">
       <h3>Prowlarr <span class="set-opt">optional</span> <span class="prow-chip"></span></h3>
       <p class="set-sub">Search your indexers from a movie or show’s ⋯ menu. Find your API key in Prowlarr → Settings → General.</p>

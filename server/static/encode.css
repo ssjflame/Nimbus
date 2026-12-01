@@ -131,7 +131,7 @@
 .enc-ring .fg { stroke: var(--accent); stroke-linecap: round; transition: stroke-dasharray .6s ease; }
 .enc-nav.paused .enc-ring .fg { stroke: var(--text-faint); }
 .enc-nav-ico { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-body:not(.can-manage) .enc-nav { display: none !important; }
+body:not(.can-admin) .enc-nav { display: none !important; }
 
 @media (max-width: 860px) {
   .enc-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
