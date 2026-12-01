@@ -14,6 +14,7 @@ mod episodes;
 mod features;
 mod http;
 mod libmeta;
+mod libdelete;
 mod library;
 mod media;
 mod tmdb;
