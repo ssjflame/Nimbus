@@ -27,7 +27,7 @@ enum StreamQuality: String, CaseIterable, Hashable {
         case .p1080: return "About 6 Mbit/s"
         case .p720: return "About 3 Mbit/s"
         case .p480: return "About 1.3 Mbit/s"
-        case .saver: return "720p at about 1.4 Mbit/s"
+        case .saver: return "360p at about 0.7 Mbit/s"
         }
     }
 
@@ -37,13 +37,13 @@ enum StreamQuality: String, CaseIterable, Hashable {
         case .p1080: return 6160
         case .p720: return 3128
         case .p480: return 1296
-        case .saver: return 1396
+        case .saver: return 700
         case .original, .auto: return 0
         }
     }
 
     /// The steps Auto moves between, smallest first.
-    static let autoLadder: [StreamQuality] = [.p480, .p720, .p1080]
+    static let autoLadder: [StreamQuality] = [.saver, .p480, .p720, .p1080]
 }
 
 /// A sound track or picture subtitle the server can put into a converted stream.
@@ -73,6 +73,8 @@ struct StreamStart {
     /// Auto sessions: the master's variants. Quality changes are then mpv `vid` switches, not new loads.
     var adaptive = false
     var renditions: [StreamRendition] = []
+    /// Auto at home (`direct:true`): the server says play the file itself; ask again with its fallback if it stalls.
+    var directAuto = false
 }
 
 enum StreamAPI {
@@ -100,13 +102,20 @@ enum StreamAPI {
     /// Returns the stream, or the server's reason it was refused (e.g. too many conversions at once).
     /// adaptive: ask for an Auto ladder (master playlist) that starts on `quality`'s step.
     static func start(baseURL: URL, video: String, quality: StreamQuality, start: Double, client: String,
-                      audio: Int? = nil, burn: Int? = nil, adaptive: Bool = false) async -> (StreamStart?, String?) {
+                      audio: Int? = nil, burn: Int? = nil, adaptive: Bool = false, direct: Bool? = nil) async -> (StreamStart?, String?) {
         guard let url = URL(string: "api/stream/start", relativeTo: baseURL) else { return (nil, nil) }
         var body: [String: Any] = ["video": video, "quality": adaptive ? "auto" : quality.rawValue, "start": start, "client": client, "channels": 6]
         if adaptive, quality.kbps > 0 { body["kbps"] = quality.kbps * 1.3 }      // the server starts the ladder on this step
         if let audio { body["audio"] = audio }
         if let burn { body["subs"] = ["burn": burn] }
+        if let direct { body["direct"] = direct }
         let (json, status) = await post(url, body)
+        if status == 200, let json, (json["direct"] as? Bool) == true, (json["auto"] as? Bool) == true {
+            var out = StreamStart(session: (json["session"] as? String) ?? "", url: baseURL, subtitles: [])
+            out.directAuto = true
+            out.quality = "original"
+            return (out, nil)
+        }
         guard status == 200, let json, let id = json["session"] as? String, let path = json["url"] as? String,
               let streamURL = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
             return (nil, json?["error"] as? String)

@@ -1379,13 +1379,13 @@ private struct QualityMenu: View {
                 QualityRow(title: q.label, detail: q.detail.replacingOccurrences(of: "About ", with: "~"),
                            selected: model.streamQuality == q, accent: model.accent) { pick(q) }
             }
-            QualityRow(title: "Data saver", detail: "~1.4 Mbit/s", selected: model.streamQuality == .saver,
+            QualityRow(title: "Data saver", detail: "360p · ~0.7 Mbit/s", selected: model.streamQuality == .saver,
                        accent: model.accent) { pick(.saver) }
 
             Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1).padding(.top, 6)
             Button { model.openQualitySettings() } label: {
                 HStack(spacing: 4) {
-                    Text("Default for this device: \(model.deviceQualityName)")
+                    Text("Default in Settings: \(model.deviceQualityName)")
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
                 }
                 .font(.system(size: 12, weight: .semibold))

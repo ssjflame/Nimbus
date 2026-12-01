@@ -102,6 +102,10 @@ final class PlayerModel: ObservableObject {
     private var ladderVideo: [(id: Int, bw: Int)] = []
     private var ladderAudio: [(id: Int, bw: Int)] = []
     private var ladderWant: StreamQuality?             // the step to select once mpv has listed the variants
+    /// Auto at home on another server: playing the file itself; `autoFellBackFor` = the item that stalled and moved
+    /// to the converted ladder (not tried direct again for it).
+    private var autoDirect = false
+    private var autoFellBackFor: String?
     /// "4K", "1080p"… of the file itself (for the Quality badge).
     @Published var sourceResLabel: String?
     /// The compact Quality menu (control-bar badge or the top-right badge).
@@ -278,21 +282,28 @@ final class PlayerModel: ObservableObject {
         let wantAudio = streamAudio, wantBurn = streamBurn
         // The steps Auto uses (480p / 720p / 1080p) come as one adaptive session, so later changes don't reload.
         let adaptive = StreamQuality.autoLadder.contains(quality) && wantBurn == nil
+        // Auto on another server's home network: the server plays the file untouched when the line can carry it.
+        let askDirect = streamQuality == .auto && ClientMode.shared.isClient && ClientMode.shared.onHomeNetwork
+            && autoFellBackFor != current.id && wantBurn == nil
         ladder = []; ladderVideo = []; ladderAudio = []; ladderWant = nil
+        autoDirect = false
         streamSubs = []
         isConverting = false
         autoLastSwitch = Date()
         autoQuietUntil = Date().addingTimeInterval(15)
         autoGoodSince = nil; autoStallStart = nil; autoFillKbps = 0
         loadTask = Task { [weak self] in
-            if quality != .original, let base = self?.baseURL {
+            if quality != .original || askDirect, let base = self?.baseURL {
                 // Ask the server to shrink the film as it plays (HLS). Falls back to the file itself if it can't.
                 let client = self?.streamClient ?? "mac"
                 let (stream, refusal) = await StreamAPI.start(baseURL: base, video: current.path, quality: quality,
                                                               start: start, client: client, audio: wantAudio, burn: wantBurn,
-                                                              adaptive: adaptive)
+                                                              adaptive: adaptive || askDirect, direct: askDirect ? true : nil)
                 guard let self, !Task.isCancelled, self.item.id == current.id, !self.closed else { return }
-                if let stream {
+                if let stream, stream.directAuto {
+                    self.autoDirect = true          // play the file below; autoTick moves to the ladder if it stalls
+                    self.mark("auto: original at home")
+                } else if let stream {
                     self.streamSession = stream.session
                     self.streamSubs = stream.subtitles
                     self.streamAudioTracks = stream.audioTracks
@@ -322,9 +333,10 @@ final class PlayerModel: ObservableObject {
                     self.mpv?.load(stream.url, start: start, source: .http)
                     self.mark("loadfile sent")
                     return
+                } else if !askDirect {
+                    self.streamQuality = .original
+                    self.showOSD(refusal ?? "Couldn't convert right now — playing the original")
                 }
-                self.streamQuality = .original
-                self.showOSD(refusal ?? "Couldn't convert right now — playing the original")
             }
             let src = await LocalMedia.shared.resolve(current, baseURL: self?.baseURL)
             guard let self, !Task.isCancelled, self.item.id == current.id, !self.closed else { return }
@@ -1203,6 +1215,7 @@ final class PlayerModel: ObservableObject {
     /// Auto: watch the buffer and move one step at a time. Down quickly when playback stalls, up slowly when the
     /// buffer has stayed full; a step that fails right after moving up is not tried again for five minutes.
     private func autoTick() {
+        if streamQuality == .auto, autoDirect, !closed { watchDirectAuto(); return }
         guard streamQuality == .auto, isConverting, !closed else { return }
         let now = Date()
         var ladder = StreamQuality.autoLadder
@@ -1241,6 +1254,27 @@ final class PlayerModel: ObservableObject {
         if let cap = autoCeiling, now < autoCeilingUntil, let c = ladder.firstIndex(of: cap), i + 1 > c { return }
         if autoFillKbps > 0 && autoFillKbps < next.kbps * 1.3 { return }      // the buffer never filled fast enough for it
         autoMove(to: next)
+    }
+
+    /// Auto at home playing the file itself: two rebuffers within a minute, or one longer than 2 s, and it moves to the
+    /// server's converted ladder from this position (one reload; from then on steps switch without reloading).
+    private func watchDirectAuto() {
+        let now = Date()
+        if paused || now < autoQuietUntil { autoStallStart = nil; return }
+        if pausedForCache && !isSeeking {
+            if autoStallStart == nil { autoStallStart = now; autoStalls.append(now) }
+        } else {
+            autoStallStart = nil
+        }
+        autoStalls.removeAll { now.timeIntervalSince($0) > 60 }
+        let long = autoStallStart.map { now.timeIntervalSince($0) > 2 } ?? false
+        guard long || autoStalls.count >= 2 else { return }
+        autoDirect = false
+        autoFellBackFor = item.id
+        autoStalls = []; autoStallStart = nil
+        autoStep = .p1080
+        showOSD("Auto: switching to a smoother stream")
+        restartStream()
     }
 
     private func autoMove(to q: StreamQuality) {
@@ -1656,11 +1690,11 @@ final class PlayerModel: ObservableObject {
     static func quality(fromSetting s: String) -> StreamQuality? {
         switch s {
         case "auto": return .auto
-        case "max": return .original
+        case "max", "highest", "original": return .original
         case "1080p": return .p1080
         case "720p": return .p720
         case "480p": return .p480
-        case "saver": return .saver
+        case "saver", "datasaver": return .saver
         default: return nil
         }
     }
@@ -1668,9 +1702,9 @@ final class PlayerModel: ObservableObject {
     /// Name of this device's default (for the Quality menu's footer).
     var deviceQualityName: String {
         switch request.deviceQuality ?? "auto" {
-        case "max": return "Highest available"
+        case "max", "highest": return "Highest available"
         case "1080p", "720p", "480p": return request.deviceQuality ?? "Auto"
-        case "saver": return "Data saver"
+        case "saver", "datasaver": return "Data saver"
         default: return "Auto"
         }
     }

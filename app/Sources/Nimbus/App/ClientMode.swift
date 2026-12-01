@@ -304,6 +304,14 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
         return lan ? lanDefault : remoteDefault
     }
 
+    /// Connected to another server over its home network (not the internet / Tailscale). Auto then asks the server to
+    /// play the file untouched (`direct:true`) and only falls back to the converted ladder if it stalls.
+    var onHomeNetwork: Bool {
+        guard isClient, let url = activeURL else { return true }
+        let key = Self.cleanBase(url.absoluteString) ?? ""
+        return kinds[key].map { $0 == "lan" } ?? Self.looksLocal(url.host ?? "")
+    }
+
     static func looksLocal(_ host: String) -> Bool {
         let h = host.lowercased()
         if h.hasSuffix(".local") || !h.contains(".") { return true }

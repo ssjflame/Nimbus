@@ -1,12 +1,12 @@
 /* Quality while playing (server: /api/play?mse=1 + /api/stream?q=…, transcode.py for the native players).
    - Web player (and the Windows/Linux app, which uses it): a Quality badge in the control bar (right group, next to
      subtitles) and in the top-right corner, both opening one compact menu: Version (linked copies), Auto ·
-     <live step>, Highest available, the sizes the file allows, Data saver, and "Default for this device".
+     <live step>, Highest available, the sizes the file allows, Data saver, and a link to the default in Settings.
    - Every film plays through ONE MediaSource (app.js MseStream), so a quality change appends the new rendition from
      a few seconds ahead of the playhead: the picture never pauses and no loading screen appears.
    - Auto is adaptive bitrate whose job is to stop buffering: it watches how fast the stream arrives compared with
      real time and how much is buffered ahead, steps down quickly when it can't keep up and up slowly when it can.
-   - Settings → Playback: "Quality on this device" (Auto by default), stored per device in localStorage; the Mac
+   - Settings → Playback: "Quality" (Auto by default), the profile's prefs["playback.quality"] (synced); the Mac
      player gets it in the bridge play request. Plus the server's conversion settings (home / away defaults for
      native players on other servers, conversions at once, hardware encoding). */
 (function () {
@@ -16,11 +16,23 @@
     .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "That didn't work"); return j; });
 
   /* ---- the device default */
-  const DEVKEY = "nimbus.quality";
+  // Saved as the profile's Settings choice, prefs["playback.quality"] (auto | highest | 1080p | 720p | 480p | datasaver),
+  // which the servers also use when a native player starts without a quality. Inside the player: max / saver.
+  const TO_PREF = { max: "highest", saver: "datasaver" }, FROM_PREF = { highest: "max", datasaver: "saver" };
   const CHOICES = [["auto", "Auto", "Changes with the connection so it never buffers"], ["max", "Highest available", "The file itself when this device can play it"],
-    ["1080p", "1080p", "About 7 Mbit/s"], ["720p", "720p", "About 3 Mbit/s"], ["480p", "480p", "About 1.2 Mbit/s"], ["saver", "Data saver", "720p at about 1.3 Mbit/s"]];
-  function deviceDefault() { try { const v = localStorage.getItem(DEVKEY); return CHOICES.some((c) => c[0] === v) ? v : "auto"; } catch (e) { return "auto"; } }
-  function setDeviceDefault(v) { try { localStorage.setItem(DEVKEY, v); } catch (e) { /* private mode */ } }
+    ["1080p", "1080p", "About 7 Mbit/s"], ["720p", "720p", "About 3 Mbit/s"], ["480p", "480p", "About 1.2 Mbit/s"], ["saver", "Data saver", "360p at about 0.7 Mbit/s"]];
+  function deviceDefault() {
+    let v = null;
+    try { v = (typeof STATE !== "undefined" && STATE.prefs && STATE.prefs["playback.quality"]) || null; } catch (e) { v = null; }
+    v = FROM_PREF[v] || v;
+    return CHOICES.some((c) => c[0] === v) ? v : "auto";
+  }
+  function setDeviceDefault(v) {
+    if (typeof STATE === "undefined") return;
+    const pv = TO_PREF[v] || v;
+    STATE.prefs = { ...(STATE.prefs || {}), "playback.quality": pv };
+    if (typeof queueState === "function") queueState({ prefs: { "playback.quality": pv } });
+  }
 
   function player() { return typeof P !== "undefined" ? P : null; }
   function versions() { const p = player(); return p && p.t && !p.ep && window.NimbusLinked && window.NimbusLinked.versionsOf ? window.NimbusLinked.versionsOf(p.t) : []; }
@@ -42,7 +54,7 @@
     if (!out.length) out.push({ id: "1080p", label: "1080p", vcopy: false, acopy: false, mime: avc, q: "1080p", h: 1080 });
     return out;
   }
-  const saverLevel = (plan) => ({ id: "saver", label: "Data saver", vcopy: false, acopy: false, mime: levels(plan).slice(-1)[0].mime, q: "saver", h: 719 });
+  const saverLevel = (plan) => ({ id: "saver", label: "Data saver", vcopy: false, acopy: false, mime: levels(plan).slice(-1)[0].mime, q: "saver", h: 360 });
   function levelFor(plan, mode) {
     const L = levels(plan); if (!L.length) return null;
     if (mode === "saver") return saverLevel(plan);
@@ -187,12 +199,12 @@
       rows += `<button class="${on("auto")}" data-q="auto"><span>Auto${ctl.mode === "auto" && liveLv ? " · " + esc(liveLv.id === "original" ? resLabel(h) || "Original" : liveLv.label) : ""}</span><small class="q-detail">never buffers</small></button>`;
       rows += `<button class="${on("max")}" data-q="max"><span>Highest available</span><small class="q-detail">${esc(top.id === "original" ? (resLabel(h) || "the file") + " · the file itself" : top.label)}</small></button>`;
       L.filter((l) => l.id !== "original").forEach((l) => { rows += `<button class="${on(l.id)}" data-q="${l.id}"><span>${l.label}</span><small class="q-detail">${esc((CHOICES.find((c) => c[0] === l.id) || [])[2] || "")}</small></button>`; });
-      rows += `<button class="${on("saver")}" data-q="saver"><span>Data saver</span><small class="q-detail">about 1.3 Mbit/s</small></button>`;
+      rows += `<button class="${on("saver")}" data-q="saver"><span>Data saver</span><small class="q-detail">360p · about 0.7 Mbit/s</small></button>`;
     } else {
       rows = `<div class="q-note">${plan && plan.mode === "direct" ? "This file plays as it is in this browser." : "Install ffmpeg on the server to change quality while streaming."}</div>`;
     }
     menu.innerHTML = verHtml + `<h4>${verHtml ? "Convert to" : "Quality"}</h4>` + rows
-      + `<div class="q-foot"><a href="#" class="q-dev" data-dev>Default for this device: ${esc((CHOICES.find((c) => c[0] === deviceDefault()) || CHOICES[0])[1])} ›</a></div>`;
+      + `<div class="q-foot"><a href="#" class="q-dev" data-dev>Default in Settings: ${esc((CHOICES.find((c) => c[0] === deviceDefault()) || CHOICES[0])[1])} ›</a></div>`;
     menu.onclick = (e) => {
       if (e.target.closest("[data-dev]")) { e.preventDefault(); return goSettings(); }
       const vb = e.target.closest("[data-ver]");
@@ -250,7 +262,7 @@
     if (after && after.nextSibling) body.insertBefore(sec, after.nextSibling); else body.prepend(sec);
     const sel = (key, val) => `<select data-k="${key}">${NAMES.map(([id, n]) => `<option value="${id}" ${id === val ? "selected" : ""}>${n}</option>`).join("")}</select>`;
     const devRow = () => `
-        <label class="q-row q-dev-row"><span><b>Quality on this device</b><small>${esc((CHOICES.find((c) => c[0] === deviceDefault()) || CHOICES[0])[2])}. Every player's Quality menu changes it for one film.</small></span>
+        <label class="q-row q-dev-row"><span><b>Quality</b><small>${esc((CHOICES.find((c) => c[0] === deviceDefault()) || CHOICES[0])[2])}. Every player's Quality menu changes it for one film.</small></span>
           <select data-dev-default>${CHOICES.map(([id, n]) => `<option value="${id}" ${id === deviceDefault() ? "selected" : ""}>${n}${id === "auto" ? " (default)" : ""}</option>`).join("")}</select></label>`;
     const draw = (s, msg) => {
       const c = (s && s.caps) || {};
@@ -271,7 +283,7 @@
     const load = () => fetch("/api/stream/settings", { cache: "no-store" }).then((r) => r.json()).then((s) => { last = s && s.lanDefault ? s : null; draw(last); }).catch(() => draw(null));
     sec.addEventListener("change", (e) => {
       const d = e.target.closest("[data-dev-default]");
-      if (d) { setDeviceDefault(d.value); draw(last, "Saved for this device"); return; }
+      if (d) { setDeviceDefault(d.value); draw(last, "Saved"); return; }
       const el = e.target.closest("[data-k]"); if (!el) return;
       const k = el.dataset.k, val = k === "hardware" ? el.checked : k === "maxConcurrent" ? parseInt(el.value, 10) : el.value;
       post("/api/stream/settings", { [k]: val }).then(() => fetch("/api/stream/settings", { cache: "no-store" }).then((r) => r.json()).then((s) => { last = s; draw(s, "Saved"); }))
