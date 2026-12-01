@@ -19,6 +19,8 @@ pub enum Level {
     Delete,
     /// owner / co-owner (before accounts: this computer)
     Admin,
+    /// the "convert" permission: owner, admins and members given it (before accounts: this computer)
+    Convert,
     /// this computer itself, as owner / co-owner
     Local,
     /// the linked files of another device: any signed-in account (and nobody else once accounts exist)
@@ -35,7 +37,7 @@ const GET_ADD: &[&str] = &[
     "/api/tidy/search", "/api/vpn/qbt", "/api/vpn/status",
 ];
 const GET_ADMIN: &[&str] = &["/api/backup", "/api/backups", "/api/link/sharing", "/api/link/status", "/api/remote/status"];
-const GET_LOCAL: &[&str] = &["/api/selfcheck"];
+const GET_LOCAL: &[&str] = &[];
 const POST_USER: &[&str] = &[
     "/api/link/hide", "/api/link/send", "/api/link/unhide", "/api/recs/feedback", "/api/recs/rate", "/api/recs/settings",
 ];
@@ -66,7 +68,9 @@ pub fn level_for(method: &str, path: &str) -> Option<Level> {
                 Some(Level::User)
             } else if has(GET_ADD) {
                 Some(Level::Add)
-            } else if has(GET_ADMIN) || path.starts_with("/api/encode/") {
+            } else if path.starts_with("/api/encode/") {
+                Some(Level::Convert)
+            } else if has(GET_ADMIN) {
                 Some(Level::Admin)
             } else if has(GET_LOCAL) {
                 Some(Level::Local)
@@ -81,7 +85,12 @@ pub fn level_for(method: &str, path: &str) -> Option<Level> {
                 Some(Level::Add)
             } else if path == "/api/library/delete" {
                 Some(Level::Delete)
-            } else if has(POST_ADMIN) || path.starts_with("/api/encode/") {
+            } else if path == "/api/encode/defaults" {
+                // saving the default tracks is a server setting
+                Some(Level::Admin)
+            } else if path.starts_with("/api/encode/") {
+                Some(Level::Convert)
+            } else if has(POST_ADMIN) {
                 Some(Level::Admin)
             } else if has(POST_LOCAL) {
                 Some(Level::Local)
@@ -95,7 +104,19 @@ pub fn level_for(method: &str, path: &str) -> Option<Level> {
 
 /// The Python server's refusal for someone below `level`, or None when this caller may use the route.
 pub fn refusal(level: Level, can_manage: bool, can_delete: bool, settings_ok: bool, local: bool, signed_in: bool) -> Option<(u16, &'static str)> {
+    refusal_c(level, can_manage, can_delete, settings_ok, settings_ok, local, signed_in)
+}
+
+/// As `refusal`, with the "convert" permission given separately.
+pub fn refusal_c(level: Level, can_manage: bool, can_delete: bool, settings_ok: bool, can_convert: bool, local: bool, signed_in: bool) -> Option<(u16, &'static str)> {
     match level {
+        Level::Convert => {
+            if can_convert {
+                None
+            } else {
+                Some((403, "Only the host can manage encoding"))
+            }
+        }
         Level::User => None,
         Level::SignedIn => {
             if signed_in {
@@ -141,7 +162,8 @@ pub fn endpoints(c: &Ctx) -> Option<Resp> {
     let level = level_for(c.method, c.path)?;
     let can_delete = if c.a.active { c.a.can("delete") } else { c.can_manage };
     let signed_in = !c.a.active || c.a.user.is_some();
-    if let Some((code, msg)) = refusal(level, c.can_manage, can_delete, c.settings_ok(), c.local(), signed_in) {
+    let can_convert = if c.a.active { c.a.can("convert") } else { c.settings_ok() };
+    if let Some((code, msg)) = refusal_c(level, c.can_manage, can_delete, c.settings_ok(), can_convert, c.local(), signed_in) {
         return Some(Resp::error(code, msg));
     }
     Some(Resp::json(&json!({"error": "Unknown endpoint - not ported to the Rust server yet (see server-rs/COMPAT.md)", "unported": true}), 404))
@@ -155,8 +177,10 @@ mod tests {
     fn levels() {
         assert_eq!(level_for("GET", "/api/recs"), Some(Level::User));
         assert_eq!(level_for("GET", "/api/prowlarr/search"), Some(Level::Add));
-        assert_eq!(level_for("GET", "/api/encode/queue"), Some(Level::Admin));
-        assert_eq!(level_for("POST", "/api/encode/control"), Some(Level::Admin));
+        assert_eq!(level_for("GET", "/api/encode/queue"), Some(Level::Convert));
+        assert_eq!(level_for("POST", "/api/encode/control"), Some(Level::Convert));
+        assert_eq!(level_for("POST", "/api/encode/defaults"), Some(Level::Admin));
+        assert_eq!(level_for("GET", "/api/selfcheck"), None);
         assert_eq!(level_for("POST", "/api/library/delete"), Some(Level::Delete));
         assert_eq!(level_for("POST", "/api/remote/settings"), Some(Level::Local));
         assert_eq!(level_for("GET", "/linked/abc/media/x.mkv"), Some(Level::SignedIn));

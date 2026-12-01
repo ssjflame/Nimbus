@@ -759,7 +759,8 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
     }
     let allowed = app.accounts.can_use_prowlarr(c.a, c.req, Accounts::is_loopback(c.req));
     let refused = || Some(Resp::error(403, "The VPN check belongs to people who can add to the server."));
-    let local = local_host(c.req);
+    // Python's is_this_computer(): a loopback peer that also addressed us as localhost (not a proxy relaying a device)
+    let local = local_host(c.req) && Accounts::is_loopback(c.req);
     if c.get() {
         if path != "/api/vpn/status" && path != "/api/vpn/qbt" {
             return None;
