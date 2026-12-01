@@ -1244,6 +1244,12 @@ function cardEl(t, opts = {}) {
   }
   return el;
 }
+// One window resize listener for every row (each row used to add its own and only drop it on the next resize,
+// so every page change leaked a listener plus the whole detached row). Rows that were on the page and have gone are pruned.
+const ROW_RESIZE = new Map();
+function pruneRowResize() { const now = Date.now(); for (const [f, r] of ROW_RESIZE) { if (r.track.isConnected) r.seen = true; else if (r.seen || now - r.at > 60000) ROW_RESIZE.delete(f); } }
+function rowOnResize(track, fn) { pruneRowResize(); ROW_RESIZE.set(fn, { track, seen: track.isConnected, at: Date.now() }); }
+addEventListener("resize", () => { pruneRowResize(); for (const [f, r] of ROW_RESIZE) if (r.track.isConnected) f(); });
 const cwTitle = () => (PROFILE && PROFILE.name ? `Continue Watching for ${PROFILE.name}` : "Continue Watching");
 function rowEl(title, items, opts = {}) {
   if (!items.length) return null;
@@ -1380,12 +1386,10 @@ function rowEl(title, items, opts = {}) {
   R.onclick = () => pageBy(1);
   row.addEventListener("pointerenter", () => { for (let i = 0, c = track.firstElementChild; c && i < 14; i++, c = c.nextElementSibling) nearLoad(c); }, { passive: true });
   requestAnimationFrame(() => { apply(false); buildLoop(); });
-  const onResize = () => {
-    if (!track.isConnected) return removeEventListener("resize", onResize);
+  rowOnResize(track, () => {
     if (LP.on) { unloop(); buildLoop(); }
     offset = clamp(offset); apply(false);
-  };
-  addEventListener("resize", onResize);
+  });
 
   // click-and-drag (mouse) / swipe (touch, pen)
   let drag = null;
@@ -2463,10 +2467,12 @@ function availableRows(body, page, kind, mode, alive) {
       }, 900);
     };
     const EVS = ["nimbus:rated", "nimbus:ratings", "nimbus:recs", "nimbus:recs-changed"];
-    const stop = () => { clearTimeout(t); EVS.forEach((ev) => { removeEventListener(ev, again); document.removeEventListener(ev, again); }); document.removeEventListener("click", onClick, true); };
-    const onClick = (e) => { if (e.target.closest?.('[data-a="notint"]')) again(); };
+    const stop = () => { clearTimeout(t); EVS.forEach((ev) => { removeEventListener(ev, again); document.removeEventListener(ev, again); }); document.removeEventListener("click", onClick, true); removeEventListener("hashchange", onHash); };
+    const onClick = (e) => { if (!alive() || !wrap.isConnected) return stop(); if (e.target.closest?.('[data-a="notint"]')) again(); };
+    const onHash = () => setTimeout(() => { if (!alive() || !wrap.isConnected) stop(); }, 0);   // page left: drop these listeners now, not on the next rating
     EVS.forEach((ev) => { addEventListener(ev, again); document.addEventListener(ev, again); });
     document.addEventListener("click", onClick, true);
+    addEventListener("hashchange", onHash);
   }).catch(() => { if (!alive()) return; sk.remove(); genreRows(avail, body); });
 }
 function renderGrid(app, title, items, emptyMsg) {

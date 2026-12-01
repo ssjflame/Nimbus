@@ -240,9 +240,11 @@
     track.addEventListener("pointermove", move, { capture: true });
     track.addEventListener("pointerup", up, { capture: true });
     track.addEventListener("pointercancel", up, { capture: true });
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && d?.moved && document.body.contains(row)) { e.stopPropagation(); e.preventDefault(); finish(true); }
-    }, true);
+    const onEsc = (e) => {
+      if (!row.isConnected) return document.removeEventListener("keydown", onEsc, true);   // row gone: drop the listener (and the row)
+      if (e.key === "Escape" && d?.moved) { e.stopPropagation(); e.preventDefault(); finish(true); }
+    };
+    document.addEventListener("keydown", onEsc, true);
     // keyboard: focus a card, Alt+← / Alt+→ moves it
     track.addEventListener("keydown", (e) => {
       if (!e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
