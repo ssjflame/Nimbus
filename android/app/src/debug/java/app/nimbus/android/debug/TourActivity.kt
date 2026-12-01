@@ -13,6 +13,10 @@ import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSiz
 import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.statusBarsPadding
+import app.nimbus.android.ui.main.MoreGrid
+import app.nimbus.android.ui.main.PagedRow
+import app.nimbus.android.data.Row as MediaRowT
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -159,6 +163,7 @@ class TourActivity : ComponentActivity() {
             "setup" -> Onboarding(null, startAt = 3) { }
             "profiles" -> WhoIsWatching(profiles, null, { null }, { }, { }, { })
             "editprofile" -> ProfileEditPreview()
+            "more" -> Box(Modifier.statusBarsPadding()) { MoreGrid(remember { PagedRow(MediaRowT("gems", "Hidden Gems", titles(10..19), false)) }, layout) { } }
             "search" -> MainShell(size, Tab.Search)
             "lists" -> MainShell(size, Tab.Lists)
             "downloads" -> MainShell(size, Tab.Downloads)

@@ -35,6 +35,9 @@ data class Title(
     val recommended: Boolean, val reason: String?, val episodes: List<Episode>,
     /** The same film on several devices / in several qualities (server `versions`); empty or one = nothing to choose. */
     val versions: List<VideoVersion> = emptyList(),
+    /** Logo to draw over [card] (server `cardLogo`: the card is a clean backdrop / frame), and whether the card needs the title written on it. */
+    val cardLogo: String? = null,
+    val cardNeedsTitle: Boolean = false,
 ) {
     val isShow get() = type == "show"
     val wide: String? get() = card ?: backdrop ?: poster
@@ -71,6 +74,8 @@ data class Title(
                         thumb = eo.s("thumb") ?: eo.s("still"), videoPath = eo.s("videoPath"), runtime = eo["runtime"].int(),
                     )
                 },
+                cardLogo = o.s("cardLogo")?.takeIf { o.s("cardImageKind") != "text" && o.s("cardImage") != null },
+                cardNeedsTitle = o["cardNeedsTitle"].bool(),
                 versions = o["versions"].arr().mapNotNull { v ->
                     val vo = v.obj() ?: return@mapNotNull null
                     val path = vo.s("videoPath") ?: vo.s("video") ?: return@mapNotNull null
