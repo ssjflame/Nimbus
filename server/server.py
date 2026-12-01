@@ -7834,6 +7834,8 @@ def stream_post(h, path):
     """POST /api/stream/start|stop|settings. Returns True when handled."""
     if path == "/api/stream/start":
         body = h.read_body_json()
+        if isinstance(body, dict) and body.get("quality") in (None, "", "default") and state_file(body.get("profile")):
+            body["profileQuality"] = (get_state(body.get("profile")).get("prefs") or {}).get("playback.quality")   # Settings → Playback
         try:
             out = transcode.start(body, _stream_owner(h), nimbus_remote.classify(nimbus_remote.peer_ip(h)), h)
         except transcode.Busy as e:
