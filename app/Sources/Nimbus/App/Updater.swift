@@ -145,9 +145,15 @@ final class Updater: ObservableObject {
             }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let message = error?.localizedDescription
+            let cancelled = (error as? URLError)?.code == .cancelled
             Task { @MainActor in
                 guard let self else { return }
+                self.progressObservation?.invalidate()
+                self.progressObservation = nil
+                self.downloadTask = nil
+                if cancelled { if let kept { try? FileManager.default.removeItem(at: kept) }; return }   // Cancel button
                 guard let kept, status == 200 else {
+                    if let kept { try? FileManager.default.removeItem(at: kept) }
                     self.phase = .failed("Download failed\(message.map { ": \($0)" } ?? " (status \(status))").")
                     return
                 }
@@ -198,6 +204,12 @@ final class Updater: ObservableObject {
             do {
                 try launchSwapHelper(newApp: newApp, appURL: appURL)
                 NSApp.terminate(nil)            // stops the server (and Drive if we mounted it), then the helper swaps
+                // Still here a while later = quitting was cancelled ("Keep Encoding"). The helper gives up without
+                // touching anything once its wait runs out, so let the update be tried again.
+                try? await Task.sleep(nanoseconds: 75_000_000_000)
+                if case .installing = phase, let release {
+                    phase = .available(release)
+                }
             } catch {
                 phase = .failed("Couldn't start the installer: \(error.localizedDescription)")
             }
@@ -216,7 +228,9 @@ final class Updater: ObservableObject {
         let script = """
         #!/bin/bash
         PID="$1"; NEW="$2"; DEST="$3"
-        for _ in $(seq 1 600); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
+        for _ in $(seq 1 300); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
+        # Nimbus didn't quit (quitting was cancelled): never swap the app out from under a running copy.
+        if kill -0 "$PID" 2>/dev/null; then rm -rf "$(dirname "$NEW")"; rm -f "$0"; exit 0; fi
         STAMP="$(date +%Y%m%d-%H%M%S)"
         TRASH="$HOME/.Trash/Nimbus $STAMP.app"
         if [ -d "$DEST" ]; then mv "$DEST" "$TRASH" || { open "$DEST"; exit 1; }; fi
@@ -225,8 +239,9 @@ final class Updater: ObservableObject {
           rm -rf "$(dirname "$NEW")"
           open "$DEST"
         else
-          mv "$TRASH" "$DEST"; open "$DEST"
+          rm -rf "$DEST"; mv "$TRASH" "$DEST"; open "$DEST"
         fi
+        rm -f "$0"
         """
         let helper = FileManager.default.temporaryDirectory.appendingPathComponent("nimbus-swap-\(UUID().uuidString).sh")
         try script.write(to: helper, atomically: true, encoding: .utf8)
