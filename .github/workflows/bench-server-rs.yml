@@ -1,0 +1,53 @@
+name: Bench server-rs
+
+# Manual: the Rust server and the Python server on one runner, same data, same requests (server-rs/bench/bench.py).
+on:
+  workflow_dispatch:
+    inputs:
+      quick:
+        description: "Short run (smaller library, fewer repeats)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: bench-server-rs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server-rs
+          cache-on-failure: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - name: Build the Rust server (release)
+        working-directory: server-rs
+        run: cargo build --release
+      - name: ffmpeg (static build)
+        run: |
+          mkdir -p "$HOME/ffmpeg"
+          curl -fsSL --retry 3 https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz \
+            | tar -xJ --strip-components=2 -C "$HOME/ffmpeg" --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' && echo "$HOME/ffmpeg" >> "$GITHUB_PATH" || true
+      - name: Run the comparison
+        working-directory: server-rs
+        env:
+          BENCH_QUICK: ${{ inputs.quick && '1' || '' }}
+        run: python3 bench/bench.py
+      - name: The numbers again, as JSON (for reading back from the log)
+        if: always()
+        run: cat server-rs/bench/results.json || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-results
+          path: |
+            server-rs/bench/results.json
+            server-rs/bench/results.md
+          if-no-files-found: ignore
