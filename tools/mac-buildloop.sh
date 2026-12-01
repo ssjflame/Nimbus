@@ -13,6 +13,23 @@ export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 for v in 21 17; do J=$(/usr/libexec/java_home -v $v 2>/dev/null) && [ -n "$J" ] && { export JAVA_HOME="$J"; break; }; done
 [ -z "$JAVA_HOME" ] && [ -d "/Applications/Android Studio.app/Contents/jbr/Contents/Home" ] && export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
+# One-time: install the Android SDK with Google's command-line tools if Android Studio hasn't done it.
+# Running this script with NIMBUS_ACCEPT_ANDROID_LICENSES=1 accepts the Android SDK licence terms for you.
+sdk_bootstrap() {
+  [ -d "$ANDROID_HOME/platforms/android-35" ] && return 0
+  [ "$NIMBUS_ACCEPT_ANDROID_LICENSES" = "1" ] || { echo "Android SDK missing. Re-run with NIMBUS_ACCEPT_ANDROID_LICENSES=1 to install it (accepts Google's SDK licences), or finish Android Studio's setup."; return 1; }
+  arch=$([ "$(uname -m)" = "arm64" ] && echo mac_arm64 || echo mac_x86_64)
+  zip="commandlinetools-${arch}-15859902_latest.zip"; tmp="$(mktemp -d)"
+  echo "Downloading Android command-line tools…"
+  curl -fL --retry 3 -o "$tmp/$zip" "https://dl.google.com/android/repository/$zip" || return 1
+  mkdir -p "$ANDROID_HOME/cmdline-tools" && unzip -q -o "$tmp/$zip" -d "$tmp" || return 1
+  rm -rf "$ANDROID_HOME/cmdline-tools/latest" && mv "$tmp/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest" || return 1
+  sm="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+  yes | "$sm" --licenses > /dev/null 2>&1
+  "$sm" "platform-tools" "platforms;android-35" "build-tools;35.0.0" || return 1
+  echo "Android SDK installed."
+}
+mkdir -p "$PWD/.buildlogs"; sdk_bootstrap 2>&1 | tee -a "$PWD/.buildlogs/sdk.log"
 status() { printf '%s %s\n' "$(date '+%H:%M:%S')" "$*" | tee -a "$LOGS/status.log"; }
 toolsig() { echo "$([ -d "$ANDROID_HOME/platforms" ] && ls "$ANDROID_HOME/platforms" | tr '\n' ' ')|$("$JAVA_HOME/bin/java" -version 2>&1 | head -1)|$(command -v cargo)"; }
 tools() {
