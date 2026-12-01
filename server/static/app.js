@@ -2711,7 +2711,7 @@ function mdToolsMenu(t) {
   if (CAN_MANAGE) {
     if (items.length) items.push("<hr>");
     items.push(`<button type="button" data-a="edit">${I.edit}<span>Edit details</span></button>`);
-    if (window.NimbusProwlarr && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) {
+    if (window.NimbusProwlarr?.onHost()) {
       items.push(`<button type="button" data-a="prowlarr">${I.search}<span>Search Prowlarr</span></button>`);
     }
     if (t.tmdbId) items.push(`<button type="button" data-a="artpick">${I.artpick}<span>Change artwork</span></button>`);
@@ -5649,6 +5649,7 @@ function manageSettings(body) {
       </form></section>
 `;
   const fa = body.querySelector("#fanartCfg"), faChip = body.querySelector(".fa-chip"), faMsg = body.querySelector(".fa-msg");
+  window.NimbusProwlarr?.mountSettings(fa.closest(".set-card"), MANAGE_PARAMS.get("section") === "prowlarr");
   const faState = (j) => {
     faChip.innerHTML = j.fanart ? `<span class="chip-ok">● fanart.tv on</span>` : `<span class="chip-na">off</span>`;
     fa.querySelectorAll(".fa-k").forEach((s) => { s.innerHTML = j[s.dataset.k] ? `<span class="chip-ok">saved</span>` : ""; });

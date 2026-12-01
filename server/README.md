@@ -98,8 +98,9 @@ Get a free API key at themoviedb.org (Settings → API) and paste it into the ba
 - **Continue Watching** remembers each profile's position to the second, and moves on to the next episode when one finishes.
 
 ### Search Prowlarr from a movie or show
-On the computer running Nimbus, open a title and choose **⋯ → Search Prowlarr**. Enter your Prowlarr base URL
-(default `http://localhost:9696`) and API key on first use. Find the key in **Prowlarr → Settings → General**.
+On the computer running Nimbus, open **Settings → Prowlarr**. Enter the server URL (default
+`http://localhost:9696`) and your API key from **Prowlarr → Settings → General**, then choose **Test & save**.
+Open a movie or show and choose **⋯ → Search Prowlarr**.
 Prowlarr must be running and have at least one searchable indexer. Nimbus saves the key in its server config.
 
 Nimbus starts with the TMDB title, or the library title if TMDB is unavailable. You can edit the search and

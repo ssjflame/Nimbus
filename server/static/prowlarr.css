@@ -1,17 +1,20 @@
 .review.prow-sheet { width: min(980px, 100%); padding: 28px 32px; }
 .prow-sheet [hidden] { display: none !important; }
-.prow-query, .prow-connection, .prow-grid { display: grid; gap: 12px; }
+.prow-query, .prow-grid { display: grid; gap: 12px; }
 .prow-query { grid-template-columns: minmax(0, 1fr) repeat(2, minmax(65px, 90px)) auto; align-items: end; margin-top: 12px; }
 .prow-query:not(:has([name=season])) { grid-template-columns: minmax(0, 1fr) auto; }
-.prow-connection { margin: 12px 0; padding: 16px; border-radius: 14px; background: var(--surface); }
-.prow-filters { margin: 18px 0; }
+.prow-settings { scroll-margin-top: 96px; }
+.prow-settings [hidden] { display: none !important; }
+.prow-connection-status { margin: 12px 0 0; }
+.prow-setup { margin-block: 16px 4px; }
+.prow-filters { margin: 18px 0; padding: 14px; background: var(--surface); border-radius: var(--r-lg, 12px); }
 .prow-grid { grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); }
 .prow-sheet .field > span { font-size: 13px; color: var(--text-dim); }
 .prow-sheet input, .prow-sheet select { width: 100%; }
 .prow-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
 .prow-buttons .set-sub { margin: 0; }
 .prow-results { display: grid; gap: 8px; }
-.prow-result { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px; background: var(--surface); border-radius: 12px; overflow-wrap: anywhere; }
+.prow-result { border: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px; background: var(--surface); border-radius: 12px; overflow-wrap: anywhere; }
 .prow-meta { color: var(--text-dim); font-size: 13px; margin-top: 5px; }
 .prow-links { display: flex; gap: 6px; flex-shrink: 0; }
 .prow-more { margin-top: 12px; }
