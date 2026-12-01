@@ -308,7 +308,9 @@ function fallbackArt(t, cls = "poster-fallback") {
   const hh = hue(t.title || "x");
   return `<div class="${cls}" style="background:linear-gradient(135deg,hsl(${hh},55%,32%),hsl(${(hh + 40) % 360},60%,12%))">${esc(t.title)}</div>`;
 }
-function firstEp(t) { return t.type === "show" && t.episodes ? t.episodes[0] || null : null; }
+function firstEp(t) { return t.type === "show" && t.episodes ? t.episodes.find((e) => e.season > 0) || t.episodes[0] || null : null; }   // Specials (S00) aren't "episode 1"
+const seasonName = (s) => (s === 0 ? "Specials" : "Season " + s);
+const seasonOrder = (t) => [...t.seasons.filter((s) => s !== 0), ...t.seasons.filter((s) => s === 0)];   // Specials last, like Netflix/Plex
 function landscapeImg(t) {
   if (t.backdrop) return t.backdrop;
   if (t.type === "show" && t.episodes) {
@@ -1160,6 +1162,7 @@ function hidePreview(instant) {
   if (!pv) return;
   killVideo(pv.querySelector("video"));
   killTrailers(pv);
+  pv.querySelectorAll(".rt-pop").forEach((p) => { p._off && p._off(); p.remove(); });   // a rating popup must not outlive its hover card (it blocked Esc elsewhere)
   const wasShown = pv.classList.contains("show");
   pv.classList.remove("show");
   if (instant && wasShown) {
@@ -2876,7 +2879,7 @@ function renderModalBody(t, d) {
   body.querySelector("[data-more]")?.addEventListener("click", (e) => { e.preventDefault(); $("#mdAbout").scrollIntoView({ behavior: "smooth", block: "start" }); });
   fillModalQuality(t);
   if (t.type === "show") {
-    if (t.episodes?.length) renderEpisodes(t, res?.ep?.season || t.seasons[0]);
+    if (t.episodes?.length) renderEpisodes(t, res?.ep?.season ?? seasonOrder(t)[0]);
     else if (d?.tmdbSeasons?.length) renderCatalogEpisodes(t, d, d.tmdbSeasons[0].season);
     else $("#mdEpisodes").remove();
   }
@@ -2938,8 +2941,8 @@ function renderEpisodes(t, season) {
   const cur = resumeInfo(t)?.ep;
   prefetchMarkers(t, season);
   box.innerHTML = `<div class="md-section-head"><h3>Episodes</h3></div>
-    <div class="md-season-line"><b>Season ${season}:</b>${ratingBadge(certOf(t), "sm")}<span class="md-season-src">${srcChip(t, "sm")}</span></div><div class="ep-list"></div>`;
-  box.querySelector(".md-section-head").append(seasonPicker(t.seasons.map((s) => ({ season: s, name: "Season " + s, count: t.episodes.filter((e) => e.season === s).length })), season, (s) => renderEpisodes(t, s)));
+    <div class="md-season-line"><b>${seasonName(season)}:</b>${ratingBadge(certOf(t), "sm")}<span class="md-season-src">${srcChip(t, "sm")}</span></div><div class="ep-list"></div>`;
+  box.querySelector(".md-section-head").append(seasonPicker(seasonOrder(t).map((s) => ({ season: s, name: seasonName(s), count: t.episodes.filter((e) => e.season === s).length })), season, (s) => renderEpisodes(t, s)));
   const list = box.querySelector(".ep-list");
   eps.forEach((ep) => {
     const p = getProg(ep.videoPath);
@@ -3447,7 +3450,7 @@ function openMenu(kind) {
   } else if (kind === "eps") {
     const season = P.ep.season;
     const t = P.t;
-    menu.innerHTML = `<h4>${t.seasons.length > 1 ? `<select class="season-select" style="font-size:15px">${t.seasons.map((s) => `<option ${s === season ? "selected" : ""} value="${s}">Season ${s}</option>`).join("")}</select>` : "Season " + season}</h4><div class="eplist"></div>`;
+    menu.innerHTML = `<h4>${t.seasons.length > 1 ? `<select class="season-select" style="font-size:15px">${seasonOrder(t).map((s) => `<option ${s === season ? "selected" : ""} value="${s}">${seasonName(s)}</option>`).join("")}</select>` : seasonName(season)}</h4><div class="eplist"></div>`;
     const fill = (s) => {
       menu.querySelector(".eplist").innerHTML = t.episodes.filter((e) => e.season === s).map((e) =>
         `<button class="pl-ep ${e.id === P.ep.id ? "on" : ""}" data-ep="${esc(e.id)}"><span>${e.episode}</span><span>${esc(e.title)}</span></button>`).join("");

@@ -252,7 +252,7 @@
     const sec = section(true);
     ov.querySelector(".rc-sheet").append(sec);
     const close = () => { ov.classList.add("leaving"); setTimeout(() => ov.remove(), 180); document.removeEventListener("keydown", onKey, true); };
-    const onKey = (e) => { if (e.key === "Escape" && !document.querySelector(".rt-pop")) { e.preventDefault(); e.stopPropagation(); close(); } };
+    const onKey = (e) => { if (e.key === "Escape" && ![...document.querySelectorAll(".rt-pop")].some((p) => p.isConnected && !p.closest("#preview:not(.show)"))) { e.preventDefault(); e.stopPropagation(); close(); } };
     ov.addEventListener("click", (e) => { if (e.target === ov) close(); });
     ov.querySelector(".rc-close").onclick = close;
     document.addEventListener("keydown", onKey, true);
