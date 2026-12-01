@@ -120,7 +120,7 @@ fn audio_label(a: &Value) -> String {
     out
 }
 
-fn default_audio(p: &Value, pref_lang: Option<&str>) -> Option<i64> {
+pub(crate) fn default_audio(p: &Value, pref_lang: Option<&str>) -> Option<i64> {
     let au = p.get("audio").and_then(|v| v.as_array())?;
     if au.is_empty() {
         return None;

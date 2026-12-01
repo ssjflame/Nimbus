@@ -189,6 +189,11 @@ pub struct Transcoder {
 
 static TC: OnceLock<Arc<Transcoder>> = OnceLock::new();
 
+/// true while any per-quality stream exists (false before the converter was ever used)
+pub fn any_busy() -> bool {
+    TC.get().map(|t| t.busy()).unwrap_or(false)
+}
+
 /// The one converter of this server (made on first use; its temp folder is nimbus-stream-<pid>).
 pub fn get(data: &Path, config: &Path) -> Arc<Transcoder> {
     TC.get_or_init(|| {
@@ -254,6 +259,20 @@ pub fn classify(ip: &str) -> &'static str {
 impl Transcoder {
     pub fn has_ffmpeg(&self) -> bool {
         self.ffmpeg.is_some()
+    }
+    pub fn ffmpeg_path(&self) -> Option<PathBuf> {
+        self.ffmpeg.clone()
+    }
+    pub fn ffprobe_path(&self) -> Option<PathBuf> {
+        self.ffprobe.clone()
+    }
+    /// this ffmpeg has Apple's hardware H.264 encoder (the old browser stream uses it whenever it exists)
+    pub fn has_videotoolbox(&self) -> bool {
+        self.caps().h264_videotoolbox
+    }
+    /// conversions running right now (bar scans wait for them)
+    pub fn busy(&self) -> bool {
+        !lock(&self.sessions).is_empty()
     }
 
     // ---- settings

@@ -28,7 +28,7 @@ pub enum Level {
 const GET_USER: &[&str] = &[
     "/api/art/candidates", "/api/epthumb", "/api/library/filter", "/api/link/hidden", "/api/link/info", "/api/link/play",
     "/api/link/targets", "/api/markers", "/api/markers/prefetch", "/api/markers/status", "/api/mediainfo", "/api/play",
-    "/api/recs", "/api/recs/profile", "/api/shows/missing", "/api/stream", "/api/subs/syncstatus", "/api/tidy/status",
+    "/api/recs", "/api/recs/profile", "/api/shows/missing", "/api/subs/syncstatus", "/api/tidy/status",
 ];
 const GET_ADD: &[&str] = &[
     "/api/prowlarr/complete", "/api/prowlarr/episode", "/api/prowlarr/indexers", "/api/prowlarr/search", "/api/subs/search",

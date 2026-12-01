@@ -282,7 +282,8 @@ impl Scanner {
     }
 
     fn should_wait(&self) -> bool {
-        now() - *lock(&self.last_play) < IDLE_SECONDS
+        // a conversion in progress needs the disk and the CPU more than a background scan does
+        crate::legacystream::busy() || crate::transcode::any_busy() || now() - *lock(&self.last_play) < IDLE_SECONDS
     }
 
     pub fn enqueue(self: &Arc<Self>, path: &Path) {

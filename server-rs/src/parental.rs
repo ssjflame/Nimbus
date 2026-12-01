@@ -1209,7 +1209,7 @@ pub fn filter_resp(app: &App, ctx: &Ctx, resp: Resp) -> Resp {
     }
     let parsed = match &resp.body {
         Body::Bytes(b) => serde_json::from_slice::<Value>(b).ok(),
-        Body::File { .. } => None,
+        Body::File { .. } | Body::Stream(_) => None,
     };
     match parsed {
         Some(v) => {
