@@ -48,7 +48,10 @@ struct MainWindowView: View {
             model.openMainWindowAction = { openWindow(id: "main") }
             if model.launchedHidden {
                 model.launchedHidden = false
-                dismissWindow(id: "main")
+                // Opened at login: stay in the menu bar — unless closing the window is set to quit Nimbus.
+                if UserDefaults.standard.object(forKey: AlwaysOnKeys.keepSharing) as? Bool ?? true {
+                    dismissWindow(id: "main")
+                }
             }
         }
     }

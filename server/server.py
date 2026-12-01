@@ -7854,6 +7854,10 @@ try:   # two-factor sign-in, new-device notices, session origins (security.py; a
     nimbus_security.init(DATA, BRAND)
 except Exception as _e:
     print("  Account security extras unavailable:", _e)
+import presence as nimbus_presence  # noqa: E402  (who is connected / streaming right now; memory only)
+nimbus_presence.init(classify=nimbus_remote.classify, peer_ip=nimbus_remote.peer_ip,
+                     streams=lambda: transcode.status()["sessions"], remote_settings=nimbus_remote.settings,
+                     is_setup=accounts.is_setup)
 
 
 def _acct_user(uid):
@@ -8188,6 +8192,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         url = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(url.path)
+        nimbus_presence.note(self, path)   # who is connected / streaming right now (presence.py)
         if linked.route(self, url, path):   # /linked/<server>/..., /api/link/..., calls about a video on a linked server
             return
         if path.startswith("/api/") and path not in ("/api/status", "/api/perf", "/api/stream", "/api/bars/playing"):
@@ -8259,6 +8264,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not self.is_local_host():   # other devices: just whether the server's VPN is on
                     st = {k: st[k] for k in ("active", "mode", "name", "canConnect", "platform") if k in st}
                 return self.send_json(st)
+            if path == "/api/presence":   # who is connected / watching right now (owner, co-owner or this computer)
+                if not self.can_admin():
+                    return self.send_error_json(403, "Only the owner can see who is connected.")
+                snap = nimbus_presence.snapshot()
+                snap["summary"] = nimbus_presence.summary(snap)
+                return self.send_json(snap)
             if path == "/api/remote/status":   # remote access: addresses, HTTPS fingerprint, router rule (host only)
                 if not self.can_admin():
                     return self.send_error_json(403, "Remote access is set up on the computer running Nimbus.")
@@ -8649,6 +8660,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         url = urllib.parse.urlparse(self.path)
         path = url.path
+        nimbus_presence.note(self, path)
         if linked.route(self, url, path):
             return
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
