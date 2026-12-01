@@ -84,6 +84,7 @@
     try { if (localStorage.getItem(key)) return false; localStorage.setItem(key, "1"); return true; } catch (e) { return true; }
   }
   function notices() {
+    if (S.debug) return;
     if (S.serverKind === "rust" && once("nimbus.desktop.preview." + S.version)) {
       toast("nimbusDesktopPreview", "Preview: this computer runs Nimbus on the new Rust core. Not there yet: " + S.missing + ".", "What works", function () {
         handler.postMessage({ action: "openExternal", url: "https://github.com/ssjflame/Nimbus/blob/main/server-rs/COMPAT.md" });
@@ -101,7 +102,13 @@ __SHIM__
     } catch (e) { console.warn("[Nimbus desktop] shim", e); }
   }
   function ready() {
-    invoke({ action: "hello" }).then(apply).catch(function () {});
+    invoke({ action: "hello" }).then(function (r) {
+      apply(r);
+      if (S.debug) toast("nimbusDesktopDiag", "bridge ok: " + JSON.stringify(r).slice(0, 160));
+    }).catch(function (e) {
+      console.warn("[Nimbus desktop] bridge", e);
+      if (S.debug) toast("nimbusDesktopDiag", "bridge FAILED: " + String(e && e.message || e).slice(0, 300) + " | internals=" + typeof window.__TAURI_INTERNALS__ + " tauri=" + typeof window.__TAURI__ + " ipc=" + typeof window.ipc + " origin=" + location.origin);
+    });
     var tries = 0;
     (function wait() {
       if (typeof window.openPlayer === "function") { runShim(); return; }
