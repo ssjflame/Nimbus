@@ -25,6 +25,8 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+import portmap
+
 MODES = ("off", "tailscale", "portforward")
 DEFAULT_TLS_PORT = 8443
 HEADER_TIMEOUT = 20          # s a remote peer gets to send its request line + headers (slowloris)
@@ -45,6 +47,7 @@ _last_test = {}
 _public_ip = {}
 _ts_cache = {"t": 0.0, "v": None}
 _started = [False]
+_kick = threading.Event()   # wakes the keeper loop right after a settings change
 
 
 # ---------------------------------------------------------------- setup
@@ -113,7 +116,8 @@ def settings():
     return {"mode": mode, "lan": bool(r.get("lan")), "publicHost": _clean_host(r.get("publicHost")),
             "port": _port_ok(r.get("port"), DEFAULT_TLS_PORT),
             "tls": True if mode == "portforward" else bool(r.get("tls")),
-            "ipLookupUrl": str(r.get("ipLookupUrl") or "")}
+            "ipLookupUrl": str(r.get("ipLookupUrl") or ""),
+            "autoMap": r.get("autoMap") is not False}   # ask the router to forward the port by itself (UPnP / NAT-PMP)
 
 
 def set_settings(body):
@@ -128,6 +132,8 @@ def set_settings(body):
         cur["lan"] = bool(body["lan"])
     if "tls" in body:
         cur["tls"] = bool(body["tls"])
+    if "autoMap" in body:
+        cur["autoMap"] = bool(body["autoMap"])
     if "port" in body:
         try:
             p = int(body["port"])
@@ -152,6 +158,10 @@ def set_settings(body):
     cfg["remote"] = cur
     _ctx["save_config"](cfg)
     apply()
+    if cur["mode"] != "portforward" or not cur["autoMap"]:
+        _port_mapping()            # leaving port-forward mode: take our rule off the router right away
+    else:
+        _kick.set()                # the router conversation takes a few seconds: the keeper loop does it
     return status()
 
 
@@ -548,14 +558,48 @@ def start():
 
     def loop():
         while True:
+            forced = _kick.is_set()
+            _kick.clear()
             try:
                 apply()
             except Exception:
                 pass
-            time.sleep(30)
+            try:
+                _port_mapping(force=forced)
+            except Exception:
+                pass
+            _kick.wait(30)
     threading.Thread(target=loop, daemon=True, name="remote-listeners").start()
     import atexit
     atexit.register(_stop_advertising)
+    atexit.register(portmap.release)   # don't leave a hole in the router after quitting
+
+
+def _port_mapping(force=False):
+    """Keep (or remove) the router's automatic port forward so it matches the settings. Slow when the router has to
+    be asked, so only the keeper loop calls it with work to do."""
+    s = settings()
+    on = s["mode"] == "portforward" and s["autoMap"] and any(tls for (_h, _p, tls) in _listeners)
+    return portmap.tick(on, s["port"], lan_ip() if on else "", force=force)
+
+
+def retry_port_mapping():
+    """The Settings card's "Try again" button."""
+    _port_mapping(force=True)
+    return status()
+
+
+def public_endpoint():
+    """(host, port) other devices should use from the internet, or None. The address you typed wins; otherwise the
+    outside address the router reported when it accepted the automatic rule."""
+    s = settings()
+    if s["mode"] != "portforward":
+        return None
+    ext = portmap.external()
+    host = s["publicHost"] or (ext[0] if ext else "")
+    if not host:
+        return None
+    return host, (ext[1] if ext else s["port"])
 
 
 # ---------------------------------------------------------------- LAN discovery (_nimbus._tcp)
@@ -615,15 +659,34 @@ def base_urls():
         for host in (ts["name"], ts["ip"]):
             if host and (main_all or (ts["ip"], port, False) in _listeners):
                 urls.append({"kind": "tailscale", "url": "http://%s:%s" % (host, port), "tls": False})
-    if s["mode"] == "portforward" and s["publicHost"] and tls_up:
-        h = "[%s]" % s["publicHost"] if ":" in s["publicHost"] else s["publicHost"]
-        urls.append({"kind": "public", "url": "https://%s:%s" % (h, tport), "tls": True})
+    pub = public_endpoint() if tls_up else None
+    if pub:
+        h = "[%s]" % pub[0] if ":" in pub[0] else pub[0]
+        urls.append({"kind": "public", "url": "https://%s:%s" % (h, pub[1]), "tls": True})
     return urls
 
 
+_ORDER = {"lan": 0, "public": 1, "tailscale": 2}
+
+
+def candidates(handler=None):
+    """Ordered addresses an app should try: home network first, then the direct internet address, then Tailscale.
+    A caller from the internet who hasn't signed in only learns the public address (it already knows that one)."""
+    out = sorted(base_urls(), key=lambda u: (_ORDER.get(u["kind"], 9), not u["tls"] if u["kind"] != "lan" else u["tls"]))
+    if handler is not None:
+        try:
+            a = getattr(handler, "auth", None)
+            if is_public(handler) and not (a is not None and getattr(a, "user", None)):
+                out = [u for u in out if u["kind"] == "public"]
+        except Exception:
+            out = []
+    return out[:6]
+
+
 def urls():
-    """Plain list of base URLs for the pairing QR (accounts.py), most widely reachable last."""
-    return [u["url"] for u in base_urls()]
+    """Plain list of base URLs for the pairing QR (accounts.py), in the order apps should try them. Capped so the
+    QR code stays small enough to scan."""
+    return [u["url"] for u in candidates()][:4]
 
 
 def status():
@@ -638,7 +701,12 @@ def status():
            "listeners": [{"host": h, "port": p, "tls": t} for (h, p, t) in sorted(_listeners)],
            "errors": [m for _k, m in sorted(_listen_errors.items())],
            "rule": {"protocol": "TCP", "externalPort": s["port"], "internalIp": lip, "internalPort": s["port"]},
-           "publicIp": _public_ip.get("ip", "")}
+           "publicIp": _public_ip.get("ip", ""), "autoMap": s["autoMap"], "auto": portmap.state()}
+    ext = out["auto"].get("externalIp") or ""
+    if not out["publicIp"] and portmap.kind_of(ext) == "public":
+        out["publicIp"] = ext                      # the router told us; no lookup website needed
+    if out["auto"].get("externalPort"):
+        out["rule"]["externalPort"] = out["auto"]["externalPort"]
     if _last_test:
         out["reachable"] = _last_test.get("ok")
         out["test"] = dict(_last_test)
@@ -671,7 +739,8 @@ def test_reachable():
     gets through, so a failure here is a hint, not proof."""
     s = settings()
     res = {"ok": False, "t": int(time.time())}
-    if s["mode"] != "portforward" or not s["publicHost"]:
+    pub = public_endpoint()
+    if not pub:
         res["detail"] = "Turn on port forwarding and enter your public address first."
     elif not any(tls for (_h, _p, tls) in _listeners):
         res["detail"] = "The HTTPS listener isn't running."
@@ -680,7 +749,7 @@ def test_reachable():
         c.check_hostname = False
         c.verify_mode = ssl.CERT_NONE
         try:
-            with socket.create_connection((s["publicHost"], s["port"]), timeout=6) as raw:
+            with socket.create_connection(pub, timeout=6) as raw:
                 with c.wrap_socket(raw) as tls:
                     der = tls.getpeercert(binary_form=True)
             if der and hashlib.sha256(der).hexdigest() == fingerprint():
