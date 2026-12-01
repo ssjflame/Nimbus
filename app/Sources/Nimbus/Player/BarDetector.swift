@@ -66,34 +66,122 @@ enum BarDetector {
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    static func cachedOrDetect(path: String, width: Int, height: Int, duration: Double) async -> Crop? {
-        let size = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.int64Value ?? 0
-        let key = "\(path)|\(size)"
-        var cache = UserDefaults.standard.dictionary(forKey: cacheKey) as? [String: String] ?? [:]
-        if let hit = cache[key] { return parseMPV(hit) }
-        guard let ffmpeg = ffmpegPath() else { return nil }
-        let crop = await Task.detached(priority: .utility) {
-            detect(ffmpeg: ffmpeg, path: path, width: width, height: height, duration: duration)
-        }.value
-        cache[key] = crop?.mpvValue ?? "none"
-        if cache.count > 500 { cache = [key: cache[key]!] }
-        UserDefaults.standard.set(cache, forKey: cacheKey)
-        return crop
+    /// One detection at a time, app-wide. Starting a new one (or `cancelAll`) cancels the previous job and kills its
+    /// ffmpeg child, so closing / switching episodes never leaves ffmpeg hammering the Drive mount behind mpv's back.
+    final class Job: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        private var process: Process?
+        var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+        func cancel() {
+            lock.lock(); cancelled = true; let p = process; process = nil; lock.unlock()
+            if let p, p.isRunning { p.terminate() }
+        }
+        /// Registers the running child; false (and the child is killed) if the job was already cancelled.
+        func attach(_ p: Process?) -> Bool {
+            lock.lock()
+            if cancelled { lock.unlock(); if let p, p.isRunning { p.terminate() }; return false }
+            process = p
+            lock.unlock()
+            return true
+        }
     }
 
-    /// Display-only: nothing is ever written to the file. Samples 16 points across the WHOLE film (4 %–96 %).
+    private static let jobLock = NSLock()
+    private static var currentJob: Job?            // guarded by jobLock
+
+    /// Kills the running detection (player closed / next episode).
+    static func cancelAll() {
+        jobLock.lock(); let j = currentJob; currentJob = nil; jobLock.unlock()
+        j?.cancel()
+    }
+
+    /// Cache only — never touches ffmpeg. Runs entirely off the main thread (a `stat` on a stalled Drive mount can
+    /// hang, and this used to run on the main actor and freeze the app).
+    static func cached(path: String) async -> Crop?? {
+        await Task.detached(priority: .utility) { () -> Crop?? in
+            guard let key = cacheKeyFor(path) else { return nil }
+            let cache = UserDefaults.standard.dictionary(forKey: cacheKey) as? [String: String] ?? [:]
+            guard let hit = cache[key] else { return nil }
+            return .some(parseMPV(hit))
+        }.value
+    }
+
+    /// Cached result, else (local files only) a background ffmpeg scan. `isRemote` = the file is on the Drive
+    /// mount: those are never scanned (every seek is a network round-trip that competes with playback), only a
+    /// cached answer is used. A hard global deadline (60 s) bounds the whole job.
+    static func cachedOrDetect(path: String, width: Int, height: Int, duration: Double, isRemote: Bool) async -> Crop? {
+        let job = Job()
+        jobLock.lock(); let old = currentJob; currentJob = job; jobLock.unlock()
+        old?.cancel()
+        defer { jobLock.lock(); if currentJob === job { currentJob = nil }; jobLock.unlock() }
+
+        return await withTaskCancellationHandler {
+            await Task.detached(priority: .background) { () -> Crop? in
+                guard let key = cacheKeyFor(path) else { return nil }           // stat with no main-thread risk
+                var cache = UserDefaults.standard.dictionary(forKey: cacheKey) as? [String: String] ?? [:]
+                if let hit = cache[key] { return parseMPV(hit) }
+                guard !isRemote, !job.isCancelled, let ffmpeg = ffmpegPath() else { return nil }
+                guard let crop = detect(ffmpeg: ffmpeg, path: path, width: width, height: height,
+                                        duration: duration, job: job) else { return nil }
+                // `detect` returns .none for "decided: no bars" and nil for "gave up" (cancel / timeout / errors);
+                // only real decisions are cached.
+                cache = UserDefaults.standard.dictionary(forKey: cacheKey) as? [String: String] ?? [:]
+                cache[key] = crop?.mpvValue ?? "none"
+                if cache.count > 500 { cache = [key: cache[key]!] }
+                UserDefaults.standard.set(cache, forKey: cacheKey)
+                return crop
+            }.value
+        } onCancel: {
+            job.cancel()
+        }
+    }
+
+    private static func cacheKeyFor(_ path: String) -> String? {
+        guard let size = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.int64Value
+        else { return nil }
+        return "\(path)|\(size)"
+    }
+
+    /// Display-only: nothing is ever written to the file. Staged so a film with no bars costs 4 cheap seeks:
+    /// 4 samples spread over the film first; only if all 4 show the same bars do 12 more (4 %–96 %) confirm it.
     /// A crop is only returned when the bars are the same everywhere: every usable sample (≥ 12, near-black
     /// frames ignored) agrees within 8 px, none is full-frame (IMAX-expanded or deliberately letterboxed scenes
     /// cancel it), and it removes at least 6 % of the height or width.
-    static func detect(ffmpeg: String, path: String, width: Int, height: Int, duration: Double) -> Crop? {
+    /// Returns nil = gave up (cancelled / deadline / too few readable samples), .some(nil) = no bars, .some(crop).
+    static func detect(ffmpeg: String, path: String, width: Int, height: Int, duration: Double,
+                       job: Job, deadline: TimeInterval = 60) -> Crop?? {
+        let until = Date().addingTimeInterval(deadline)
         var samples: [Crop] = []
-        for i in 0..<16 {
-            let f = 0.04 + Double(i) * (0.92 / 15)
-            if let c = sample(ffmpeg: ffmpeg, path: path, at: duration * f), c.w > width / 3, c.h > height / 3 {
-                samples.append(c)
+        func take(_ fractions: [Double]) -> Bool {
+            for f in fractions {
+                if job.isCancelled || Date() >= until { return false }
+                let left = until.timeIntervalSinceNow
+                if let c = sample(ffmpeg: ffmpeg, path: path, at: duration * f, timeout: min(8, left), job: job),
+                   c.w > width / 3, c.h > height / 3 {
+                    samples.append(c)
+                }
             }
+            return !job.isCancelled
         }
-        return decide(samples, width: width, height: height)
+        guard take([0.15, 0.38, 0.62, 0.85]) else { return nil }
+        if samples.count < 3 { return nil }                                            // couldn't read the file
+        if quickReject(samples, width: width, height: height) { return .some(nil) }
+        let rest = (0..<12).map { 0.04 + Double($0) * (0.92 / 11) }
+        guard take(rest) else { return nil }
+        if Date() >= until { return nil }
+        return .some(decide(samples, width: width, height: height))
+    }
+
+    /// After the first few samples: obviously no consistent bars (full frame somewhere, samples disagree, or too
+    /// little removed) → stop without the expensive confirmation pass.
+    static func quickReject(_ samples: [Crop], width: Int, height: Int) -> Bool {
+        guard let largest = samples.max(by: { $0.w * $0.h < $1.w * $1.h }) else { return true }
+        if largest.h >= height - 8 && largest.w >= width - 8 { return true }
+        if samples.contains(where: { abs($0.w - largest.w) > 8 || abs($0.h - largest.h) > 8 }) { return true }
+        let removedH = Double(height - largest.h) / Double(height)
+        let removedW = Double(width - largest.w) / Double(width)
+        return removedH < 0.06 && removedW < 0.06
     }
 
     /// Pure decision step (unit-testable).
@@ -110,20 +198,44 @@ enum BarDetector {
         return largest
     }
 
-    private static func sample(ffmpeg: String, path: String, at seconds: Double) -> Crop? {
+    /// One ffmpeg run at BACKGROUND priority (`taskpolicy -b`: low CPU + throttled disk/network I/O, so mpv always
+    /// wins). stderr goes to a temp file (a pipe read only after exit can fill up and stall ffmpeg).
+    private static func sample(ffmpeg: String, path: String, at seconds: Double, timeout: TimeInterval, job: Job) -> Crop? {
+        guard timeout > 0.5 else { return nil }
+        let errURL = FileManager.default.temporaryDirectory.appendingPathComponent("nimbus-crop-\(UUID().uuidString).txt")
+        guard FileManager.default.createFile(atPath: errURL.path, contents: nil),
+              let errHandle = try? FileHandle(forWritingTo: errURL) else { return nil }
+        defer { try? errHandle.close(); try? FileManager.default.removeItem(at: errURL) }
+        let ffArgs = ["-hide_banner", "-nostdin", "-loglevel", "info", "-ss", String(format: "%.1f", seconds), "-i", path,
+                      "-frames:v", "8", "-an", "-sn", "-dn", "-vf", "cropdetect=limit=24:round=2:reset=0", "-f", "null", "-"]
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: ffmpeg)
-        p.arguments = ["-hide_banner", "-nostdin", "-ss", String(format: "%.1f", seconds), "-i", path,
-                       "-frames:v", "12", "-an", "-sn", "-vf", "cropdetect=limit=24:round=2:reset=0", "-f", "null", "-"]
-        let err = Pipe()
-        p.standardError = err
+        let taskpolicy = "/usr/bin/taskpolicy"
+        if FileManager.default.isExecutableFile(atPath: taskpolicy) {
+            p.executableURL = URL(fileURLWithPath: taskpolicy)
+            p.arguments = ["-b", ffmpeg] + ffArgs
+        } else {
+            p.executableURL = URL(fileURLWithPath: ffmpeg)
+            p.arguments = ffArgs
+        }
+        p.standardError = errHandle
         p.standardOutput = FileHandle.nullDevice
-        p.qualityOfService = .utility
+        p.standardInput = FileHandle.nullDevice
+        p.qualityOfService = .background
         do { try p.run() } catch { return nil }
-        let deadline = Date().addingTimeInterval(20)                // Drive files can be slow to seek
-        while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
-        if p.isRunning { p.terminate(); return nil }
-        let text = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        guard job.attach(p) else { p.waitUntilExit(); return nil }
+        let deadline = Date().addingTimeInterval(timeout)
+        while p.isRunning && Date() < deadline && !job.isCancelled { Thread.sleep(forTimeInterval: 0.1) }
+        if p.isRunning {
+            p.terminate()
+            let killBy = Date().addingTimeInterval(1)
+            while p.isRunning && Date() < killBy { Thread.sleep(forTimeInterval: 0.05) }
+            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+            _ = job.attach(nil)
+            return nil
+        }
+        _ = job.attach(nil)
+        if job.isCancelled { return nil }
+        let text = (try? String(contentsOf: errURL, encoding: .utf8)) ?? ""
         guard let range = text.range(of: "crop=", options: .backwards) else { return nil }
         let nums = text[range.upperBound...].prefix(while: { $0.isNumber || $0 == ":" }).split(separator: ":").compactMap { Int($0) }
         guard nums.count == 4 else { return nil }
