@@ -252,6 +252,18 @@ def main():
             if tp != tr:
                 a, b = sorted(tp - tr), sorted(tr - tp)
                 print("    titles: python %d, rust %d; only python %d %s; only rust %d %s" % (len(tp), len(tr), len(a), a[:5], len(b), b[:5]))
+                # rows pages: which row each odd title is in, and every row whose items differ (key, lengths, first diff)
+                if isinstance(vp, dict) and isinstance(vr, dict) and isinstance(vp.get("rows"), list) and isinstance(vr.get("rows"), list):
+                    rp = {r.get("key"): r for r in vp["rows"] if isinstance(r, dict)}
+                    rr = {r.get("key"): r for r in vr["rows"] if isinstance(r, dict)}
+                    names = lambda r: [str(i.get("title") or i.get("name") or "") for i in (r or {}).get("items") or [] if isinstance(i, dict)]
+                    for k in list(rp) + [k for k in rr if k not in rp]:
+                        np_, nr = names(rp.get(k)), names(rr.get(k))
+                        if np_ != nr:
+                            first = next((i for i in range(max(len(np_), len(nr))) if (np_[i:i + 1] or [None]) != (nr[i:i + 1] or [None])), None)
+                            print("    row %s: python %d, rust %d; first difference at %s: python %r, rust %r"
+                                  % (k, len(np_), len(nr), first, np_[first] if first is not None and first < len(np_) else None,
+                                     nr[first] if first is not None and first < len(nr) else None))
         else:
             print("    rust:   " + sr[:300])
     # Pictures, video ranges and subtitle files: status, type and bytes.
