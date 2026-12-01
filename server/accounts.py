@@ -650,6 +650,9 @@ def _exempt(path, method):
 
 def gate(h):
     """Call first in every do_*(). Returns True when the request has been fully answered here."""
+    if getattr(h, "link_ok", False):   # a linked server's signed request for a shared file (linked.py checked it)
+        h.auth = Auth()
+        return False
     url = urllib.parse.urlparse(h.path)
     path = urllib.parse.unquote(url.path)
     _tl.h = h
