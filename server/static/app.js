@@ -257,7 +257,10 @@ function toggleLike(id) {
   toast(STATE.likes[id] ? "Liked — it's in My List now 👍" : "Removed your like");
   return STATE.likes[id];
 }
-const muted = () => store.get("muted", true);
+// Trailers always start muted (sound jump-scares people). Unmuting applies to the trailer that is playing;
+// every new trailer starts muted again. Not persisted.
+let TRAILER_MUTED = true;
+const muted = () => TRAILER_MUTED;
 
 async function loadLibrary() {
   const r = await fetch("/api/library", { cache: "no-store" });
@@ -482,7 +485,7 @@ function setMuteIcons() {
 // Safari blocked trailer sound (the YouTube frame was never clicked): fall back to muted, quietly.
 let soundToastShown = false;
 addEventListener("nimbus-sound-blocked", () => {
-  store.set("muted", true);
+  TRAILER_MUTED = true;
   $$(".mute-toggle").forEach((b) => (b.innerHTML = I.mute));
   for (const v of activeVideos) v.muted = true;
   if (!soundToastShown) { soundToastShown = true; toast("Safari blocked trailer sound — press 🔈 on a trailer to turn it on"); }
@@ -491,7 +494,7 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest(".mute-toggle");
   if (!b) return;
   e.stopPropagation();
-  store.set("muted", !muted());
+  TRAILER_MUTED = !TRAILER_MUTED;
   setMuteIcons();
 });
 
@@ -1459,9 +1462,10 @@ function addTrailer(box, keys, opts = {}) {
       if (!host.querySelector("video.on")) host.classList.remove("has-media");
     },
   };
+  if (!TRAILER_MUTED) { TRAILER_MUTED = true; setMuteIcons(); }   // a new trailer always starts muted
   try {
     c.nt = window.NimbusTrailer.create(box, {
-      keys, muted: muted(), autoplay: !c.held, start: TRAILER.start, maxSecs: opts.maxSecs ?? Infinity,
+      keys, muted: true, autoplay: !c.held, start: TRAILER.start, maxSecs: opts.maxSecs ?? Infinity,
       onShow: () => { c.everShown = true; host.classList.add("has-media"); host.classList.remove("trailer-done"); setPP(host, false); opts.onShow && opts.onShow(c); },
       onEnd: (t, ever) => { c.done = true; host.classList.remove("has-media", "has-trailer"); if (ever) host.classList.add("trailer-done"); opts.onEnd && opts.onEnd(c, ever); },
       onError: () => { c.done = true; host.classList.remove("media-ok", "has-media", "has-trailer"); opts.onEnd && opts.onEnd(c, false); },
