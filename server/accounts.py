@@ -271,20 +271,44 @@ def _check_password(pw):
         raise AuthError(400, "That password is too long.")
 
 
+_HAS_SCRYPT = hasattr(hashlib, "scrypt")   # macOS's system Python is built on LibreSSL, which has no scrypt
+_PBKDF2_ITERS = 600000
+
+
 def _hash_pw(pw, salt=None):
     salt = salt or secrets.token_bytes(16)
-    h = hashlib.scrypt(pw.encode("utf-8"), salt=salt, **_SCRYPT)
-    return {"alg": "scrypt", "n": _SCRYPT["n"], "r": _SCRYPT["r"], "p": _SCRYPT["p"], "salt": salt.hex(), "hash": h.hex()}
+    if _HAS_SCRYPT:
+        h = hashlib.scrypt(pw.encode("utf-8"), salt=salt, **_SCRYPT)
+        return {"alg": "scrypt", "n": _SCRYPT["n"], "r": _SCRYPT["r"], "p": _SCRYPT["p"], "salt": salt.hex(), "hash": h.hex()}
+    h = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt, _PBKDF2_ITERS, dklen=32)
+    return {"alg": "pbkdf2-sha256", "iter": _PBKDF2_ITERS, "salt": salt.hex(), "hash": h.hex()}
+
+
+def _burn():
+    # spend the same time as a real check so a missing user can't be told apart by timing
+    if _HAS_SCRYPT:
+        hashlib.scrypt(b"x", salt=b"0" * 16, **_SCRYPT)
+    else:
+        hashlib.pbkdf2_hmac("sha256", b"x", b"0" * 16, _PBKDF2_ITERS, dklen=32)
 
 
 def _verify_pw(pw, rec):
     try:
-        if not isinstance(pw, str) or not rec or rec.get("alg") != "scrypt":
-            # burn the same time as a real check so a missing user can't be told apart by timing
-            hashlib.scrypt(b"x", salt=b"0" * 16, **_SCRYPT)
+        alg = rec.get("alg") if rec else None
+        if not isinstance(pw, str) or alg not in ("scrypt", "pbkdf2-sha256"):
+            _burn()
             return False
-        h = hashlib.scrypt(pw.encode("utf-8")[:1024], salt=bytes.fromhex(rec["salt"]), n=int(rec["n"]), r=int(rec["r"]),
-                           p=int(rec["p"]), dklen=len(rec["hash"]) // 2)
+        raw = pw.encode("utf-8")[:1024]
+        if alg == "pbkdf2-sha256":
+            iters = int(rec["iter"])
+            if not 10000 <= iters <= 5000000:
+                return False
+            h = hashlib.pbkdf2_hmac("sha256", raw, bytes.fromhex(rec["salt"]), iters, dklen=len(rec["hash"]) // 2)
+        else:
+            if not _HAS_SCRYPT:
+                return False
+            h = hashlib.scrypt(raw, salt=bytes.fromhex(rec["salt"]), n=int(rec["n"]), r=int(rec["r"]),
+                               p=int(rec["p"]), dklen=len(rec["hash"]) // 2)
         return hmac.compare_digest(h.hex(), rec["hash"])
     except Exception:
         return False
