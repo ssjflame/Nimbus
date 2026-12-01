@@ -812,3 +812,36 @@ Always two steps: ask for the plan, show it, then send it back with the typed ph
   library folders and their `movies/` `shows/` are never removed, symlinks are unlinked and never followed, state (history, ratings, lists) is kept.
 - `scope: "device"` is refused by the server (400): a client app deletes only its own offline copy and reuses the same sheet through
   `NimbusLibDelete.openSheet({scope: "device", items, getPlan, run})` with a plan of the same shape.
+
+## Remote access, round 2: automatic router setup, candidate addresses, sign-in security
+**Automatic port mapping (`portmap.py`)** — in port-forward mode with `remote.autoMap` (default true) the keeper loop asks the
+router for the forward itself: NAT-PMP, then PCP (both UDP to the default gateway :5351), then UPnP IGD (SSDP M-SEARCH →
+device description → SOAP `AddPortMapping` / `GetExternalIPAddress` / `DeletePortMapping`, lease 3600 s, `725` → permanent).
+Renewed at half-life, removed on mode change / `autoMap:false` / clean quit. Only ever talks to private addresses.
+- `GET /api/remote/status` gains `autoMap` and `auto: {state: off|mapped|failed|cgnat, method?: "NAT-PMP"|"PCP"|"UPnP",
+  externalIp?, externalPort?, lease?, router?, refused?, cgnat?, detail?}`. `mapped` + a public `externalIp` fills `publicIp`,
+  and a `public` URL is offered even with no `publicHost` typed (`publicHost` still wins; the router's outside port is used).
+  `cgnat` = the router's outside address is private (`cgnat:false`, double NAT) or 100.64/10 (`cgnat:true`): the mapping is
+  withdrawn and no public URL is offered — suggest Tailscale.
+- `POST /api/remote/settings {autoMap}`; `POST /api/remote/automap {}` = "Try again" now (this computer only) → status.
+- Test hooks: env `NIMBUS_PORTMAP_GATEWAY=127.0.0.1:<port>` / `NIMBUS_PORTMAP_SSDP=127.0.0.1:<port>` point at fake routers.
+
+**Candidate addresses** — `server.urls: [{kind: lan|public|tailscale, url, tls}]` (in `/api/auth/state`, login / pair-claim /
+invite responses, i.e. wherever `server` appears) is the ordered list an app should try: home network → direct internet →
+Tailscale. An unsigned-in caller from the internet only gets the `public` entries. The pairing QR's `u=` uses the same order
+(max 4). `GET /api/ping` → `{"id": "<server id>"}` — no auth, nothing else: probe each candidate, keep the first whose id
+matches (over https also check the pinned fingerprint).
+
+**Two-factor sign-in (`security.py`, TOTP RFC 6238: SHA-1, 6 digits, 30 s, ±1 step, no replays)** — asked for at password
+sign-in only; device tokens / pairing codes are unaffected.
+- `GET /api/auth/2fa` → `{enabled, since, recoveryLeft, requireInternet, canRequire}`
+- `POST /api/auth/2fa/begin {password}` → `{secret, secretPretty, uri (otpauth://), qrSvg (inline SVG)}` (pending 15 min)
+- `POST /api/auth/2fa/enable {code}` → status + `recoveryCodes: [10 × "xxxxx-xxxxx"]` (shown once; stored hashed, single use)
+- `POST /api/auth/2fa/disable {password}` ; `POST /api/auth/2fa/recovery {password}` → fresh `recoveryCodes`
+- `POST /api/auth/2fa/policy {requireInternet}` (owner / co-owner): password sign-in from the internet needs two-factor
+- `POST /api/auth/login` takes `code` or `recovery`. Missing/wrong → `401 {error, twoFactor: "required"}` (wrong ones count
+  toward the login rate limit); policy on but account has none → `403 {twoFactor: "setup-required"}`.
+**Sessions and notices** — `GET /api/devices` items gain `lastIp`, `via` (`local|lan|tailscale|internet`).
+`GET /api/auth/notices` → `{notices: [{id, t, device, name, platform, ip, via, how: password|code|invite|setup, active,
+thisDevice, new}], unseen}` (30 days, newest first; `new` = this device hasn't acknowledged another device's sign-in);
+`POST /api/auth/notices/seen {ids?}`. Revoke with the existing `DELETE /api/devices/<id>`. Data: `DATA/security.json` (0600).
