@@ -82,3 +82,6 @@
 .th-sheet > .sub { color: var(--text-dim); margin-bottom: 18px; font-size: 14px; }
 .th-close { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--text-dim); font-size: 16px; }
 .th-close:hover { background: rgba(255,255,255,.1); color: var(--text); }
+/* Advanced uses the shared .disc chevron (style.css) */
+.th-adv.disc > summary { gap: 10px; font-size: 15px; padding: 6px 4px 6px 0; }
+.th-adv.disc { margin-top: 0; }

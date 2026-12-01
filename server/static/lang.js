@@ -147,7 +147,7 @@
       const p = prefs();
       sec.innerHTML = `
         <h3>Playback · audio language</h3>
-        <p class="nl-help">When a file has several audio tracks (e.g. Japanese and an English dub), ${typeof BRAND === "string" ? BRAND : "Nimbus"} picks the first language below that the file has. Every track stays in the file — switch any time from the player's Audio menu, and your pick is remembered for the rest of that show.</p>
+        <p class="nl-help">Preferred audio, in order — the first language a file has plays. Switch any time from the player.</p>
         <div class="nl-chips">${CHOICES.map(([c, n]) => { const i = p.order.indexOf(c); return `<button type="button" class="${i >= 0 ? "on" : ""}" data-l="${c}">${i >= 0 ? `<b>${i + 1}</b>` : ""}${n}</button>`; }).join("")}</div>
         <label class="nl-row"><input type="checkbox" data-k="animeOriginal" ${p.animeOriginal ? "checked" : ""}> <span><b>Anime in its original language</b><small>Japanese audio for anime, even if English is higher in your list</small></span></label>
         <label class="nl-row"><input type="checkbox" data-k="autoSubsForForeignAudio" ${p.autoSubs ? "checked" : ""}> <span><b>Subtitles for other languages</b><small>Turn on ${name(p.subLang)} subtitles automatically when the audio isn't ${name(p.subLang)}</small></span></label>
