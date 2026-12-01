@@ -402,6 +402,7 @@ struct Inner {
     cache: Mutex<Cache>,
 }
 
+#[derive(Clone)]
 pub struct Library {
     inner: Arc<Inner>,
 }
@@ -574,6 +575,7 @@ impl Library {
                         let t0 = now();
                         let val = inner.do_scan(&mut rc);
                         crate::titlerequests::on_scan(val["titles"].as_array().map(|a| a.as_slice()).unwrap_or(&[]));
+        crate::markers::on_scan(val["titles"].as_array().map(|a| a.as_slice()).unwrap_or(&[]));
                         let mut c = inner.cache.lock().unwrap_or_else(|e| e.into_inner());
                         if c.gen == gen {
                             c.at = now();
@@ -592,6 +594,7 @@ impl Library {
         let val = self.inner.do_scan(&mut rc);
         // requested titles that have arrived become "available"
         crate::titlerequests::on_scan(val["titles"].as_array().map(|a| a.as_slice()).unwrap_or(&[]));
+        crate::markers::on_scan(val["titles"].as_array().map(|a| a.as_slice()).unwrap_or(&[]));
         c.roots = rc;
         c.at = now();
         c.secs = now() - t;

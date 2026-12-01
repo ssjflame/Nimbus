@@ -19,6 +19,7 @@ mod libdelete;
 mod library;
 #[allow(dead_code)]
 mod linkpake;
+mod markers;
 mod media;
 mod tmdb;
 mod p2p;
