@@ -22,6 +22,14 @@ final class ServerController: @unchecked Sendable {
     /// Extra environment for server.py (NIMBUS_DATA_DIR, NIMBUS_CONFIG, NIMBUS_MIGRATE_FROM…).
     let extraEnvironment: [String: String]
     var driveLibraryPath: String?                // passed as NIMBUS_DRIVE_PATH so Drive shows up as a library folder
+    /// The core this controller runs: Python (server.py) or the Rust port. Falls back to Python on its own when the
+    /// Rust core won't start or keeps crashing (`onCoreFallback` says why).
+    private(set) var core: ServerCore
+    /// Called on the main thread when the Rust core gave up and Python took over.
+    var onCoreFallback: ((String) -> Void)?
+    private var rustAnswered = false
+    private var rustCrashes = 0
+    private var abandoned = Set<ObjectIdentifier>()        // processes we gave up on: their exit changes nothing
 
     private let queue = DispatchQueue(label: "nimbus.server", qos: .userInitiated)
     private var process: Process?
@@ -44,10 +52,11 @@ final class ServerController: @unchecked Sendable {
         return dir.appendingPathComponent("server.log")
     }()
 
-    init(folder: URL, dataDir: URL? = nil, extraEnvironment: [String: String] = [:]) {
+    init(folder: URL, dataDir: URL? = nil, extraEnvironment: [String: String] = [:], core: ServerCore = .python) {
         self.folder = folder
         self.dataDir = dataDir
         self.extraEnvironment = extraEnvironment
+        self.core = core
     }
 
     /// data/run.json — the server writes the port it picked there.
@@ -79,6 +88,8 @@ final class ServerController: @unchecked Sendable {
                 let deadline = Date().addingTimeInterval(4)
                 while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
                 if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+                // the Rust core doesn't write run.json itself — we did, so take it away again
+                if self.core == .rust, Self.runFilePid(self.runFile) == p.processIdentifier { try? FileManager.default.removeItem(at: self.runFile) }
             }
             self.process = nil
             self.set(.idle)
@@ -117,9 +128,13 @@ final class ServerController: @unchecked Sendable {
             // The exact code check: the running server reports a hash of the files it loaded; ours is the hash of the
             // files in this app. Any difference (or a server too old to report one) means it is not this version.
             let bundledBuild = Self.buildID(in: folder)
-            let differentCode = bundledBuild != nil && status.answered && status.build != bundledBuild
+            let runningCore: ServerCore = status.server == "rust" ? .rust : .python
+            // The other core is running (you just switched in Settings → Advanced): stop it and start this one.
+            let otherCore = status.answered && runningCore != core
+            // The build hash is a hash of the Python files: it only says something about a running Python server.
+            let differentCode = core == .python && runningCore == .python && bundledBuild != nil && status.answered && status.build != bundledBuild
             let older = (bundled != nil && running != nil && running! < bundled!)
-            if older || stale || differentCode {
+            if older || (stale && core == .python) || differentCode || otherCore {
                 // Another version is still answering — typically left behind by an update, a crash or a force quit.
                 // Using it would run old code against your data (pages then fail with "Unknown endpoint"), so stop it.
                 var pids: [Int32] = []
@@ -127,7 +142,7 @@ final class ServerController: @unchecked Sendable {
                 for pid in Self.listeners(port: port) where !pids.contains(pid) { pids.append(pid) }
                 var stopped = false
                 for pid in pids where Self.isNimbusServer(pid: pid) {
-                    log("Stopping another Nimbus server (pid \(pid), build \(status.build ?? "none"), v\(running.map(String.init) ?? "?")) — this app has build \(bundledBuild ?? "?").")
+                    log("Stopping another Nimbus server (pid \(pid), \(runningCore.rawValue) core, build \(status.build ?? "none"), v\(running.map(String.init) ?? "?")) — this app wants the \(core.rawValue) core, build \(bundledBuild ?? "?").")
                     Self.terminate(pid: pid)
                     stopped = true
                 }
@@ -140,6 +155,10 @@ final class ServerController: @unchecked Sendable {
                 set(.running(port: port, owned: false))
                 return
             }
+        }
+        if core == .rust {
+            launchRust()
+            return
         }
         guard Self.serverScript(in: folder) != nil else {
             set(.failed("Couldn't find server.py in \(folder.path)."))
@@ -200,10 +219,125 @@ final class ServerController: @unchecked Sendable {
         set(.failed("Nimbus took too long to start. Choose “Show Server Log” in the menu bar to see why."))
     }
 
+    // MARK: the Rust core
+
+    /// Starts Resources/server-rs/nimbus-server on a free port 8080–8090. It reads the same data folder and config
+    /// as server.py (NIMBUS_DATA_DIR / NIMBUS_CONFIG) and serves the same web app (NIMBUS_STATIC).
+    private func launchRust() {
+        guard let bin = ServerCore.rustBinary else {
+            fallBack("this build doesn't include the Rust core")
+            return
+        }
+        guard let port = Self.freePort() else {
+            set(.failed("Ports 8080–8090 are all in use. Close some apps (or restart your Mac) and choose “Restart Server”."))
+            return
+        }
+        rustAnswered = false
+        let p = Process()
+        p.executableURL = bin
+        p.arguments = []
+        p.currentDirectoryURL = dataDir ?? folder
+        var env = Shell.environment
+        for (k, v) in extraEnvironment { env[k] = v }
+        if dataDir == nil {
+            env["NIMBUS_DATA_DIR"] = folder.appendingPathComponent("data").path
+            env["NIMBUS_CONFIG"] = folder.appendingPathComponent("config.json").path
+        }
+        env["PORT"] = String(port)
+        env["NIMBUS_STATIC"] = folder.appendingPathComponent("static").path
+        env["NIMBUS_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
+        if let dataDir { try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true) }
+        p.environment = env
+        guard spawn(p) else {
+            fallBack("the Rust core couldn't be started")
+            return
+        }
+        log("Started the Rust core (\(bin.path), pid \(p.processIdentifier)) on port \(port).")
+        let run: [String: Any] = ["port": port, "pid": Int(p.processIdentifier), "started": Date().timeIntervalSince1970, "core": "rust"]
+        if let data = try? JSONSerialization.data(withJSONObject: run) { try? data.write(to: runFile, options: .atomic) }
+
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            guard p.isRunning else { return }                 // handleExit falls back
+            if stopRequested { return }
+            if Self.isNimbus(port: port) {
+                rustAnswered = true
+                set(.running(port: port, owned: true))
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        abandoned.insert(ObjectIdentifier(p))                 // handleExit ignores this one now
+        process = nil
+        p.terminate()
+        fallBack("the Rust core didn't answer within 20 seconds")
+    }
+
+    /// Give up on the Rust core for this session and start the Python server instead.
+    private func fallBack(_ reason: String) {
+        log("Falling back to the Python core: \(reason).")
+        core = .python
+        let cb = onCoreFallback
+        DispatchQueue.main.async { cb?(reason) }
+        launch()
+    }
+
+    /// Runs `p` with its output going to the server log. false if it couldn't be started.
+    private func spawn(_ p: Process) -> Bool {
+        p.standardInput = FileHandle.nullDevice
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = pipe
+        openLog()
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+            self?.writeLog(data)
+        }
+        p.terminationHandler = { [weak self] proc in
+            pipe.fileHandleForReading.readabilityHandler = nil
+            self?.queue.async { self?.handleExit(proc) }
+        }
+        do {
+            try p.run()
+        } catch {
+            log("Couldn't start \(p.executableURL?.lastPathComponent ?? "server"): \(error.localizedDescription)")
+            return false
+        }
+        process = p
+        return true
+    }
+
+    /// First port in 8080–8090 that nothing listens on.
+    static func freePort() -> Int? {
+        for port in 8080...8090 where listeners(port: port).isEmpty && !isNimbus(port: port) { return port }
+        return nil
+    }
+
     private func handleExit(_ p: Process) {
+        if abandoned.remove(ObjectIdentifier(p)) != nil {
+            if Self.runFilePid(runFile) == p.processIdentifier { try? FileManager.default.removeItem(at: runFile) }
+            return
+        }
         guard process === p || process == nil else { return }
         process = nil
         let code = p.terminationStatus
+        if core == .rust {
+            log("nimbus-server (Rust core) exited with code \(code).")
+            if Self.runFilePid(runFile) == p.processIdentifier { try? FileManager.default.removeItem(at: runFile) }
+            guard wantRunning else { set(.idle); return }
+            if !rustAnswered {
+                fallBack("the Rust core stopped while starting (exit code \(code))")
+                return
+            }
+            rustCrashes += 1
+            if rustCrashes >= 2 {
+                fallBack("the Rust core stopped unexpectedly twice")
+                return
+            }
+            retryLater()
+            return
+        }
         log("server.py exited with code \(code).")
         guard wantRunning else { set(.idle); return }
         switch code {
@@ -288,10 +422,10 @@ final class ServerController: @unchecked Sendable {
     }
 
     /// What a running server says about itself: API version and the hash of the code it loaded (nil on old servers).
-    static func runningStatus(port: Int) -> (answered: Bool, version: Int?, build: String?) {
+    static func runningStatus(port: Int) -> (answered: Bool, version: Int?, build: String?, server: String?) {
         guard let url = URL(string: "http://127.0.0.1:\(port)/api/status"),
-              let obj = HTTP.getJSONBlocking(url, timeout: 2.5) else { return (false, nil, nil) }
-        return (true, (obj["version"] as? NSNumber)?.intValue, obj["build"] as? String)
+              let obj = HTTP.getJSONBlocking(url, timeout: 2.5) else { return (false, nil, nil, nil) }
+        return (true, (obj["version"] as? NSNumber)?.intValue, obj["build"] as? String, obj["server"] as? String)
     }
 
     /// Same recipe as server/diag.py build_id(): SHA-256 over every *.py in the server folder, sorted by name,
@@ -322,11 +456,19 @@ final class ServerController: @unchecked Sendable {
         return r.output.split(whereSeparator: { $0 == "\n" || $0 == " " }).compactMap { Int32($0) }.filter { $0 > 1 }
     }
 
-    /// A Python running a Nimbus server.py (never signal anything else).
+    /// A Python running a Nimbus server.py, or the Rust core's nimbus-server (never signal anything else).
     static func isNimbusServer(pid: Int32) -> Bool {
+        if isRustCore(pid: pid) { return true }
         guard isPython(pid: pid) else { return false }
         let r = Shell.run("/bin/ps", ["-p", String(pid), "-o", "command="], timeout: 5)
         return r.ok && r.output.contains("server.py")
+    }
+
+    static func isRustCore(pid: Int32) -> Bool {
+        guard kill(pid, 0) == 0 else { return false }
+        let r = Shell.run("/bin/ps", ["-p", String(pid), "-o", "comm="], timeout: 5)
+        let comm = r.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return r.ok && (comm == "nimbus-server" || comm.hasSuffix("/nimbus-server"))
     }
 
     /// Only ever signal a process that really is a Python (a stale run.json pid may belong to something else now).
