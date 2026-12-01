@@ -14,6 +14,8 @@ concurrency:
 
 jobs:
   build:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -41,6 +43,16 @@ jobs:
         run: |
           ./gradlew --no-daemon testDebugUnitTest -PonlyShots 2>&1 | tee shots.log | grep -E 'ScreenshotTest|FAILED|BUILD|Exception' | head -80 || true
           ls -la app/build/outputs/roborazzi 2>/dev/null || true
+
+      - name: Publish the screenshots to the ci/android-screenshots branch (easy to view and diff)
+        continue-on-error: true
+        run: |
+          [ -d app/build/outputs/roborazzi ] || exit 0
+          tmp=$(mktemp -d); cp app/build/outputs/roborazzi/*.png "$tmp"/ ; cd "$tmp"
+          git init -q -b ci/android-screenshots .
+          echo "Rendered by build-android.yml from ${GITHUB_SHA} (${GITHUB_REF_NAME}). Fake titles and generated artwork." > README.md
+          git add -A && git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Android screenshots for ${GITHUB_SHA}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci/android-screenshots
 
       - uses: actions/upload-artifact@v4
         if: always()

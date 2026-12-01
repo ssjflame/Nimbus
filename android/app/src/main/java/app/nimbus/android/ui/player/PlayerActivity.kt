@@ -10,6 +10,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import app.nimbus.android.ui.theme.NimbusTheme
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -38,7 +39,7 @@ class PlayerActivity : ComponentActivity() {
     private var videoPath = ""
     private var titleId = ""
     private var ended = false
-    private lateinit var skip: Button
+    private val ui = PlayerUiState()
     private var queue = arrayListOf<String>()
     private var intro: Pair<Double, Double>? = null
     private var credits: Double? = null
@@ -66,33 +67,57 @@ class PlayerActivity : ComponentActivity() {
         root.addView(videoView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
 
-        engine.onEnded = { ended = true; saveProgress(); if (!playNext()) finish() }
+        engine.onEnded = { ended = true; saveProgress(); if (!(app.session.current.flag("autoNext", true) && playNext())) finish() }
         engine.onError = { msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
         engine.onUnsupported = { convertOnServer() }
 
-        // "Skip intro" / "Next episode" pill, bottom right above the seek bar
-        skip = Button(this).apply {
-            visibility = View.GONE; isAllCaps = false; textSize = 15f
-            setTextColor(0xFF0F1218.toInt()); setBackgroundColor(0xFFFFFFFF.toInt()); setPadding(48, 20, 48, 20)
-        }
-        root.addView(skip, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, 64, 220) })
+        engine.onTracksChanged = { refreshTracks() }
+        engine.onPlayingChanged = { ui.playing = it }
+        val prefs = app.session.current
+        ui.seekStep = prefs.pref("seekStep", "10").toIntOrNull() ?: 10
+        ui.gestures = prefs.flag("gestures", true)
+        applySubtitleStyle()
+        root.addView(androidx.compose.ui.platform.ComposeView(this).apply {
+            setContent {
+                NimbusTheme {
+                    PlayerOverlay(ui, object : PlayerActions {
+                        override fun back() { finish() }
+                        override fun toggle() { if (engine.isPlaying) engine.pause() else engine.play() }
+                        override fun seekBy(seconds: Int) { seekSeconds((streamBase + engine.positionMs / 1000.0 + seconds).coerceAtLeast(0.0)) ; tick() }
+                        override fun seekTo(seconds: Double) { seekSeconds(seconds); tick() }
+                        override fun skip() { ui.skipAction?.invoke() }
+                        override fun next() { ended = true; saveProgress(); if (!playNext()) finish() }
+                        override fun pickAudio(id: String) { engine.selectTrack(TRACK_AUDIO, id); refreshTracks() }
+                        override fun pickSubtitle(id: String?) { engine.selectTrack(TRACK_TEXT, id); refreshTracks() }
+                        override fun setSubSize(v: String) { app.session.setPref("subSize", v); ui.subSize = v; applySubtitleStyle() }
+                        override fun setSubPos(v: String) { app.session.setPref("subPos", v); ui.subPos = v; applySubtitleStyle() }
+                        override fun setSpeed(v: Float) { ui.speed = v; engine.setSpeed(v) }
+                        override fun setFill(v: Boolean) { ui.fill = v; engine.setZoom(v) }
+                        override fun setQuality(q: Quality) { changeQuality(q) }
+                        override fun brightness(delta: Float): Float {
+                            val lp = window.attributes
+                            val cur = if (lp.screenBrightness < 0) 0.5f else lp.screenBrightness
+                            lp.screenBrightness = (cur + delta).coerceIn(0.02f, 1f); window.attributes = lp
+                            return lp.screenBrightness
+                        }
+                        override fun volume(delta: Float): Float {
+                            val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                            val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                            volumeLevel = (volumeLevel.takeIf { it >= 0 } ?: am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / max) + delta
+                            volumeLevel = volumeLevel.coerceIn(0f, 1f)
+                            am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Math.round(volumeLevel * max), 0)
+                            return volumeLevel
+                        }
+                    })
+                }
+            }
+        }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         queue = intent.getStringArrayListExtra(EXTRA_QUEUE) ?: arrayListOf()
         start(videoPath)
 
-        // once a second: show Skip intro while inside the intro, Next episode once the credits start
-        lifecycleScope.launch {
-            while (isActive) {
-                delay(1000)
-                val pos = streamBase + engine.positionMs / 1000.0
-                val i = intro; val c = credits
-                when {
-                    i != null && pos >= i.first && pos < i.second - 1 -> showSkip("Skip intro") { seekSeconds(i.second) }
-                    c != null && pos >= c && queue.isNotEmpty() -> showSkip("Next episode") { ended = true; saveProgress(); playNext() }
-                    else -> skip.visibility = View.GONE
-                }
-            }
-        }
+        // twice a second: clock, Skip intro while inside the intro, Next episode once the credits start
+        lifecycleScope.launch { while (isActive) { delay(500); tick() } }
         lifecycleScope.launch {
             while (isActive) { delay(10_000); if (engine.isPlaying) saveProgress() }
         }
@@ -106,21 +131,69 @@ class PlayerActivity : ComponentActivity() {
                     lp.height = if (tabletop) fold!!.bounds.top else ViewGroup.LayoutParams.MATCH_PARENT
                     lp.gravity = Gravity.TOP
                     videoView.layoutParams = lp
+                    ui.tabletopTop = if (tabletop) fold!!.bounds.top else 0
                 }
             }
         }
     }
 
-    private fun showSkip(label: String, action: () -> Unit) {
-        skip.text = label; skip.visibility = View.VISIBLE
-        skip.setOnClickListener { skip.visibility = View.GONE; action() }
+    private var volumeLevel = -1f
+
+    private fun tick() {
+        val app = application as NimbusApp
+        val pos = streamBase + engine.positionMs / 1000.0
+        ui.position = pos
+        ui.duration = if (convert > 0 && knownDuration > 0) knownDuration else engine.durationMs / 1000.0
+        ui.playing = engine.isPlaying; ui.buffering = engine.isBuffering; ui.hasNext = queue.isNotEmpty()
+        val i = intro; val c = credits
+        when {
+            i != null && pos >= i.first && pos < i.second - 1 -> {
+                if (app.session.current.flag("autoSkipIntro", false) && !skippedIntro) { skippedIntro = true; seekSeconds(i.second) }
+                else { ui.skipLabel = "Skip intro"; ui.skipAction = { seekSeconds(i.second) } }
+            }
+            c != null && pos >= c && queue.isNotEmpty() -> { ui.skipLabel = "Next episode"; ui.skipAction = { ended = true; saveProgress(); playNext() } }
+            else -> { ui.skipLabel = null; ui.skipAction = null }
+        }
+    }
+    private var skippedIntro = false
+
+    private fun refreshTracks() {
+        ui.audio = engine.tracks(TRACK_AUDIO)
+        ui.subtitles = engine.tracks(TRACK_TEXT)
+    }
+
+    /** Subtitle size that suits the screen (phone, unfolded, tablet, TV) times the user's Size; position from the user's Position. */
+    private fun applySubtitleStyle() {
+        val app = application as NimbusApp
+        val s = app.session.current
+        ui.subSize = s.pref("subSize", "m"); ui.subPos = s.pref("subPos", "normal")
+        val widthDp = resources.configuration.screenWidthDp
+        val tv = packageManager.hasSystemFeature("android.software.leanback")
+        val screen = when { tv -> 0.92f; widthDp >= 1000 -> 0.95f; widthDp >= 600 -> 1.0f; else -> 1.12f }     // small screens need relatively bigger text
+        val user = when (ui.subSize) { "s" -> 0.8f; "l" -> 1.25f; "xl" -> 1.55f; else -> 1f }
+        val bottom = when (ui.subPos) { "low" -> 0.03f; "high" -> 0.16f; else -> 0.07f }
+        engine.setSubtitleStyle(screen * user, bottom, s.flag("subBox", false))
+    }
+
+    private fun changeQuality(q: Quality) {
+        ui.quality = q
+        val at = streamBase + engine.positionMs / 1000.0
+        if (q == Quality.Original) { convert = 0; streamBase = 0.0; val app = application as NimbusApp; val api = app.api ?: return
+            engine.load(app.downloads.localFile(videoPath)?.let { android.net.Uri.fromFile(it).toString() } ?: api.mediaUrl(videoPath, app.session.current.token), (at * 1000).toLong()) }
+        else { convert = 2; val path = videoPath; val app = application as NimbusApp; val api = app.api ?: return
+            lifecycleScope.launch {
+                if (knownDuration <= 0) knownDuration = try { api.get("/api/play?v=" + enc(path) + "&caps=%7B%7D")["duration"].dbl() ?: 0.0 } catch (e: Exception) { 0.0 }
+                if (videoPath == path) loadConverted(at, q.height)
+            } }
     }
 
     /** Loads a film or episode: the downloaded copy if this device has one, else the stream. Resumes where the profile left off. */
     private fun start(path: String) {
         val app = application as NimbusApp
         val api = app.api ?: return
-        videoPath = path; ended = false; intro = null; credits = null; convert = 0; streamBase = 0.0; knownDuration = 0.0
+        videoPath = path; ended = false; intro = null; credits = null; convert = 0; streamBase = 0.0; knownDuration = 0.0; skippedIntro = false
+        ui.quality = Quality.Original; ui.local = app.downloads.localFile(path) != null
+        app.titles[titleId]?.let { t -> ui.title = t.title; ui.subtitle = t.episodes.firstOrNull { it.videoPath == path }?.let { e -> "S${e.season} E${e.episode}  ${e.title}" } ?: "" }
         val saved = app.sync?.get("progress/$path").obj()
         val t = saved?.get("t").dbl() ?: 0.0
         val d = saved?.get("d").dbl() ?: 0.0
@@ -153,12 +226,12 @@ class PlayerActivity : ComponentActivity() {
         return true
     }
 
-    private fun loadConverted(at: Double) {
+    private fun loadConverted(at: Double, height: Int? = null) {
         val app = application as NimbusApp
         val api = app.api ?: return
         streamBase = at
         val token = app.session.current.token
-        engine.load(api.baseUrl + "/api/stream?v=" + enc(videoPath) + "&start=" + at + "&vc=" + (if (convert == 1) "1" else "0") + "&sid=" + app.session.current.deviceId.filter { it.isLetterOrDigit() } + (if (token != null) "&t=" + enc(token) else ""), 0)
+        engine.load(api.baseUrl + "/api/stream?v=" + enc(videoPath) + "&start=" + at + "&vc=" + (if (convert == 1) "1" else "0") + "&sid=" + app.session.current.deviceId.filter { it.isLetterOrDigit() } + (if (height != null) "&h=$height" else "") + (if (token != null) "&t=" + enc(token) else ""), 0)
     }
 
     private fun seekSeconds(to: Double) { if (convert > 0) loadConverted(to) else engine.seekTo((to * 1000).toLong()) }
