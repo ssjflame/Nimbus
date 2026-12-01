@@ -1978,7 +1978,8 @@ function renderLocalGrid(app, id) {
     <div class="browse-top"><button class="round-btn back-btn" title="Back">${I.left}</button><h1 class="page-title">${esc(spec.title)}</h1></div></div>`);
   wrap.querySelector(".back-btn").onclick = () => (history.length > 1 ? history.back() : (location.hash = "#/"));
   const body = h(`<div class="page-body"></div>`);
-  const f = spec.filters ? getFilter("local:" + id) : null;
+  // the row already reflects the Available mode (and its Recommended top-ups), so the grid starts from everything in it
+  const f = spec.filters ? (FILTERS["local:" + id] || (FILTERS["local:" + id] = { ...blankFilter(), avail: "all" })) : null;
   const fill = () => {
     body.innerHTML = "";
     const g = h(`<div class="grid${spec.gridClass ? " " + spec.gridClass : ""}"></div>`);
@@ -2016,7 +2017,7 @@ function renderLocalGrid(app, id) {
     io.observe(foot);
     load();
   };
-  if (f) wrap.append(filterBar("local:" + id, { sort: false, franchise: false }, fill));
+  if (f) wrap.append(filterBar("local:" + id, { avail: false, sort: false, franchise: false }, fill));
   wrap.append(body);
   app.append(wrap);
   fill();
