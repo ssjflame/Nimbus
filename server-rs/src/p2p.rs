@@ -195,6 +195,8 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
     // Python's can_admin(): owner / admin (before accounts: this computer) - not members granted add rights
     let (app, req, a, path, can_manage) = (c.app, c.req, c.a, c.path, if c.a.active { c.settings_ok() } else { c.can_manage });
     let (owner, p) = (c.owner.clone(), c.p.clone());
+    // server.py can_admin(): the settings permission once accounts exist (owner / admins), before that can_manage
+    let can_manage = if a.active { a.can("settings") } else { can_manage };
     if c.get() {
         if path == "/api/p2p/status" {
             if !can_manage {
