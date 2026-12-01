@@ -232,7 +232,7 @@ fun WelcomeScreen(onLocal: () -> Unit = {}, hasLocal: Boolean = false, onConnect
             Spacer(Modifier.weight(1f))
             Wordmark(72, Modifier.graphicsLayer { alpha = fade; scaleX = grow; scaleY = grow })
             Spacer(Modifier.height(18.dp))
-            Text("Your films and shows. Your server.", color = Nimbus.Text.copy(alpha = 0.9f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.graphicsLayer { alpha = late })
+            Text("Your films and shows. Your library.", color = Nimbus.Text.copy(alpha = 0.9f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.graphicsLayer { alpha = late })
             Spacer(Modifier.weight(1.25f))
             Column(Modifier.widthIn(max = 420.dp).graphicsLayer { translationY = rise; alpha = late }, horizontalAlignment = Alignment.CenterHorizontally) {
                 PrimaryButton(if (hasLocal) "Open my library on this device" else "Set up Nimbus on this device", Modifier.fillMaxWidth(), onClick = onLocal)
