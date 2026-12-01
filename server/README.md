@@ -101,6 +101,8 @@ Get a free API key at themoviedb.org (Settings → API) and paste it into the ba
 On the computer running Nimbus, open **Settings → Prowlarr**. Enter the server URL (default
 `http://localhost:9696`) and your API key from **Prowlarr → Settings → General**, then choose **Test & save**.
 Open a movie or show and choose **⋯ → Search Prowlarr**.
+Under **Default search indexers**, choose which indexers Nimbus queries. Use the search panel's **Search indexer**
+picker to search a different indexer for that title.
 Prowlarr must be running and have at least one searchable indexer. Nimbus saves the key in its server config.
 
 Nimbus starts with the TMDB title, or the library title if TMDB is unavailable. You can edit the search and

@@ -57,7 +57,7 @@ def connection(body, current):
 def _get(base, key, path, params=None):
     url = base + "/api/v1" + path
     if params:
-        url += "?" + urllib.parse.urlencode(params)
+        url += "?" + urllib.parse.urlencode(params, doseq=True)
     request = urllib.request.Request(url, headers={"X-Api-Key": key, "Accept": "application/json"})
     try:
         with _opener.open(request, timeout=35 if params else 8) as response:
@@ -102,22 +102,75 @@ def _result(row):
     }
 
 
-def search(config, query, kind):
-    if kind not in _categories or not query or len(query) > 240:
-        raise ValueError("Enter a search title of up to 240 characters.")
+def _credentials(config):
     base, key = config.get("prowlarr_url"), config.get("prowlarr_api_key")
     if not base or not key:
         raise ValueError("Connect Prowlarr before searching.")
-    # A basic title search works on indexers that do not implement movie/TV ID lookups.
-    params = {"query": query, "type": "search", "categories": _categories[kind]}
-    results = _get(base, key, "/search", params)
-    # Some indexers miss exact TMDB titles with a subtitle separator or leading article.
-    if results == []:
-        simpler = " ".join(re.sub(r"[:–—]", " ", query).split())
-        simpler = re.sub(r"^the\s+", "", simpler, flags=re.I)
-        if simpler and simpler != query:
-            results = _get(base, key, "/search", dict(params, query=simpler))
-    if not isinstance(results, list):
+    return base, key
+
+
+def indexers(config):
+    response = _get(*_credentials(config), "/indexer")
+    if not isinstance(response, list):
+        raise ProwlarrError("Prowlarr returned an unexpected indexer list.")
+    available = [{"id": row["id"], "name": row["name"]} for row in response
+                 if isinstance(row, dict) and row.get("enable") and type(row.get("id")) is int
+                 and isinstance(row.get("name"), str)]
+    return {"indexers": sorted(available, key=lambda row: row["name"].casefold()),
+            "selected": config.get("prowlarr_indexer_ids") or []}
+
+
+def indexer_selection(config, ids):
+    if not isinstance(ids, list) or len(ids) > 200 or any(type(value) is not int or value <= 0 for value in ids):
+        raise ValueError("Select valid Prowlarr indexers.")
+    available = {row["id"] for row in indexers(config)["indexers"]}
+    selected = set(ids)
+    if not selected <= available:
+        raise ValueError("An indexer is no longer enabled in Prowlarr. Reload Settings and try again.")
+    return sorted(selected)
+
+
+def _search_releases(base, key, query, category=None, indexer_ids=()):
+    params = {"query": query, "type": "search"}
+    if category is not None:
+        params["categories"] = category
+    if indexer_ids:
+        params["indexerIds"] = indexer_ids
+    response = _get(base, key, "/search", params)
+    if not isinstance(response, list):
         raise ProwlarrError("Prowlarr returned an unexpected search response.")
-    rows = [_result(row) for row in results if isinstance(row, dict)]
-    return {"results": [row for row in rows if row]}
+    return [row for row in response if isinstance(row, dict)]
+
+
+def _has_category(row, category):
+    # Prowlarr can supply both standard Torznab IDs and indexer-specific IDs.
+    return any(isinstance(item, dict) and type(item.get("id")) is int
+               and category <= item["id"] < category + 1000 for item in row.get("categories") or [])
+
+
+def search(config, query, kind, year="", indexer=None):
+    if kind not in _categories or not query or len(query) > 240:
+        raise ValueError("Enter a search title of up to 240 characters.")
+    base, key = _credentials(config)
+    indexer_ids = [indexer] if indexer is not None else config.get("prowlarr_indexer_ids") or []
+    category = _categories[kind]
+    # Some indexers miss exact TMDB titles with a subtitle separator or leading article.
+    simpler = " ".join(re.sub(r"[:–—]", " ", query).split())
+    simpler = re.sub(r"^the\s+", "", simpler, flags=re.I) or query
+
+    terms = []
+    if kind == "movie" and re.fullmatch(r"(?:18|19|20|21)\d{2}", year) and not re.search(rf"\b{year}\b", query):
+        dated = f"{simpler} {year}"
+        if len(dated) <= 240:
+            terms.append(dated)
+    terms.extend((query, simpler))
+
+    for term in dict.fromkeys(terms):
+        rows = [_result(row) for row in _search_releases(base, key, term, category, indexer_ids)]
+        if results := [row for row in rows if row]:
+            return {"query": term, "results": results}
+
+    # Indexers can handle a category-restricted query differently. Retry without sending the
+    # category, then keep the requested video type using Prowlarr's returned metadata.
+    rows = [_result(row) for row in _search_releases(base, key, simpler, indexer_ids=indexer_ids) if _has_category(row, category)]
+    return {"query": simpler, "results": [row for row in rows if row]}

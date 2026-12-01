@@ -51,7 +51,7 @@ import filters  # noqa: E402
 import prowlarr  # noqa: E402
 
 BRAND = "Nimbus"  # <- rename the site here (and BRAND at the top of static/app.js)
-APP_VERSION = 11  # bump with static/app.js APP_VERSION so the page can spot an outdated server
+APP_VERSION = 12  # bump with static/app.js APP_VERSION so the page can spot an outdated server
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
 
@@ -7410,14 +7410,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(data)
                 return
-            if path in ("/api/prowlarr/config", "/api/prowlarr/search"):
+            if path in ("/api/prowlarr/config", "/api/prowlarr/search", "/api/prowlarr/indexers"):
                 if not self.can_use_prowlarr():
                     return self.send_error_json(403, "Prowlarr is available on the computer running Nimbus.")
                 cfg = load_config()
                 if path.endswith("/config"):
                     return self.send_json({"url": cfg.get("prowlarr_url", ""), "configured": bool(cfg.get("prowlarr_api_key"))})
                 try:
-                    return self.send_json(prowlarr.search(cfg, qs_get(url, "q").strip(), qs_get(url, "kind")))
+                    if path.endswith("/indexers"):
+                        return self.send_json(prowlarr.indexers(cfg))
+                    indexer = qs_get(url, "indexer")
+                    if indexer and not re.fullmatch(r"[1-9][0-9]{0,9}", indexer):
+                        raise ValueError("Select a valid Prowlarr indexer.")
+                    return self.send_json(prowlarr.search(cfg, qs_get(url, "q").strip(), qs_get(url, "kind"),
+                                                          qs_get(url, "year"), int(indexer) if indexer else None))
                 except prowlarr.ProwlarrError as e:
                     return self.send_error_json(502, str(e))
             if path == "/api/fanart/config":
@@ -7753,7 +7759,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         try:
             n = int(self.headers.get("Content-Length") or 0)
-            if path == "/api/prowlarr/config":
+            if path in ("/api/prowlarr/config", "/api/prowlarr/indexers"):
                 if not self.can_use_prowlarr():
                     self.close_connection = True
                     return self.send_error_json(403, "Prowlarr is available on the computer running Nimbus.")
@@ -7763,10 +7769,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = self.read_body_json()
                 if not isinstance(body, dict):
                     raise ValueError("Expected a JSON connection configuration.")
+                if path.endswith("/indexers"):
+                    cfg = load_config()
+                    try:
+                        selected = prowlarr.indexer_selection(cfg, body.get("ids"))
+                    except prowlarr.ProwlarrError as e:
+                        return self.send_error_json(502, str(e))
+                    # Re-read after the upstream call so a concurrent settings save isn't lost.
+                    latest = load_config()
+                    if any(latest.get(k) != cfg.get(k) for k in ("prowlarr_url", "prowlarr_api_key", "prowlarr_indexer_ids")):
+                        return self.send_error_json(409, "Prowlarr settings changed. Reload Settings and try again.")
+                    latest["prowlarr_indexer_ids"] = selected
+                    save_config(latest)
+                    return self.send_json({"selected": selected})
                 if body.get("clear") is True:
                     cfg = load_config()
                     cfg.pop("prowlarr_url", None)
                     cfg.pop("prowlarr_api_key", None)
+                    cfg.pop("prowlarr_indexer_ids", None)
                     save_config(cfg)
                     return self.send_json({"url": "", "configured": False})
                 try:
@@ -7774,6 +7794,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 except prowlarr.ProwlarrError as e:
                     return self.send_error_json(502, str(e))
                 cfg = load_config()
+                if cfg.get("prowlarr_url") != base:
+                    cfg.pop("prowlarr_indexer_ids", None)
                 cfg.update(prowlarr_url=base, prowlarr_api_key=key)
                 save_config(cfg)
                 return self.send_json({"url": base, "configured": True})
