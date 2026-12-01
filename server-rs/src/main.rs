@@ -18,6 +18,7 @@ mod libmeta;
 mod limits;
 mod libdelete;
 mod library;
+mod linked;
 #[allow(dead_code)]
 mod linkpake;
 mod markers;
@@ -238,15 +239,29 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
 }
 
 fn handle_sync(app: &App, req: &Req) -> Resp {
-    // profile PINs and device limits (limits.rs) come first; they may fill in X-Nimbus-Profile on a limited device
-    let filled = match limits::pre(&app.accounts, req) {
-        limits::Pre::Done(r) => return r,
-        limits::Pre::Pass(r) => r,
+    // linked devices (linked.rs): a peer's signed request or a link handshake comes before everything else
+    let pre = linked::pre(app, req);
+    if let linked::Pre::Done(r) = pre {
+        return r;
+    }
+    let peer_req = matches!(pre, linked::Pre::Peer);
+    // profile PINs and device limits (limits.rs) come next; they may fill in X-Nimbus-Profile on a limited device
+    let filled = if peer_req {
+        None
+    } else {
+        match limits::pre(&app.accounts, req) {
+            limits::Pre::Done(r) => return r,
+            limits::Pre::Pass(r) => r,
+        }
     };
     let req = filled.as_ref().unwrap_or(req);
-    let a = match app.accounts.gate(req) {
-        Gate::Done(r) => return r,
-        Gate::Pass(a) => a,
+    let a = if peer_req {
+        linked::peer_auth()
+    } else {
+        match app.accounts.gate(req) {
+            Gate::Done(r) => return r,
+            Gate::Pass(a) => a,
+        }
     };
     presence::note(app, req, &a);
     // parental controls, title requests, avatars... (features.rs): may answer here, and scrubs the final answer
@@ -259,7 +274,8 @@ fn handle_sync(app: &App, req: &Req) -> Resp {
         },
     };
     let resp = features::after(app, &ctx, resp);
-    limits::filter_profiles(req, &a, resp)
+    let resp = limits::filter_profiles(req, &a, resp);
+    linked::after(req, &a, resp)
 }
 
 fn parse_range(header: &str, size: u64) -> Result<Option<(u64, u64)>, ()> {
@@ -414,6 +430,8 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
     }
     headers.remove("x-nimbus-via");
     headers.remove("x-nimbus-tls");
+    // what a linked device signed: the path and query exactly as sent (linked.rs)
+    headers.insert(linked::RAW_PQ.into(), parts.uri.path_and_query().map(|p| p.as_str().to_string()).unwrap_or_default());
     if tls {
         headers.insert("x-nimbus-tls".into(), "1".into());
     }
@@ -560,6 +578,7 @@ async fn main() {
     let app = Arc::new(App { cat: catalog::Catalog::new(data.clone(), config.clone()), accounts: Accounts::new(&data, BRAND, APP_VERSION, port), lib: library::Library::new(lib.clone(), data.clone(), config.clone()), data: data.clone(), config: config.clone(), static_dir: static_dir.clone() });
     features::init(&data, &static_dir);
     limits::init(&data, &app.accounts);
+    linked::start(app.clone());
     if !util::readonly() {
         backup::start_scheduler(data.clone(), config.clone(), APP_VERSION);
     } else {

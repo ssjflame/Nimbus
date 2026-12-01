@@ -558,6 +558,12 @@ impl Library {
     /// The whole library. Reused for 3 s; when a walk is slow (big or cloud-mounted library) requests get the last
     /// result at once and a background scan brings it up to date (same rules as scan_library in server.py).
     pub fn scan(&self) -> Value {
+        // linked devices' titles merged in (linked.rs); `scan_local` is this server's own library only
+        crate::linked::merge(self.scan_local())
+    }
+
+    /// This server's own library, without linked devices' titles (what linked devices are given).
+    pub fn scan_local(&self) -> Value {
         let mut c = self.inner.cache.lock().unwrap_or_else(|e| e.into_inner());
         let t = now();
         if let Some(v) = &c.val {
