@@ -33,7 +33,7 @@ class RequestError(Exception):
 
 def init(data_dir, **deps):
     """deps: scan() -> library dict, details(kind, tmdb_id) -> {title, year, poster} or None,
-    profiles() -> [profile], legacy_manage(handler) -> bool, allowed(handler, kind, tmdb_id, details) -> bool (optional,
+    profiles() -> [profile], legacy_manage(handler) -> bool, can_add(user) -> bool, allowed(handler, kind, tmdb_id, details) -> bool (optional,
     parental limits)."""
     _file[0] = os.path.join(str(data_dir), "requests.json")
     _deps.clear()
@@ -109,6 +109,12 @@ def can_approve(h):
     u = getattr(a, "user", None)
     if not u:
         return False
+    fn = _deps.get("can_add")
+    if fn:   # accounts.has_perm(user, "canAddToServer"): owner / co-owner / admin by default, or switched on for a member
+        try:
+            return bool(fn(u))
+        except Exception:
+            return False
     perms = u.get("perms") or u.get("permissions") or {}
     if "canAddToServer" in perms:
         return bool(perms["canAddToServer"])
