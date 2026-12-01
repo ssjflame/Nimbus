@@ -180,7 +180,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         val file = File(d.file)
         try {
             var have = if (file.exists()) file.length() else 0L
-            val req = Request.Builder().url(api.mediaUrl(videoPath, null)).apply { if (have > 0) header("Range", "bytes=$have-") }.build()
+            val req = Request.Builder().url(api.mediaUrl(videoPath, null)).header("X-Nimbus-Download", "1").apply { if (have > 0) header("Range", "bytes=$have-") }.build()
             api.client.newCall(req).execute().use { res ->
                 if (res.code == 416) { store.update(videoPath) { it.copy(done = true, bytes = have, total = have) }; return@withContext Result.success() }
                 if (res.code == 401 || res.code == 403) { store.update(videoPath) { it.copy(error = "Sign in again to finish this download") }; return@withContext Result.failure() }
