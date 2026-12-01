@@ -45,6 +45,12 @@ def init(data_dir, brand="Nimbus"):
         _ISSUER[0] = str(brand or "Nimbus")
 
 
+def reload():
+    global _cache
+    with _lock:
+        _cache = None
+
+
 def _blank():
     return {"v": 1, "policy": {"requireInternet2fa": False}, "totp": {}, "notices": {}, "seen": {}}
 

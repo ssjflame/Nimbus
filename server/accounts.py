@@ -118,6 +118,23 @@ def _load():
     return _cache
 
 
+def reload():
+    """After a backup was restored: read accounts.json again and give profiles nobody owns to the owner."""
+    global _cache
+    with _lock:
+        _cache = None
+        d = _load()
+        owner = next((u for u in d["users"] if u.get("role") == "owner" and u.get("pw")), None)
+    sec = _security()
+    if sec is not None and hasattr(sec, "reload"):
+        try:
+            sec.reload()
+        except Exception:
+            pass
+    if owner:
+        _adopt_profiles(owner["id"])
+
+
 def _save():
     global _broken
     if _file is None:
@@ -519,6 +536,23 @@ def can_manage(h, legacy):
     if a is None or not a.active:
         return legacy
     return a.admin
+
+
+def can_admin(h, legacy):
+    """Server settings (API keys, folders, remote access, backups, encoding, Prowlarr connection).
+    Before setup: the old host-only rule. After: this computer (the owner), or a signed-in owner / co-owner."""
+    a = getattr(h, "auth", None)
+    if a is None or not a.active:
+        return legacy
+    return rank(a.user) >= 2
+
+
+def can_delete(h, legacy):
+    """Deleting from the library. Before setup: the old host-only rule. After: canDeleteFromServer."""
+    a = getattr(h, "auth", None)
+    if a is None or not a.active:
+        return legacy
+    return has_perm(a.user, "canDeleteFromServer")
 
 
 def can_use_prowlarr(h, legacy):

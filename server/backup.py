@@ -16,6 +16,8 @@ FORMAT = 1
 STATE_FILES = ("profiles.json", "artchoice.json", "sub_offsets.json", "sub_scales.json", "rename_log.json",
                "review.json", "tidy_seen.json", "tidy_kept.json", "match_memory.json", "meta.json", "markers/manual.json")
 STATE_DIRS = ("state", "overlay")          # *.json inside only
+# accounts (password hashes, paired devices) and two-factor secrets: only in a backup that also carries the keys
+ACCOUNT_FILES = ("accounts.json", "security.json")
 SECRET_RE = re.compile(r"(key|token|secret|password|passwd|jwt)", re.I)
 REDACTED = "__redacted__"
 MAX_ZIP = 64 * 1024 * 1024                  # imports bigger than this are refused
@@ -39,10 +41,14 @@ def redact_config(cfg):
     return out
 
 
-def _members(data_dir):
+def _members(data_dir, include_accounts=False):
     """(arcname, path) for everything that belongs in a backup."""
     data_dir = Path(data_dir)
     out = []
+    for rel in (ACCOUNT_FILES if include_accounts else ()):
+        p = data_dir / rel
+        if p.is_file():
+            out.append(("data/" + rel, p))
     for rel in STATE_FILES:
         p = data_dir / rel
         if p.is_file():
@@ -66,9 +72,10 @@ def make_backup(data_dir, config_path, include_keys=False, app_version=None):
         pass
     if not include_keys:
         cfg = redact_config(cfg)
-    files = _members(data_dir)
+    files = _members(data_dir, include_accounts=include_keys)
     manifest = {"format": FORMAT, "app": "Nimbus", "appVersion": app_version, "created": time.time(),
-                "includesKeys": bool(include_keys), "files": [a for a, _ in files] + ["config.json"]}
+                "includesKeys": bool(include_keys),
+                "includesAccounts": any(a[5:] in ACCOUNT_FILES for a, _ in files), "files": [a for a, _ in files] + ["config.json"]}
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("nimbus-backup.json", json.dumps(manifest, indent=1))
         z.writestr("config.json", json.dumps(cfg, indent=2, ensure_ascii=False))
@@ -93,7 +100,7 @@ def _safe_arc(name):
     if not name.startswith("data/") or not name.endswith(".json"):
         return None
     rel = name[5:]
-    if rel in STATE_FILES:
+    if rel in STATE_FILES or rel in ACCOUNT_FILES:
         return name
     top = rel.split("/", 1)[0]
     if top in STATE_DIRS and re.fullmatch(r"[A-Za-z0-9_\-./]+", rel):
@@ -140,10 +147,16 @@ def read_backup(blob):
     return manifest, out, skipped
 
 
-def _write_bytes(path, raw):
+def _write_bytes(path, raw, private=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_bytes(raw)
+    if private:   # password hashes / two-factor secrets: readable by this user only, from the first byte
+        import os
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(raw)
+    else:
+        tmp.write_bytes(raw)
     tmp.replace(path)
 
 
@@ -170,7 +183,15 @@ def restore_backup(data_dir, config_path, blob, app_version=None):
     for arc, raw in files.items():
         if not arc.startswith("data/"):
             continue
-        _write_bytes(data_dir / arc[5:], raw)
+        if arc[5:] in ACCOUNT_FILES:
+            try:
+                d = json.loads(raw.decode("utf-8"))
+                if not isinstance(d, dict) or (arc[5:] == "accounts.json" and not isinstance(d.get("users"), list)):
+                    raise ValueError
+            except Exception:
+                skipped.append(arc)
+                continue
+        _write_bytes(data_dir / arc[5:], raw, private=arc[5:] in ACCOUNT_FILES)
         restored.append(arc[5:])
     profiles = 0
     try:
@@ -178,7 +199,8 @@ def restore_backup(data_dir, config_path, blob, app_version=None):
     except Exception:
         pass
     return {"ok": True, "restored": len(restored), "profiles": profiles, "skipped": skipped,
-            "includedKeys": bool(manifest.get("includesKeys")), "safetyBackup": safety.name if safety else None,
+            "includedKeys": bool(manifest.get("includesKeys")),
+            "includedAccounts": any(r in ACCOUNT_FILES for r in restored), "safetyBackup": safety.name if safety else None,
             "created": manifest.get("created")}
 
 
@@ -194,6 +216,10 @@ def save_backup_file(data_dir, config_path, reason="auto", include_keys=True, ap
         blob = make_backup(data_dir, config_path, include_keys=include_keys, app_version=app_version)
         p = d / ("%s-%s.zip" % (reason, time.strftime("%Y%m%d-%H%M%S")))
         p.write_bytes(blob)
+        try:
+            p.chmod(0o600)   # these carry keys and password hashes
+        except OSError:
+            pass
         _prune(d, reason)
         return p
     except OSError:
