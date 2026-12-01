@@ -37,8 +37,8 @@ Mockups: `sheets/sheet_phone_1..4.png`, `sheet_foldable.png`, `sheet_tablet_tv.p
 | Class | Width | Layout |
 |---|---|---|
 | Compact | < 600dp (phones, fold cover screen) | bottom nav, single pane, 3-col poster grids, landscape tiles 148×84 / 200×112dp |
-| Medium | 600–839dp (unfolded foldable portrait, small tablets) | navigation rail (80dp), list-detail two-pane where useful (grid 3 cols + 400dp details), player with 330dp episodes panel |
-| Expanded | ≥ 840dp (tablets landscape, unfolded landscape) | rail, hero 330–360dp, rows show 5–10 tiles, two-pane details |
+| Medium | 600–839dp (unfolded foldable portrait, small tablets) | bottom bar (same as phones), single pane, details full screen in one column, player with 320dp episodes panel |
+| Expanded | ≥ 840dp (tablets landscape, unfolded landscape) | bottom bar, hero 16:9 capped at 48% of the window height, rows show 5–10 tiles, one-column details |
 | TV (leanback) | 960×540dp | no touch; left icon rail, focus = white 4dp outline + 1.06 scale, D-pad order left→right/top→bottom, Back closes overlays |
 - Foldables: use Jetpack WindowManager. Fold/unfold keeps playback position and screen state (no restart). Half-opened horizontal hinge (tabletop) → video on top half, controls on bottom half; never put content across the hinge.
 
@@ -60,10 +60,10 @@ Scaffold (edge-to-edge), TopBar (transparent to solid), BottomBar A/B, NavRail, 
 
 ## v2 decisions (Albert, after the v1 sheets) — the app follows these; real renders live on the `ci/android-screenshots` branch
 - Avatars: the same faces as the desktop/web app (`AV_COLORS` × `AV_FACES` in server/static/app.js: white eyes and mouth on a gradient tile). Library avatars from `/api/avatars` and uploaded photos replace the drawing. The v1 character set is dropped.
-- Home: hero → centred strip of outlined chips (Shows / Films / On my server) under the hero's buttons → Continue Watching → Recently Added grid → rows and grid blocks. The top bar holds only the wordmark and the profile. Every row and grid block except Top 10 has "View more" on the title's baseline; it opens the full grid.
+- Home: hero → strip of outlined chips (centred on phones, left-aligned on wide windows, v4) (Shows / Films / On my server) under the hero's buttons → Continue Watching → Recently Added grid → rows and grid blocks. The top bar holds only the wordmark and the profile. Every row and grid block except Top 10 has "View more" on the title's baseline; it opens the full grid.
 - Bottom bar: A (icons + labels) is the default, with no separator line (it fades in over the content). B (floating, icons only) stays as Appearance → Bottom bar.
-- Player: landscape on phones; tablets and unfolded foldables may rotate. Subtitles / Audio / Quality open as a narrow right-side panel (280dp). Episodes opens a 320dp right-side panel: season dropdown, then thumbnail, title, "E3 · 23 min", two-line synopsis, download icon; the current episode is highlighted.
-- Wide film details: backdrop (320dp), title, meta, Play + Download side by side, synopsis, Collection (Previous / Next), a two-column credits block (Directed by / Cast / Genres / Language), then the More like this grid.
+- Player (see v4 for rotation and portrait): landscape on phones; tablets and unfolded foldables may rotate. Subtitles / Audio / Quality open as a narrow right-side panel (280dp). Episodes opens a 320dp right-side panel: season dropdown, then thumbnail, title, "E3 · 23 min", two-line synopsis, download icon; the current episode is highlighted.
+- Wide film details (v4: one column, hero height capped): backdrop, title, meta, Play + Download side by side, synopsis, Collection (Previous / Next), a two-column credits block (Directed by / Cast / Genres / Language), then the More like this grid.
 - Remote / keyboard in the player: left/right seek (faster while held), OK or Play/Pause toggles, up/down show the controls, Back closes a panel, then hides the controls, then leaves.
 
 
@@ -102,3 +102,28 @@ Welcome offers **Set up Nimbus on this device** and **Connect to a device**. Sta
   "Don't store downloads on this device".
 - You → Library on this device: folders, Scan again, TMDB key, storage, and "Connect to another device instead" (keeps
   everything; the first screen then offers "Open my library on this device").
+
+## v4 decisions (Albert, after testing on his foldable, Dec 2026)
+- Connect: servers found on the Wi-Fi (`_nimbus._tcp`, TXT `id name v tls fp http` from server/remote.py) are tappable rows.
+  Tap → resolve (Android 14+: `registerServiceInfoCallback`, all addresses; older: one `resolveService` at a time, retried)
+  → `GET /api/ping` (id must match the TXT `id`) → the page becomes "Connect to <name>" with the code boxes. Pressed state,
+  "Connecting…" + spinner on the row, plain-English error if it doesn't answer. The only server found is tried by itself.
+- Navigation: the bottom bar is used on phones, cover screens, unfolded foldables and tablets alike. The left rail is for
+  Android TV only. The page tree is identical at every window size, so fold / unfold / rotate keeps the tab, back stack,
+  search query + results + scroll, Home scroll and filter, and details scroll. Details open over the page (which stays
+  composed underneath). MainActivity and PlayerActivity handle size/orientation/density config changes (no recreation).
+- Home on wide windows: hero is a 16:9-ish backdrop crop focused upper-centre, height min(16:9 of width, 48% of window
+  height), clean bottom fade into the background plus a soft left shade; title and Play / My List left-aligned. The chips
+  Shows / Films / On my server are left-aligned on the same edge as those buttons (centred only on phones).
+- Details on every size are one column, like the web: backdrop → title, meta, buttons, description → episodes → Collection
+  (only existing films, from the left: a lone sequel sits on the left) → credits (wide) → More like this grid underneath.
+- Player: truly immersive (system bars hidden, swipe shows them briefly; cut-out used; screen kept on while playing;
+  re-applied on focus, resume, rotation, fold/unfold and PiP). Follows auto-rotate on phones (landscape when auto-rotate
+  is off). Held upright: the picture is 16:9 centred in the top third, play/seek sit on it, the seek bar and icon-only
+  buttons sit under it, panels open as bottom sheets (max 55% height). Phone sizes: play 56dp, seek ±10 40dp, icons 24dp,
+  title 15sp, time 12sp; tablets 64/46dp, TV 72/52dp. Panels 280dp (episodes 320dp) in landscape.
+- Seek bar = the web player's: 4dp rounded track (white 25%), buffered part white 35%, played part accent gradient
+  (Sky → Blue), white thumb with a 3dp accent ring (14dp, 20dp while dragging, track 6dp), time bubble above the thumb
+  while dragging, time left on the right.
+- Welcome: wordmark ≈ 62% of a phone's width (max 320dp), 42% on wide windows (max 460dp); tagline 18sp.
+
