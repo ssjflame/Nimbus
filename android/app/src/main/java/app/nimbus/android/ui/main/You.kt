@@ -1,0 +1,349 @@
+package app.nimbus.android.ui.main
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.nimbus.android.NimbusApp
+import app.nimbus.android.data.*
+import app.nimbus.android.data.Row as MediaRow
+import app.nimbus.android.ui.*
+import app.nimbus.android.ui.player.PlayerActivity
+import app.nimbus.android.ui.theme.Accents
+import app.nimbus.android.ui.theme.Nimbus
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/** One line in a settings group: icon, title, optional detail on the right, chevron. */
+@Composable
+private fun Item(icon: ImageVector, title: String, detail: String? = null, danger: Boolean = false, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = if (danger) Nimbus.Red else Nimbus.Dim, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(16.dp))
+        Text(title, Modifier.weight(1f), color = if (danger) Nimbus.Red else Nimbus.Text, fontSize = 15.sp)
+        if (detail != null) Text(detail, color = Nimbus.Faint, fontSize = 13.sp, maxLines = 1)
+        if (!danger) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Nimbus.Faint, modifier = Modifier.padding(start = 4.dp).size(20.dp))
+    }
+}
+
+@Composable
+private fun Group(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    if (title != null) Text(title.uppercase(), Modifier.padding(start = 20.dp, top = 22.dp, bottom = 8.dp), color = Nimbus.Faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+    else Spacer(Modifier.height(18.dp))
+    Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Nimbus.Surface), content = content)
+}
+
+@Composable
+private fun Hairline() = Box(Modifier.padding(start = 54.dp).fillMaxWidth().height(1.dp).background(Nimbus.Line))
+
+@Composable
+private fun SubPage(title: String, onBack: () -> Unit, scroll: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+    BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Nimbus.Text) }
+            Text(title, style = MaterialTheme.typography.titleLarge, color = Nimbus.Text)
+        }
+        Column(if (scroll) Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 28.dp) else Modifier.fillMaxSize(), content = content)
+    }
+}
+
+/** A row of choices where exactly one is on (accent, columns, bar style…). */
+@Composable
+private fun Choice(title: String, options: List<Pair<String, String>>, value: String, hint: String? = null, onPick: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(title, color = Nimbus.Text, fontSize = 15.sp)
+        if (hint != null) Text(hint, color = Nimbus.Faint, fontSize = 12.sp)
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (id, label) ->
+                val sel = id == value
+                Text(label, color = if (sel) Color(0xFF0F1218) else Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) Color.White else Nimbus.SurfaceHigh).clickable { onPick(id) }.padding(horizontal = 14.dp, vertical = 8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Toggle(title: String, hint: String?, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onChange(!on) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text(title, color = Nimbus.Text, fontSize = 15.sp); if (hint != null) Text(hint, color = Nimbus.Faint, fontSize = 12.sp) }
+        Switch(checked = on, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = Nimbus.Blue, checkedThumbColor = Color.White, uncheckedTrackColor = Nimbus.SurfaceHigh, uncheckedBorderColor = Color.Transparent, uncheckedThumbColor = Nimbus.Dim))
+    }
+}
+
+/** The You tab: who you are, then a clean grouped list. Everything deeper opens as its own page. */
+@Composable
+fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
+    val app = app()
+    val s = app.session.state.collectAsState().value
+    var page by rememberSaveable { mutableStateOf("") }
+    val back = { page = "" }
+    when (page) {
+        "ratings" -> RatingsPage(data, layout, open, back)
+        "requests" -> RequestsPage(back)
+        "devices" -> SubPage("Devices", back) { Spacer(Modifier.height(8.dp)); Box(Modifier.padding(horizontal = 16.dp)) { DevicesCard() } }
+        "appearance" -> AppearancePage(back)
+        "advanced" -> AdvancedPage(back)
+        "account" -> AccountPage(back)
+        else -> Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) {
+            val ratings = remember(data.version) { app.sync?.keys("rating/")?.size ?: 0 }
+            Column(Modifier.fillMaxWidth().padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Avatar(s.profileName ?: "", (s.profileName ?: "").hashCode(), (s.profileName ?: "").length, s.profileAvatar, 84.dp)
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(s.profileName ?: "You", style = MaterialTheme.typography.titleLarge, color = Nimbus.Text)
+                    if (s.profileKids) { Spacer(Modifier.width(8.dp)); KidsBubble() }
+                }
+                Text(listOfNotNull(s.userName, s.serverName).joinToString("  ·  "), color = Nimbus.Faint, fontSize = 13.sp)
+                Spacer(Modifier.height(12.dp))
+                Text("Switch profile", color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).clickable { app.session.update { it.copy(profileId = null, profileName = null, profileAvatar = null) } }.padding(horizontal = 16.dp, vertical = 8.dp))
+            }
+            Group {
+                Item(Icons.Outlined.StarBorder, "My ratings", if (ratings > 0) "$ratings" else null) { page = "ratings" }
+                Hairline()
+                Item(Icons.Outlined.NotificationsNone, "Requests") { page = "requests" }
+            }
+            Group("This device") {
+                Item(Icons.Outlined.Palette, "Appearance") { page = "appearance" }
+                Hairline()
+                Item(Icons.Outlined.Tune, "Advanced") { page = "advanced" }
+            }
+            Group("Account") {
+                Item(Icons.Outlined.Devices, "Devices") { page = "devices" }
+                Hairline()
+                Item(Icons.Outlined.Person, "Account & server", if (s.fingerprint != null) "Encrypted" else "Home network") { page = "account" }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RatingsPage(data: BrowseData, layout: Layout, open: (Title) -> Unit, onBack: () -> Unit) {
+    val app = app()
+    val rated = remember(data.version) {
+        val known = knownTitles(app, data)
+        (app.sync?.keys("rating/") ?: emptyList()).mapNotNull { k -> val n = app.sync?.get(k).int() ?: return@mapNotNull null; known[k.removePrefix("rating/")]?.let { it to n } }.sortedByDescending { it.second }
+    }
+    val total = remember(data.version) { app.sync?.keys("rating/")?.size ?: 0 }
+    SubPage("My ratings", onBack, scroll = false) {
+        if (rated.isEmpty()) Text(if (total == 0) "Rate what you watch out of 10 and it shows up here." else "You've rated $total titles. Open Home once while online to load their artwork.", Modifier.padding(20.dp), color = Nimbus.Dim)
+        else {
+            val scores = rated.associate { it.first.id to it.second }
+            TitleGrid(rated.map { it.first }, layout, badge = { t ->
+                Text("${scores[t.id]}", Modifier.align(Alignment.TopEnd).padding(6.dp).background(Nimbus.Accent, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp), color = Color.White, fontWeight = FontWeight.Black, fontSize = 15.sp)
+            }, open = open)
+        }
+    }
+}
+
+@Composable
+private fun RequestsPage(onBack: () -> Unit) {
+    val app = app()
+    var list by remember { mutableStateOf<List<JsonObject>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { try { list = app.api?.requests() ?: emptyList() } catch (e: Exception) { list = emptyList(); error = if ((e as? ApiException)?.code == 404) "This server doesn't take requests yet. Update Nimbus on the server." else e.message } }
+    SubPage("Requests", onBack) {
+        val l = list
+        when {
+            l == null -> Box(Modifier.fillMaxWidth().height(160.dp)) { Loading() }
+            error != null -> Text(error ?: "", Modifier.padding(20.dp), color = Nimbus.Dim)
+            l.isEmpty() -> Text("Nothing requested yet. Open a title that isn't on the server and tap Request.", Modifier.padding(20.dp), color = Nimbus.Dim)
+            else -> l.forEach { r ->
+                val status = r.s("status") ?: "pending"
+                val colour = when (status) { "available" -> Nimbus.Ok; "declined" -> Nimbus.Red; "approved" -> Nimbus.Sky; else -> Nimbus.Dim }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(64.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(Nimbus.SurfaceHigh)) { AsyncImage(model = app.api?.abs(r.s("poster")), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(r.s("title") ?: "Title", color = Nimbus.Text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(listOfNotNull(r["year"].int()?.toString(), r.s("by") ?: r.s("userName")).joinToString("  ·  "), color = Nimbus.Faint, fontSize = 12.sp)
+                        r.s("reason")?.let { Text(it, color = Nimbus.Dim, fontSize = 12.sp, maxLines = 2) }
+                    }
+                    Text(when (status) { "available" -> "Ready"; "approved" -> "Approved"; "declined" -> "Declined"; else -> "Waiting" }, color = colour, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppearancePage(onBack: () -> Unit) {
+    val app = app()
+    val s = app.session.state.collectAsState().value
+    SubPage("Appearance", onBack) {
+        Group("Colour") {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                Text("Accent", color = Nimbus.Text, fontSize = 15.sp)
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Accents.forEach { (id, name, colours) ->
+                        val sel = s.pref("accent", "nimbus") == id
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { app.session.setPref("accent", id) }) {
+                            Box(Modifier.size(44.dp).border(2.dp, if (sel) Color.White else Color.Transparent, CircleShape).padding(4.dp).clip(CircleShape).background(Brush.linearGradient(colours)))
+                            Spacer(Modifier.height(6.dp))
+                            Text(name, color = if (sel) Nimbus.Text else Nimbus.Faint, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+            Hairline()
+            Choice("Background", listOf("navy" to "Navy", "graphite" to "Graphite", "black" to "True black"), s.pref("bg", "navy")) { app.session.setPref("bg", it) }
+        }
+        Group("Layout") {
+            Choice("Grid columns", listOf("0" to "Auto", "1" to "1", "2" to "2", "3" to "3", "4" to "4"), s.gridColumns.coerceIn(0, 4).toString(), "Search, My List, More like this and the grids on Home. Auto is 3 on phones.") { v -> app.session.update { it.copy(gridColumns = v.toInt()) } }
+            Hairline()
+            Choice("Tiles in grids", listOf("poster" to "Posters", "wide" to "Wide artwork"), s.pref("gridCard", "poster")) { app.session.setPref("gridCard", it) }
+            Hairline()
+            Choice("Bottom bar", listOf("minimal" to "Minimal", "floating" to "Floating"), s.pref("bar", "minimal")) { app.session.setPref("bar", it) }
+            Hairline()
+            Toggle("Labels under bottom bar icons", null, s.flag("barLabels", true)) { app.session.setPref("barLabels", if (it) "1" else "0") }
+        }
+        Text("These only change this device. Everything else is under Advanced.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun AdvancedPage(onBack: () -> Unit) {
+    val app = app()
+    val s = app.session.state.collectAsState().value
+    fun set(k: String, v: String) = app.session.setPref(k, v)
+    fun flag(k: String, v: Boolean) = app.session.setPref(k, if (v) "1" else "0")
+    SubPage("Advanced", onBack) {
+        Group("Playback") {
+            Toggle("Play the next episode automatically", null, s.flag("autoNext", true)) { flag("autoNext", it) }
+            Hairline()
+            Toggle("Skip intros automatically", "Otherwise a Skip intro button appears.", s.flag("autoSkipIntro", false)) { flag("autoSkipIntro", it) }
+            Hairline()
+            Choice("Double-tap skips", listOf("5" to "5 s", "10" to "10 s", "15" to "15 s", "30" to "30 s"), s.pref("seekStep", "10")) { set("seekStep", it) }
+            Hairline()
+            Choice("Quality away from home", listOf("original" to "Original", "1080p" to "1080p", "720p" to "720p", "480p" to "480p", "saver" to "Data saver"), s.pref("quality", "original"), "Used when the server can convert video as it streams.") { set("quality", it) }
+            Hairline()
+            Toggle("Swipe for brightness and volume", null, s.flag("gestures", true)) { flag("gestures", it) }
+        }
+        Group("Subtitles") {
+            Choice("Size", listOf("s" to "Small", "m" to "Medium", "l" to "Large", "xl" to "Extra large"), s.pref("subSize", "m")) { set("subSize", it) }
+            Hairline()
+            Choice("Position", listOf("low" to "Low", "normal" to "Normal", "high" to "High"), s.pref("subPos", "normal")) { set("subPos", it) }
+            Hairline()
+            Toggle("Background behind subtitles", null, s.flag("subBox", false)) { flag("subBox", it) }
+            Hairline()
+            Toggle("Subtitles on by default", null, s.flag("subsOn", true)) { flag("subsOn", it) }
+        }
+        Group("Downloads") {
+            Toggle("Download on Wi-Fi only", null, s.flag("wifiOnly", true)) { flag("wifiOnly", it) }
+        }
+        Group("Interface") {
+            Toggle("Reduce motion", "Turns off the drifting backgrounds and scale effects.", s.flag("reduceMotion", false)) { flag("reduceMotion", it) }
+            Hairline()
+            Toggle("Show what's on my server first", null, s.flag("mineFirst", false)) { flag("mineFirst", it) }
+            Hairline()
+            Toggle("Hide titles that aren't released yet", null, s.flag("hideUpcoming", false)) { flag("hideUpcoming", it) }
+        }
+        Group {
+            Item(Icons.Filled.Refresh, "Reset appearance and advanced settings", danger = true) { app.session.resetPrefs() }
+        }
+    }
+}
+
+@Composable
+private fun AccountPage(onBack: () -> Unit) {
+    val app = app()
+    val scope = rememberCoroutineScope()
+    val s = app.session.state.collectAsState().value
+    var signOut by remember { mutableStateOf(false) }
+    var delete by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    var typed by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    SubPage("Account & server", onBack) {
+        Group {
+            Column(Modifier.padding(16.dp)) {
+                Text(s.userName ?: "Signed in", color = Nimbus.Text, style = MaterialTheme.typography.titleMedium)
+                Text((s.role ?: "member").replaceFirstChar { it.uppercase() } + " on " + (s.serverName ?: "your server"), color = Nimbus.Dim, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                Text(s.baseUrl ?: "", color = Nimbus.Faint, fontSize = 12.sp)
+                Text(if (s.fingerprint != null) "Encrypted, and checked against the code you scanned" else "Home network connection", color = Nimbus.Faint, fontSize = 12.sp)
+            }
+        }
+        Group {
+            Item(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Sign out of this device", danger = true) { signOut = true }
+            Hairline()
+            Item(Icons.Filled.Close, "Delete my account", danger = true) { delete = true; password = ""; typed = ""; error = null }
+        }
+        Text("Signing out keeps your profiles, progress and lists on the server. Deleting your account removes them for good.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp)
+    }
+    if (signOut) AlertDialog(
+        onDismissRequest = { signOut = false }, containerColor = Nimbus.SurfaceHigh,
+        title = { Text("Sign out?") }, text = { Text("This device will need the 6-digit code or your password to connect again. Downloads stay on the device.") },
+        confirmButton = { TextButton(onClick = { signOut = false; scope.launch { app.api?.logout(); app.session.signOut() } }) { Text("Sign out", color = Nimbus.Red) } },
+        dismissButton = { TextButton(onClick = { signOut = false }) { Text("Cancel") } },
+    )
+    if (delete) AlertDialog(
+        onDismissRequest = { delete = false }, containerColor = Nimbus.SurfaceHigh,
+        title = { Text("Delete your account?") },
+        text = {
+            Column {
+                Text("Your profiles, watch history, lists and ratings on ${s.serverName ?: "the server"} are removed for good. Films and shows on the server are not touched.", color = Nimbus.Dim)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(value = password, onValueChange = { password = it }, singleLine = true, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = typed, onValueChange = { typed = it }, singleLine = true, label = { Text("Type  ${s.userName ?: ""}  to confirm") })
+                if (error != null) Text(error ?: "", color = Nimbus.Red, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = {
+            val ok = password.isNotEmpty() && typed.trim().equals(s.userName ?: "", ignoreCase = true)
+            TextButton(enabled = ok, onClick = {
+                scope.launch {
+                    try {
+                        app.api?.deleteWithBody("/api/auth/account", buildJsonObject { put("password", password); put("confirm", typed.trim()) })
+                        delete = false; app.session.signOut()
+                    } catch (e: Exception) { error = e.message }
+                }
+            }) { Text("Delete account", color = if (ok) Nimbus.Red else Nimbus.Dim) }
+        },
+        dismissButton = { TextButton(onClick = { delete = false }) { Text("Cancel") } },
+    )
+}

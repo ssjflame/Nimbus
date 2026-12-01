@@ -1,0 +1,258 @@
+package app.nimbus.android.ui.main
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.nimbus.android.NimbusApp
+import app.nimbus.android.data.*
+import app.nimbus.android.data.Row as MediaRow
+import app.nimbus.android.ui.*
+import app.nimbus.android.ui.player.PlayerActivity
+import app.nimbus.android.ui.theme.Accents
+import app.nimbus.android.ui.theme.Nimbus
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+private fun minutes(m: Int?): String? = m?.takeIf { it > 0 }?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" }
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> Unit = {}, onBack: () -> Unit) {
+    val app = app()
+    val ctx = LocalContext.current
+    val api = app.api
+    val t = data.owned(t0) ?: t0
+    @Suppress("UNUSED_VARIABLE") val v = data.version
+    var extra by remember(t0.id) { mutableStateOf<JsonObject?>(null) }
+    var missing by remember(t0.id) { mutableStateOf<JsonObject?>(null) }
+    var rating by remember(t0.id, data.version) { mutableStateOf(app.sync?.get("rating/${t0.id}").int()) }
+    var inList by remember(t0.id, data.version) { mutableStateOf(app.sync?.get("item/mylist/${t0.id}") != null) }
+    var rate by remember { mutableStateOf(false) }
+    var more by remember(t0.id) { mutableStateOf(false) }
+    var requested by remember(t0.id) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    var season by rememberSaveable(t.id) { mutableStateOf(t.episodes.firstOrNull { it.season > 0 }?.season ?: t.episodes.firstOrNull()?.season ?: 1) }
+    LaunchedEffect(t0.id) {
+        val id = t.tmdbId ?: return@LaunchedEffect
+        extra = try { api?.details(t.type, id) } catch (e: Exception) { null }
+        if (t.isShow && t.episodes.isNotEmpty()) missing = try { api?.missing(t.id) } catch (e: Exception) { null }
+        if (requested == null) try {
+            api?.requests()?.firstOrNull { it["tmdbId"].int() == id }?.let { requested = (it.s("status") ?: "pending").replaceFirstChar { c -> c.uppercase() } }
+        } catch (e: Exception) { }
+    }
+    val downloads = app.downloads.items.value
+    fun download(path: String?, sub: String) { if (path != null) app.downloads.start(path, t.id, t.title, sub, api?.abs(t.wide)) }
+    fun dlLabel(path: String?): String = downloads.firstOrNull { it.videoPath == path }.let { d ->
+        when { d == null -> "Download"; d.done -> "Downloaded"; d.error != null -> "Retry download"; d.total > 0 -> "Downloading ${(d.fraction * 100).toInt()}%"; else -> "Starting…" }
+    }
+    val next = if (t.isShow) nextEpisode(app, t) else null
+    val playable = if (t.isShow) next?.videoPath else t.videoPath
+    val description = t.description.ifBlank { extra?.s("description") ?: t0.description }
+    val logo = t0.logo ?: extra?.s("logo")
+    val age = t.ageRating ?: extra?.s("ageRating")
+    val runtime = minutes(t.runtime ?: extra?.get("runtime").int())
+    val similar = remember(extra) { extra?.get("recommendations").arr().mapNotNull { it.obj()?.let(Title::from) } ?: emptyList() }
+    val collection = extra?.get("collection").obj()
+    val cast = remember(extra) { extra?.get("castNames").arr().mapNotNull { it.str() }?.take(4) ?: emptyList() }
+
+    Column(Modifier.fillMaxSize().background(Nimbus.Bg).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        Box(Modifier.fillMaxWidth().aspectRatio(if (layout.compact) 16f / 10.5f else 16f / 7f)) {
+            AsyncImage(model = api?.abs(t.backdrop ?: t0.backdrop ?: t.wide), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x66000000), 0.35f to Color.Transparent, 1f to Nimbus.Bg)))
+            IconButton(onClick = onBack, modifier = Modifier.statusBarsPadding().padding(8.dp).size(40.dp).background(Color(0x80000000), CircleShape)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
+            }
+            Box(Modifier.align(Alignment.BottomStart).padding(horizontal = layout.gutter)) {
+                if (logo != null) AsyncImage(model = api?.abs(logo), contentDescription = t.title, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart, modifier = Modifier.height(64.dp).widthIn(max = 240.dp))
+                else Text(t.title, style = MaterialTheme.typography.headlineMedium, color = Nimbus.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Column(Modifier.padding(horizontal = layout.gutter)) {
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                t.year?.let { Text("$it", color = Nimbus.Dim, fontSize = 14.sp) }
+                age?.let { AgeBadge(it) }
+                (if (t.isShow) t.episodes.map { it.season }.filter { it > 0 }.distinct().size.takeIf { it > 0 }?.let { "$it season${if (it == 1) "" else "s"}" } else runtime)?.let { Text(it, color = Nimbus.Dim, fontSize = 14.sp) }
+                t.rating?.takeIf { it > 0 }?.let { Text("★ ${"%.1f".format(it)}", color = Nimbus.Dim, fontSize = 14.sp) }
+                rating?.let { Text("You $it", color = Nimbus.Sky, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+            }
+            Spacer(Modifier.height(14.dp))
+            if (playable != null) {
+                WideButton(
+                    if (t.isShow && next != null) "Play S${next.season} E${next.episode}" else if (progressOf(app, t) != null) "Resume" else "Play",
+                    Icons.Filled.PlayArrow, true, Modifier.fillMaxWidth(),
+                ) { playTitle(ctx, app, t, playable) }
+                if (!t.isShow) {
+                    Spacer(Modifier.height(8.dp))
+                    val d = downloads.firstOrNull { it.videoPath == t.videoPath }
+                    WideButton(dlLabel(t.videoPath), if (d?.done == true) Icons.Filled.Check else Icons.Outlined.FileDownload, false, Modifier.fillMaxWidth(), enabled = d == null || d.error != null) { download(t.videoPath, t.year?.toString() ?: "") }
+                }
+            } else {
+                // not on the server: asking for it is the main action
+                val can = t.tmdbId != null && requested == null
+                WideButton(requested ?: if (t.released) "Request this title" else "Request when it's out", if (requested != null) Icons.Filled.Check else Icons.Outlined.NotificationsNone, can, Modifier.fillMaxWidth(), enabled = can) {
+                    scope.launch { requested = try { api?.request(t.tmdbId ?: 0, t.type); "Requested" } catch (e: Exception) { e.message ?: "Couldn't send the request" } }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(if (t.released) "It isn't on your server yet. Whoever runs it will see your request." else "Not released yet.", color = Nimbus.Faint, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                IconAction(if (inList) Icons.Filled.Check else Icons.Filled.Add, "My List") {
+                    val key = "item/mylist/${t0.id}"
+                    if (inList) app.sync?.delete(key) else app.sync?.set(key, buildJsonObject { put("added", System.currentTimeMillis() / 1000) })
+                    inList = !inList; app.syncNow()
+                }
+                IconAction(if (rating != null) Icons.Filled.Star else Icons.Outlined.StarBorder, if (rating != null) "$rating / 10" else "Rate", tint = if (rating != null) Nimbus.Sky else Nimbus.Text) { rate = true }
+                if (t.isShow && playable != null) IconAction(Icons.Outlined.FileDownload, "Season") {
+                    t.episodes.filter { it.season == season }.forEach { e -> if (downloads.none { it.videoPath == e.videoPath }) download(e.videoPath, "S${e.season} E${e.episode} · ${e.title}") }
+                }
+            }
+            if (description.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(description, color = Nimbus.Text.copy(alpha = 0.86f), fontSize = 14.sp, lineHeight = 20.sp, maxLines = if (more) 40 else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { more = !more })
+            }
+            if (cast.isNotEmpty() || t.genres.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                if (cast.isNotEmpty()) Text("Cast: " + cast.joinToString(", "), color = Nimbus.Faint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (t.genres.isNotEmpty()) Text(t.genres.take(4).joinToString(" · "), color = Nimbus.Faint, fontSize = 12.sp, maxLines = 1)
+            }
+
+            // new / missing episodes (only for shows you own; the server works it out)
+            val newCount = missing?.get("new").arr().size.takeIf { it > 0 } ?: missing?.get("newCount").int() ?: 0
+            if (newCount > 0) {
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Nimbus.Surface).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).background(Nimbus.Accent, CircleShape)); Spacer(Modifier.width(10.dp))
+                    Text("$newCount new episode${if (newCount == 1) "" else "s"} out that aren't on your server yet", color = Nimbus.Text, fontSize = 13.sp)
+                }
+            }
+
+            if (t.isShow && t.episodes.isNotEmpty()) {
+                val seasons = t.episodes.map { it.season }.distinct().sortedBy { if (it == 0) Int.MAX_VALUE else it }
+                Spacer(Modifier.height(20.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    seasons.forEach { sn ->
+                        val sel = sn == season
+                        Column(Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { season = sn }.width(IntrinsicSize.Max)) {
+                            Text(if (sn == 0) "Specials" else "Season $sn", color = if (sel) Color.White else Nimbus.Faint, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Spacer(Modifier.height(6.dp))
+                            Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(if (sel) Nimbus.Accent else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                t.episodes.filter { it.season == season }.forEach { e ->
+                    val d = downloads.firstOrNull { it.videoPath == e.videoPath }
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(enabled = e.videoPath != null) { playTitle(ctx, app, t, e.videoPath) }.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(124.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Nimbus.SurfaceHigh)) {
+                            AsyncImage(model = api?.abs(e.thumb), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("${e.episode}. ${e.title.ifBlank { "Episode ${e.episode}" }}", color = Nimbus.Text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            minutes(e.runtime)?.let { Text(it, color = Nimbus.Faint, fontSize = 12.sp) }
+                            if (e.description.isNotBlank()) Text(e.description, color = Nimbus.Dim, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (e.videoPath != null) IconButton(onClick = { download(e.videoPath, "S${e.season} E${e.episode} · ${e.title}") }, enabled = d == null || d.error != null) {
+                            when {
+                                d == null -> Icon(Icons.Outlined.FileDownload, "Download", tint = Nimbus.Dim)
+                                d.done -> Icon(Icons.Filled.CheckCircle, "Downloaded", tint = Nimbus.Ok)
+                                d.error != null -> Icon(Icons.Filled.Refresh, "Retry", tint = Nimbus.Red)
+                                else -> CircularProgressIndicator(progress = { d.fraction }, modifier = Modifier.size(22.dp), color = Nimbus.Sky, strokeWidth = 2.5.dp, trackColor = Nimbus.SurfaceHigh)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (collection != null) {
+                val prev = collection["prev"].obj()?.let(Title::from); val nxt = collection["next"].obj()?.let(Title::from)
+                if (prev != null || nxt != null) {
+                    Spacer(Modifier.height(24.dp))
+                    SectionTitle(collection.s("name") ?: "Collection")
+                    Text("Film ${collection["index"].int() ?: 1} of ${collection["total"].int() ?: 1}", color = Nimbus.Faint, fontSize = 12.sp)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        listOf("Previous" to prev, "Next" to nxt).forEach { (label, c) ->
+                            if (c == null) Spacer(Modifier.weight(1f)) else Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Nimbus.Surface).clickable { open(c) }) {
+                                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                                    AsyncImage(model = api?.abs(c.wide), contentDescription = c.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    Text(label.uppercase(), Modifier.padding(8.dp).background(Color(0xB3000000), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                                }
+                                Column(Modifier.padding(10.dp)) {
+                                    Text(c.title, color = Nimbus.Text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(if (c.released) (c.year?.toString() ?: "") else "Coming ${c.year ?: "soon"}", color = Nimbus.Faint, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (similar.isNotEmpty()) {
+                Spacer(Modifier.height(24.dp))
+                SectionTitle("More like this")
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+        if (similar.isNotEmpty()) GridBlock(similar, if (layout.expanded) layout.copy(columns = 3) else layout, maxRows = 4, open = open)
+        Spacer(Modifier.height(32.dp))
+    }
+
+    if (rate) ModalBottomSheet(onDismissRequest = { rate = false }, containerColor = Nimbus.Surface) {
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Rate ${t.title}", style = MaterialTheme.typography.titleMedium, color = Nimbus.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(16.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 5) {
+                (1..10).forEach { n ->
+                    val sel = rating == n
+                    Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(if (sel) Nimbus.Accent else Brush.linearGradient(listOf(Nimbus.SurfaceHigh, Nimbus.SurfaceHigh))).clickable {
+                        app.sync?.set("rating/${t0.id}", JsonPrimitive(n)); rating = n; rate = false; data.version++; app.syncNow()
+                    }, contentAlignment = Alignment.Center) { Text("$n", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+                }
+            }
+            if (rating != null) TextButton(onClick = { app.sync?.delete("rating/${t0.id}"); rating = null; rate = false; data.version++; app.syncNow() }, modifier = Modifier.padding(top = 8.dp)) { Text("Clear my rating", color = Nimbus.Dim) }
+        }
+    }
+}

@@ -1,0 +1,292 @@
+package app.nimbus.android.ui.main
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.nimbus.android.NimbusApp
+import app.nimbus.android.data.*
+import app.nimbus.android.data.Row as MediaRow
+import app.nimbus.android.ui.*
+import app.nimbus.android.ui.player.PlayerActivity
+import app.nimbus.android.ui.theme.Accents
+import app.nimbus.android.ui.theme.Nimbus
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/** The path this profile would play for a title: the film itself, or the next episode of a show. */
+internal fun playableOf(app: NimbusApp, t: Title): String? = if (t.isShow) nextEpisode(app, t)?.videoPath else t.videoPath
+
+internal fun playTitle(ctx: android.content.Context, app: NimbusApp, t: Title, path: String? = playableOf(app, t)) {
+    if (path == null) return
+    val after = t.episodes.mapNotNull { it.videoPath }.let { all -> val i = all.indexOf(path); if (i >= 0) all.drop(i + 1) else emptyList() }
+    ctx.startActivity(PlayerActivity.intent(ctx, path, t.id, after))
+}
+
+/** How many tiles sit side by side in grids: the user's choice, else 3 on phones, 4 unfolded, 6 on big screens. */
+internal fun Layout.gridCols(): Int = if (columns > 0) columns else if (compact) 3 else if (expanded) 6 else 4
+
+/** A fixed grid that can live inside a scrolling column (a few rows only, not lazy). */
+@Composable
+fun GridBlock(items: List<Title>, layout: Layout, maxRows: Int = 2, progress: (Title) -> Float? = { null }, open: (Title) -> Unit) {
+    val cols = layout.gridCols()
+    Column(Modifier.padding(horizontal = layout.gutter), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items.take(cols * maxRows).chunked(cols).forEach { line ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                line.forEach { t -> Box(Modifier.weight(1f)) { TitleCard(t, 0.dp, progress = progress(t), poster = layout.poster, fill = true) { open(t) } } }
+                repeat(cols - line.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+fun TitleGrid(items: List<Title>, layout: Layout, modifier: Modifier = Modifier, top: Dp = 8.dp, progress: (Title) -> Float? = { null }, badge: (@Composable BoxScope.(Title) -> Unit)? = null, open: (Title) -> Unit) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(layout.gridCols()), modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = layout.gutter, end = layout.gutter, top = top, bottom = 28.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(items, key = { it.id }) { t ->
+            Box { TitleCard(t, 0.dp, progress = progress(t), poster = layout.poster, fill = true) { open(t) }; if (badge != null) badge(t) }
+        }
+    }
+}
+
+@Composable
+private fun FilterChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text, color = if (selected) Color(0xFF0F1218) else Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (selected) Color.White else Color.Transparent)
+            .border(1.dp, if (selected) Color.White else Color(0x66FFFFFF), RoundedCornerShape(50)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
+    )
+}
+
+/** Wordmark left, profile right, Shows / Films chips under it. Clear over the hero, solid once you scroll. */
+@Composable
+private fun HomeTopBar(solid: Boolean, filter: String, layout: Layout, onFilter: (String) -> Unit, onProfile: () -> Unit) {
+    val s = app().session.state.collectAsState().value
+    val bg by animateColorAsState(if (solid) Nimbus.Bg.copy(alpha = 0.97f) else Color.Transparent, tween(220), label = "bar")
+    Column(
+        Modifier.fillMaxWidth()
+            .background(if (solid) Brush.verticalGradient(listOf(bg, bg)) else Brush.verticalGradient(listOf(Color(0xB3000000), Color.Transparent)))
+            .statusBarsPadding().padding(horizontal = layout.gutter),
+    ) {
+        Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (layout.compact) { Wordmark(21); Spacer(Modifier.width(8.dp)); KidsBubble() }
+            Spacer(Modifier.weight(1f))
+            Avatar(s.profileName ?: "", (s.profileName ?: "").hashCode(), (s.profileName ?: "").length, s.profileAvatar, 30.dp, Modifier.clickable(onClick = onProfile))
+        }
+        Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip("Shows", filter == "show") { onFilter(if (filter == "show") "all" else "show") }
+            FilterChip("Films", filter == "movie") { onFilter(if (filter == "movie") "all" else "movie") }
+            FilterChip("On my server", filter == "mine") { onFilter(if (filter == "mine") "all" else "mine") }
+        }
+    }
+}
+
+@Composable
+fun HomeScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit, onProfile: () -> Unit = {}) {
+    val app = app()
+    val rows = data.rows
+    @Suppress("UNUSED_VARIABLE") val v = data.version
+    if (rows == null) { HomeSkeleton(layout); return }
+    var filter by rememberSaveable { mutableStateOf("all") }
+    fun keep(t: Title) = when (filter) { "show" -> t.isShow; "movie" -> !t.isShow; "mine" -> t.available; else -> true }
+    val shown = remember(rows, filter) { rows.map { it.copy(items = it.items.filter(::keep)) }.filter { it.items.isNotEmpty() } }
+    val library = remember(data.library, filter) { data.library.filter(::keep) }
+    val continuing = remember(library, data.version) { library.filter { progressOf(app, it) != null } }
+    val recent = remember(library) { library.filter { it.available }.sortedByDescending { it.year ?: 0 } }
+    val hero = remember(shown, library) { shown.firstOrNull { !it.top10 }?.items?.firstOrNull() ?: library.firstOrNull() }
+    val state = rememberLazyListState()
+    val solid by remember { derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 260 } }
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = 28.dp)) {
+            item("hero") { if (hero != null) Hero(hero, data, layout, open) else Spacer(Modifier.statusBarsPadding().height(110.dp)) }
+            if (continuing.isNotEmpty()) item("continue") {
+                RowSection(MediaRow("continue", "Continue Watching for ${app.session.current.profileName ?: "you"}", continuing, false), layout.card, layout.gutter, { progressOf(app, it) }, open)
+            }
+            if (recent.isNotEmpty()) item("recent") {
+                Column(Modifier.padding(top = 22.dp)) {
+                    SectionTitle("Recently added", Modifier.padding(horizontal = layout.gutter)); Spacer(Modifier.height(10.dp))
+                    GridBlock(recent, layout, open = open)
+                }
+            }
+            itemsIndexed(shown, key = { i, r -> "row:$i:${r.key}" }) { i, r ->
+                // every third row opens up into a small grid, so Home isn't only strips
+                if (i % 3 == 2 && !r.top10 && r.items.size >= layout.gridCols()) Column(Modifier.padding(top = 22.dp)) {
+                    SectionTitle(r.title, Modifier.padding(horizontal = layout.gutter)); Spacer(Modifier.height(10.dp))
+                    GridBlock(r.items, layout, open = open)
+                } else RowSection(r, layout.card, layout.gutter, onOpen = open)
+            }
+            if (shown.isEmpty() && recent.isEmpty()) item("empty") {
+                Text(data.error ?: if (filter == "all") "Nothing here yet. Add films or shows on the server." else "Nothing matches that filter.", Modifier.padding(layout.gutter), color = Nimbus.Dim)
+            }
+        }
+        HomeTopBar(solid, filter, layout, { filter = it }, onProfile)
+    }
+}
+
+@Composable
+private fun Hero(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> Unit) {
+    val app = app(); val api = app.api; val ctx = LocalContext.current
+    val t = data.owned(t0) ?: t0
+    val playable = playableOf(app, t)
+    @Suppress("UNUSED_VARIABLE") val v = data.version
+    val inList = app.sync?.get("item/mylist/${t0.id}") != null
+    Box(Modifier.fillMaxWidth().then(if (layout.compact) Modifier.aspectRatio(0.74f) else Modifier.height(if (layout.expanded) 440.dp else 380.dp)).clickable { open(t0) }) {
+        AsyncImage(model = api?.abs(if (layout.compact) (t0.poster ?: t0.backdrop ?: t0.wide) else (t0.backdrop ?: t0.wide)), contentDescription = t0.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x33000000), 0.45f to Color.Transparent, 0.82f to Nimbus.Bg.copy(alpha = 0.92f), 1f to Nimbus.Bg)))
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = layout.gutter + 8.dp, vertical = 6.dp), horizontalAlignment = if (layout.compact) Alignment.CenterHorizontally else Alignment.Start) {
+            if (t0.logo != null) AsyncImage(model = api?.abs(t0.logo), contentDescription = t0.title, contentScale = ContentScale.Fit, modifier = Modifier.height(72.dp).widthIn(max = 260.dp))
+            else Text(t0.title, color = Color.White, style = MaterialTheme.typography.displaySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = if (layout.compact) TextAlign.Center else TextAlign.Start)
+            Spacer(Modifier.height(8.dp))
+            Text(listOfNotNull(t0.genres.take(2).joinToString(" · ").ifBlank { null }, t0.year?.toString()).joinToString("  ·  "), color = Nimbus.Dim, fontSize = 13.sp, maxLines = 1)
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.then(if (layout.compact) Modifier.fillMaxWidth() else Modifier.width(360.dp)), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                WideButton(if (playable != null) "Play" else "Details", if (playable != null) Icons.Filled.PlayArrow else Icons.Outlined.Info, true, Modifier.weight(1f)) { if (playable != null) playTitle(ctx, app, t, playable) else open(t0) }
+                WideButton("My List", if (inList) Icons.Filled.Check else Icons.Filled.Add, false, Modifier.weight(1f)) {
+                    val key = "item/mylist/${t0.id}"
+                    if (inList) app.sync?.delete(key) else app.sync?.set(key, buildJsonObject { put("added", System.currentTimeMillis() / 1000) })
+                    data.version++; app.syncNow()
+                }
+            }
+        }
+    }
+}
+
+/** Shimmering placeholders in the shape of Home, so first load never shows a blank screen or a spinner. */
+@Composable
+fun HomeSkeleton(layout: Layout) {
+    val pulse by rememberInfiniteTransition(label = "sk").animateFloat(0.5f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "p")
+    Column(Modifier.fillMaxSize().alpha(pulse)) {
+        Box(Modifier.fillMaxWidth().then(if (layout.compact) Modifier.aspectRatio(0.9f) else Modifier.height(380.dp)).background(Nimbus.Surface))
+        repeat(2) {
+            Box(Modifier.padding(start = layout.gutter, top = 22.dp).width(170.dp).height(16.dp).clip(RoundedCornerShape(6.dp)).background(Nimbus.Surface))
+            Row(Modifier.padding(start = layout.gutter, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(4) { Box(Modifier.width(layout.card).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Nimbus.Surface)) }
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchScreen(layout: Layout, open: (Title) -> Unit) {
+    val app = app()
+    var q by rememberSaveable { mutableStateOf("") }
+    var mode by rememberSaveable { mutableStateOf("titles") }     // people only show under their own tab
+    var results by remember { mutableStateOf<List<Title>>(emptyList()) }
+    var people by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var person by remember { mutableStateOf<JsonObject?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(q) {
+        person = null
+        if (q.trim().length < 2) { results = emptyList(); people = emptyList(); return@LaunchedEffect }
+        delay(350); busy = true
+        try {
+            val o = app.api?.get("/api/catalog/search?q=${enc(q.trim())}")
+            results = o?.get("results").arr().mapNotNull { it.obj()?.let(Title::from) }
+            people = o?.get("people").arr().mapNotNull { it.obj() }
+        } catch (e: Exception) { results = emptyList(); people = emptyList() }
+        busy = false
+    }
+    BackHandler(person != null) { person = null }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        OutlinedTextField(
+            value = q, onValueChange = { q = it }, singleLine = true, placeholder = { Text("Search films and shows", color = Nimbus.Faint) },
+            leadingIcon = { Icon(Icons.Filled.Search, null, tint = Nimbus.Dim) },
+            trailingIcon = { if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, "Clear", tint = Nimbus.Dim) } },
+            shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(start = layout.gutter, end = layout.gutter, top = 12.dp, bottom = 8.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent, focusedContainerColor = Nimbus.SurfaceHigh, unfocusedContainerColor = Nimbus.SurfaceHigh),
+        )
+        Row(Modifier.padding(horizontal = layout.gutter, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip("Films & shows", mode == "titles") { mode = "titles"; person = null }
+            FilterChip("People", mode == "people") { mode = "people" }
+        }
+        val p = person
+        when {
+            busy && results.isEmpty() && people.isEmpty() -> Loading()
+            q.trim().length < 2 -> Text("Find anything on your server or in the catalogue.", Modifier.padding(layout.gutter), color = Nimbus.Dim)
+            mode == "titles" -> if (results.isEmpty()) Text("Nothing found for “${q.trim()}”.", Modifier.padding(layout.gutter), color = Nimbus.Dim) else TitleGrid(results, layout, open = open)
+            p != null -> Column {
+                Text(p.s("name") ?: "", Modifier.padding(horizontal = layout.gutter, vertical = 8.dp), style = MaterialTheme.typography.titleLarge, color = Nimbus.Text)
+                TitleGrid((p["knownForCredits"].arr().ifEmpty { p["credits"].arr() }).mapNotNull { it.obj()?.let(Title::from) }.distinctBy { it.id }, layout, open = open)
+            }
+            people.isEmpty() -> Text("No people found for “${q.trim()}”.", Modifier.padding(layout.gutter), color = Nimbus.Dim)
+            else -> LazyColumn(contentPadding = PaddingValues(horizontal = layout.gutter, vertical = 8.dp)) {
+                items(people) { o ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
+                        val id = o["id"].int() ?: return@clickable
+                        scope.launch { person = try { app.api?.person(id) } catch (e: Exception) { null } }
+                    }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(52.dp).clip(CircleShape).background(Nimbus.SurfaceHigh)) { AsyncImage(model = app.api?.abs(o.s("photo")), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                        Spacer(Modifier.width(14.dp))
+                        Column { Text(o.s("name") ?: "", color = Nimbus.Text, fontWeight = FontWeight.SemiBold); o.s("knownFor")?.let { Text(it, color = Nimbus.Dim, fontSize = 13.sp) } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Every title the app has seen this session, by id (for lists and ratings, which only store ids). */
+internal fun knownTitles(app: NimbusApp, data: BrowseData): Map<String, Title> {
+    val known = HashMap<String, Title>()
+    data.rows?.forEach { r -> r.items.forEach { known[it.id] = it } }
+    data.library.forEach { known[it.id] = it }
+    app.titles.values.forEach { known[it.id] = it }
+    return known
+}
+
+@Composable
+fun ListScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
+    val app = app()
+    val keys = remember(data.version) { app.sync?.keys("item/mylist/")?.map { it.removePrefix("item/mylist/") } ?: emptyList() }
+    val items = remember(keys, data.library, data.rows) { knownTitles(app, data).let { k -> keys.mapNotNull { k[it] } } }
+    Column(Modifier.fillMaxSize()) {
+        PageTitle("My List", layout)
+        if (items.isEmpty()) Text(if (keys.isEmpty()) "Tap My List on anything you want to keep." else "Your list has ${keys.size} titles. Open Home once while online to load their artwork.", Modifier.padding(layout.gutter), color = Nimbus.Dim)
+        else TitleGrid(items, layout, open = open)
+    }
+}

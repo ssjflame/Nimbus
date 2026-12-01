@@ -83,6 +83,10 @@ import app.nimbus.android.data.Profile
 import app.nimbus.android.ui.ErrorText
 import app.nimbus.android.ui.Loading
 import app.nimbus.android.ui.PrimaryButton
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import app.nimbus.android.ui.Avatar
 import app.nimbus.android.ui.QuietButton
 import app.nimbus.android.ui.Wordmark
 import app.nimbus.android.ui.app
@@ -154,6 +158,7 @@ fun Onboarding(pendingLink: PairLink?, onLinkUsed: () -> Unit) {
     LaunchedEffect(pendingLink) { if (pendingLink != null) { step = Step.Connect; onLinkUsed(); claim(pendingLink) } }
     BackHandler(step != Step.Welcome) { step = if (step == Step.SignIn) Step.Connect else Step.Welcome; error = null }
 
+    if (step == Step.Welcome) { WelcomeScreen(onConnect = { step = Step.Connect }); return }
     Backdrop {
         Box(Modifier.fillMaxSize().systemBarsPadding().imePadding(), contentAlignment = Alignment.Center) {
             Column(
@@ -161,7 +166,7 @@ fun Onboarding(pendingLink: PairLink?, onLinkUsed: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 when (step) {
-                    Step.Welcome -> Welcome(onConnect = { step = Step.Connect })
+                    Step.Welcome -> Unit
                     Step.Connect -> Connect(
                         busy = busy, error = error, address = address, onAddress = { address = it },
                         onBack = { step = Step.Welcome; error = null }, onClaim = ::claim, onError = { error = it },
@@ -174,21 +179,58 @@ fun Onboarding(pendingLink: PairLink?, onLinkUsed: () -> Unit) {
     }
 }
 
+/** A slowly drifting wall of soft poster shapes: gives the first screen the feel of a library before any artwork exists. */
 @Composable
-private fun Welcome(onConnect: () -> Unit) {
+private fun PosterWall() {
+    val still = app().session.state.collectAsState().value.flag("reduceMotion", false)
+    val drift = rememberInfiniteTransition(label = "wall")
+    val a by drift.animateFloat(0f, 1f, infiniteRepeatable(tween(60000, easing = LinearEasing), RepeatMode.Restart), label = "x")
+    val shades = listOf(Nimbus.Sky, Nimbus.Blue, Nimbus.Violet, Color(0xFF3C4A6B), Color(0xFF26324D), Color(0xFF6C5BD6), Color(0xFF2E6FB8))
+    androidx.compose.foundation.Canvas(Modifier.fillMaxSize().graphicsLayer { rotationZ = -10f; scaleX = 1.35f; scaleY = 1.35f; alpha = 0.55f }) {
+        val w = size.width / 4.2f; val h = w * 1.5f; val gap = w * 0.09f
+        val rows = (size.height / (h + gap)).toInt() + 2
+        for (r in -1 until rows) {
+            val dir = if (r % 2 == 0) 1f else -1f
+            val shift = (if (still) 0.3f else a) * (w + gap) * 7f * dir
+            for (c in -8 until 14) {
+                val x = c * (w + gap) + shift + (if (r % 2 == 0) 0f else w / 2)
+                if (x < -w * 1.2f || x > size.width + w * 0.2f) continue
+                val k = Math.floorMod(c * 3 + r * 5, shades.size)
+                drawRoundRect(
+                    Brush.linearGradient(listOf(shades[k].copy(alpha = 0.85f), shades[(k + 3) % shades.size].copy(alpha = 0.35f)), start = androidx.compose.ui.geometry.Offset(x, r * (h + gap)), end = androidx.compose.ui.geometry.Offset(x + w, r * (h + gap) + h)),
+                    topLeft = androidx.compose.ui.geometry.Offset(x, r * (h + gap)), size = androidx.compose.ui.geometry.Size(w, h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.08f),
+                )
+            }
+        }
+    }
+}
+
+/** First screen: the wordmark is the hero, centred over the drifting wall; one line of copy; the buttons rise in last. */
+@Composable
+fun WelcomeScreen(onConnect: () -> Unit) {
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
-    val fade by animateFloatAsState(if (shown) 1f else 0f, tween(900), label = "fade")
-    val grow by animateFloatAsState(if (shown) 1f else 0.9f, tween(900), label = "grow")
-    Wordmark(56, Modifier.graphicsLayer { alpha = fade; scaleX = grow; scaleY = grow })
-    Spacer(Modifier.height(18.dp))
-    Text("Your films and shows,\nfrom your own server.", style = MaterialTheme.typography.headlineMedium, color = Nimbus.Text, textAlign = TextAlign.Center)
-    Spacer(Modifier.height(12.dp))
-    Text("Connect this device to the Nimbus server on your Mac or NAS. Nothing is stored anywhere else.", color = Nimbus.Dim, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
-    Spacer(Modifier.height(40.dp))
-    PrimaryButton("Connect to a server", Modifier.fillMaxWidth(), onClick = onConnect)
-    Spacer(Modifier.height(14.dp))
-    Text("No server yet? Install Nimbus on a computer first and choose “Set up this device as a server”.", color = Nimbus.Dim, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
+    val fade by animateFloatAsState(if (shown) 1f else 0f, tween(1100), label = "fade")
+    val grow by animateFloatAsState(if (shown) 1f else 0.86f, tween(1100), label = "grow")
+    val rise by animateFloatAsState(if (shown) 0f else 40f, tween(700, delayMillis = 500), label = "rise")
+    val late by animateFloatAsState(if (shown) 1f else 0f, tween(700, delayMillis = 500), label = "late")
+    Box(Modifier.fillMaxSize().background(Nimbus.Bg)) {
+        PosterWall()
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Nimbus.Bg.copy(alpha = 0.72f), 0.42f to Nimbus.Bg.copy(alpha = 0.5f), 0.74f to Nimbus.Bg.copy(alpha = 0.94f), 1f to Nimbus.Bg)))
+        Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.weight(1f))
+            Wordmark(72, Modifier.graphicsLayer { alpha = fade; scaleX = grow; scaleY = grow })
+            Spacer(Modifier.height(18.dp))
+            Text("Your films and shows. Your server.", color = Nimbus.Text.copy(alpha = 0.9f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.graphicsLayer { alpha = late })
+            Spacer(Modifier.weight(1.25f))
+            Column(Modifier.widthIn(max = 420.dp).graphicsLayer { translationY = rise; alpha = late }, horizontalAlignment = Alignment.CenterHorizontally) {
+                PrimaryButton("Connect to a server", Modifier.fillMaxWidth(), onClick = onConnect)
+                Spacer(Modifier.height(14.dp))
+                Text("New here? Install Nimbus on a computer first and set it up as your server.", color = Nimbus.Dim, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.height(28.dp))
+        }
+    }
 }
 
 @Composable
@@ -363,37 +405,58 @@ fun ProfilePicker() {
     }
     LaunchedEffect(Unit) { load() }
 
-    Backdrop {
-        Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Wordmark(30)
-            Spacer(Modifier.height(28.dp))
+    var avatars by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    LaunchedEffect(Unit) { avatars = app.api?.avatars()?.toMap() ?: emptyMap() }
+    WhoIsWatching(profiles, error, { p -> avatarUrl(app, avatars, p) }, onPick = { p ->
+        app.session.update { it.copy(profileId = p.id, profileName = p.name, profileKids = p.kids, profileAvatar = avatarUrl(app, avatars, p)) }
+        app.syncNow()
+    }, onRetry = { scope.launch { load() } }, onSignOut = { scope.launch { app.api?.logout(); app.session.signOut() } })
+}
+
+private fun avatarUrl(app: NimbusApp, library: Map<String, String>, p: Profile): String? {
+    val a = p.avatar ?: return null
+    return when {
+        a.startsWith("http") || a.startsWith("/") -> app.api?.abs(a)
+        a.startsWith("custom:") -> app.api?.abs("/api/profiles/${p.id}/avatar?v=${a.removePrefix("custom:")}")
+        else -> library[a]
+    }
+}
+
+/** Who's watching: big rounded-square faces in centred rows (two across on a phone, up to five on big screens). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun WhoIsWatching(profiles: List<Profile>?, error: String?, avatarOf: (Profile) -> String?, onPick: (Profile) -> Unit, onRetry: () -> Unit, onSignOut: () -> Unit) {
+    Box(Modifier.fillMaxSize().background(Nimbus.Bg)) {
+        Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.height(18.dp))
+            Wordmark(22)
+            Spacer(Modifier.height(40.dp))
             Text("Who's watching?", style = MaterialTheme.typography.headlineMedium, color = Nimbus.Text)
             Spacer(Modifier.height(28.dp))
-            val list = profiles
-            if (list == null && error == null) Box(Modifier.height(140.dp)) { Loading() }
-            if (list != null) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(18.dp), modifier = Modifier.widthIn(max = 720.dp)) {
-                    list.take(10).forEach { p ->
-                        Column(
-                            Modifier.width(96.dp).clip(RoundedCornerShape(16.dp)).clickable {
-                                app.session.update { it.copy(profileId = p.id, profileName = p.name, profileKids = p.kids) }
-                                app.syncNow()
-                            }.padding(6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(Modifier.size(84.dp).clip(RoundedCornerShape(20.dp)).background(AvatarColors[p.color.mod(AvatarColors.size)]), contentAlignment = Alignment.Center) {
-                                Text(p.name.take(1).uppercase(), color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Black)
+            if (profiles == null && error == null) Box(Modifier.height(140.dp)) { Loading() }
+            if (profiles != null) BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val per = when { maxWidth < 380.dp -> 2; maxWidth < 600.dp -> 3; maxWidth < 900.dp -> 4; else -> 5 }
+                val tile = ((maxWidth - 22.dp * (per - 1)) / per).coerceAtMost(132.dp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(22.dp), maxItemsInEachRow = per) {
+                    profiles.take(10).forEach { p ->
+                        val src = remember { MutableInteractionSource() }
+                        val focused = src.collectIsFocusedAsState().value
+                        Column(Modifier.width(tile).clickable(interactionSource = src, indication = null) { onPick(p) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.border(3.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(tile * 0.26f)).padding(if (focused) 5.dp else 0.dp)) {
+                                Avatar(p.name, p.color, p.face, avatarOf(p), if (focused) tile - 10.dp else tile)
+                                if (p.kids) Text("kids", Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Nimbus.Accent, RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 1.dp), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
                             }
-                            Spacer(Modifier.height(8.dp))
-                            Text(p.name, color = Nimbus.Text, maxLines = 1, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Spacer(Modifier.height(10.dp))
+                            Text(p.name, color = Nimbus.Dim, maxLines = 1, fontSize = 14.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
             ErrorText(error)
-            if (error != null) { Spacer(Modifier.height(12.dp)); QuietButton("Try again") { scope.launch { load() } } }
-            Spacer(Modifier.height(28.dp))
-            TextButton(onClick = { scope.launch { app.api?.logout(); app.session.signOut() } }) { Text("Sign out", color = Nimbus.Dim) }
+            if (error != null) { Spacer(Modifier.height(12.dp)); QuietButton("Try again", onClick = onRetry) }
+            Spacer(Modifier.height(36.dp))
+            TextButton(onClick = onSignOut) { Text("Sign out", color = Nimbus.Faint) }
+            Spacer(Modifier.height(20.dp))
         }
     }
 }

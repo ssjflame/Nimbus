@@ -18,6 +18,19 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.key
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -50,13 +63,14 @@ import app.nimbus.android.ui.Wordmark
 import app.nimbus.android.ui.app
 import app.nimbus.android.ui.theme.Nimbus
 
-enum class Tab(val label: String, val icon: ImageVector) {
-    Home("Home", Icons.Filled.Home), Search("Search", Icons.Filled.Search), Lists("My Lists", Icons.Filled.Bookmark),
-    Downloads("Downloads", Icons.Filled.Download), Settings("You", Icons.Filled.Person),
+enum class Tab(val label: String, val icon: ImageVector, val outline: ImageVector) {
+    Home("Home", Icons.Filled.Home, Icons.Outlined.Home), Search("Search", Icons.Filled.Search, Icons.Outlined.Search),
+    Lists("My List", Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder),
+    Downloads("Downloads", Icons.Filled.Download, Icons.Outlined.FileDownload), Settings("You", Icons.Filled.Person, Icons.Outlined.Person),
 }
 
 /** Sizes that change with the window: phone / cover screen, unfolded foldable or small tablet, big tablet / TV. */
-data class Layout(val compact: Boolean, val expanded: Boolean, val gutter: Dp, val card: Dp, val gridMin: Dp, val columns: Int = 0)
+data class Layout(val compact: Boolean, val expanded: Boolean, val gutter: Dp, val card: Dp, val gridMin: Dp, val columns: Int = 0, val poster: Boolean = true, val tv: Boolean = false)
 
 /** Everything the browse screens share, loaded once per profile and kept while the app is open. */
 class BrowseData {
@@ -67,18 +81,23 @@ class BrowseData {
     fun owned(t: Title): Title? = if (t.videoPath != null || t.episodes.isNotEmpty()) t else library.firstOrNull { it.tmdbId != null && it.tmdbId == t.tmdbId && it.type == t.type }
 }
 
+/** Window width → sizes. Shared with tests and the TV layout. */
+fun layoutFor(width: WindowWidthSizeClass, columns: Int, poster: Boolean, tv: Boolean): Layout = when (width) {
+    WindowWidthSizeClass.Compact -> Layout(true, false, 16.dp, 148.dp, 150.dp)
+    WindowWidthSizeClass.Medium -> Layout(false, false, 24.dp, 200.dp, 180.dp)
+    else -> Layout(false, true, if (tv) 48.dp else 32.dp, if (tv) 264.dp else 232.dp, 210.dp)
+}.copy(columns = columns, poster = poster, tv = tv)
+
 @Composable
 fun MainShell(size: WindowSizeClass) {
     val app = app()
-    val layout = when (size.widthSizeClass) {
-        WindowWidthSizeClass.Compact -> Layout(true, false, 16.dp, 168.dp, 150.dp)
-        WindowWidthSizeClass.Medium -> Layout(false, false, 24.dp, 208.dp, 180.dp)
-        else -> Layout(false, true, 32.dp, 248.dp, 210.dp)
-    }
-    .let { l -> val chosen = app.session.state.collectAsState().value.gridColumns; l.copy(columns = if (chosen > 0) chosen else if (l.compact) 3 else 0) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val session = app.session.state.collectAsState().value
+    val tv = remember { ctx.packageManager.hasSystemFeature("android.software.leanback") }
+    val layout = layoutFor(size.widthSizeClass, session.gridColumns, session.pref("gridCard", "poster") == "poster", tv)
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
-    var openId by rememberSaveable { mutableStateOf<String?>(null) }
-    val data = remember(app.session.current.profileId) { BrowseData() }
+    var stack by rememberSaveable { mutableStateOf(listOf<String>()) }     // details opened from details keep a back stack
+    val data = remember(session.profileId) { BrowseData() }
 
     LaunchedEffect(data) {
         app.sync?.onChange = { data.version++ }
@@ -87,42 +106,42 @@ fun MainShell(size: WindowSizeClass) {
         try { data.rows = api.catalogRows("home"); data.error = null } catch (e: ApiException) { data.rows = emptyList(); data.error = e.message }
     }
 
-    val open: (Title) -> Unit = { t -> app.titles[t.id] = t; openId = t.id }
-    val detail = openId?.let { app.titles[it] }
-    BackHandler(detail != null) { openId = null }
+    val open: (Title) -> Unit = { t -> app.titles[t.id] = t; stack = stack + t.id }
+    val back = { stack = stack.dropLast(1) }
+    val detail = stack.lastOrNull()?.let { app.titles[it] }
+    BackHandler(detail != null) { back() }
     BackHandler(detail == null && tab != Tab.Home) { tab = Tab.Home }
 
     val content: @Composable (Modifier) -> Unit = { m ->
         Box(m.fillMaxSize()) {
             when (tab) {
-                Tab.Home -> HomeScreen(data, layout, open)
+                Tab.Home -> HomeScreen(data, layout, open) { tab = Tab.Settings }
                 Tab.Search -> SearchScreen(layout, open)
                 Tab.Lists -> ListScreen(data, layout, open)
                 Tab.Downloads -> DownloadsScreen(data, layout, open)
-                Tab.Settings -> SettingsScreen()
+                Tab.Settings -> SettingsScreen(data, layout, open)
             }
         }
     }
 
     if (layout.compact) {
         // phone / cover screen: bottom tabs, details take the whole screen
-        if (detail != null) DetailScreen(detail, data, layout) { openId = null }
-        else Scaffold(
-            containerColor = Nimbus.Bg,
-            bottomBar = {
-                NimbusBottomBar(tab) { tab = it }
-            },
-        ) { pad -> content(Modifier.background(Nimbus.Bg).padding(bottom = pad.calculateBottomPadding())) }
+        if (detail != null) key(detail.id) { DetailScreen(detail, data, layout, open) { back() } }
+        else Box(Modifier.fillMaxSize().background(Nimbus.Bg)) {
+            val floating = session.pref("bar", "minimal") == "floating"
+            content(Modifier.padding(bottom = if (floating) 0.dp else 56.dp).then(if (floating) Modifier else Modifier.navigationBarsPadding()))
+            Box(Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) { NimbusBottomBar(tab, floating, session.flag("barLabels", true)) { tab = it } }
+        }
     } else {
         // unfolded foldable / tablet / TV: side rail; on wide windows details open beside the list
         Row(Modifier.fillMaxSize().background(Nimbus.Bg)) {
-            NimbusRail(tab) { tab = it; if (!layout.expanded) openId = null }
-            if (detail != null && !layout.expanded) DetailScreen(detail, data, layout) { openId = null }
+            NimbusRail(tab) { tab = it; stack = emptyList() }
+            if (detail != null && (!layout.expanded || tv)) key(detail.id) { DetailScreen(detail, data, layout, open) { back() } }
             else {
                 content(Modifier.weight(1f))
                 if (detail != null) {
                     Box(Modifier.width(1.dp).fillMaxHeight().background(Nimbus.Line))
-                    Box(Modifier.weight(0.8f).fillMaxHeight()) { DetailScreen(detail, data, layout.copy(gutter = 20.dp)) { openId = null } }
+                    Box(Modifier.weight(0.8f).fillMaxHeight()) { key(detail.id) { DetailScreen(detail, data, layout.copy(gutter = 20.dp, compact = true, expanded = false), open) { back() } } }
                 }
             }
         }
@@ -130,28 +149,59 @@ fun MainShell(size: WindowSizeClass) {
 }
 
 
-/** The phone's bottom bar. Kept on its own so the design can be swapped without touching the screens. */
+/** The phone's bottom bar. Two looks (Settings → Appearance): a thin minimal bar, or a floating pill of icons. */
 @Composable
-fun NimbusBottomBar(tab: Tab, onTab: (Tab) -> Unit) {
-    NavigationBar(containerColor = Nimbus.Surface) {
-        Tab.entries.forEach { t ->
-            NavigationBarItem(
-                selected = tab == t, onClick = { onTab(t) }, icon = { Icon(t.icon, t.label) }, label = { Text(t.label, maxLines = 1) },
-                colors = NavigationBarItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = Nimbus.Blue, unselectedIconColor = Nimbus.Dim, unselectedTextColor = Nimbus.Dim),
-            )
+fun NimbusBottomBar(tab: Tab, floating: Boolean = false, labels: Boolean = true, onTab: (Tab) -> Unit) {
+    if (floating) {
+        Row(
+            Modifier.navigationBarsPadding().padding(bottom = 10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(50)).background(Nimbus.SurfaceHigh.copy(alpha = 0.97f))
+                .border(1.dp, Nimbus.Line, androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
+        ) {
+            Tab.entries.forEach { t ->
+                val sel = tab == t
+                Box(Modifier.size(48.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (sel) Color(0x1FFFFFFF) else Color.Transparent).clickable { onTab(t) }, contentAlignment = androidx.compose.ui.Alignment.Center) {
+                    Icon(if (sel) t.icon else t.outline, t.label, tint = if (sel) Color.White else Nimbus.Dim, modifier = Modifier.size(24.dp))
+                }
+            }
+        }
+        return
+    }
+    Column(Modifier.fillMaxWidth().background(Nimbus.Bg.copy(alpha = 0.98f))) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Nimbus.Line))
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(55.dp)) {
+            Tab.entries.forEach { t ->
+                val sel = tab == t
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { onTab(t) },
+                    horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                ) {
+                    Icon(if (sel) t.icon else t.outline, t.label, tint = if (sel) Color.White else Nimbus.Faint, modifier = Modifier.size(24.dp))
+                    if (labels) Text(t.label, color = if (sel) Color.White else Nimbus.Faint, fontSize = 10.sp, maxLines = 1, fontWeight = if (sel) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal, modifier = Modifier.padding(top = 3.dp))
+                }
+            }
         }
     }
 }
 
-/** The side rail for unfolded foldables, tablets and TV. */
+/** The side rail for unfolded foldables, tablets and TV: wordmark on top, quiet icons, white when selected. */
 @Composable
 fun NimbusRail(tab: Tab, onTab: (Tab) -> Unit) {
-    NavigationRail(containerColor = Nimbus.Surface, header = { Spacer(Modifier.height(8.dp)); Wordmark(18); KidsBubble(); Spacer(Modifier.height(12.dp)) }) {
+    Column(Modifier.width(84.dp).fillMaxHeight().background(Nimbus.Bg).statusBarsPadding().padding(vertical = 14.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+        Wordmark(15); KidsBubble(Modifier.padding(top = 4.dp)); Spacer(Modifier.height(22.dp))
         Tab.entries.forEach { t ->
-            NavigationRailItem(
-                selected = tab == t, onClick = { onTab(t) }, icon = { Icon(t.icon, t.label) }, label = { Text(t.label) },
-                colors = NavigationRailItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = Nimbus.Blue, unselectedIconColor = Nimbus.Dim, unselectedTextColor = Nimbus.Dim),
-            )
+            val sel = tab == t
+            val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            val focused = src.collectIsFocusedAsState().value
+            Column(
+                Modifier.padding(vertical = 4.dp).size(68.dp, 60.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                    .background(if (focused) Color.White else if (sel) Color(0x14FFFFFF) else Color.Transparent).clickable(interactionSource = src, indication = null) { onTab(t) },
+                horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+            ) {
+                val c = if (focused) Color(0xFF0F1218) else if (sel) Color.White else Nimbus.Faint
+                Icon(if (sel) t.icon else t.outline, t.label, tint = c, modifier = Modifier.size(24.dp))
+                Text(t.label, color = c, fontSize = 10.sp, maxLines = 1, modifier = Modifier.padding(top = 3.dp))
+            }
         }
     }
 }
@@ -159,5 +209,8 @@ fun NimbusRail(tab: Tab, onTab: (Tab) -> Unit) {
 /** Kids profiles look the same as everyone's; only this small bubble next to the wordmark says so. */
 @Composable
 fun KidsBubble(modifier: Modifier = Modifier) {
-    if (app().session.current.profileKids) Text("kids", modifier.background(Nimbus.SurfaceHigh, androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp), color = Nimbus.Sky, fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+    if (app().session.state.collectAsState().value.profileKids) Text(
+        "kids", modifier.background(Nimbus.Accent, androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 1.dp),
+        color = Color.White, fontSize = 10.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black, letterSpacing = 0.3.sp,
+    )
 }
