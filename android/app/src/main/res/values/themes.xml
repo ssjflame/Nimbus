@@ -1,0 +1,14 @@
+<resources>
+    <style name="Theme.Nimbus" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/nimbus_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <style name="Theme.Nimbus.Player" parent="Theme.Nimbus">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+    <color name="nimbus_bg">#0B0F17</color>
+    <color name="nimbus_blue">#4F7BFF</color>
+</resources>
