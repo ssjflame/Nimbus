@@ -845,3 +845,15 @@ sign-in only; device tokens / pairing codes are unaffected.
 `GET /api/auth/notices` → `{notices: [{id, t, device, name, platform, ip, via, how: password|code|invite|setup, active,
 thisDevice, new}], unseen}` (30 days, newest first; `new` = this device hasn't acknowledged another device's sign-in);
 `POST /api/auth/notices/seen {ids?}`. Revoke with the existing `DELETE /api/devices/<id>`. Data: `DATA/security.json` (0600).
+## Speed: TMDB cache, warm-up, perf (tmdbfast)
+- TMDB calls share one keep-alive connection pool (all threads), go through a disk + memory stale-while-revalidate cache
+  (`data/tmdb_cache`, bounded: `tmdb_cache_mb` in config, default 300 MB; entries not refreshed for 4 months are dropped).
+- A background warm-up (4 s after start, then every 6 h, only while nobody is browsing) refreshes the Home / Films / Shows
+  rows, page 2 of each row, the hero lists (kept in `data/hero_cache.json` across restarts), the Available + Recommended
+  rows and the details of every library title and list item. `NIMBUS_NO_WARM=1` turns it off (tests).
+- `GET /api/catalog/row?key=&page=N` also fetches page N+1 into the cache in the background.
+- `GET /api/art?ids=…&early=1` → `{art: {...}, pending: [ids]}`: finished cards come back after ~0.9 s instead of waiting
+  up to 6 s for the slowest lookup in the batch; ask again for `pending`. Without `early` the old shape is unchanged.
+- `/api/library`: when walking the library takes longer than 0.25 s (thousands of files, cloud mounts) requests are answered
+  from the last scan at once and a background scan refreshes it (edits still invalidate and rescan immediately).
+- `GET /api/perf` (host only): recent TMDB calls with timings (new vs reused connection), warm-up state, last library scan time.

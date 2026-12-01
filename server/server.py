@@ -785,7 +785,7 @@ VIDEO_INDEX = {}            # videoPath -> id of the (un-merged) title it belong
 
 def invalidate_scan():
     _scan_cache.clear()
-    _main_scan.update(at=0.0, val=None)
+    _main_scan.update(at=0.0, val=None, gen=_main_scan.get("gen", 0) + 1)
 
 
 def scan_root(root):
@@ -999,19 +999,48 @@ def folder_list():
     return out
 
 
-_main_scan = {"at": 0.0, "val": None}
+_main_scan = {"at": 0.0, "val": None, "secs": 0.0, "gen": 0, "bg": False, "bg_at": 0.0}
+SCAN_SLOW = 0.25             # a scan slower than this (big or cloud-mounted library) is never run inside a request again
+
+
+def _scan_in_background(gen):
+    try:
+        t0 = time.time()
+        with scan_cache_scope():
+            val = _scan_library()
+        with _scan_lock:
+            if _main_scan["gen"] == gen:      # nothing was added/edited/renamed meanwhile
+                _main_scan.update(at=time.time(), val=val, secs=time.time() - t0)
+        try:
+            schedule_marker_precompute(val["titles"])
+        except Exception:
+            pass
+    except Exception as e:
+        print("  ! background library scan:", e)
+    finally:
+        _main_scan.update(bg=False, bg_at=time.time())
 
 
 def scan_library():
     """The whole library. Re-used for 3 s so bursts of /api/library + art/rating polling don't re-walk the disk
-    (any add/edit/rename goes through invalidate_scan())."""
+    (any add/edit/rename goes through invalidate_scan()). When walking it is slow (thousands of files, or a cloud
+    mount), requests never wait for the walk: they get the last result at once and a background scan brings it up to
+    date for the next request (stale-while-revalidate)."""
     with _scan_lock:
         hit = _main_scan["val"]
-        if hit is not None and time.time() - _main_scan["at"] < 3:
+        age = time.time() - _main_scan["at"]
+        if hit is not None and age < 3:
             return copy.deepcopy(hit)
+        if hit is not None and _main_scan["secs"] > SCAN_SLOW:
+            # re-walk at most every ~10 scan-lengths, so a 20 s cloud scan isn't running back to back
+            if not _main_scan["bg"] and time.time() - _main_scan["bg_at"] > min(120.0, max(3.0, 10 * _main_scan["secs"])):
+                _main_scan["bg"] = True
+                threading.Thread(target=_scan_in_background, args=(_main_scan["gen"],), daemon=True, name="library-scan").start()
+            return copy.deepcopy(hit)
+        t0 = time.time()
         with scan_cache_scope():
             val = _scan_library()
-        _main_scan.update(at=time.time(), val=val)
+        _main_scan.update(at=time.time(), val=val, secs=time.time() - t0)
     try:
         schedule_marker_precompute(val["titles"])
     except Exception:
@@ -1252,46 +1281,89 @@ def ssl_context():
     return ctx
 
 
-# ---- keep-alive HTTP(S) for TMDB: one persistent connection per thread and host, so cold calls skip the DNS + TCP +
-# TLS handshake (about half of each call's time). Errors behave exactly like urllib's (HTTPError / URLError / timeouts).
+# ---- keep-alive HTTP(S) for TMDB: a small shared pool of persistent connections per host, so calls skip the DNS + TCP +
+# TLS handshake (about half of each call's time). The pool is shared by every thread: request threads come and go with
+# the browser's connections, so per-thread connections were thrown away (and re-handshaken) all the time.
+# Errors behave exactly like urllib's (HTTPError / URLError / timeouts).
+import collections
 import http.client
-_ka = threading.local()
+_ka_lock = threading.Lock()
+_ka_idle = {}                # (scheme, netloc) -> [(connection, last_used)]
+_KA_MAX_IDLE = 8
+_KA_IDLE_SECS = 50           # TMDB's edge closes idle connections after about a minute
+TMDB_TIMING = {"calls": 0, "ms": 0.0, "log": collections.deque(maxlen=200)}   # /api/perf (debugging slow pages)
+
+
+def _ka_take(key):
+    now = time.time()
+    with _ka_lock:
+        lst = _ka_idle.get(key) or []
+        while lst:
+            c, at = lst.pop()
+            if now - at < _KA_IDLE_SECS:
+                return c, True
+            try:
+                c.close()
+            except Exception:
+                pass
+    return None, False
+
+
+def _ka_give(key, c):
+    with _ka_lock:
+        lst = _ka_idle.setdefault(key, [])
+        if len(lst) < _KA_MAX_IDLE:
+            lst.append((c, time.time()))
+            return
+    try:
+        c.close()
+    except Exception:
+        pass
 
 
 def _keepalive_get(url, headers, timeout=5):
     u = urllib.parse.urlsplit(url)
     key = (u.scheme, u.netloc)
-    conns = getattr(_ka, "conns", None)
-    if conns is None:
-        conns = _ka.conns = {}
     target = (u.path or "/") + ("?" + u.query if u.query else "")
     hdrs = dict(headers, **{"User-Agent": BRAND, "Connection": "keep-alive"})
-    for attempt in (0, 1):
-        c = conns.get(key)
+    t0 = time.time()
+    for attempt in (0, 1, 2):
+        c, reused = _ka_take(key) if attempt < 2 else (None, False)
         if c is None:
             c = (http.client.HTTPSConnection(u.netloc, timeout=timeout, context=ssl_context()) if u.scheme == "https"
                  else http.client.HTTPConnection(u.netloc, timeout=timeout))
-            conns[key] = c
         try:
             c.request("GET", target, headers=hdrs)
             r = c.getresponse()
             body = r.read()
         except ssl.SSLCertVerificationError as e:
-            conns.pop(key, None); c.close()
+            c.close()
             raise urllib.error.URLError(e)
         except (http.client.HTTPException, ConnectionError, BrokenPipeError) as e:
-            conns.pop(key, None); c.close()
-            if attempt == 0:
-                continue          # server closed an idle connection: reconnect once
+            c.close()
+            if reused or attempt == 0:
+                continue          # server closed an idle connection: reconnect
             raise urllib.error.URLError(e)
-        except (socket.timeout, TimeoutError, OSError):
-            conns.pop(key, None); c.close()
+        except (socket.timeout, TimeoutError):
+            c.close()
+            raise
+        except OSError:
+            c.close()
+            if reused:
+                continue          # a pooled connection that had gone bad: one fresh try
             raise
         if r.getheader("Connection", "").lower() == "close":
-            conns.pop(key, None); c.close()
+            c.close()
+        else:
+            _ka_give(key, c)
+        ms = (time.time() - t0) * 1000
+        TMDB_TIMING["calls"] += 1
+        TMDB_TIMING["ms"] += ms
+        TMDB_TIMING["log"].append((round(time.time(), 2), round(ms), u.path, "reused" if reused else "new"))
         if r.status >= 400:
             raise urllib.error.HTTPError(url, r.status, r.reason, r.headers, io.BytesIO(body))
         return body
+    raise urllib.error.URLError("connection failed")
 
 
 
@@ -1537,6 +1609,76 @@ def tmdb_cached(path, params=None, ttl=12 * 3600):
         if hit is not None:
             return hit[1]
         raise
+
+
+def tmdb_cache_has(path, params=None):
+    raw = path + json.dumps(params or {}, sort_keys=True) + TMDB_LANG
+    h = hashlib.sha1(raw.encode()).hexdigest()
+    return h in _tc_mem or (CACHE_DIR / (h + ".json")).exists()
+
+
+def tmdb_prefetch(path, params=None, ttl=12 * 3600):
+    """Fetch into the cache in the background (no-op when it's already there; never raises)."""
+    if not net_online() or tmdb_cache_has(path, params):
+        return
+    raw = path + json.dumps(params or {}, sort_keys=True) + TMDB_LANG
+    h = hashlib.sha1(raw.encode()).hexdigest()
+    with _tc_lock:
+        if h in _tc_refreshing:
+            return
+        _tc_refreshing.add(h)
+
+    def run():
+        try:
+            _tc_fetch_store(path, params, h, CACHE_DIR / (h + ".json"))
+        except Exception:
+            pass
+        finally:
+            _tc_refreshing.discard(h)
+    _tc_pool.submit(run)
+
+
+TMDB_CACHE_MAX_MB = 300      # config "tmdb_cache_mb"; oldest-read entries go first
+
+
+def tmdb_cache_prune(max_bytes=None, max_age=120 * 86400):
+    """Keep the on-disk TMDB cache bounded: drop entries not refreshed for 4 months, then the oldest until it fits."""
+    if max_bytes is None:
+        try:
+            max_bytes = max(20, int(load_config().get("tmdb_cache_mb", TMDB_CACHE_MAX_MB))) * 1024 * 1024
+        except (TypeError, ValueError):
+            max_bytes = TMDB_CACHE_MAX_MB * 1024 * 1024
+    try:
+        ents = []
+        with os.scandir(CACHE_DIR) as it:
+            for e in it:
+                try:
+                    st = e.stat()
+                except OSError:
+                    continue
+                if ".tmp" in e.name:
+                    if time.time() - st.st_mtime > 3600:
+                        os.unlink(e.path)
+                    continue
+                if e.name.endswith(".json"):
+                    ents.append((st.st_mtime, st.st_size, e.path, e.name[:-5]))
+    except OSError:
+        return {"files": 0, "bytes": 0, "removed": 0}
+    ents.sort()
+    total = sum(x[1] for x in ents)
+    now, removed = time.time(), 0
+    for mt, size, path_, h in ents:
+        if total <= max_bytes and now - mt < max_age:
+            break
+        try:
+            os.unlink(path_)
+        except OSError:
+            continue
+        with _tc_lock:
+            _tc_mem.pop(h, None)
+        total -= size
+        removed += 1
+    return {"files": len(ents) - removed, "bytes": total, "removed": removed}
 
 
 def img(path, size):
@@ -2433,6 +2575,8 @@ def catalog_row_page(key, page):
         return {"title": title, "results": items, "page": page, "total_pages": total}
     d = tmdb_cached(path, {**params, "page": page})
     total = min(int(d.get("total_pages") or 1), 500)
+    if page < total:   # the page after this one is what the row asks for next: have it cached by then
+        tmdb_prefetch(path, {**params, "page": page + 1})
     return {"title": title, "results": norm_list(d.get("results"), kind, 40), "page": page, "total_pages": total}
 
 
@@ -2761,7 +2905,11 @@ _hero_lock = threading.Lock()
 _hero_pool = concurrent.futures.ThreadPoolExecutor(max_workers=6)
 
 
-def hero_candidates(page="home", limit=20):
+HERO_FILE = DATA / "hero_cache.json"
+_hero_rebuilding = set()
+
+
+def hero_candidates(page="home", limit=20, _building=False):
     """Popular, released titles that make a good hero: a trailer to play and a hero still (clean backdrop + logo or
     designed key art). Built from this week's trending list for the page's kind, in trending order. Details are
     cached by catalog_details, so after the first build this is instant; a cold build returns whatever finished
@@ -2770,8 +2918,26 @@ def hero_candidates(page="home", limit=20):
     now = time.time()
     with _hero_lock:
         c = _hero_cache.get(page)
-        if c and now - c["at"] < 1800 and c["items"]:
-            return c["items"]
+        if c is None:   # after a restart: last run's list from disk (shown at once, rebuilt in the background)
+            d = read_json(HERO_FILE).get(page) if HERO_FILE.exists() else None
+            if isinstance(d, dict) and d.get("items") and d.get("lang") == TMDB_LANG:
+                c = _hero_cache[page] = {"at": float(d.get("at") or 0), "items": d["items"]}
+        if c and c["items"]:
+            if now - c["at"] < 1800:
+                return c["items"]
+            if not _building and now - c["at"] < 14 * 86400:
+                if page not in _hero_rebuilding and net_online():
+                    _hero_rebuilding.add(page)
+
+                    def rebuild():
+                        try:
+                            hero_candidates(page, limit, _building=True)
+                        except Exception:
+                            pass
+                        finally:
+                            _hero_rebuilding.discard(page)
+                    threading.Thread(target=rebuild, daemon=True, name="hero-rebuild").start()
+                return c["items"]
     path = {"movies": "/trending/movie/week", "shows": "/trending/tv/week"}.get(page, "/trending/all/week")
     kind = {"movies": "movie", "shows": "tv"}.get(page)
     pool = []
@@ -2798,7 +2964,7 @@ def hero_candidates(page="home", limit=20):
                 out[k] = d[k]
         return out
     futs = [_hero_pool.submit(check, x) for x in ranked]
-    done, _ = concurrent.futures.wait(futs, timeout=4.0)
+    done, _ = concurrent.futures.wait(futs, timeout=60.0 if _building else 4.0)
     items = []
     for f in futs:   # keep popularity order
         if f in done:
@@ -2812,6 +2978,14 @@ def hero_candidates(page="home", limit=20):
     with _hero_lock:
         if len(done) == len(futs) or not (_hero_cache.get(page) or {}).get("items"):
             _hero_cache[page] = {"at": now if len(done) == len(futs) else now - 1500, "items": items}
+            if items and len(done) == len(futs):
+                try:
+                    allp = read_json(HERO_FILE) if HERO_FILE.exists() else {}
+                    allp = allp if isinstance(allp, dict) else {}
+                    allp[page] = {"at": now, "lang": TMDB_LANG, "items": items}
+                    write_json(HERO_FILE, allp)
+                except Exception:
+                    pass
     return items
 
 
@@ -2829,7 +3003,12 @@ def trailer_candidates(k, tid, d=None):
         except (Offline, NoKey, ValueError, urllib.error.HTTPError, OSError):
             return []
     if len(_rank_videos(pool, orig)) < 3:
-        pool += fetch(f"/{k}/{tid}/videos", ",".join(x for x in ("en", "null", orig) if x))
+        vp = {"include_video_language": ",".join(x for x in ("en", "null", orig) if x)}
+        if _rank_videos(pool, orig) and not tmdb_cache_has(f"/{k}/{tid}/videos", vp):
+            # one or two trailers are enough to open the details window now; the wider list is fetched for next time
+            tmdb_prefetch(f"/{k}/{tid}/videos", vp)
+        else:
+            pool += fetch(f"/{k}/{tid}/videos", vp["include_video_language"])
     if not _rank_videos(pool, orig):
         pool += fetch(f"/{k}/{tid}/videos", "")            # any language at all
     if not _rank_videos(pool, orig) and k == "tv":
@@ -3026,8 +3205,32 @@ def _art_path(k, tid):
     return CACHE_DIR / (hashlib.sha1(raw.encode()).hexdigest() + ".json")
 
 
+_art_inflight = {}
+_art_inflight_lock = threading.Lock()
+
+
 def title_art(kind, tid):
-    """{logo, backdrop, backdropText} for a TMDB title (disk-cached 14 days)."""
+    """{logo, backdrop, backdropText} for a TMDB title (disk-cached 14 days). Lookups for the same title that overlap
+    (the warm-up, a card on screen asking again) share one piece of work instead of repeating the calls."""
+    key = ("tv" if kind in ("show", "tv") else "movie", int(tid))
+    with _art_inflight_lock:
+        ev = _art_inflight.get(key)
+        mine = ev is None
+        if mine:
+            ev = _art_inflight[key] = {"done": threading.Event(), "val": {}}
+    if not mine:
+        ev["done"].wait(30)
+        return ev["val"]
+    try:
+        ev["val"] = _title_art(kind, tid)
+        return ev["val"]
+    finally:
+        ev["done"].set()
+        with _art_inflight_lock:
+            _art_inflight.pop(key, None)
+
+
+def _title_art(kind, tid):
     k = "tv" if kind in ("show", "tv") else "movie"
     try:
         im = tmdb_cached(f"/{k}/{int(tid)}/images", ART_PARAMS, ttl=14 * 86400)
@@ -3597,7 +3800,7 @@ def fanart_status():
     return {"fanart": bool(fanart_key() or fanart_client_key()), "apiKey": bool(fanart_key()), "clientKey": bool(fanart_client_key())}
 
 
-def batch_art(ids, wait=6.0):
+def batch_art(ids, wait=6.0, early=None, pending=None):
     """ids like ["movie:603", "show:1399", "lib:<library title id>"] (max 40) -> {id: art_entry + card fields}.
     Cached ones come back instantly; uncached ones are fetched 16 at a time and whatever finishes within
     `wait` seconds is returned (the rest arrive on the next call, already cached). Offline: cache only, instantly."""
@@ -3629,11 +3832,19 @@ def batch_art(ids, wait=6.0):
     if todo and net_online() and clean_key(load_config().get("tmdb_api_key", "")):
         ex = concurrent.futures.ThreadPoolExecutor(max_workers=16)   # cards on screen wait on this: ~3x faster than 6
         futs = {ex.submit(title_art, *want[i]): i for i in todo}
-        try:
-            for f in concurrent.futures.as_completed(futs, timeout=wait):
-                out[futs[f]] = art_entry(f.result() or {})
-        except concurrent.futures.TimeoutError:
-            pass
+        t0, left = time.time(), set(futs)
+        while left:
+            el = time.time() - t0
+            if el >= wait or (early is not None and el >= early and len(left) < len(futs)):
+                break     # early: don't hold 39 finished cards back for one slow lookup; the page asks again for the rest
+            done, left = concurrent.futures.wait(left, timeout=min(0.25, wait - el), return_when=concurrent.futures.FIRST_COMPLETED)
+            for f in done:
+                try:
+                    out[futs[f]] = art_entry(f.result() or {})
+                except Exception:
+                    out[futs[f]] = art_entry({})
+        if pending is not None:
+            pending.extend(futs[f] for f in left)
         ex.shutdown(wait=False)
     elif todo:   # offline / no key: whatever TMDB art is cached, even without fanart
         for i in todo:
@@ -4345,6 +4556,96 @@ def _missing_warmer():
         except Exception:
             pass
         time.sleep(24 * 3600)
+
+
+WARM = {"runs": 0, "last": 0.0, "secs": 0.0, "details": 0, "busy": 0.0}
+
+
+def _warm_yield():
+    """The warm-up only works while nobody is using the app (Python runs one thread at a time: warming during a page
+    load would slow that page down, which is the opposite of the point)."""
+    time.sleep(0.15)
+    for _ in range(400):
+        if time.time() - WARM["busy"] > 2.0:
+            return
+        time.sleep(0.3)
+
+
+def _catalog_warm_once(first=False):
+    """Have the catalogue ready before anyone asks: the three pages' rows and hero lists, and the details of every
+    library title and list item (what the details window and hover cards need). Everything goes through the
+    stale-while-revalidate cache, so entries that are still fresh cost nothing and expired ones refresh quietly."""
+    if not clean_key(load_config().get("tmdb_api_key", "")) or not net_online():
+        return
+    t0 = time.time()
+    for page in ("home", "movies", "shows"):
+        _warm_yield()
+        try:
+            catalog_rows(page)
+        except Exception:
+            pass
+    for page in ("home", "movies", "shows"):
+        _warm_yield()
+        try:
+            hero_candidates(page, _building=not _hero_cache.get(page) and not HERO_FILE.exists())
+        except Exception:
+            pass
+    try:   # page 2 of every row (what a row asks for as soon as it is on screen) and the Available + Recommended rows
+        reg = row_registry()
+        for key in dict.fromkeys(k for page in ("home", "movies", "shows") for k in page_keys(page)):
+            if key in reg and key != COMING_SOON and key not in NEW_ROWS and not reg[key][4]:
+                _warm_yield()
+                try:
+                    catalog_row_page(key, 2)     # through the normal path, so its cards' artwork gets warmed too
+                except Exception:
+                    pass
+        _warm_yield()
+        available_rows("home")
+    except Exception:
+        pass
+    keys = []
+    try:
+        for t in scan_library()["titles"]:
+            if t.get("tmdbId"):
+                keys.append(("show" if t["type"] == "show" else "movie", int(t["tmdbId"])))
+    except Exception:
+        pass
+    try:
+        for f in sorted(STATE_DIR.glob("*.json")):
+            for lst in (read_json(f).get("lists") or []):
+                for it in lst.get("items") or []:
+                    m = re.match(r"tmdb:(movie|show|tv):(\d+)$", str(it.get("key") or ""))
+                    if m:
+                        keys.append(("movie" if m.group(1) == "movie" else "show", int(m.group(2))))
+    except Exception:
+        pass
+    n = 0
+    for kind, tid in list(dict.fromkeys(keys))[:600]:
+        if not net_online():
+            break
+        _warm_yield()      # also keeps this far below TMDB's rate limit
+        try:
+            catalog_details(kind, tid)
+            n += 1
+        except Exception:
+            pass
+    try:
+        tmdb_cache_prune()
+    except Exception:
+        pass
+    WARM.update(runs=WARM["runs"] + 1, last=time.time(), secs=round(time.time() - t0, 1), details=n)
+
+
+def _catalog_warmer():
+    time.sleep(4)
+    first = True
+    while True:
+        try:
+            _catalog_warm_once(first)
+        except Exception as e:
+            print("  ! catalogue warm-up:", e)
+        first = False
+        time.sleep(6 * 3600)
 
 
 def tmdb_fetch(title_id, tmdb_id=None):
@@ -7635,6 +7936,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         url = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(url.path)
+        if path.startswith("/api/") and path not in ("/api/status", "/api/perf", "/api/stream", "/api/bars/playing"):
+            WARM["busy"] = time.time()      # someone is browsing: the background warm-up steps aside
         try:
             if path == "/api/library/sizes":   # per-title / per-episode file sizes for Library → Select
                 if not self.can_manage():
@@ -7693,6 +7996,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not self.can_manage():
                     return self.send_error_json(403, "Remote access is set up on the computer running Nimbus.")
                 return self.send_json(nimbus_remote.status())
+            if path == "/api/perf":   # debugging slow pages: recent TMDB calls, cache and warm-up state (host only)
+                if not self.is_local_host():
+                    return self.send_error_json(403, "Host only")
+                return self.send_json({"tmdb": {"calls": TMDB_TIMING["calls"], "avgMs": round(TMDB_TIMING["ms"] / max(1, TMDB_TIMING["calls"])),
+                                                "recent": list(TMDB_TIMING["log"])[-60:]},
+                                       "cacheEntriesInMemory": len(_tc_mem), "warm": WARM,
+                                       "librarySecs": round(_main_scan.get("secs", 0.0), 3)})
             if path == "/api/fanart/config":
                 return self.send_json(fanart_status())
             if path == "/api/backup":   # download a backup zip (host only; keys only when asked)
@@ -7797,6 +8107,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 q_ = urllib.parse.parse_qs(url.query)
                 ids = [x for x in qs_get(url, "ids").split(",") if x]
                 ids += ["lib:" + x for x in q_.get("lib", []) if x]     # library ids may contain commas: ?lib=<id>&lib=<id>
+                if qs_get(url, "early") == "1":   # newer pages: finished cards come back at once, the rest are listed as pending
+                    pend = []
+                    art_ = batch_art(ids, early=0.9, pending=pend)
+                    return self.send_json({"art": art_, "pending": pend})
                 return self.send_json(batch_art(ids))
             if path == "/api/library":
                 lib = scan_library()
@@ -8526,6 +8840,8 @@ def main():
     start_encoder()
     start_recs()
     threading.Thread(target=_missing_warmer, daemon=True, name="missing-warmer").start()
+    if os.environ.get("NIMBUS_NO_WARM") != "1":
+        threading.Thread(target=_catalog_warmer, daemon=True, name="catalog-warmer").start()
     MOVIES.mkdir(parents=True, exist_ok=True)
     SHOWS.mkdir(parents=True, exist_ok=True)
     host = "0.0.0.0" if "--lan" in sys.argv else "127.0.0.1"
