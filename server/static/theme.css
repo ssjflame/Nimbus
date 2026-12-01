@@ -1,8 +1,11 @@
 /* Colour scheme picker (theme.js). Everything here reads the theme tokens, so the picker previews itself live. */
 
-/* Puff wordmark follows the accent hue (Mono = greyscale). The intro adds its own drop-shadow, so chain it. */
+/* Standard wordmark follows the accent hue (Mono = greyscale). The intro adds its own drop-shadow, so chain it. */
 .logo .wordmark, .gate-logo .wordmark { filter: var(--logo-filter, none); }
 .intro-logo .wordmark { filter: var(--logo-filter, none) drop-shadow(0 10px 40px rgba(var(--accent-rgb), .35)); }
+/* Window logo is a picture of the sky: real colours, never hue-rotated (Mono still greys it) */
+html[data-logo="window"] .logo .wordmark, html[data-logo="window"] .gate-logo .wordmark { filter: var(--logo-filter-window, none); }
+html[data-logo="window"] .intro-logo .wordmark { filter: var(--logo-filter-window, none) drop-shadow(0 10px 40px rgba(94, 160, 255, .35)); }
 
 .th-panel { display: grid; gap: 18px; max-width: 720px; }
 .th-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px; }
