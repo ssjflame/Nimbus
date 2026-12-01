@@ -606,11 +606,21 @@ def _request_profile(h, url=None):
                 pid = ""
         p = _profile(pid) if re.fullmatch(r"p\d{1,12}", pid or "") else None
         u = _user(h)
-        if p is not None and u is not None and p.get("owner") not in (None, u["id"]):
+        if p is not None and u is not None and p.get("owner") not in (None, u["id"]) and not _given(h, p):
             p = None
         out = (p["id"] if p else None, False)
     h._pc_profile = out
     return out
+
+
+def _given(h, p):
+    """A profile of another account that this device was given (handoff.py): its limits still apply here."""
+    try:
+        import handoff
+        a = getattr(h, "auth", None)
+        return bool(a is not None and a.device is not None and handoff.may_use(a, p["id"]))
+    except Exception:
+        return False
 
 
 def begin(h):
@@ -1134,7 +1144,7 @@ def _enter(h, url, body):
     if p is None:
         raise ValueError("Unknown profile")
     u = _user(h)
-    if u is not None and p.get("owner") != u["id"]:
+    if u is not None and p.get("owner") != u["id"] and not _given(h, p):
         raise PermissionError("That profile belongs to someone else")
     dev = device_key(h)
     cur = locked_profile(dev)

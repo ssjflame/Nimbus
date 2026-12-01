@@ -7848,6 +7848,22 @@ def stream_post(h, path):
 nimbus_diag.init_log(DATA)
 accounts.init(DATA, brand=BRAND, version=APP_VERSION, port=lambda: _SERVING_PORT[0], load_profiles=load_profiles,
               save_profiles=save_profiles, profile_lock=STATE_LOCK, drop_profile=_drop_profile)
+# profiles on devices, hand-off codes, roaming profiles (handoff.py)
+import handoff as nimbus_handoff  # noqa: E402
+
+
+def _new_profile_id(everyone):
+    pid = "p" + str(int(time.time() * 1000))[-9:]
+    while any(p["id"] == pid for p in everyone):
+        pid = "p" + str(int(pid[1:]) + 1)[-9:]
+    return pid
+
+
+nimbus_handoff.init(DATA, accounts=accounts, avatars=nimbus_avatars, load_profiles=load_profiles, save_profiles=save_profiles,
+                    profile_lock=STATE_LOCK, sync_pull=lambda pid, since, limit: sync_pull(pid, since, limit),
+                    sync_push=lambda pid, body: sync_push(pid, body), new_profile_id=_new_profile_id,
+                    clean_name=lambda v: re.sub(r"[\x00-\x1f<>]", "", str(v if v is not None else "")).strip()[:20],
+                    colors=AVATAR_COLORS, faces=AVATAR_FACES, max_profiles=accounts.MAX_PROFILES_PER_ACCOUNT)
 # linked servers (linked.py): from here on scan_library() also returns the titles of every linked server
 scan_library = linked.init(sys.modules[__name__], DATA, accounts, nimbus_remote, lambda: _SERVING_PORT[0])
 try:   # two-factor sign-in, new-device notices, session origins (security.py; accounts.py calls into it)
@@ -8204,6 +8220,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         nimbus_presence.note(self, path)   # who is connected / streaming right now (presence.py)
         if linked.route(self, url, path):   # /linked/<server>/..., /api/link/..., calls about a video on a linked server
             return
+        if nimbus_handoff.route(self, url, path):   # a device's profiles, hand-off codes, profile export (handoff.py)
+            return
         if path.startswith("/api/") and path not in ("/api/status", "/api/perf", "/api/stream", "/api/bars/playing"):
             WARM["busy"] = time.time()      # someone is browsing: the background warm-up steps aside
         try:
@@ -8447,8 +8465,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(data)
                 return
             if path == "/api/profiles":
-                owner = accounts.profile_owner(self)   # with accounts: only the signed-in person's profiles
-                return self.send_json({"profiles": [p for p in load_profiles() if not owner or p.get("owner") == owner]})
+                # with accounts: the signed-in person's profiles, narrowed or widened for this device (handoff.py)
+                return self.send_json({"profiles": nimbus_handoff.visible(self)})
             if path == "/api/subs/config":
                 return self.send_json(subs_config())
             if path == "/api/subs/search":
@@ -8537,7 +8555,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
                 try:
                     lim = int(qs.get("limit") or 0)
-                    return self.send_json(sync_pull(qs.get("p"), qs.get("since"), lim))
+                    out = sync_pull(qs.get("p"), qs.get("since"), lim)
+                    if qs.get("portable") == "1":   # roaming profiles: only what travels between servers
+                        out["changes"] = [c for c in out["changes"] if nimbus_handoff.is_portable(c.get("k"))]
+                        out["portable"] = True
+                    return self.send_json(out)
                 except ValueError as e:
                     return self.send_error_json(400, str(e))
             if path == "/api/play":
@@ -8673,6 +8695,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = url.path
         nimbus_presence.note(self, path)
         if linked.route(self, url, path):
+            return
+        if nimbus_handoff.route(self, url, path):
             return
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         try:
@@ -8894,11 +8918,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if body.get("action") == "delete" and not owner and not self.can_manage():
                     # public visitors (Tailscale Funnel) can make and use profiles, but never wipe someone's progress
                     return self.send_error_json(403, "Profiles can only be deleted on the computer running " + BRAND)
+                try:
+                    nimbus_handoff.check_profile_action(self, body)   # a device limited to chosen profiles (handoff.py)
+                except PermissionError as e_:
+                    return self.send_error_json(403, str(e_))
+                had_ = {p_["id"] for p_ in load_profiles()}
                 res_ = profile_action(body, owner)
                 if body.get("action") == "delete":
                     nimbus_parental.forget_profile(body.get("id"))
                     nimbus_limits.forget_profile(body.get("id"))
-                return self.send_json(res_)
+                return self.send_json(nimbus_handoff.after_profile_action(self, body, res_, had_))
             if path == "/api/state":
                 if n > 2_000_000:
                     raise ValueError("Too big")
