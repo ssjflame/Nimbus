@@ -906,6 +906,9 @@ Auth is the normal gate (header, cookie or `?t=`); a `?t=` on a playlist request
 - `GET /api/stream/settings` → `{lanDefault, remoteDefault, maxConcurrent, hardware, maxTempMB, caps}`; `POST` (host / manage) saves any of them.
 - `GET /api/stream/status` (manage) → sessions, temp size.
 
+Parental controls: `start` and `qualities` follow the same rule as playing the file (403 `Not available on this profile`); send
+`?p=<profile id>` on both, like other per-profile calls. Segment URLs are tied to the unguessable session id.
+
 ExoPlayer: `HlsMediaSource` on the master URL with the bearer header on the data source (or `?t=`); to change quality call
 start again with the same `client` and `start` = current position. Idle streams stop converting after 45 s and resume on the next request.
 HDR sources are tone-mapped to SDR (needs an ffmpeg with zscale; without it colours are flat). `hardware` uses VideoToolbox on macOS.
