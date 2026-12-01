@@ -43,12 +43,14 @@ jobs:
           cd compat
           NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 acct_tests.py 2>&1 | tee ../compat.log
       - name: Library scan - the Rust server against the Python server on the same folders
+        if: success() || failure()
         run: |
           set -o pipefail
           cd compat
           python3 lib_fixture.py golden && git diff --exit-code -- lib_golden.json lib_manifest.json
           NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 lib_diff.py 2>&1 | tee -a ../compat.log
       - name: Profiles, state, ratings and lists - the same requests to both servers
+        if: success() || failure()
         run: |
           set -o pipefail
           cd compat
