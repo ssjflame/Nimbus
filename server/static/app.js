@@ -2,7 +2,7 @@
    Nimbus – personal streaming front end
    Change the name here if you want your own brand:                    */
 const BRAND = "Nimbus";
-const APP_VERSION = 11;   // must match APP_VERSION in server.py
+const APP_VERSION = 12;   // must match APP_VERSION in server.py
 const WORDMARK = BRAND.toUpperCase();   // text fallback for the name
 /* Brand artwork lives in ONE place: swap these files (or paths) to change the logo everywhere —
    nav, profile screen, intro and the browser-tab icons. */
