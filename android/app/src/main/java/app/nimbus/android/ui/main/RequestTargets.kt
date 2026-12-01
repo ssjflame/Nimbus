@@ -15,7 +15,7 @@ import kotlinx.serialization.json.JsonObject
 
 /** Request statuses as people read them (same words as the web page). */
 fun requestStatusLabel(s: String?): String = when (s) {
-    "available" -> "Ready"; "approved" -> "Approved"; "declined" -> "Declined"; "sending" -> "Waiting to send"; "cancelled" -> "Cancelled"; else -> "Waiting"
+    "available" -> "Ready"; "approved" -> "Approved"; "declined" -> "Declined"; "sending" -> "Waiting to send"; "cancelled" -> "Cancelled"; "pending" -> "Waiting"; else -> "Waiting"
 }
 fun requestOpen(s: String?) = s == "pending" || s == "approved" || s == "sending"
 

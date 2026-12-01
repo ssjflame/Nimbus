@@ -418,7 +418,7 @@
       else if (a === "remove") await api("DELETE", "/" + encodeURIComponent(r.id));
       else await api("PATCH", "/" + encodeURIComponent(r.id), { status: a });
       await refresh(); rerender();
-    } catch (err) { flash(err.message); }
+    } catch (err) { flash(err.message); try { await refresh(); rerender(); } catch {} }   // show what the server now says
   }
   function renderPage(app) {
     const wrap = h(`<div class="rows page-top fade-in rq-page"><div class="rq-pagehead"><div><h1 class="page-title">Requests</h1><p class="page-sub"></p></div><div class="rq-tools"></div></div><div class="page-body"></div></div>`);

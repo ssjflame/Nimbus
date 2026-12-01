@@ -209,9 +209,25 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
     /** Where this person can send a request: this server first ("local"), then linked servers that take requests. */
     suspend fun requestTargets(): List<JsonObject> = try { get("/api/requests/targets")["targets"].arr().mapNotNull { it.obj() } } catch (e: ApiException) { emptyList() }
     /** Take a request back on some servers (ids from the row's "targets"), or everywhere when [targets] is null. */
-    suspend fun cancelRequest(id: String, targets: List<String>? = null): JsonObject = post("/api/requests/${enc(id)}/cancel", buildJsonObject {
-        if (targets == null) put("all", true) else put("targets", JsonArray(targets.map { JsonPrimitive(it) }))
-    })
+    suspend fun cancelRequest(id: String, targets: List<String>? = null): JsonObject {
+        try {
+            return post("/api/requests/${enc(id)}/cancel", buildJsonObject {
+                if (targets == null) put("all", true) else put("targets", JsonArray(targets.map { JsonPrimitive(it) }))
+            })
+        } catch (e: ApiException) {
+            // A server from before per-server cancel (v0.2.0 and older) has no /cancel: it read the call as an approval
+            // ("Unknown status." / "Only people who can add…") or doesn't know it. There, withdrawing is a DELETE.
+            if (!cancelMissing(e)) throw e
+            if (targets != null && targets.any { it != "local" })
+                throw ApiException(409, "This server needs updating to cancel on other servers. Update Nimbus on it, or cancel everywhere.")
+            try { return delete("/api/requests/${enc(id)}") } catch (e2: ApiException) {
+                throw ApiException(e2.code, "Couldn't cancel: ${e2.message}. Updating Nimbus on the server may fix this.")
+            }
+        }
+    }
+    private fun cancelMissing(e: ApiException): Boolean = e.code == 404 || e.code == 405 ||
+        (e.code == 400 && (e.message ?: "").contains("Unknown status", ignoreCase = true)) ||
+        (e.code == 403 && (e.message ?: "").contains("answer requests", ignoreCase = true))
     suspend fun delete(path: String): JsonObject = call(Request.Builder().url(baseUrl + path).delete().build())
     suspend fun deleteWithBody(path: String, body: JsonObject): JsonObject = call(Request.Builder().url(baseUrl + path).delete(Http.body(body)).build())
     /** Built-in avatar artwork: id -> absolute url (empty when the server has no avatar library yet). */

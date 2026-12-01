@@ -196,6 +196,25 @@ def main():
         ok("admin can remove a request", s == 200)
         s, j = R("GET", "/api/requests", token=mum)
         ok("removed for the member too", j["requests"] == [])
+
+        print("== cancelling (the phone's Cancel request)")
+        s, j = R("POST", "/api/requests", {"tmdbId": 811, "kind": "movie"}, token=mum); c1 = j["request"]["id"]
+        s, j = R("POST", "/api/requests/%s/cancel" % c1, {"all": True}, token=bro)
+        ok("someone else can't cancel a member's request", s in (403, 404) and any(r["id"] == c1 for r in R("GET", "/api/requests", token=mum)[1]["requests"]), (s, j))
+        s, j = R("POST", "/api/requests/%s/cancel" % c1, {"all": True}, token=mum)
+        ok("member cancels their own (everywhere)", s == 200 and "local" in (j.get("cancelled") or []), (s, j))
+        s, j = R("GET", "/api/requests", token=mum)
+        ok("gone from the member's list (no 'Unknown status')", all(r["id"] != c1 or r["status"] == "cancelled" for r in j["requests"]), j)
+        s, j = R("POST", "/api/requests/%s/cancel" % c1, {"all": True}, token=mum)
+        ok("cancelling twice is harmless", s in (200, 404), (s, j))
+        s, j = L("POST", "/api/requests", {"tmdbId": 812, "kind": "movie"}); c2 = j["request"]["id"]
+        s, j = L("POST", "/api/requests/%s/cancel" % c2, {"targets": ["local"]})
+        ok("owner cancels on this server only", s == 200 and j.get("cancelled") == ["local"], (s, j))
+        s, j = R("POST", "/api/requests", {"tmdbId": 813, "kind": "movie"}, token=mum); c3 = j["request"]["id"]
+        s, j = R("DELETE", "/api/requests/" + c3, token=mum)
+        ok("older apps: DELETE still withdraws (what the phone falls back to on an older server)", s == 200, (s, j))
+        s, j = R("POST", "/api/requests/%s/cancel" % "r999999", {"all": True}, token=mum)
+        ok("unknown request -> 404", s == 404, (s, j))
     finally:
         H.stop_all()
     print("\n%d passed, %d failed" % (PASS, FAIL))
