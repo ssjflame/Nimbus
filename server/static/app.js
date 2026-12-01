@@ -5798,6 +5798,7 @@ function manageSettings(body) {
   window.NimbusProwlarr?.mountSettings(fa.closest(".set-card"), MANAGE_PARAMS.get("section") === "prowlarr");
   window.NimbusRemote?.mountSettings(body.querySelector(".set-card:last-of-type"));
   window.NimbusSecurity?.mountSettings(body);   // two-factor, sessions, recent sign-ins (security.js)
+  window.NimbusParental?.mountSettings(body.querySelector(".set-card:last-of-type"));
   const faState = (j) => {
     faChip.innerHTML = j.fanart ? `<span class="chip-ok">● fanart.tv on</span>` : `<span class="chip-na">off</span>`;
     fa.querySelectorAll(".fa-k").forEach((s) => { s.innerHTML = j[s.dataset.k] ? `<span class="chip-ok">saved</span>` : ""; });
@@ -5922,6 +5923,7 @@ async function loadProfiles() {
 }
 let BOOT_STATE = null;
 async function selectProfile(p, quiet) {
+  if (window.NimbusParental && !(await NimbusParental.enter(p))) return;   // a PIN-locked profile wasn't left
   if (!quiet) SFX.select();
   flushState();
   PROFILE = p;
@@ -6043,6 +6045,7 @@ function profileEditor(p) {
   };
   g.querySelector(".ed-name").onkeydown = (e) => { if (e.key === "Enter") g.querySelector('[data-a="save"]').click(); };
   document.body.append(g);
+  window.NimbusParental?.mountEditor(g, p, draft);   // Kids switch, rating limit, PIN (parental.js)
   setTimeout(() => g.querySelector(".ed-name").focus(), 50);
 }
 // avatar menu in the nav
