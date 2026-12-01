@@ -80,6 +80,15 @@ enum BridgeScripts {
           return { url: abs(s.url), label: s.label || s.lang || "Subtitles", lang: s.lang || "", offset: +s.offset || 0, path: s.path || "" };
         });
       }
+      function epProgress(path) {
+        try {
+          var pr = typeof getProg === "function" ? getProg(path) : null;
+          return pr && pr.d ? { t: +pr.t || 0, d: +pr.d || 0, done: !!pr.done } : null;
+        } catch (e) { return null; }
+      }
+      function isRemote(t) {
+        try { var f = typeof folderOf === "function" ? folderOf(t) : null; return !!(f && f.remote); } catch (e) { return false; }
+      }
       function item(t, e) {
         var path = e ? e.videoPath : t.videoPath;
         if (!path) return null;
@@ -92,6 +101,8 @@ enum BridgeScripts {
           season: e ? e.season : null, episode: e ? e.episode : null, episodeTitle: e ? (e.title || null) : null,
           thumb: e && e.thumb ? abs(e.thumb) : null,
           localPath: (e ? e.localPath : t.localPath) || null,
+          overview: e ? (e.description || null) : null, runtime: e ? (e.runtime || null) : null,
+          progress: epProgress(path), remote: isRemote(t),
           skipIntro: (e && e.skipIntro) || t.skipIntro || null,
           subtitles: subs(e || t)
         };

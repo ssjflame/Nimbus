@@ -84,6 +84,18 @@ final class PlayerWindowManager: NSObject {
         // screen on and off, and a held Esc closed the player and then whatever was open behind it.
         if event.isARepeat, ![123, 124, 125, 126].contains(event.keyCode), !model.showTrackMenu { return nil }
         model.poke()
+        if model.showEpisodes {                                  // the Episodes panel is open: it gets these keys
+            switch event.keyCode {
+            case 53:                                             // Esc closes the panel, not the player
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showEpisodes = false }
+                return nil
+            case 125: model.moveEpisodeSelection(by: 1); return nil    // ↓
+            case 126: model.moveEpisodeSelection(by: -1); return nil   // ↑
+            case 36, 76:                                         // Return / Enter plays the highlighted episode
+                if model.episodeSelection != nil { model.activateEpisodeSelection(); return nil }
+            default: break
+            }
+        }
         if model.showTrackMenu {                                 // the settings panel is open: it gets the keys
             if event.keyCode == 53 {                             // Esc closes the panel, not the player
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showTrackMenu = false }
@@ -109,6 +121,9 @@ final class PlayerWindowManager: NSObject {
         case "j": model.seek(by: -10); return nil
         case "l": model.seek(by: 10); return nil
         case "n": if model.hasNext { model.playNext() }; return nil
+        case "e":                                                // Episodes panel (shows)
+            if model.hasEpisodes { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.toggleEpisodes() } }
+            return nil
         case "z": model.cycleViewMode(); return nil              // Fit → Zoom → Fill
         case "s":
             if model.skipLabel != nil {
