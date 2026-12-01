@@ -350,15 +350,13 @@
         menuBtn.onclick = (e) => { e.stopPropagation(); listMenu(l, menuBtn, i, fill); };
         body.append(row);
       });
-      const liked = Object.keys(STATE.likes || {}).filter((k) => STATE.likes[k]).map(getAny).filter(Boolean);
-      const lr = liked.length ? rowEl("Rated 8+", liked, { key: "liked", mark: true }) : null;
-      if (lr) body.append(lr);
+      // Ratings live on the Ratings tab now; no automatic "Rated 8+" row here.
     };
     wrap._fill = fill;
     wrap.querySelector(".ls-create").onclick = () => editDialog(null, fill);
     app.append(wrap);
     fill();
-    const ids = [...lists().flatMap((l) => l.items.map((x) => x.key)), ...Object.keys(STATE.likes || {})];
+    const ids = lists().flatMap((l) => l.items.map((x) => x.key));
     if (typeof resolveIds === "function") resolveIds(ids).then((n) => { if (n && document.body.contains(wrap)) fill(); });
     // pull the server copy too, in case another device changed the lists
     if (PROFILE) fetch("/api/lists?p=" + encodeURIComponent(PROFILE.id), { cache: "no-store" }).then((r) => r.json())
