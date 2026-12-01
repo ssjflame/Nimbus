@@ -5,12 +5,22 @@ import AppKit
 struct PlayerView: View {
     @ObservedObject var model: PlayerModel
     @ObservedObject private var theme = ThemeStore.shared
+    @State private var width: CGFloat = 1280
+
+    /// Docked side panels sit between the title bar and the control bar, flush with the right edge.
+    static let dockTop: CGFloat = 92
+    static let dockBottom: CGFloat = 112
+    /// Wide windows give the picture the rest of the width instead of covering it with the Episodes panel.
+    private var shrinkForEpisodes: Bool { model.showEpisodes && width >= 1400 }
 
     var body: some View {
         ZStack {
             Color.black
-            // Full player area, always: the controls below are overlays and never shrink the picture (Fit stays centred).
+            // The controls are overlays and never shrink the picture (Fit stays centred) — except the Episodes panel
+            // on a wide window, which takes its own column.
             MPVVideoView(model: model)
+                .padding(.trailing, shrinkForEpisodes ? EpisodesPanel.width : 0)
+                .animation(.spring(response: 0.32, dampingFraction: 0.9), value: shrinkForEpisodes)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) { model.toggleFullScreen() }
@@ -66,17 +76,33 @@ struct PlayerView: View {
                 Color.black.opacity(0.001)
                     .contentShape(Rectangle())
                     .onTapGesture { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showTrackMenu = false } }
+                // docked: flush right, just above the control bar, as tall as its content
                 VStack {
-                    Spacer()
+                    Spacer(minLength: Self.dockTop)
                     HStack {
                         Spacer()
                         TrackMenu(model: model)
                     }
                 }
-                .padding(.trailing, 24)
-                .padding(.bottom, 92)
-                .transition(.asymmetric(insertion: .scale(scale: 0.96, anchor: .bottomTrailing).combined(with: .opacity),
-                                        removal: .opacity))
+                .padding(.bottom, Self.dockBottom)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+                .zIndex(5)
+            }
+
+            if model.showQualityMenu {
+                Color.black.opacity(0.001)
+                    .contentShape(Rectangle())
+                    .onTapGesture { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showQualityMenu = false } }
+                VStack {
+                    if model.qualityMenuFromTop { Spacer().frame(height: Self.dockTop) } else { Spacer(minLength: Self.dockTop) }
+                    HStack {
+                        Spacer()
+                        QualityMenu(model: model)
+                    }
+                    if model.qualityMenuFromTop { Spacer(minLength: Self.dockBottom) }
+                }
+                .padding(.bottom, model.qualityMenuFromTop ? 0 : Self.dockBottom)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
                 .zIndex(5)
             }
 
@@ -85,18 +111,16 @@ struct PlayerView: View {
                 Color.black.opacity(0.001)
                     .contentShape(Rectangle())
                     .onTapGesture { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showEpisodes = false } }
-                    .padding(.top, 96)
-                    .padding(.bottom, 104)
+                    .padding(.top, Self.dockTop)
+                    .padding(.bottom, Self.dockBottom)
+                    .padding(.trailing, EpisodesPanel.width)
+                // docked: flush with the right edge, full height between the title bar and the control bar
                 HStack(alignment: .top, spacing: 0) {
                     Spacer(minLength: 0)
-                    VStack(spacing: 0) {
-                        EpisodesPanel(model: model)
-                        Spacer(minLength: 0)
-                    }
+                    EpisodesPanel(model: model)
                 }
-                .padding(.top, 14)
-                .padding(.trailing, 14)
-                .padding(.bottom, 104)
+                .padding(.top, Self.dockTop)
+                .padding(.bottom, Self.dockBottom)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
                 .zIndex(6)
             }
@@ -141,6 +165,11 @@ struct PlayerView: View {
         .onContinuousHover { phase in
             if case .active = phase { model.poke() }
         }
+        .background(GeometryReader { g in
+            Color.clear
+                .onAppear { width = g.size.width }
+                .onChange(of: g.size.width) { _, w in width = w }
+        })
         .preferredColorScheme(.dark)
         .ignoresSafeArea()
     }
@@ -150,6 +179,15 @@ struct PlayerView: View {
 
 private struct TopBar: View {
     @ObservedObject var model: PlayerModel
+
+    /// "4K · HDR10" → "HDR10": the resolution is on the Quality badge next to it.
+    private var hdrOnly: String? {
+        guard let l = model.hdrLabel else { return nil }
+        let parts = l.components(separatedBy: " · ")
+        let res: Set<String> = ["4K", "1080p", "720p"]
+        let rest = parts.filter { !res.contains($0) && !($0.hasSuffix("p") && Int($0.dropLast()) != nil) }
+        return rest.isEmpty ? nil : rest.joined(separator: " · ")
+    }
 
     var body: some View {
         HStack(alignment: .center, spacing: 18) {
@@ -171,13 +209,16 @@ private struct TopBar: View {
                 }
             }
             Spacer()
-            if let hdr = model.hdrLabel, !hdr.isEmpty {
+            if let hdr = hdrOnly, !hdr.isEmpty {
                 Text(hdr)
                     .font(.system(size: 11, weight: .bold))
                     .padding(.horizontal, 7).padding(.vertical, 3)
                     .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.5), lineWidth: 1))
                     .foregroundStyle(.white.opacity(0.85))
             }
+            // the resolution badge opens the Quality menu (same as the control-bar button)
+            QualityBadge(model: model, fromTop: true)
+                .opacity(model.showEpisodes ? 0 : 1)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 28)
@@ -248,23 +289,7 @@ private struct BottomArea: View {
                     .buttonStyle(IconButtonStyle()).help("Episodes (E)")
                 }
 
-                Menu {
-                    ForEach(model.availableViewModes, id: \.self) { mode in
-                        Button { model.applyViewMode(mode, announce: true) } label: {
-                            if mode == model.viewMode { Label(mode.label, systemImage: "checkmark") } else { Text(mode.label) }
-                        }
-                    }
-                } label: {
-                    Image(systemName: model.viewMode == .fit || model.viewMode == .original
-                          ? "rectangle.arrowtriangle.2.outward" : "rectangle.arrowtriangle.2.inward")
-                        .font(.system(size: 21))
-                } primaryAction: {
-                    model.cycleViewMode()
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Picture: \(model.viewMode.label) — click to cycle (Z), hold for options")
+                QualityBadge(model: model, fromTop: false)
 
                 Button {
                     withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { model.showTrackMenu.toggle() }
@@ -412,7 +437,7 @@ private struct TrackMenu: View {
     static let maxRows: CGFloat = 5.5
     static let width: CGFloat = 372
 
-    enum Tab: String, CaseIterable { case audio = "Audio", subtitles = "Subtitles", picture = "Picture", quality = "Quality" }
+    enum Tab: String, CaseIterable { case audio = "Audio", subtitles = "Subtitles", picture = "Picture" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -425,15 +450,7 @@ private struct TrackMenu: View {
                 .padding(.horizontal, 16).padding(.vertical, 12)
         }
         .frame(width: Self.width)
-        .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.elevated.opacity(0.78))
-            }
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.09), lineWidth: 1))
-        .shadow(color: .black.opacity(0.55), radius: 28, y: 12)
+        .dockedPanel()
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .focusable()
@@ -558,15 +575,6 @@ private struct TrackMenu: View {
             return grouped(model.audioGroups, open: showOtherAudio)
         case .picture:
             return model.availableViewModes.map { .view($0) }
-        case .quality:
-            let convert: [Row] = StreamQuality.allCases.map { .quality($0) }
-            let copies = model.versions
-            if copies.count > 1 {
-                let head: [Row] = [.note("Version · which copy plays")]
-                let list: [Row] = copies.map { .version($0) }
-                return head + list + [.note("Convert to · shrinks that copy as it streams")] + convert
-            }
-            return convert
         }
     }
 
@@ -742,12 +750,6 @@ private struct TrackMenu: View {
             Text(model.viewMode == .original
                  ? "Showing the picture exactly as encoded."
                  : "Z cycles Fit → Zoom → Fill. Cropping is display-only; your file is never changed.")
-                .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55))
-                .fixedSize(horizontal: false, vertical: true)
-        case .quality:
-            Text(model.streamQuality == .original
-                 ? "Playing the file exactly as it is. Pick a smaller size to have the server shrink it as it plays."
-                 : "The server is converting this as it plays. Your file is never changed.")
                 .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55))
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1136,7 +1138,7 @@ private struct EpisodesPanel: View {
                     .padding(.horizontal, 6)
                     .padding(.bottom, 8)
                 }
-                .frame(maxHeight: max(Self.rowHeight, CGFloat(rows.count) * (Self.rowHeight + 2) + 8))
+                .frame(maxHeight: .infinity)
                 .onAppear { proxy.scrollTo(model.request.current, anchor: .center) }
                 .onChange(of: model.episodeSelection) { _, sel in
                     if let sel { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(sel) } }
@@ -1149,11 +1151,8 @@ private struct EpisodesPanel: View {
             }
         }
         .frame(width: Self.width)
-        .background(Theme.elevated.opacity(0.92))
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.07), lineWidth: 1))
-        .shadow(color: .black.opacity(0.5), radius: 24, x: 0, y: 12)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .dockedPanel()
     }
 }
 
@@ -1262,6 +1261,190 @@ private struct EpisodeRow: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+// MARK: docked panels & quality
+
+/// Side panels (Episodes, Audio/Subtitles, Quality) sit flush with the right edge: solid blurred background, rounded
+/// only on the left, a soft shadow towards the picture.
+private struct DockedPanel: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 16, bottomLeadingRadius: 16, bottomTrailingRadius: 0,
+                                           topTrailingRadius: 0, style: .continuous)
+        content
+            .background(ZStack { shape.fill(.ultraThinMaterial); shape.fill(Theme.elevated.opacity(0.86)) })
+            .clipShape(shape)
+            .overlay(shape.stroke(Color.white.opacity(0.08), lineWidth: 1))
+            .shadow(color: .black.opacity(0.45), radius: 22, x: -8, y: 0)
+            .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
+    }
+}
+
+private extension View {
+    func dockedPanel() -> some View { modifier(DockedPanel()) }
+}
+
+/// "Auto · 720p" / "1080p" / "4K": shows what's playing and opens the Quality menu.
+private struct QualityBadge: View {
+    @ObservedObject var model: PlayerModel
+    @ObservedObject private var theme = ThemeStore.shared
+    let fromTop: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.88)) {
+                if model.showQualityMenu && model.qualityMenuFromTop == fromTop { model.showQualityMenu = false } else {
+                    model.qualityMenuFromTop = fromTop
+                    model.showQualityMenu = true
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(model.qualityBadge)
+                    .font(.system(size: 12.5, weight: .heavy))
+                    .lineLimit(1)
+                    .fixedSize()
+                if model.isConverting {
+                    Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 10, weight: .bold))
+                }
+            }
+            .foregroundStyle(model.isConverting ? model.accent : Color.white)
+            .padding(.horizontal, 9).frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.black.opacity(0.25)))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(model.isConverting ? model.accent : Color.white.opacity(0.6), lineWidth: 1.5))
+        }
+        .buttonStyle(IconButtonStyle())
+        .help(model.isConverting ? "\(model.qualityBadge) (converting) — Quality" : "Quality")
+    }
+}
+
+/// Compact, content-sized: Version (linked copies), Auto · live step, Highest available, the sizes this file allows,
+/// Data saver, and a link to this device's default in Settings. Changes never stop the picture when the server's
+/// adaptive session is playing (mpv switches variants).
+private struct QualityMenu: View {
+    @ObservedObject var model: PlayerModel
+    @ObservedObject private var theme = ThemeStore.shared
+
+    private var sourceHeight: Int {
+        switch model.sourceResLabel ?? "" {
+        case "4K": return 2160
+        case let s where s.hasSuffix("p"): return Int(s.dropLast()) ?? 0
+        default: return 0
+        }
+    }
+
+    private var sizes: [StreamQuality] {
+        let h = sourceHeight
+        return [.p1080, .p720, .p480].filter { q in
+            let qh = q == .p1080 ? 1080 : q == .p720 ? 720 : 480
+            return h == 0 || qh <= h + 40
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Quality").font(.system(size: 13, weight: .heavy))
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showQualityMenu = false }
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(Color.white.opacity(0.08)))
+                }
+                .buttonStyle(.plain).help("Close (Esc)")
+            }
+            .padding(.leading, 16).padding(.trailing, 10).padding(.top, 12).padding(.bottom, 4)
+
+            if model.versions.count > 1 {
+                header("Version")
+                ForEach(model.versions, id: \.path) { v in
+                    QualityRow(title: v.label, detail: v.selected ? "Playing" : nil, selected: v.selected, accent: model.accent) {
+                        model.showQualityMenu = false
+                        model.switchVersion(v)
+                    }
+                }
+                header("Convert to")
+            }
+            QualityRow(title: model.qualityTitle(.auto), detail: "Never buffers", selected: model.streamQuality == .auto,
+                       accent: model.accent) { pick(.auto) }
+            QualityRow(title: "Highest available", detail: (model.sourceResLabel.map { "\($0) · " } ?? "") + "the file itself",
+                       selected: model.streamQuality == .original, accent: model.accent) { pick(.original) }
+            ForEach(sizes, id: \.self) { q in
+                QualityRow(title: q.label, detail: q.detail.replacingOccurrences(of: "About ", with: "~"),
+                           selected: model.streamQuality == q, accent: model.accent) { pick(q) }
+            }
+            QualityRow(title: "Data saver", detail: "~1.4 Mbit/s", selected: model.streamQuality == .saver,
+                       accent: model.accent) { pick(.saver) }
+
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1).padding(.top, 6)
+            Button { model.openQualitySettings() } label: {
+                HStack(spacing: 4) {
+                    Text("Default for this device: \(model.deviceQualityName)")
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(model.accent)
+                .padding(.horizontal, 16).padding(.vertical, 11)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Settings → Playback")
+        }
+        .frame(width: 292)
+        .fixedSize(horizontal: false, vertical: true)
+        .dockedPanel()
+        .onKeyPress(.escape) {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showQualityMenu = false }
+            return .handled
+        }
+    }
+
+    private func header(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.system(size: 10.5, weight: .heavy)).kerning(0.8)
+            .foregroundStyle(.white.opacity(0.5))
+            .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 3)
+    }
+
+    private func pick(_ q: StreamQuality) {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showQualityMenu = false }
+        model.setStreamQuality(q)
+    }
+}
+
+/// One compact line: tick · title · dimmed detail on the right.
+private struct QualityRow: View {
+    let title: String
+    let detail: String?
+    let selected: Bool
+    let accent: Color
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark").font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(accent).opacity(selected ? 1 : 0).frame(width: 14)
+                Text(title).font(.system(size: 14, weight: selected ? .semibold : .regular)).lineLimit(1)
+                Spacer(minLength: 8)
+                if let detail {
+                    Text(detail).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 10).frame(height: 36)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(hover ? 0.07 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
     }
 }
 

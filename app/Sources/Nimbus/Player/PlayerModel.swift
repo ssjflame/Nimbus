@@ -96,6 +96,19 @@ final class PlayerModel: ObservableObject {
     private var autoCeilingUntil = Date.distantPast
     private var autoFillKbps: Double = 0               // fastest the buffer filled since the last load
     private let streamClient = "mac-" + UUID().uuidString
+    /// Auto sessions: the server's master-playlist variants, and mpv's video/sound track for each (by hls-bitrate).
+    /// A quality change between them is a `vid`/`aid` switch: the picture keeps playing, no loading screen.
+    private(set) var ladder: [StreamRendition] = []
+    private var ladderVideo: [(id: Int, bw: Int)] = []
+    private var ladderAudio: [(id: Int, bw: Int)] = []
+    private var ladderWant: StreamQuality?             // the step to select once mpv has listed the variants
+    /// "4K", "1080p"… of the file itself (for the Quality badge).
+    @Published var sourceResLabel: String?
+    /// The compact Quality menu (control-bar badge or the top-right badge).
+    @Published var showQualityMenu = false {
+        didSet { if showQualityMenu { if showTrackMenu { showTrackMenu = false }; if showEpisodes { showEpisodes = false } } }
+    }
+    @Published var qualityMenuFromTop = false
     @Published var osdText: String?
     private var osdTimer: Timer?
     /// Black bars burned into the image (e.g. a 2.39:1 film in a 16:9 file), detected once per file.
@@ -120,6 +133,7 @@ final class PlayerModel: ObservableObject {
         didSet {
             if !showTrackMenu && subFinder != .closed { subFinder = .closed }
             if showTrackMenu && showEpisodes { showEpisodes = false }
+            if showTrackMenu && showQualityMenu { showQualityMenu = false }
         }
     }
     /// Subtitles tab → "Download subtitles…" (OpenSubtitles / SubDL through the Nimbus server).
@@ -129,7 +143,7 @@ final class PlayerModel: ObservableObject {
     @Published var nextCountdown: Double?        // seconds left before auto-playing the next episode
     /// The Episodes side panel (shows only): open state, the season it lists, and the keyboard highlight
     /// (an index into `request.items`).
-    @Published var showEpisodes = false { didSet { if showEpisodes { showTrackMenu = false } else { episodeSelection = nil } } }
+    @Published var showEpisodes = false { didSet { if showEpisodes { showTrackMenu = false; showQualityMenu = false } else { episodeSelection = nil } } }
     @Published var episodeSeason: Int?
     @Published var episodeSelection: Int?
     /// Positions reached during this session, by item id — the panel's progress bars and resume points.
@@ -179,6 +193,12 @@ final class PlayerModel: ObservableObject {
         self.audioPrefs = request.audioPrefs
         // Connected to another server: start at that server's default for where this Mac is (home Wi-Fi / away).
         if let q = ClientMode.shared.defaultQuality { self.streamQuality = q }
+        // Settings → Playback → "Quality on this device" wins. On this Mac's own library the file plays from disk, so
+        // Auto / Highest available = the file itself; a fixed size still converts.
+        if let setting = request.deviceQuality, let q = Self.quality(fromSetting: setting) {
+            let ownLibrary = !ClientMode.shared.isClient
+            self.streamQuality = ownLibrary && (q == .auto || q == .original) ? .original : q
+        }
     }
 
     /// Language preferences for this show (updated when you pick a track, so the next episodes follow it).
@@ -230,6 +250,7 @@ final class PlayerModel: ObservableObject {
         subtitleTracks = []
         mediaInfoAudio = [:]
         hdrLabel = nil
+        sourceResLabel = nil
         externalSubOffsets = [:]
         styledTrack = nil
         assHeader = nil
@@ -255,6 +276,9 @@ final class PlayerModel: ObservableObject {
         let current = item
         let quality = streamQuality == .auto ? autoStep : streamQuality
         let wantAudio = streamAudio, wantBurn = streamBurn
+        // The steps Auto uses (480p / 720p / 1080p) come as one adaptive session, so later changes don't reload.
+        let adaptive = StreamQuality.autoLadder.contains(quality) && wantBurn == nil
+        ladder = []; ladderVideo = []; ladderAudio = []; ladderWant = nil
         streamSubs = []
         isConverting = false
         autoLastSwitch = Date()
@@ -265,7 +289,8 @@ final class PlayerModel: ObservableObject {
                 // Ask the server to shrink the film as it plays (HLS). Falls back to the file itself if it can't.
                 let client = self?.streamClient ?? "mac"
                 let (stream, refusal) = await StreamAPI.start(baseURL: base, video: current.path, quality: quality,
-                                                              start: start, client: client, audio: wantAudio, burn: wantBurn)
+                                                              start: start, client: client, audio: wantAudio, burn: wantBurn,
+                                                              adaptive: adaptive)
                 guard let self, !Task.isCancelled, self.item.id == current.id, !self.closed else { return }
                 if let stream {
                     self.streamSession = stream.session
@@ -277,6 +302,18 @@ final class PlayerModel: ObservableObject {
                        StreamQuality.autoLadder.contains(actual) {
                         self.autoStep = actual          // the file is smaller than the step asked for
                         self.autoTop = actual
+                    }
+                    if stream.adaptive, !stream.renditions.isEmpty {
+                        self.ladder = stream.renditions
+                        self.ladderWant = quality
+                        let have = StreamQuality.autoLadder.filter { q in stream.renditions.contains { $0.id == q.rawValue } }
+                        if let top = have.last { self.autoTop = top }
+                        // mpv opens the variant with the highest BANDWIDTH at or below this: start on the asked step
+                        if let r = stream.renditions.first(where: { $0.id == quality.rawValue }) {
+                            self.mpv?.set("hls-bitrate", String(r.bandwidth ?? Int(r.kbps * 1250)))
+                        }
+                    } else {
+                        self.mpv?.set("hls-bitrate", "max")
                     }
                     self.mark("stream \(quality.rawValue)")
                     self.sourceKind = .http
@@ -1040,6 +1077,7 @@ final class PlayerModel: ObservableObject {
             if let video = json["video"] as? [String: Any] {
                 let res = video["label"] as? String
                 let hdr = video["hdr"] as? String
+                if let res, !res.isEmpty { self.sourceResLabel = res }
                 self.hdrLabel = [res, hdr].compactMap { $0 }.joined(separator: " · ")
             }
             self.refreshTracks()
@@ -1110,9 +1148,19 @@ final class PlayerModel: ObservableObject {
     /// Switches between the file itself and a smaller version converted by the server as it plays; keeps the position.
     func setStreamQuality(_ q: StreamQuality) {
         guard q != streamQuality, !closed else { return }
+        let previous = streamQuality
         if q == .auto {
-            autoStep = .p720
-            autoStalls = []; autoCeiling = nil; autoTop = nil
+            // carry on from the step playing now when it's one of Auto's (no reload); else start in the middle
+            autoStep = StreamQuality.autoLadder.contains(previous) && isConverting ? previous : .p720
+            autoStalls = []; autoCeiling = nil
+            if ladder.isEmpty { autoTop = nil }
+        }
+        // Same adaptive session: just switch variants (the picture never stops).
+        if ladderSelect(q == .auto ? autoStep : q) {
+            streamQuality = q
+            autoLastSwitch = Date(); autoQuietUntil = Date().addingTimeInterval(10)
+            showOSD(q == .auto ? "Quality: Auto" : "Quality: \(q.label)")
+            return
         }
         if q == .original { streamAudio = nil; streamBurn = nil; streamAudioTracks = []; streamPictureSubs = [] }
         streamQuality = q
@@ -1130,7 +1178,7 @@ final class PlayerModel: ObservableObject {
 
     /// Row title in the Quality tab: "Auto (720p)" while Auto is on.
     func qualityTitle(_ q: StreamQuality) -> String {
-        q == .auto && streamQuality == .auto ? "Auto (\(autoStep.label))" : q.label
+        q == .auto && streamQuality == .auto && isConverting ? "Auto · \(autoStep.label)" : q.label
     }
 
     /// While converting, the stream carries one sound track: choosing another starts it again at this position.
@@ -1199,6 +1247,10 @@ final class PlayerModel: ObservableObject {
         guard q != autoStep else { return }
         autoStep = q
         autoStalls = []
+        if ladderSelect(q) {                  // seamless: another variant of the same session
+            autoLastSwitch = Date(); autoQuietUntil = Date().addingTimeInterval(10)
+            return
+        }
         showOSD("Auto: \(q.label)")
         restartStream()
     }
@@ -1290,8 +1342,25 @@ final class PlayerModel: ObservableObject {
     private func applyTracks(_ list: [[String: String]]) {
         var audio: [MediaTrack] = []
         var subs: [MediaTrack] = []
+        // Adaptive session: every variant shows up as its own video + sound track. Remember them for switching and
+        // list only the sound of the variant playing (they're all the same sound track).
+        var playingBW: Int?
+        if !ladder.isEmpty {
+            ladderVideo = list.compactMap { (t: [String: String]) -> (id: Int, bw: Int)? in
+                guard t["type"] == "video", let id = Int(t["id"] ?? "") else { return nil }
+                return (id: id, bw: Int(t["hls-bitrate"] ?? "") ?? 0)
+            }
+            ladderAudio = list.compactMap { (t: [String: String]) -> (id: Int, bw: Int)? in
+                guard t["type"] == "audio", let id = Int(t["id"] ?? "") else { return nil }
+                return (id: id, bw: Int(t["hls-bitrate"] ?? "") ?? 0)
+            }
+            playingBW = list.first { $0["type"] == "video" && $0["selected"] == "yes" }.flatMap { Int($0["hls-bitrate"] ?? "") }
+            if let want = ladderWant { ladderWant = nil; _ = ladderSelect(want) }
+        }
         for t in list {
             guard let type = t["type"], let id = Int(t["id"] ?? "") else { continue }
+            if type == "audio", let bw = playingBW, bw > 0, let tb = Int(t["hls-bitrate"] ?? ""), tb > 0, tb != bw,
+               t["selected"] != "yes" { continue }
             let title = t["title"].flatMap { $0.isEmpty ? nil : $0 }
             let lang = t["lang"].flatMap { $0.isEmpty ? nil : $0 }
             let codec = t["codec"] ?? ""
@@ -1367,6 +1436,7 @@ final class PlayerModel: ObservableObject {
     private func applyHDRLabel(primaries: String, gamma: String, h: Int) {
         guard hdrLabel == nil || hdrLabel?.isEmpty == true else { return }
         let res = h >= 1600 ? "4K" : h >= 1000 ? "1080p" : h >= 700 ? "720p" : (h > 0 ? "\(h)p" : nil)
+        if sourceResLabel == nil, !isConverting { sourceResLabel = res }
         let hdr: String? = gamma == "pq" ? "HDR10" : gamma == "hlg" ? "HLG" : (primaries == "bt.2020" ? "Wide colour" : nil)
         let label = [res, hdr].compactMap { $0 }.joined(separator: " · ")
         if !label.isEmpty { hdrLabel = label }
@@ -1579,6 +1649,78 @@ final class PlayerModel: ObservableObject {
     }
 
     // MARK: progress (→ Nimbus web page → server, exactly like the web player)
+
+    // MARK: adaptive variants
+
+    /// Settings value → quality ("max" = Highest available = the file itself).
+    static func quality(fromSetting s: String) -> StreamQuality? {
+        switch s {
+        case "auto": return .auto
+        case "max": return .original
+        case "1080p": return .p1080
+        case "720p": return .p720
+        case "480p": return .p480
+        case "saver": return .saver
+        default: return nil
+        }
+    }
+
+    /// Name of this device's default (for the Quality menu's footer).
+    var deviceQualityName: String {
+        switch request.deviceQuality ?? "auto" {
+        case "max": return "Highest available"
+        case "1080p", "720p", "480p": return request.deviceQuality ?? "Auto"
+        case "saver": return "Data saver"
+        default: return "Auto"
+        }
+    }
+
+    /// Text on the Quality badges: "Auto · 720p", "1080p", "4K".
+    var qualityBadge: String {
+        let res = sourceResLabel ?? "Original"
+        let live = isConverting ? (streamQuality == .auto ? autoStep : streamQuality).label : res
+        return streamQuality == .auto ? "Auto · \(live)" : live
+    }
+
+    /// The mpv track of a variant: by its exact bandwidth, else by rank (both lists highest first), else master order.
+    private func ladderTrack(_ r: StreamRendition) -> (id: Int, bw: Int)? {
+        guard !ladderVideo.isEmpty else { return nil }
+        let known = ladderVideo.contains { $0.bw > 0 }
+        if known, let bw = r.bandwidth {
+            return ladderVideo.min { abs($0.bw - bw) < abs($1.bw - bw) }
+        }
+        if known {
+            let rs = ladder.sorted { $0.kbps > $1.kbps }, vs = ladderVideo.sorted { $0.bw > $1.bw }
+            if rs.count == vs.count, let i = rs.firstIndex(of: r) { return vs[i] }
+        }
+        if let i = r.index {
+            let vs = ladderVideo.sorted { $0.id < $1.id }
+            if vs.indices.contains(i) { return vs[i] }
+        }
+        return nil
+    }
+
+    /// Switches to another variant of the adaptive session that's playing. false = not possible (needs a new load).
+    @discardableResult
+    private func ladderSelect(_ q: StreamQuality) -> Bool {
+        guard isConverting, !ladder.isEmpty, !closed,
+              let r = ladder.first(where: { $0.id == q.rawValue }) else { return false }
+        guard let v = ladderTrack(r) else {
+            if ladderVideo.isEmpty { ladderWant = q; return true }     // tracks not listed yet: applied when they are
+            return false
+        }
+        mpv?.selectTrack("vid", id: v.id)
+        if let a = ladderAudio.first(where: { $0.bw == v.bw && v.bw > 0 }) { mpv?.selectTrack("aid", id: a.id) }
+        refreshTracks()
+        return true
+    }
+
+    /// Settings → Playback (the page's Quality card), from the Quality menu.
+    func openQualitySettings() {
+        showQualityMenu = false
+        bridge?.evaluate("location.hash = '#/settings?tab=playback'")
+        close()
+    }
 
     // MARK: versions (the same film on linked devices)
 

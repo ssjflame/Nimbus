@@ -53,6 +53,15 @@ struct StreamTrack: Hashable {
     let selected: Bool
 }
 
+/// One step of an adaptive (Auto) session: a variant of the server's master playlist.
+struct StreamRendition: Hashable {
+    let id: String          // "original", "1080p", "720p", "480p", "2160p"
+    let kbps: Double
+    let height: Int
+    let bandwidth: Int?     // the exact BANDWIDTH= in the master (mpv reports it as the track's hls-bitrate)
+    let index: Int?         // position in the master playlist
+}
+
 /// One converted stream handed out by the server.
 struct StreamStart {
     let session: String
@@ -61,6 +70,9 @@ struct StreamStart {
     var quality: String = ""                 // what the server actually chose (it never upscales)
     var audioTracks: [StreamTrack] = []
     var pictureSubtitles: [StreamTrack] = []
+    /// Auto sessions: the master's variants. Quality changes are then mpv `vid` switches, not new loads.
+    var adaptive = false
+    var renditions: [StreamRendition] = []
 }
 
 enum StreamAPI {
@@ -86,10 +98,12 @@ enum StreamAPI {
     }
 
     /// Returns the stream, or the server's reason it was refused (e.g. too many conversions at once).
+    /// adaptive: ask for an Auto ladder (master playlist) that starts on `quality`'s step.
     static func start(baseURL: URL, video: String, quality: StreamQuality, start: Double, client: String,
-                      audio: Int? = nil, burn: Int? = nil) async -> (StreamStart?, String?) {
+                      audio: Int? = nil, burn: Int? = nil, adaptive: Bool = false) async -> (StreamStart?, String?) {
         guard let url = URL(string: "api/stream/start", relativeTo: baseURL) else { return (nil, nil) }
-        var body: [String: Any] = ["video": video, "quality": quality.rawValue, "start": start, "client": client, "channels": 6]
+        var body: [String: Any] = ["video": video, "quality": adaptive ? "auto" : quality.rawValue, "start": start, "client": client, "channels": 6]
+        if adaptive, quality.kbps > 0 { body["kbps"] = quality.kbps * 1.3 }      // the server starts the ladder on this step
         if let audio { body["audio"] = audio }
         if let burn { body["subs"] = ["burn": burn] }
         let (json, status) = await post(url, body)
@@ -113,6 +127,14 @@ enum StreamAPI {
         out.quality = (json["quality"] as? String) ?? ""
         out.audioTracks = tracks("audioTracks")
         out.pictureSubtitles = tracks("pictureSubtitles")
+        out.adaptive = (json["adaptive"] as? Bool) ?? false
+        out.renditions = ((json["renditions"] as? [[String: Any]]) ?? []).compactMap { (r: [String: Any]) -> StreamRendition? in
+            guard let id = r["id"] as? String else { return nil }
+            return StreamRendition(id: id, kbps: (r["kbps"] as? NSNumber)?.doubleValue ?? 0,
+                                   height: (r["height"] as? NSNumber)?.intValue ?? 0,
+                                   bandwidth: (r["bandwidth"] as? NSNumber)?.intValue,
+                                   index: (r["index"] as? NSNumber)?.intValue)
+        }
         return (out, nil)
     }
 
