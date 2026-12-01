@@ -102,6 +102,7 @@ pub fn json_ok(v: Value) -> Resp {
 /// Every module's endpoints, alphabetical by module. First module that answers wins.
 pub fn dispatch(c: &Ctx) -> Option<Resp> {
     None.or_else(|| crate::avatars::route(c.app, c.req, c.a))
+        .or_else(|| crate::backup::endpoints(c))
         .or_else(|| crate::bars::endpoints(c))
         .or_else(|| if c.get() { crate::catalog::route(&c.app.cat, c.req, &|| c.app.lib.scan(), c.can_manage && c.local()) } else { None })
         .or_else(|| crate::library::endpoints(c))
