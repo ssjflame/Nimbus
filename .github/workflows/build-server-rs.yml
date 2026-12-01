@@ -56,6 +56,7 @@ jobs:
           path: |
             server-rs/target/release/nimbus-server
             server-rs/target/release/nimbus-p2p-proxy
+            server-rs/target/release/nimbus-p2p-gateway
           if-no-files-found: error
 
   compat:
@@ -78,7 +79,7 @@ jobs:
       - name: What this suite needs
         working-directory: server-rs/compat
         run: |
-          chmod +x ../target/release/nimbus-server ../target/release/nimbus-p2p-proxy
+          chmod +x ../target/release/nimbus-server ../target/release/nimbus-p2p-proxy ../target/release/nimbus-p2p-gateway
           f="suites/${{ matrix.suite }}.sh"
           needs=$(sed -n 's/^# needs: *//p' "$f" | tr '\n' ' ')
           apt=$(sed -n 's/^# apt: *//p' "$f" | tr '\n' ' ')

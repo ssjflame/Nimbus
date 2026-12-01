@@ -15,6 +15,7 @@ run "$PY" test_portmap_totp.py
 run "$PY" test_vpn_unit.py
 run "$PY" test_remote.py
 run "$PY" test_remote2_http.py
+run "$PY" test_p2p_gateway.py
 run "$PY" test_libdelete.py
 run "$PY" test_write_json_race.py
 run "$PY" test_intros_unit.py

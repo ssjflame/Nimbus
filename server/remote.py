@@ -35,6 +35,11 @@ MAX_REMOTE_BODY = 8 * 1024 * 1024
 MAX_EXTRA_CONNS = 200        # simultaneous connections across the extra (non-loopback) listeners
 _TS_NET4 = ipaddress.ip_network("100.64.0.0/10")
 _TS_NET6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
+# Connections that arrive through the zero-setup gateway (nimbus-p2p-gateway, iroh) get a stand-in peer address in
+# the IPv6 documentation range, one per device, so they count as "the internet" everywhere (sign-in required, never
+# "this computer") and one device's failed sign-ins never lock out another's.
+_P2P_NET = ipaddress.ip_network("2001:db8:4e1b::/48")
+P2P_ALPN = "nimbus/http/1"
 
 _ctx = {}
 _lock = threading.RLock()
@@ -155,7 +160,8 @@ def set_settings(body):
         if not openssl_path() and not _cert_files()[0].exists():
             raise ValueError("Port forwarding needs HTTPS, and the openssl command wasn't found on this computer.")
     cfg = _cfg()
-    cfg["remote"] = cur
+    old = cfg.get("remote") if isinstance(cfg.get("remote"), dict) else {}
+    cfg["remote"] = dict(old, **cur)   # keep the keys this card doesn't own (zero-setup "p2p", "p2pRelays")
     _ctx["save_config"](cfg)
     apply()
     if cur["mode"] != "portforward" or not cur["autoMap"]:
@@ -211,6 +217,8 @@ def classify(ip):
         a = ipaddress.ip_address(ip)
     except ValueError:
         return "public"
+    if a.version == 6 and a in _P2P_NET:
+        return "public"            # a device connected through the gateway (see _P2P_NET)
     if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped:
         a = a.ipv4_mapped
     if a.is_loopback:
@@ -243,8 +251,21 @@ def pre_request(handler):
         pass
 
 
+def via_p2p(handler):
+    """True for a request that came through the zero-setup gateway (iroh)."""
+    return bool(getattr(getattr(handler, "server", None), "nimbus_p2p", False))
+
+
 def gate(handler):
     """None to carry on, or (http status, message) to refuse. Called once the headers are parsed."""
+    if via_p2p(handler):
+        try:
+            handler.connection.settimeout(REMOTE_IO_TIMEOUT)
+        except Exception:
+            pass
+        if not auth_enforced():
+            return 403, "This Nimbus server has no accounts yet, so it isn't open to the internet."
+        return _body_limits(handler)
     kind = classify(peer_ip(handler))
     if kind == "loopback":
         return None
@@ -261,6 +282,10 @@ def gate(handler):
         return 403, "Use the secure (https) address of this Nimbus server."
     if not auth_enforced():
         return 403, "This Nimbus server has no accounts yet, so it isn't open to the internet."
+    return _body_limits(handler)
+
+
+def _body_limits(handler):
     cl = handler.headers.get("Content-Length")
     if cl is not None:
         try:
@@ -569,6 +594,10 @@ def start():
             except Exception:
                 pass
             try:
+                p2p_tick()
+            except Exception:
+                pass
+            try:
                 _port_mapping(force=forced)
             except Exception:
                 pass
@@ -576,6 +605,7 @@ def start():
     threading.Thread(target=loop, daemon=True, name="remote-listeners").start()
     import atexit
     atexit.register(_stop_advertising)
+    atexit.register(p2p_stop)
     atexit.register(portmap.release)   # don't leave a hole in the router after quitting
 
 
@@ -705,7 +735,7 @@ def status():
            "listeners": [{"host": h, "port": p, "tls": t} for (h, p, t) in sorted(_listeners)],
            "errors": [m for _k, m in sorted(_listen_errors.items())],
            "rule": {"protocol": "TCP", "externalPort": s["port"], "internalIp": lip, "internalPort": s["port"]},
-           "publicIp": _public_ip.get("ip", ""), "autoMap": s["autoMap"], "auto": portmap.state()}
+           "publicIp": _public_ip.get("ip", ""), "autoMap": s["autoMap"], "auto": portmap.state(), "p2p": p2p_status()}
     ext = out["auto"].get("externalIp") or ""
     if not out["publicIp"] and portmap.kind_of(ext) == "public":
         out["publicIp"] = ext                      # the router told us; no lookup website needed
@@ -766,3 +796,223 @@ def test_reachable():
     _last_test.clear()
     _last_test.update(res)
     return res
+
+
+# ---------------------------------------------------------------- zero-setup remote access (iroh gateway)
+# nimbus-p2p-gateway (server-rs/p2p-client/src/gateway.rs) is a small helper program the Mac app ships. It holds this
+# server's iroh key (DATA/p2p.key, the same file the Rust server uses, so the id never changes) and pipes every
+# connection a paired device opens, from anywhere, through NAT, directly or via a relay, to a loopback listener kept
+# only for it. Each piped connection starts with `NIMBUS-P2P <device id>\r\n`, which only that listener accepts.
+# On by default once an owner account exists; config.json "remote": {"p2p": false} or NIMBUS_P2P=0 turns it off,
+# "p2pRelays": ["https://…"] uses your own relay servers instead of the public ones.
+_gw = {"proc": None, "srv": None, "port": 0, "args": None, "started": 0.0, "fails": 0, "error": "", "log": None}
+_gw_lock = threading.RLock()
+_PREFACE = re.compile(rb"NIMBUS-P2P ([0-9A-Za-z]{1,128})\r\n")
+
+
+def _p2p_peer(device):
+    """The stand-in address for one gateway device (see _P2P_NET)."""
+    h = hashlib.sha256(device.encode("ascii", "replace")).digest()
+    return str(ipaddress.IPv6Address(_P2P_NET.network_address.packed[:6] + h[:10]))
+
+
+def _make_p2p_server():
+    base, handler = _ctx["server_cls"], _ctx["handler_cls"]
+
+    class P2P(base):
+        nimbus_extra = True
+        nimbus_tls = False
+        nimbus_p2p = True
+
+        def finish_request(self, request, client_address):
+            if not _conns.acquire(blocking=False):
+                return
+            try:
+                request.settimeout(10)
+                line = b""
+                while not line.endswith(b"\n") and len(line) < 160:
+                    try:
+                        c = request.recv(1)
+                    except OSError:
+                        return
+                    if not c:
+                        return
+                    line += c
+                m = _PREFACE.fullmatch(line)
+                if not m:
+                    return                # not the gateway: drop it
+                request.settimeout(None)
+                self.RequestHandlerClass(request, (_p2p_peer(m.group(1).decode("ascii")), 0), self)
+            finally:
+                _conns.release()
+
+        def handle_error(self, request, client_address):
+            pass
+
+    return P2P(("127.0.0.1", 0), handler)
+
+
+def p2p_settings():
+    r = _cfg().get("remote")
+    r = r if isinstance(r, dict) else {}
+    relays = [str(x).strip() for x in (r.get("p2pRelays") or []) if isinstance(x, str) and x.strip()][:8]
+    env_off = os.environ.get("NIMBUS_P2P", "").strip().lower() in ("0", "off", "false")
+    return {"enabled": r.get("p2p") is not False and not env_off, "relays": relays, "envOff": env_off}
+
+
+def set_p2p_settings(body):
+    if not isinstance(body, dict):
+        raise ValueError("Expected settings.")
+    cfg = _cfg()
+    r = cfg.get("remote") if isinstance(cfg.get("remote"), dict) else {}
+    r = dict(r)
+    if "enabled" in body:
+        r["p2p"] = bool(body["enabled"])
+    if "relays" in body:
+        out = []
+        for x in (body["relays"] or [])[:8]:
+            x = str(x or "").strip()
+            u = urllib.parse.urlsplit(x)
+            if u.scheme not in ("https", "http") or not u.hostname or len(x) > 200:
+                raise ValueError("Relay addresses look like https://relay.example.com")
+            out.append(x)
+        r["p2pRelays"] = out
+    cfg["remote"] = r
+    _ctx["save_config"](cfg)
+    with _gw_lock:
+        _gw["fails"] = 0
+    p2p_stop()                    # comes back with the new settings (or stays off) right away
+    p2p_tick()
+    out = p2p_status()
+    out["restartNeeded"] = False
+    return out
+
+
+def gateway_bin():
+    """Where the helper program is: NIMBUS_P2P_GATEWAY (the Mac app sets it), next to this file, or on PATH."""
+    cands = [os.environ.get("NIMBUS_P2P_GATEWAY", "")]
+    here = Path(__file__).resolve().parent
+    exe = "nimbus-p2p-gateway" + (".exe" if os.name == "nt" else "")
+    cands += [str(here / exe), str(here / "bin" / exe), shutil.which(exe) or ""]
+    for c in cands:
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return ""
+
+
+def _status_file():
+    return Path(_ctx.get("data_dir") or ".") / "p2p-status.json"
+
+
+def _read_status():
+    try:
+        d = json.loads(_status_file().read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _gw_running():
+    p = _gw["proc"]
+    return p is not None and p.poll() is None
+
+
+def p2p_tick():
+    """Start / stop the gateway so it matches the settings: on once an owner account exists (and the helper exists)."""
+    if not _ctx.get("handler_cls"):
+        return
+    s = p2p_settings()
+    binp = gateway_bin()
+    want = s["enabled"] and auth_enforced() and bool(binp) and not os.environ.get("NIMBUS_READONLY")
+    with _gw_lock:
+        if not want:
+            if _gw["proc"] is not None:
+                p2p_stop()
+            return
+        if _gw_running():
+            return
+        if _gw["proc"] is not None:          # it quit by itself: note why, retry with a growing pause
+            st = _read_status()
+            _gw["error"] = st.get("error") or "The direct-connection helper stopped (exit code %s)." % _gw["proc"].returncode
+            _gw["proc"] = None
+            _gw["fails"] += 1
+        if _gw["fails"] and time.time() - _gw["started"] < min(300, 15 * _gw["fails"]):
+            return
+        if _gw["srv"] is None:
+            srv = _make_p2p_server()
+            threading.Thread(target=srv.serve_forever, daemon=True, name="remote-p2p").start()
+            _gw["srv"], _gw["port"] = srv, srv.server_address[1]
+        args = [binp, "--data", str(_ctx.get("data_dir") or "."), "--port", str(_gw["port"]),
+                "--status", str(_status_file()), "--parent", str(os.getpid())]
+        for r in s["relays"]:
+            args += ["--relay", r]
+        try:
+            _status_file().unlink()
+        except OSError:
+            pass
+        try:
+            log = open(str(Path(_ctx.get("data_dir") or ".") / "p2p-gateway.log"), "ab")
+            _gw["proc"] = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log, stderr=log, close_fds=True)
+            log.close()
+            _gw["args"], _gw["started"] = args, time.time()
+            _gw["error"] = ""
+        except OSError as e:
+            _gw["error"] = "Couldn't start the direct-connection helper: %s" % e
+            _gw["started"] = time.time()
+            _gw["fails"] += 1
+
+
+def p2p_stop():
+    with _gw_lock:
+        p, _gw["proc"] = _gw["proc"], None
+    if p is not None and p.poll() is None:
+        try:
+            p.terminate()
+            p.wait(5)
+        except Exception:
+            try:
+                p.kill()
+            except Exception:
+                pass
+    try:
+        _status_file().unlink()
+    except OSError:
+        pass
+
+
+def p2p_info():
+    """What paired devices need to connect from anywhere: {id, relays, alpn}, or None while it isn't running.
+    Published in /api/auth/state, so devices paired before this existed learn it on their next visit."""
+    if not _gw_running():
+        if p2p_settings()["enabled"] and auth_enforced() and gateway_bin():
+            _kick.set()                       # e.g. the owner account was just created: start it now
+        return None
+    st = _read_status()
+    if not st.get("id") or abs(time.time() - float(st.get("t") or 0)) > 15:
+        return None
+    return {"id": st["id"], "relays": [r for r in st.get("relays") or [] if isinstance(r, str)], "alpn": P2P_ALPN}
+
+
+def p2p_node_id():
+    i = p2p_info()
+    return i["id"] if i else ""
+
+
+def p2p_status():
+    """For the owner's Remote access card (same shape as the Rust server's /api/p2p/status)."""
+    s = p2p_settings()
+    info = p2p_info()
+    out = {"enabled": s["enabled"], "running": bool(info), "customRelays": s["relays"], "available": bool(gateway_bin()),
+           "clients": [], "error": "" if info else _gw["error"]}
+    if not out["available"] and s["enabled"]:
+        out["error"] = "This copy of Nimbus doesn't include the direct-connection helper (nimbus-p2p-gateway)."
+    elif s["enabled"] and not auth_enforced():
+        out["error"] = "Turns on by itself once the owner account exists."
+    if info:
+        out["id"], out["relays"] = info["id"], info["relays"]
+        st = _read_status()
+        for c in st.get("clients") or []:
+            if isinstance(c, dict) and isinstance(c.get("id"), str):
+                out["clients"].append({"id": c["id"], "since": c.get("since"), "path": c.get("path") or "connecting",
+                                       "rttMs": c.get("rttMs")})
+    return out
