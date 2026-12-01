@@ -1,8 +1,12 @@
-"""Remote access tests. Run: python3 test_remote.py   (server runs on Python 3.9; ports 8931/8932/8933)"""
+"""Remote access tests. Run: python3 test_remote.py   (server runs on Python 3.9; free ports picked at start, override with RM_PORT/RM_TPORT/RM_TPORT2)"""
 import hashlib, http.client, json, os, shutil, socket, ssl, stat, subprocess, sys, tempfile, time, urllib.request
 SRV = os.environ.get("NIMBUS_SERVER_DIR", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 P39 = os.environ.get("QA_PY", sys.executable)
-PORT, TPORT, TPORT2 = 8931, 8932, 8933
+def _free_port():
+    import socket as _s
+    with _s.socket() as s:
+        s.bind(("127.0.0.1", 0)); return s.getsockname()[1]
+PORT, TPORT, TPORT2 = (int(os.environ.get(k) or _free_port()) for k in ("RM_PORT", "RM_TPORT", "RM_TPORT2"))
 ok = bad = 0
 def check(name, cond, extra=""):
     global ok, bad

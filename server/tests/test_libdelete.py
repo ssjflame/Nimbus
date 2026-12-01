@@ -3,7 +3,11 @@ import json, os, shutil, subprocess, sys, tempfile, time, urllib.request, urllib
 from pathlib import Path
 SRV = Path(os.environ.get("NIMBUS_SRC", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 P39 = os.environ.get("QA_PY", sys.executable)
-PORT = int(os.environ.get("LD_PORT", "8641"))
+def _free_port():
+    import socket as _s
+    with _s.socket() as s:
+        s.bind(("127.0.0.1", 0)); return s.getsockname()[1]
+PORT = int(os.environ.get("LD_PORT") or _free_port())
 T = Path(tempfile.mkdtemp(prefix="ld-"))
 LIB, EXTRA, DRIVE, DATA, TRASH, OUT = T/"library", T/"extra", T/"NimbusDrive", T/"data", T/"trash", T/"outside"
 ok = bad = 0

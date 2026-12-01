@@ -111,8 +111,11 @@ for badpin in ("123", "abcd", "123456789", None):
 check("pin salted", P.hash_pin("4821")["hash"] != pin["hash"])
 
 # ---- roles
-check("control", P.can_control("owner", "coowner") and P.can_control("owner", "admin") and P.can_control("coowner", "admin") and P.can_control("coowner", "member")
-      and not P.can_control("coowner", "coowner") and not P.can_control("coowner", "owner") and not P.can_control("admin", "member") and not P.can_control("member", "member") and not P.can_control("owner", "owner"))
+# three roles: owner > admin (old name "coowner") > member; you control only roles strictly below you
+check("control", P.can_control("owner", "admin") and P.can_control("owner", "coowner") and P.can_control("owner", "member")
+      and P.can_control("admin", "member") and P.can_control("coowner", "member")
+      and not P.can_control("admin", "admin") and not P.can_control("admin", "coowner") and not P.can_control("coowner", "admin")
+      and not P.can_control("admin", "owner") and not P.can_control("owner", "owner") and not P.can_control("member", "member"))
 
 # ---- store
 d = tempfile.mkdtemp()
