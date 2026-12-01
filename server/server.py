@@ -7731,6 +7731,17 @@ transcode.init({"ffmpeg": FFMPEG, "ffprobe": FFPROBE, "lib_path": lambda r_: lib
                 "save_config": lambda c: save_config(c)})
 
 
+def _stream_parental(h, video_rel):
+    """Parental controls for converted streams: same rule as playing the file itself."""
+    try:
+        return None if nimbus_parental.ref_allowed(h, video_rel, url=urllib.parse.urlparse(h.path)) else "Not available on this profile"
+    except Exception:
+        return "Not available on this profile"
+
+
+transcode.add_video_check(_stream_parental)
+
+
 def _stream_owner(h):
     u = accounts.current_user(h)
     return ("u:" + str(u.get("id"))) if isinstance(u, dict) and u.get("id") else ("ip:" + nimbus_remote.peer_ip(h))
@@ -7739,6 +7750,9 @@ def _stream_owner(h):
 def stream_get(h, path, url):
     """GET /api/stream/... (on-the-fly conversion, transcode.py). Returns True when handled."""
     if path == "/api/stream/qualities":
+        if _stream_parental(h, qs_get(url, "video")):
+            h.send_error_json(403, "Not available on this profile")
+            return True
         h.send_json(transcode.qualities(qs_get(url, "video")))
         return True
     if path == "/api/stream/settings":
