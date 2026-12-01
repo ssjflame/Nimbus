@@ -1978,7 +1978,6 @@ def row_registry():
         "trending-tv": ("Trending TV", "/trending/tv/week", {}, "tv", False),
         "top10-movie": ("Top 10 Films This Week", "/trending/movie/week", {}, "movie", True),
         "top10-tv": ("Top 10 Shows This Week", "/trending/tv/week", {}, "tv", True),
-        "now-playing": ("New in Cinemas", "/movie/now_playing", r, "movie", False),
         "popular-movie": ("Popular Films", "/movie/popular", r, "movie", False),
         "top-movie": ("Critically Acclaimed Films", "/movie/top_rated", r, "movie", False),
         "upcoming": ("Coming Soon", "/movie/upcoming", r, None, False),   # special: see coming_soon()
@@ -2095,7 +2094,7 @@ def coming_soon(page=1, limit=20):
 def page_keys(page):
     keys = []
     if page == "home":
-        films = ["now-playing", "popular-movie", "top-movie", "upcoming", "feelgood-films", "hidden-gems"] + \
+        films = ["popular-movie", "top-movie", "upcoming", "feelgood-films", "hidden-gems"] + \
                 [f"genre-movie-{g}" for _, g in MOVIE_GENRE_ROWS[:4]]
         tv = ["popular-tv", "top-tv", "anime", "korean-tv", "british-crime"] + [f"genre-tv-{g}" for _, g in TV_GENRE_ROWS[:2]]
         keys = ["top10-movie", "top10-tv", "new-all"]
@@ -2105,7 +2104,7 @@ def page_keys(page):
             if tv:
                 keys.append(tv.pop(0))
     elif page == "movies":
-        keys = ["top10-movie", "new-movie", "now-playing", "popular-movie", "top-movie", "upcoming", "award-films",
+        keys = ["top10-movie", "new-movie", "popular-movie", "top-movie", "upcoming", "award-films",
                 "hidden-gems", "feelgood-films", "short-films", "anime-movie"] + [f"genre-movie-{g}" for _, g in MOVIE_GENRE_ROWS]
     elif page == "shows":
         keys = ["top10-tv", "new-tv", "popular-tv", "top-tv", "upcoming", "korean-tv", "british-crime", "anime"] + \
@@ -2178,6 +2177,138 @@ def catalog_rows(page):
     if not out and not net_online():
         raise Offline("You're offline")
     return out
+
+
+# ---- "Available + Recommended": themed rows of your own titles, topped up with picks you don't have yet
+# Each theme merges films and shows. own(d) decides from cached TMDB details whether a library title fits; fill is
+# where top-up titles come from (the recommender can replace these on the client via /api/recs?row=<key>).
+AVAIL_THEMES = [
+    ("popular", "Popular", lambda d, k: True,
+     [("movie", "/movie/popular", {}), ("tv", "/tv/popular", {})]),
+    ("acclaimed", "Critically Acclaimed", lambda d, k: (d.get("vote_average") or 0) >= 7.8 and (d.get("vote_count") or 0) >= 1000,
+     [("movie", "/movie/top_rated", {}), ("tv", "/tv/top_rated", {})]),
+    ("hidden-gems", "Hidden Gems", lambda d, k: (d.get("vote_average") or 0) >= 7.3 and 300 <= (d.get("vote_count") or 0) <= 2000,
+     [("movie", "/discover/movie", {"sort_by": "vote_average.desc", "vote_average.gte": 7.3, "vote_count.gte": 300, "vote_count.lte": 2000, "without_genres": "99,10770"}),
+      ("tv", "/discover/tv", {"sort_by": "vote_average.desc", "vote_average.gte": 7.6, "vote_count.gte": 150, "vote_count.lte": 1500, "without_genres": "10763,10764,10767,99"})]),
+    ("comedy", "Comedies", lambda d, k: 35 in _gids(d),
+     [("movie", "/discover/movie", {"with_genres": 35, "sort_by": "popularity.desc", "vote_count.gte": 300}),
+      ("tv", "/discover/tv", {"with_genres": 35, "sort_by": "popularity.desc", "vote_count.gte": 100})]),
+    ("action", "Action & Adventure", lambda d, k: bool(_gids(d) & ({28, 12} if k == "movie" else {10759})),
+     [("movie", "/discover/movie", {"with_genres": "28|12", "sort_by": "popularity.desc", "vote_count.gte": 300}),
+      ("tv", "/discover/tv", {"with_genres": 10759, "sort_by": "popularity.desc", "vote_count.gte": 100})]),
+    ("scifi", "Sci-Fi & Fantasy", lambda d, k: bool(_gids(d) & ({878, 14} if k == "movie" else {10765})),
+     [("movie", "/discover/movie", {"with_genres": "878|14", "sort_by": "popularity.desc", "vote_count.gte": 300}),
+      ("tv", "/discover/tv", {"with_genres": 10765, "sort_by": "popularity.desc", "vote_count.gte": 100})]),
+    ("thriller", "Thrillers & Mysteries", lambda d, k: bool(_gids(d) & ({53, 9648} if k == "movie" else {9648})),
+     [("movie", "/discover/movie", {"with_genres": "53|9648", "sort_by": "popularity.desc", "vote_count.gte": 300}),
+      ("tv", "/discover/tv", {"with_genres": 9648, "sort_by": "popularity.desc", "vote_count.gte": 100})]),
+    ("drama", "Dramas", lambda d, k: 18 in _gids(d) and 16 not in _gids(d),
+     [("movie", "/discover/movie", {"with_genres": 18, "without_genres": 16, "sort_by": "popularity.desc", "vote_count.gte": 300}),
+      ("tv", "/discover/tv", {"with_genres": 18, "without_genres": 16, "sort_by": "popularity.desc", "vote_count.gte": 100})]),
+    ("anime", "Anime", lambda d, k: 16 in _gids(d) and d.get("original_language") == "ja",
+     [("tv", "/discover/tv", {"with_genres": 16, "with_original_language": "ja", "sort_by": "popularity.desc"}),
+      ("movie", "/discover/movie", {"with_genres": 16, "with_original_language": "ja", "sort_by": "popularity.desc", "vote_count.gte": 50})]),
+    ("feelgood", "Feel-Good Picks", lambda d, k: bool(_gids(d) & {35, 10751}) and not (_gids(d) & {27, 53, 80}),
+     [("movie", "/discover/movie", {"with_genres": "35|10751", "without_genres": "27,53,80", "sort_by": "popularity.desc", "vote_average.gte": 6.8, "vote_count.gte": 500}),
+      ("tv", "/discover/tv", {"with_genres": "35|10751", "without_genres": "80,9648", "sort_by": "popularity.desc", "vote_average.gte": 7, "vote_count.gte": 100})]),
+    ("crime", "Crime", lambda d, k: 80 in _gids(d),
+     [("movie", "/discover/movie", {"with_genres": 80, "sort_by": "popularity.desc", "vote_count.gte": 300}),
+      ("tv", "/discover/tv", {"with_genres": 80, "sort_by": "popularity.desc", "vote_count.gte": 100})]),
+    ("animation", "Animation", lambda d, k: 16 in _gids(d) and d.get("original_language") != "ja",
+     [("movie", "/discover/movie", {"with_genres": 16, "without_original_language": "ja", "sort_by": "popularity.desc", "vote_count.gte": 300}),
+      ("tv", "/discover/tv", {"with_genres": 16, "without_original_language": "ja", "sort_by": "popularity.desc", "vote_count.gte": 100})]),
+    ("korean", "Korean Picks", lambda d, k: d.get("original_language") == "ko",
+     [("tv", "/discover/tv", {"with_original_language": "ko", "sort_by": "popularity.desc", "vote_count.gte": 30}),
+      ("movie", "/discover/movie", {"with_original_language": "ko", "sort_by": "popularity.desc", "vote_count.gte": 100})]),
+    ("horror", "Horror", lambda d, k: 27 in _gids(d),
+     [("movie", "/discover/movie", {"with_genres": 27, "sort_by": "popularity.desc", "vote_count.gte": 300})]),
+    ("romance", "Romance", lambda d, k: 10749 in _gids(d),
+     [("movie", "/discover/movie", {"with_genres": 10749, "sort_by": "popularity.desc", "vote_count.gte": 300})]),
+    ("documentary", "Documentaries", lambda d, k: 99 in _gids(d),
+     [("movie", "/discover/movie", {"with_genres": 99, "sort_by": "popularity.desc", "vote_count.gte": 100}),
+      ("tv", "/discover/tv", {"with_genres": 99, "sort_by": "popularity.desc", "vote_count.gte": 30})]),
+    ("family", "Family", lambda d, k: 10751 in _gids(d) or (k == "tv" and 10762 in _gids(d)),
+     [("movie", "/discover/movie", {"with_genres": 10751, "sort_by": "popularity.desc", "vote_count.gte": 300}),
+      ("tv", "/discover/tv", {"with_genres": "10751|10762", "sort_by": "popularity.desc", "vote_count.gte": 50})]),
+]
+AVAIL_ROW_LEN = 18
+
+
+def _gids(d):
+    return {g.get("id") for g in d.get("genres") or [] if isinstance(g, dict)} | set(d.get("genre_ids") or [])
+
+
+def available_rows(page="home", own_cap=0, exclude=(), recommend=True):
+    """Themed rows for the "Available" modes: each row is your library titles that fit the theme (all of them, or at
+    most own_cap), then - when recommend - topped up to a full row with titles you don't have, marked
+    recommended. A recommended title appears in at most two rows. Library titles need a tmdbId to be placed."""
+    kinds = {"movies": {"movie"}, "shows": {"tv"}}.get(page, {"movie", "tv"})
+    titles = [t for t in scan_library().get("titles", []) if t.get("tmdbId")
+              and ("tv" if t.get("type") == "show" else "movie") in kinds]
+
+    def det(t):
+        k = "tv" if t["type"] == "show" else "movie"
+        try:
+            return t, k, tmdb_cached(f"/{k}/{int(t['tmdbId'])}", {"append_to_response": "keywords"}, ttl=7 * 86400)
+        except Exception:
+            return t, k, None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        dets = [x for x in ex.map(det, titles) if x[2]]
+    def _tid(x):                          # "tmdb:show:1" / "show:1" / "tv:1" -> "tmdb:show:1"
+        p = str(x).split(":")
+        return f"tmdb:{'show' if p[-2] in ('show', 'tv') else 'movie'}:{p[-1]}" if len(p) >= 2 else str(x)
+    skip = {f"tmdb:{t['type'] if t.get('type') == 'show' else 'movie'}:{t['tmdbId']}" for t in titles} | {_tid(x) for x in exclude}
+
+    def fill_src(job):
+        k, path, params = job
+        try:
+            return norm_list(tmdb_cached(path, dict(params, **({"primary_release_date.lte": today_str()} if path == "/discover/movie"
+                                                             else {"first_air_date.lte": today_str()} if path == "/discover/tv" else {}))).get("results"), k, 40)
+        except (Offline, NoKey):
+            return []
+        except Exception as e:
+            print("  ! TMDB available-row fill failed:", path, e)
+            return []
+    jobs = {}
+    if recommend:
+        for key, _, _, srcs in AVAIL_THEMES:
+            for j in srcs:
+                if (j[0] in kinds):
+                    jobs[(key, j[1], json.dumps(j[2], sort_keys=True))] = j
+        with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
+            got = dict(zip(jobs.keys(), ex.map(fill_src, jobs.values())))
+    used, rows = {}, []
+    for key, title, own_fn, srcs in AVAIL_THEMES:
+        mine = []
+        for t, k, d in dets:
+            try:
+                if own_fn(d, k):
+                    mine.append((d.get("popularity") or 0, t["id"]))
+            except Exception:
+                pass
+        mine.sort(reverse=True)
+        own = [i for _, i in mine]
+        if own_cap:
+            own = own[:own_cap]
+        fill = []
+        if recommend and len(own) < AVAIL_ROW_LEN:
+            pools = [got.get((key, j[1], json.dumps(j[2], sort_keys=True)), []) for j in srcs if j[0] in kinds]
+            mixed = []
+            while any(pools):             # films and shows take turns so a theme row isn't all one kind
+                for pl in pools:
+                    if pl:
+                        mixed.append(pl.pop(0))
+            for it in mixed:
+                if len(own) + len(fill) >= AVAIL_ROW_LEN:
+                    break
+                if it["id"] in skip or used.get(it["id"], 0) >= 2 or it.get("released") is False:
+                    continue
+                used[it["id"]] = used.get(it["id"], 0) + 1
+                fill.append(dict(it, recommended=True, reason=f"Popular in {title}" if key != "popular" else "Popular right now"))
+        if len(own) + len(fill) < (6 if recommend else 1):
+            continue
+        rows.append({"key": key, "title": title, "own": own, "fill": fill})
+    return {"rows": rows, "libraryPlaced": len(dets), "libraryTotal": len(titles)}
 
 
 def catalog_row_page(key, page):
@@ -7260,6 +7391,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if isinstance(res_, dict):
                             res_ = dict(res_, ratingPending=meta_pending(), artPending=art_pending())
                         return self.send_json(res_)
+                    if what == "available-rows":
+                        cap = qs.get("own", "0")
+                        res_ = available_rows(qs.get("page", "home"), int(cap) if str(cap).isdigit() else 0,
+                                              [x for x in qs.get("exclude", "").split(",") if x], qs.get("recommend", "1") != "0")
+                        return self.send_json(dict(res_, ratingPending=meta_pending(), artPending=art_pending()))
                     if what == "row":
                         return self.send_json(dict(catalog_row_page(qs.get("key", ""), qs.get("page", 1)), ratingPending=meta_pending(), artPending=art_pending()))
                     if what == "franchise-match":

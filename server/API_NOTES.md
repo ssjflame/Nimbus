@@ -128,10 +128,10 @@ Each item gains `backdropClean` (text-free 16:9 still) when its art is already c
 - **A title appears in at most one row per page.** Top 10 rows claim their titles first, then rows in page order; a row that
   drops below 10 items gets TMDB page 2/3 to top up; a non-Top-10 row still under 6 items is dropped.
 - Row keys (all work with `/api/catalog/row?key=…&page=N` for View more):
-  - Home: `top10-movie`, `top10-tv`, `new-all`, then films/TV alternating: `now-playing`, `popular-tv`, `popular-movie`,
+  - Home: `top10-movie`, `top10-tv`, `new-all`, then films/TV alternating: `popular-tv`, `popular-movie`,
     `top-tv`, `top-movie`, `anime`, `upcoming` (Coming Soon), `korean-tv`, `feelgood-films`, `british-crime`, `hidden-gems`,
     `genre-tv-80`, `genre-tv-35`, `genre-movie-28/35/878/53`.
-  - Movies: `top10-movie`, `new-movie`, `now-playing`, `popular-movie`, `top-movie`, `upcoming`, `award-films`,
+  - Movies: `top10-movie`, `new-movie`, `popular-movie`, `top-movie`, `upcoming`, `award-films`,
     `hidden-gems`, `feelgood-films`, `short-films`, `anime-movie`, `genre-movie-<id>` x10.
   - TV Shows: `top10-tv`, `new-tv`, `popular-tv`, `top-tv`, `upcoming`, `korean-tv`, `british-crime`, `anime`,
     `genre-tv-<id>` x6.
