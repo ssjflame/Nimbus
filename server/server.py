@@ -8117,13 +8117,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(profile_avatar(m_av.group(1), accounts.profile_owner(self)))
             except ValueError as e:
                 return self.send_error_json(400, str(e))
+        url = urllib.parse.urlparse(self.path)
+        if titlerequests.handles(url.path):   # PATCH = approve / decline, DELETE = withdraw
+            return self.title_requests(url)
         self.send_error_json(404, "Unknown endpoint")
-    def do_DELETE(self):   # only the accounts API and title requests use DELETE / PATCH
-        if not accounts.gate(self):
-            url = urllib.parse.urlparse(self.path)
-            if titlerequests.handles(url.path):
-                return self.title_requests(url)
-            self.send_error_json(404, "Unknown endpoint")
 
     def title_requests(self, url):
         n = int(self.headers.get("Content-Length") or 0)
