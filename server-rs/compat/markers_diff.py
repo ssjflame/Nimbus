@@ -94,7 +94,8 @@ try:
     same("episode intro", "POST", P, {"id": E1, "intro": {"start": 0, "end": 30}})
     same("reset the film", "POST", P, {"id": V, "reset": True}, drop=VOL)
     same("unknown video can't get markers", "POST", P, {"id": "movies/nope.mp4", "intro": {"start": 1, "end": 2}})
-    same("a visitor from the internet can't change markers", "POST", P, {"id": E1, "intro": None}, headers=visitor, loose=True)
+    # (no "proxied visitor" row: before accounts Python still counts a loopback request with X-Forwarded-For as this
+    # computer; the Rust server treats any forwarded request as remote - stricter on purpose, see accounts.rs is_loopback)
     same("prefetch an unknown show", "GET", PF + "?title=nope")
     same("prefetch without a title", "GET", PF)
 finally:
