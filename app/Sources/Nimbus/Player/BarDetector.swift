@@ -59,7 +59,9 @@ enum BarDetector {
         var mpvValue: String { "\(w)x\(h)+\(x)+\(y)" }
     }
 
-    private static let cacheKey = "encodedCrops2"    // path|size → "WxH+X+Y" or "none"
+    /// v3: v2 cached "none" for every 10-bit (HDR / 4K) file (absolute cropdetect limit) and vetoed crops on dark
+    /// scenes — those answers are wrong, so they are discarded.
+    private static let cacheKey = "encodedCrops3"    // path|size → "WxH+X+Y" or "none"
 
     static func ffmpegPath() -> String? {
         ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"]
@@ -144,10 +146,8 @@ enum BarDetector {
     }
 
     /// Display-only: nothing is ever written to the file. Staged so a film with no bars costs 4 cheap seeks:
-    /// 4 samples spread over the film first; only if all 4 show the same bars do 12 more (4 %–96 %) confirm it.
-    /// A crop is only returned when the bars are the same everywhere: every usable sample (≥ 12, near-black
-    /// frames ignored) agrees within 8 px, none is full-frame (IMAX-expanded or deliberately letterboxed scenes
-    /// cancel it), and it removes at least 6 % of the height or width.
+    /// 4 samples spread over the film first; only if they leave room for bars do 12 more (4 %–96 %) confirm it.
+    /// See `decide` for the rules (near-black frames are ignored, dark scenes don't veto, IMAX scenes do).
     /// Returns nil = gave up (cancelled / deadline / too few readable samples), .some(nil) = no bars, .some(crop).
     static func detect(ffmpeg: String, path: String, width: Int, height: Int, duration: Double,
                        job: Job, deadline: TimeInterval = 60) -> Crop?? {
@@ -173,29 +173,48 @@ enum BarDetector {
         return .some(decide(samples, width: width, height: height))
     }
 
-    /// After the first few samples: obviously no consistent bars (full frame somewhere, samples disagree, or too
-    /// little removed) → stop without the expensive confirmation pass.
-    static func quickReject(_ samples: [Crop], width: Int, height: Int) -> Bool {
-        guard let largest = samples.max(by: { $0.w * $0.h < $1.w * $1.h }) else { return true }
-        if largest.h >= height - 8 && largest.w >= width - 8 { return true }
-        if samples.contains(where: { abs($0.w - largest.w) > 8 || abs($0.h - largest.h) > 8 }) { return true }
-        let removedH = Double(height - largest.h) / Double(height)
-        let removedW = Double(width - largest.w) / Double(width)
-        return removedH < 0.06 && removedW < 0.06
+    /// Every sample's picture together: the crop can never cut anything a sample showed.
+    static func union(_ samples: [Crop]) -> Crop {
+        let x1 = samples.map(\.x).min() ?? 0, y1 = samples.map(\.y).min() ?? 0
+        let x2 = samples.map { $0.x + $0.w }.max() ?? 0, y2 = samples.map { $0.y + $0.h }.max() ?? 0
+        return Crop(w: x2 - x1, h: y2 - y1, x: x1, y: y1)
     }
 
-    /// Pure decision step (unit-testable).
-    /// Example: 1920×1080 file, 14 samples 1920×800 and 2 × 1920×796 → crop 1920×800+0+140.
-    /// Example: one sample 1920×1080 (IMAX scene) → nil.  One sample 1920×1040 (different bars) → nil.
+    static func isFullFrame(_ c: Crop, width: Int, height: Int) -> Bool { c.w >= width - 8 && c.h >= height - 8 }
+
+    static func removesEnough(_ c: Crop, width: Int, height: Int) -> Bool {
+        Double(height - c.h) / Double(height) >= 0.06 || Double(width - c.w) / Double(width) >= 0.06
+    }
+
+    /// After the first few samples: clearly nothing to crop (a full-frame sample, or the union keeps ~everything)
+    /// → stop without the confirmation pass. A dark scene (smaller than the bars) is no reason to stop.
+    static func quickReject(_ samples: [Crop], width: Int, height: Int) -> Bool {
+        guard !samples.isEmpty else { return true }
+        if samples.contains(where: { isFullFrame($0, width: width, height: height) }) { return true }
+        return !removesEnough(union(samples), width: width, height: height)
+    }
+
+    /// Pure decision step (unit-testable; same rules as server/bars.py `decide`).
+    /// The crop is the union of all samples; at least half the samples must reach each of its edges (else the
+    /// edge is dark content, or a rarer wider shape such as IMAX sections → no crop); any full-frame sample
+    /// cancels it; it must remove ≥ 6 % of the height or width; the result is mod-2.
+    /// Example: 1920×1080, 13 samples 1920×800+0+140 and 3 dark ones 1920×620+0+230 → 1920×800+0+140.
+    /// Example: one 1920×1080 sample (IMAX scene) → nil. 12 × 1920×800 + 4 × 1920×1010 → nil.
     static func decide(_ samples: [Crop], width: Int, height: Int) -> Crop? {
-        guard samples.count >= 12, let largest = samples.max(by: { $0.w * $0.h < $1.w * $1.h }) else { return nil }
-        if largest.h >= height - 8 && largest.w >= width - 8 { return nil }          // full frame somewhere
-        let agreeing = samples.filter { abs($0.w - largest.w) <= 8 && abs($0.h - largest.h) <= 8 }
-        guard agreeing.count == samples.count else { return nil }                    // bars must never change
-        let removedH = Double(height - largest.h) / Double(height)
-        let removedW = Double(width - largest.w) / Double(width)
-        guard removedH >= 0.06 || removedW >= 0.06 else { return nil }
-        return largest
+        guard samples.count >= 12 else { return nil }
+        if samples.contains(where: { isFullFrame($0, width: width, height: height) }) { return nil }
+        let u = union(samples)
+        let need = (samples.count + 1) / 2
+        let edges: [(Crop) -> Bool] = [
+            { abs($0.x - u.x) <= 8 }, { abs(($0.x + $0.w) - (u.x + u.w)) <= 8 },
+            { abs($0.y - u.y) <= 8 }, { abs(($0.y + $0.h) - (u.y + u.h)) <= 8 },
+        ]
+        guard edges.allSatisfy({ edge in samples.filter(edge).count >= need }) else { return nil }
+        guard removesEnough(u, width: width, height: height) else { return nil }
+        let x = u.x + u.x % 2, y = u.y + u.y % 2
+        var w = min(u.w - u.w % 2, width - x), h = min(u.h - u.h % 2, height - y)
+        w -= w % 2; h -= h % 2
+        return w > 0 && h > 0 ? Crop(w: w, h: h, x: x, y: y) : nil
     }
 
     /// One ffmpeg run at BACKGROUND priority (`taskpolicy -b`: low CPU + throttled disk/network I/O, so mpv always
@@ -207,7 +226,7 @@ enum BarDetector {
               let errHandle = try? FileHandle(forWritingTo: errURL) else { return nil }
         defer { try? errHandle.close(); try? FileManager.default.removeItem(at: errURL) }
         let ffArgs = ["-hide_banner", "-nostdin", "-loglevel", "info", "-ss", String(format: "%.1f", seconds), "-i", path,
-                      "-frames:v", "8", "-an", "-sn", "-dn", "-vf", "cropdetect=limit=24:round=2:reset=0", "-f", "null", "-"]
+                      "-frames:v", "8", "-an", "-sn", "-dn", "-vf", "cropdetect=limit=\(limit):round=2:reset=0", "-f", "null", "-"]
         let p = Process()
         let taskpolicy = "/usr/bin/taskpolicy"
         if FileManager.default.isExecutableFile(atPath: taskpolicy) {
@@ -240,6 +259,21 @@ enum BarDetector {
         let nums = text[range.upperBound...].prefix(while: { $0.isNumber || $0 == ":" }).split(separator: ":").compactMap { Int($0) }
         guard nums.count == 4 else { return nil }
         return Crop(w: nums[0], h: nums[1], x: nums[2], y: nums[3])
+    }
+
+    /// Fractional black threshold (≈ 24/255): ffmpeg scales it to the bit depth. An absolute 24 is compared with raw
+    /// sample values, so on 10-bit video limited-range black (64) counts as picture and no bars are ever found.
+    static let limit = "0.094"
+
+    /// Remembers an answer from elsewhere (the Nimbus server's background scan of a Drive file).
+    static func store(path: String, crop: Crop?) async {
+        await Task.detached(priority: .utility) {
+            guard let key = cacheKeyFor(path) else { return }
+            var cache = UserDefaults.standard.dictionary(forKey: cacheKey) as? [String: String] ?? [:]
+            cache[key] = crop?.mpvValue ?? "none"
+            if cache.count > 500 { cache = [key: cache[key]!] }
+            UserDefaults.standard.set(cache, forKey: cacheKey)
+        }.value
     }
 
     static func parseMPV(_ s: String) -> Crop? {
