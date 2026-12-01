@@ -2575,3 +2575,5 @@ kbd { display: inline-block; min-width: 22px; padding: 2px 7px; border-radius: v
 .manage .tab-body > .th-section > h3, .manage .tab-body > .fx-data > h3 { margin: 0 0 4px !important; font-size: 17px; }
 .manage .tab-body > .th-section > .sub, .manage .tab-body > .fx-data > .sub { margin-bottom: 14px !important; font-size: 13.5px; color: var(--text-dim); }
 .enc-defaults > .enc-muted:first-of-type { margin-bottom: 12px; }
+.manage .tab-body > .rc-section { background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 14px 20px; max-width: 920px; margin: 0 0 16px; }
+.manage .tab-body > .rc-section > summary { font-size: 17px; }

@@ -225,9 +225,9 @@
   }
   function section(open) {
     const sec = document.createElement("details");
-    sec.className = "rc-section";
+    sec.className = "rc-section disc";
     if (open) sec.open = true;
-    sec.innerHTML = `<summary><span>Recommendations</span><i class="rc-caret">▸</i></summary><p class="sub">What Nimbus has learned from this profile's ratings, library, lists and viewing — and how it picks titles for you.</p><div class="rc-box"></div>`;
+    sec.innerHTML = `<summary><span class="disc-chev" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 5.5l6.5 6.5L9 18.5"/></svg></span><span>Recommendations</span></summary><p class="sub">What this profile's picks are based on, and how they're chosen.</p><div class="rc-box"></div>`;
     const box = sec.querySelector(".rc-box");
     let loaded = false;
     sec.addEventListener("toggle", () => { if (sec.open && !loaded) { loaded = true; refresh(box); } });
