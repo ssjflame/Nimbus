@@ -3,12 +3,16 @@
 started with NIMBUS_READONLY=1 on a copy of the JSON state. Prints a short report: status codes, response shapes,
 list sizes, titles that differ and timings. Never prints values of settings, keys or tokens.
 
+Covers the API pages plus a sample of 10 real titles (details, seasons, subtitles, qualities, markers, file info),
+search, rows, people/devices/limits/parental views, pictures, a 64 KB video range, HEAD and one subtitle file each.
+
 usage: shadow_diff.py RUST_PORT [PYTHON_PORT]
 """
 import json
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 SECRET_HINTS = ("key", "token", "secret", "password", "pass", "cookie", "auth", "session", "cert", "hash", "salt")
@@ -30,6 +34,23 @@ def fetch(port, path):
         return code, json.loads(raw.decode("utf-8")), ms
     except Exception:
         return code, "<%d bytes, not json>" % len(raw), ms
+
+
+def fetch_raw(port, path, headers=None, method="GET"):
+    """Non-JSON answers (pictures, video ranges, subtitles): status, a few headers and the body bytes."""
+    if not port:
+        return None, {}, b"", 0.0
+    t = time.time()
+    req = urllib.request.Request("http://127.0.0.1:%s%s" % (port, path), headers=headers or {}, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            code, hd, raw = r.status, r.headers, r.read(1 << 20)
+    except urllib.error.HTTPError as e:
+        code, hd, raw = e.code, e.headers, e.read(1 << 16)
+    except Exception as e:
+        return "ERR " + type(e).__name__, {}, b"", (time.time() - t) * 1000
+    keep = {k: (hd.get(k) or "").split(";")[0].strip() for k in ("Content-Type", "Content-Range", "Accept-Ranges", "Content-Length")}
+    return code, keep, raw, (time.time() - t) * 1000
 
 
 def shape(v, depth=0):
@@ -88,6 +109,20 @@ def first_profile(v):
     return ""
 
 
+def sample_titles(lib, n=10):
+    """Up to n titles spread evenly through the library (half films, half shows), in id order so runs compare."""
+    lst = lib.get("titles") if isinstance(lib, dict) else lib
+    if not isinstance(lst, list):
+        return []
+    lst = sorted((t for t in lst if isinstance(t, dict) and t.get("id") is not None), key=lambda t: str(t["id"]))
+    shows = [t for t in lst if t.get("episodes")]
+    films = [t for t in lst if not t.get("episodes")]
+    def spread(xs, k):
+        return [xs[i * len(xs) // k] for i in range(k)] if len(xs) > k else xs
+    a = spread(films, n // 2)
+    return a + spread(shows, n - len(a))
+
+
 def main():
     rs = sys.argv[1]
     py = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] not in ("", "0") else None
@@ -104,16 +139,51 @@ def main():
              "/api/state?p=" + p, "/api/lists?p=" + p,
              "/api/catalog/available-rows?page=home&own=0&p=" + p, "/api/catalog/rows?page=home&p=" + p,
              "/api/catalog/hero?page=home&p=" + p]
+    _, lib, _ = fetch(py or rs, "/api/library")
+    sample = sample_titles(lib)
+    vids, imgs, subs = [], [], []
+    for t in sample:
+        tid, tm, kind = t.get("id"), t.get("tmdbId"), t.get("type") or ("show" if t.get("episodes") else "movie")
+        if tm:
+            ctype = "tv" if kind in ("show", "tv") else "movie"
+            paths.append("/api/catalog/details?type=%s&id=%s" % (ctype, tm))
+            if ctype == "tv":
+                paths.append("/api/catalog/season?id=%s&s=1" % tm)
+                paths.append("/api/shows/missing?id=%s&tmdb=%s" % (urllib.parse.quote(str(tid or "")), tm))
+        eps = t.get("episodes") or []
+        first = eps[0] if eps and isinstance(eps[0], dict) else t
+        v = first.get("video")
+        if isinstance(v, str) and v.startswith("/media/"):
+            vids.append(v)
+        for u in (t.get("poster"), first.get("thumb")):
+            if isinstance(u, str) and u.startswith("/") and len(imgs) < 12:
+                imgs.append(u)
+        for sub in (first.get("subtitles") or [])[:1]:
+            if isinstance(sub, dict) and isinstance(sub.get("url"), str) and len(subs) < 4:
+                subs.append(sub["url"])
+    for v in vids[:4]:
+        rel = urllib.parse.quote(urllib.parse.unquote(v[len("/media/"):]))
+        paths += ["/api/subs/list?path=" + rel, "/api/stream/qualities?video=" + rel, "/api/markers?id=" + rel,
+                  "/api/mediainfo?id=" + rel]
+    for q in ("the", "a", "star", "zz-no-such-title"):
+        paths.append("/api/catalog/search?q=" + q)
+    paths += ["/api/catalog/rows?page=movies&p=" + p, "/api/catalog/rows?page=shows&p=" + p,
+              "/api/catalog/available-rows?page=movies&own=0&p=" + p, "/api/library/filter?type=movie",
+              "/api/library/filter?type=show", "/api/recs?row=for-you&count=10&p=" + p, "/api/ratings?p=" + p,
+              "/api/devices", "/api/limits", "/api/limits/state", "/api/parental", "/api/parental/me",
+              "/api/handoff/devices", "/api/handoff/settings", "/api/handoff/me", "/api/presence", "/api/media-info",
+              "/api/encode/caps", "/api/encode/queue", "/api/stream/settings", "/api/subs/config", "/api/tidy/status",
+              "/api/remote/status", "/api/p2p/status", "/api/awake/settings", "/api/avatars", "/api/backups"]
     same = 0
     total_py = total_rs = 0.0
     for path in paths:
-        label = path.split("?")[0] if "/catalog/" not in path else path.split("&p=")[0]
+        label = path.split("&p=")[0].split("?p=")[0][:58]
         cr, vr, mr = fetch(rs, path)
         cp, vp, mp = fetch(py, path)
         total_rs += mr
         total_py += mp
         sr = shape(vr) if vr is not None else "-"
-        line = "%-40s rust %s %6.0fms" % (label, cr, mr)
+        line = "%-58s rust %s %6.0fms" % (label, cr, mr)
         if py:
             line += " | python %s %6.0fms" % (cp, mp)
         unported = isinstance(vr, dict) and vr.get("unported")
@@ -154,8 +224,40 @@ def main():
                 print("    titles: python %d, rust %d; only python %d %s; only rust %d %s" % (len(tp), len(tr), len(a), a[:5], len(b), b[:5]))
         else:
             print("    rust:   " + sr[:300])
+    # Pictures, video ranges and subtitle files: status, type and bytes.
+    raw_checks = [(u, None, "picture") for u in imgs[:10]]
+    raw_checks += [(v, {"Range": "bytes=0-65535"}, "range") for v in vids[:4]]
+    raw_checks += [(v, None, "head") for v in vids[:2]]
+    raw_checks += [(u, None, "subtitle") for u in subs[:3]]
+    for path, hdr, kind in raw_checks:
+        method = "HEAD" if kind == "head" else "GET"
+        cr, hr, br, mr = fetch_raw(rs, path, hdr, method)
+        cp, hp, bp, mp = fetch_raw(py, path, hdr, method)
+        total_rs += mr
+        total_py += mp
+        label = "%s %s" % (kind, path.split("/")[-1][:40])
+        ok = cr == cp and hr.get("Content-Type") == hp.get("Content-Type")
+        why = ""
+        if kind == "range":
+            ok = ok and br == bp and hr.get("Content-Range") == hp.get("Content-Range")
+            why = "bytes %s/%s range %s/%s" % (len(bp), len(br), hp.get("Content-Range"), hr.get("Content-Range"))
+        elif kind == "head":
+            ok = ok and hr.get("Content-Length") == hp.get("Content-Length") and hr.get("Accept-Ranges") == hp.get("Accept-Ranges")
+            why = "length %s/%s ranges %s/%s" % (hp.get("Content-Length"), hr.get("Content-Length"), hp.get("Accept-Ranges"), hr.get("Accept-Ranges"))
+        elif kind == "subtitle":
+            norm = lambda b: b"\n".join(l.strip() for l in b.replace(b"\r", b"").strip().splitlines())
+            ok = ok and norm(br) == norm(bp)
+            why = "%d/%d bytes" % (len(bp), len(br))
+        else:
+            ok = ok and (len(br) > 0) == (len(bp) > 0)
+            why = "%d/%d bytes" % (len(bp), len(br))
+        print("%-40s rust %s %6.0fms | python %s %6.0fms" % (label, cr, mr, cp, mp))
+        if ok or (cr == cp and isinstance(cr, int) and cr >= 400):
+            same += 1
+            continue
+        print("    type python %s rust %s; %s" % (hp.get("Content-Type"), hr.get("Content-Type"), why))
     if py:
-        print("identical (status, shape, titles): %d/%d" % (same, len(paths)))
+        print("identical (status, shape, titles): %d/%d" % (same, len(paths) + len(raw_checks)))
         print("total time: rust %.0fms, python %.0fms" % (total_rs, total_py))
 
 
