@@ -902,6 +902,20 @@ Auth is the normal gate (header, cookie or `?t=`); a `?t=` on a playlist request
   - 503 `{error}` when `maxConcurrent` conversions are already being watched; 400 unknown video/quality; 403 refused.
 - `GET /api/stream/<id>/master.m3u8 | video.m3u8 | seg-<n>.ts` (segment n covers n·4 s … n·4+4 s; a request may take a few seconds
   right after a seek). 404 `{error}` = the stream ended (idle 10 min, stopped, or the server restarted): call start again.
+- **Auto adapts while playing.** `quality: "auto"` returns `adaptive: true`, `renditions: [{id, label, width, height, kbps, url}]`,
+  `current`, and `url` = a master playlist listing every step (`v-<id>.m3u8`, segments `s-<id>-<n>.ts`). All steps cut at the
+  same 4 s keyframes with the same timestamps, so native HLS players (Safari/AVPlayer, ExoPlayer) switch by themselves; only the
+  step being fetched is converted (the one a player left stops after ~8 s) and the whole ladder counts as one conversion.
+  The first step listed is where players start (720p, or what `kbps` allows). Players without their own switching (mpv) send
+  `adaptive: false` (old single pick) or drive it themselves: the Mac app asks for concrete steps and moves between them from
+  its buffer health. A fixed quality never adapts.
+- **Sound track / picture subtitles while converting.** `start` (and `qualities`) also return
+  `audioTracks: [{index, lang, label, channels, selected}]` and `pictureSubtitles: [{index, lang, label, forced, selected}]`
+  (PGS / VobSub / DVB — they only exist as pictures, so the server draws them in) plus `burn`. To change either, call `start`
+  again with the same `client`, the current position as `start`, and `audio: <index>` / `subs: {"burn": <index>}` (omit to turn off).
+  Picture subtitles are scaled to the frame, sit on its bottom edge (scope films), and are drawn after HDR→SDR tone-mapping.
+  Text subtitles for every track stay separate WebVTT links in `subtitles`.
+- Limits are re-checked on every playlist and segment request: a stream that becomes blocked (parental controls) answers 403.
 - `POST /api/stream/stop` `{session}`.
 - `GET /api/stream/settings` → `{lanDefault, remoteDefault, maxConcurrent, hardware, maxTempMB, caps}`; `POST` (host / manage) saves any of them.
 - `GET /api/stream/status` (manage) → sessions, temp size.

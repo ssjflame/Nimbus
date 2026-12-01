@@ -111,6 +111,7 @@ final class MPVController: @unchecked Sendable {
         observe("demuxer-cache-time", MPV_FORMAT_DOUBLE)
         observe("demuxer-cache-duration", MPV_FORMAT_DOUBLE)
         observe("cache-buffering-state", MPV_FORMAT_INT64)
+        observe("cache-speed", MPV_FORMAT_INT64)
         observe("volume", MPV_FORMAT_DOUBLE)
         observe("mute", MPV_FORMAT_FLAG)
         observe("sub-delay", MPV_FORMAT_DOUBLE)

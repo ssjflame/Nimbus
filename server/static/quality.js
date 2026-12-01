@@ -9,19 +9,29 @@
   const post = (path, body) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
     .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "That didn't work"); return j; });
   const nativeHls = () => { const v = document.createElement("video"); return !!v.canPlayType && v.canPlayType("application/vnd.apple.mpegurl") !== ""; };
-  const state = { path: null, quality: "original", session: null };
+  const state = { path: null, quality: "original", session: null, audio: null, burn: null };
 
   function player() { return typeof P !== "undefined" ? P : null; }
 
-  async function choose(q) {
+  // q: a quality id. extra: {audio: index} / {burn: index | null} to change the sound track or draw a picture subtitle
+  // (both mean converting: the stream starts again at the same position).
+  async function choose(q, extra) {
     const p = player(); if (!p || !p.video) return;
     const v = p.video, at = v.currentTime || 0, path = p.path;
+    if (state.path !== path) { state.audio = null; state.burn = null; }
+    if (extra && "audio" in extra) state.audio = extra.audio;
+    if (extra && "burn" in extra) state.burn = extra.burn;
+    if (q === "original") { state.audio = null; state.burn = null; }
+    const body = { video: path, quality: q, start: at, client: CLIENT };
+    if (state.audio != null) body.audio = state.audio;
+    if (state.burn != null) body.subs = { burn: state.burn };
     try {
-      const j = await post("/api/stream/start", { video: path, quality: q, start: at, client: CLIENT });
+      const j = await post("/api/stream/start", body);
       if (player().video !== v || player().path !== path) return;
       try { p.mse && p.mse.destroy(); } catch (e) { /* gone already */ }
       p.mse = null;
       state.path = path; state.quality = j.quality; state.session = j.session;
+      if (j.direct && j.url === v.currentSrc.replace(location.origin, "")) return;
       v.addEventListener("loadedmetadata", () => { if (at > 1) v.currentTime = at; v.play().catch(() => {}); }, { once: true });
       v.src = j.url;
       v.load();
@@ -43,12 +53,21 @@
     catch (e) { j = { options: [] }; }
     if (menu.dataset.kind !== "quality") return;
     const cur = state.path === p.path ? state.quality : "original";
-    menu.innerHTML = `<h4>Quality</h4>` + (j.options || []).filter((o) => o.id !== "auto").map((o) =>
-      `<button class="${o.id === cur ? "on" : ""}" data-q="${esc(o.id)}"><span>${esc(o.label)}</span><small class="q-detail">${esc(o.detail || "")}</small></button>`).join("")
+    const same = state.path === p.path, pics = j.pictureSubtitles || [], sounds = j.audioTracks || [];
+    const burn = same ? state.burn : null, snd = same && state.audio != null ? state.audio : 0;
+    menu.innerHTML = `<h4>Quality</h4>` + (j.options || []).map((o) =>
+      `<button class="${o.id === cur ? "on" : ""}" data-q="${esc(o.id)}"><span>${esc(o.label)}</span><small class="q-detail">${esc(o.id === "auto" ? "changes with your connection as you watch" : o.detail || "")}</small></button>`).join("")
+      + (pics.length && j.canConvert !== false ? `<h4>Picture subtitles</h4><button class="${burn == null ? "on" : ""}" data-burn="off"><span>Off</span></button>`
+        + pics.map((s) => `<button class="${burn === s.index ? "on" : ""}" data-burn="${s.index}"><span>${esc(s.label)}</span><small class="q-detail">drawn into the picture</small></button>`).join("") : "")
+      + (sounds.length > 1 && cur !== "original" ? `<h4>Sound while converting</h4>`
+        + sounds.map((s) => `<button class="${snd === s.index ? "on" : ""}" data-snd="${s.index}"><span>${esc(s.label)}</span></button>`).join("") : "")
       + `<div class="q-note">${j.canConvert === false ? "Install ffmpeg on the server to convert while streaming." : "Smaller sizes are converted by the server as you watch. Your file is never changed."}</div>`;
     menu.onclick = (e) => {
-      const b = e.target.closest("[data-q]"); if (!b) return;
+      const b = e.target.closest("[data-q],[data-burn],[data-snd]"); if (!b) return;
       menu.className = "pl-menu";
+      const conv = cur === "original" ? "1080p" : cur;       // these two need a converted stream
+      if (b.dataset.burn != null) return choose(b.dataset.burn === "off" && cur === "original" ? "original" : conv, { burn: b.dataset.burn === "off" ? null : +b.dataset.burn });
+      if (b.dataset.snd != null) return choose(conv, { audio: +b.dataset.snd });
       choose(b.dataset.q);
     };
   }

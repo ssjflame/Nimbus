@@ -225,8 +225,10 @@ def qualities(video_rel):
             opts.append({"id": name, "label": LABELS[name], "detail": "%.1f Mbit/s" % ((vb + ab) / 1000.0),
                          "kbps": vb + ab})
         opts.append({"id": "auto", "label": "Auto", "detail": "fits your connection"})
-    return {"video": video_rel, "height": h, "width": w, "options": opts, "settings": settings(),
-            "canConvert": bool(caps()["ffmpeg"])}
+    out = {"video": video_rel, "height": h, "width": w, "options": opts, "settings": settings(),
+           "canConvert": bool(caps()["ffmpeg"])}
+    out.update(_tracks(p))        # picture subtitles only show in a converted stream: players offer them here
+    return out
 
 
 def _file(video_rel):
@@ -234,6 +236,31 @@ def _file(video_rel):
     if not _ctx["inside_lib"](f) or not _ctx["is_video"](f) or not f.is_file():
         raise ValueError("Unknown video")
     return f
+
+
+def _tracks(probe, ai=None, burn=None):
+    """Sound tracks, and picture subtitles (PGS / VobSub / DVB) that can be drawn into a converted picture."""
+    au = probe.get("audio") or []
+    if not (isinstance(ai, int) and 0 <= ai < len(au)):
+        ai = 0
+    audio = []
+    for i, a in enumerate(au):
+        lang = a.get("lang") or "und"
+        chn = int(a.get("channels") or 2)
+        label = (lang.upper() if lang != "und" else "Unknown") + " · " + ("5.1" if chn == 6 else "7.1" if chn == 8
+                                                                          else "Stereo" if chn == 2 else "%d ch" % chn)
+        title = a.get("title") or ""
+        if title and len(title) < 30:
+            label += " · " + title
+        audio.append({"index": i, "lang": lang, "label": label, "channels": chn, "selected": i == ai})
+    pics = []
+    for i, sb in enumerate(probe.get("subs") or []):
+        if not sb.get("text"):
+            lang = sb.get("lang") or "und"
+            pics.append({"index": i, "lang": lang, "forced": bool(sb.get("forced")),
+                         "label": (lang.upper() if lang != "und" else "Unknown") + (" (Forced)" if sb.get("forced") else ""),
+                         "selected": burn == i})
+    return {"audioTracks": audio, "pictureSubtitles": pics, "burn": burn if isinstance(burn, int) else None}
 
 
 class Busy(Exception):
@@ -535,30 +562,8 @@ class Session(object):
 
     def tracks(self):
         """What the viewer can change while converting: sound tracks, and picture subtitles to draw into the picture."""
-        au = self.probe.get("audio") or []
-        ai = self.opts.get("audio")
-        if not (isinstance(ai, int) and 0 <= ai < len(au)):
-            ai = 0
-        audio = []
-        for i, a in enumerate(au):
-            lang = a.get("lang") or "und"
-            chn = int(a.get("channels") or 2)
-            label = (lang.upper() if lang != "und" else "Unknown") + " · " + ("5.1" if chn == 6 else "7.1" if chn == 8
-                                                                              else "Stereo" if chn == 2 else "%d ch" % chn)
-            title = a.get("title") or ""
-            if title and len(title) < 30:
-                label += " · " + title
-            audio.append({"index": i, "lang": lang, "label": label, "channels": chn, "selected": i == ai})
         burn = (self.opts.get("subs") or {}).get("burn") if isinstance(self.opts.get("subs"), dict) else None
-        pics = []
-        for i, sb in enumerate(self.probe.get("subs") or []):
-            if not sb.get("text"):
-                lang = sb.get("lang") or "und"
-                pics.append({"index": i, "lang": lang, "forced": bool(sb.get("forced")),
-                             "label": (lang.upper() if lang != "und" else "Unknown") + (" (Forced)" if sb.get("forced") else "")
-                             + " · picture", "selected": burn == i})
-        return {"audioTracks": audio, "pictureSubtitles": pics,
-                "burn": burn if isinstance(burn, int) else None}
+        return _tracks(self.probe, self.opts.get("audio"), burn)
 
     def public(self):
         return {"session": self.id, "url": "/api/stream/%s/master.m3u8" % self.id, "quality": self.quality,

@@ -78,6 +78,23 @@ final class PlayerModel: ObservableObject {
     @Published var streamQuality: StreamQuality = .original
     private var streamSession: String?
     private var streamSubs: [SubtitleFile] = []
+    /// Auto: the step playing right now. Auto moves between the steps of `StreamQuality.autoLadder`.
+    @Published var autoStep: StreamQuality = .p720
+    /// While converting: the file's sound tracks and picture subtitles (the stream itself carries one sound track).
+    @Published var streamAudioTracks: [StreamTrack] = []
+    @Published var streamPictureSubs: [StreamTrack] = []
+    @Published var isConverting = false
+    private var streamAudio: Int?
+    private var streamBurn: Int?
+    private var autoLastSwitch = Date.distantPast
+    private var autoQuietUntil = Date.distantPast      // seeks and fresh loads buffer for ordinary reasons
+    private var autoGoodSince: Date?
+    private var autoStallStart: Date?
+    private var autoStalls: [Date] = []
+    private var autoTop: StreamQuality?                // the server never upscales: highest step this file has
+    private var autoCeiling: StreamQuality?            // a step that just failed; not retried for a while
+    private var autoCeilingUntil = Date.distantPast
+    private var autoFillKbps: Double = 0               // fastest the buffer filled since the last load
     private let streamClient = "mac-" + UUID().uuidString
     @Published var osdText: String?
     private var osdTimer: Timer?
@@ -184,7 +201,7 @@ final class PlayerModel: ObservableObject {
             player.set("sub-margin-y", String(subMargin))
             loadCurrent(start: request.start)
             progressTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.reportProgress("tick"); self?.pingBarsScanner() }
+                Task { @MainActor in self?.reportProgress("tick"); self?.pingBarsScanner(); self?.autoTick() }
             }
         } catch {
             errorText = error.localizedDescription
@@ -236,18 +253,31 @@ final class PlayerModel: ObservableObject {
         // Open the file straight from disk / the Drive mount when this Mac has it; else stream over HTTP.
         loadTask?.cancel()
         let current = item
-        let quality = streamQuality
+        let quality = streamQuality == .auto ? autoStep : streamQuality
+        let wantAudio = streamAudio, wantBurn = streamBurn
         streamSubs = []
+        isConverting = false
+        autoLastSwitch = Date()
+        autoQuietUntil = Date().addingTimeInterval(15)
+        autoGoodSince = nil; autoStallStart = nil; autoFillKbps = 0
         loadTask = Task { [weak self] in
             if quality != .original, let base = self?.baseURL {
                 // Ask the server to shrink the film as it plays (HLS). Falls back to the file itself if it can't.
                 let client = self?.streamClient ?? "mac"
                 let (stream, refusal) = await StreamAPI.start(baseURL: base, video: current.path, quality: quality,
-                                                              start: start, client: client)
+                                                              start: start, client: client, audio: wantAudio, burn: wantBurn)
                 guard let self, !Task.isCancelled, self.item.id == current.id, !self.closed else { return }
                 if let stream {
                     self.streamSession = stream.session
                     self.streamSubs = stream.subtitles
+                    self.streamAudioTracks = stream.audioTracks
+                    self.streamPictureSubs = stream.pictureSubtitles
+                    self.isConverting = true
+                    if self.streamQuality == .auto, let actual = StreamQuality(rawValue: stream.quality), actual != quality,
+                       StreamQuality.autoLadder.contains(actual) {
+                        self.autoStep = actual          // the file is smaller than the step asked for
+                        self.autoTop = actual
+                    }
                     self.mark("stream \(quality.rawValue)")
                     self.sourceKind = .http
                     self.currentFile = nil
@@ -301,10 +331,13 @@ final class PlayerModel: ObservableObject {
         case "seeking":
             isSeeking = (value as? Bool) ?? false
             buffering = pausedForCache || isSeeking
+            if isSeeking { autoQuietUntil = Date().addingTimeInterval(12); autoStallStart = nil }
+        case "cache-speed":
+            if let v = value as? Int64, v > 0 { autoFillKbps = max(autoFillKbps, Double(v) * 8 / 1000) }
         case "cache-buffering-state":
             if let v = value as? Int64, pausedForCache { cachePercent = Int(min(max(v, 0), 100)) }
         case "demuxer-cache-duration":
-            if let v = value as? Double { cacheSeconds = v }
+            if let v = value as? Double { cacheSeconds = v; autoTick() }
         case "demuxer-cache-time":
             if let v = value as? Double { cachedUntil = v }
         case "volume":
@@ -1062,12 +1095,97 @@ final class PlayerModel: ObservableObject {
     /// Switches between the file itself and a smaller version converted by the server as it plays; keeps the position.
     func setStreamQuality(_ q: StreamQuality) {
         guard q != streamQuality, !closed else { return }
+        if q == .auto {
+            autoStep = .p720
+            autoStalls = []; autoCeiling = nil; autoTop = nil
+        }
+        if q == .original { streamAudio = nil; streamBurn = nil; streamAudioTracks = []; streamPictureSubs = [] }
+        streamQuality = q
+        showOSD(q == .original ? "Original quality" : "Quality: \(q.label)")
+        restartStream()
+    }
+
+    /// Starts the current film again at the same position (new quality, sound track or picture subtitle).
+    private func restartStream() {
         let at = max(0, position)
         if let old = streamSession, let base = baseURL { StreamAPI.stop(baseURL: base, session: old) }
         streamSession = nil
-        streamQuality = q
-        showOSD(q == .original ? "Original quality" : "Quality: \(q.label)")
         loadCurrent(start: at)
+    }
+
+    /// Row title in the Quality tab: "Auto (720p)" while Auto is on.
+    func qualityTitle(_ q: StreamQuality) -> String {
+        q == .auto && streamQuality == .auto ? "Auto (\(autoStep.label))" : q.label
+    }
+
+    /// While converting, the stream carries one sound track: choosing another starts it again at this position.
+    func selectStreamAudio(_ index: Int) {
+        guard isConverting, streamAudio ?? 0 != index, !closed else { return }
+        streamAudio = index
+        showOSD("Changing sound track…")
+        restartStream()
+    }
+
+    /// Picture subtitles (Blu-ray / DVD style) are drawn into a converted picture by the server. nil = off.
+    func selectStreamPictureSub(_ index: Int?) {
+        guard isConverting, streamBurn != index, !closed else { return }
+        streamBurn = index
+        if index != nil { selectSubtitle(nil) }
+        showOSD(index == nil ? "Picture subtitles off" : "Adding subtitles to the picture…")
+        restartStream()
+    }
+
+    var streamBurnIndex: Int? { streamBurn }
+
+    /// Auto: watch the buffer and move one step at a time. Down quickly when playback stalls, up slowly when the
+    /// buffer has stayed full; a step that fails right after moving up is not tried again for five minutes.
+    private func autoTick() {
+        guard streamQuality == .auto, isConverting, !closed else { return }
+        let now = Date()
+        var ladder = StreamQuality.autoLadder
+        if let top = autoTop, let t = ladder.firstIndex(of: top) { ladder = Array(ladder[...t]) }
+        guard let i = ladder.firstIndex(of: autoStep) else { return }
+        if paused || now < autoQuietUntil {
+            autoStallStart = nil
+            autoGoodSince = nil
+            return
+        }
+        // going down
+        if pausedForCache && !isSeeking {
+            if autoStallStart == nil { autoStallStart = now; autoStalls.append(now) }
+        } else {
+            autoStallStart = nil
+        }
+        autoStalls.removeAll { now.timeIntervalSince($0) > 45 }
+        let longStall = autoStallStart.map { now.timeIntervalSince($0) > 4 } ?? false
+        if (longStall || autoStalls.count >= 2), i > 0 {
+            if now.timeIntervalSince(autoLastSwitch) < 120 {
+                autoCeiling = ladder[i - 1]
+                autoCeilingUntil = now.addingTimeInterval(300)
+            }
+            autoMove(to: ladder[i - 1])
+            return
+        }
+        // going up
+        if cacheSeconds >= 18 && !pausedForCache {
+            if autoGoodSince == nil { autoGoodSince = now }
+        } else if cacheSeconds < 8 {
+            autoGoodSince = nil
+        }
+        guard let good = autoGoodSince, now.timeIntervalSince(good) > 40, now.timeIntervalSince(autoLastSwitch) > 60,
+              i < ladder.count - 1 else { return }
+        let next = ladder[i + 1]
+        if let cap = autoCeiling, now < autoCeilingUntil, let c = ladder.firstIndex(of: cap), i + 1 > c { return }
+        if autoFillKbps > 0 && autoFillKbps < next.kbps * 1.3 { return }      // the buffer never filled fast enough for it
+        autoMove(to: next)
+    }
+
+    private func autoMove(to q: StreamQuality) {
+        guard q != autoStep else { return }
+        autoStep = q
+        autoStalls = []
+        showOSD("Auto: \(q.label)")
+        restartStream()
     }
 
     func downloadSubtitle(_ result: SubSearchResult) {
