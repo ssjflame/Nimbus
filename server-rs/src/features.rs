@@ -14,6 +14,18 @@ pub fn init(data: &Path, static_dir: &Path) {
     crate::avatars::init(static_dir);
 }
 
+/// The rule the Python server uses before accounts exist (`_can_manage_legacy`): a request from this computer
+/// (loopback peer, not relayed by Tailscale Funnel or iroh), or anyone when "allow_remote_manage" is set.
+pub fn legacy_manage(app: &App, req: &Req) -> bool {
+    if req.header("x-nimbus-via") == "p2p" || req.has_header("tailscale-funnel-request") {
+        return false;
+    }
+    if crate::util::truthy(crate::util::read_json(&app.config).get("allow_remote_manage")) {
+        return true;
+    }
+    matches!(req.peer.as_str(), "127.0.0.1" | "::1" | "::ffff:127.0.0.1")
+}
+
 fn relevant(path: &str) -> bool {
     path.starts_with("/api/") || path.starts_with("/media/") || path.starts_with("/subs/")
 }

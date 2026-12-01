@@ -1249,14 +1249,14 @@ fn val<T>(msg: &str) -> Result<T, ApiErr> {
 }
 
 /// May use the parental screens at all: owner / co-owner with accounts; the host computer without.
-fn is_controller(req: &Req, a: &Auth) -> bool {
+fn is_controller(app: &App, req: &Req, a: &Auth) -> bool {
     if let Some(u) = &a.user {
         return matches!(u.role.as_str(), "owner" | "coowner");
     }
     if a.active {
         return false;
     }
-    crate::accounts::Accounts::is_loopback(req)
+    crate::features::legacy_manage(app, req)
 }
 
 fn may_control_user(a: &Auth, target: Option<&crate::accounts::User>) -> bool {
@@ -1307,7 +1307,7 @@ fn me(app: &App, req: &Req, a: &Auth, ctx: &Ctx) -> Value {
            "hidesUnrated": ctx.layers.iter().any(|r| hides_unrated(Some(r))),
            "profile": ctx.profile, "locked": locked,
            "lockedHasPin": ctx.hard && ctx.profile.as_deref().map(profile_has_pin).unwrap_or(false),
-           "account": account, "canControl": is_controller(req, a), "ladder": LADDER,
+           "account": account, "canControl": is_controller(app, req, a), "ladder": LADDER,
            "profiles": profiles_of(app, a.user.as_ref().map(|u| u.id.as_str())).iter().map(profile_view).collect::<Vec<Value>>()})
 }
 
@@ -1315,7 +1315,7 @@ fn get_rules(app: &App, req: &Req, a: &Auth) -> Result<Value, ApiErr> {
     let u = match &a.user {
         None => {
             // no accounts: the host computer manages the profiles
-            if !is_controller(req, a) {
+            if !is_controller(app, req, a) {
                 return perm("Parental controls are managed on the computer running Nimbus");
             }
             return Ok(json!({"user": null, "profiles": profiles(app).iter().map(profile_view).collect::<Vec<Value>>(), "canEditAccount": false}));
@@ -1359,7 +1359,7 @@ fn set_profile(app: &App, req: &Req, a: &Auth, body: &Value) -> Result<Value, Ap
     let mut controller = false;
     match &a.user {
         None => {
-            if !is_controller(req, a) {
+            if !is_controller(app, req, a) {
                 return perm("Parental controls are managed on the computer running Nimbus");
             }
         }
@@ -1425,7 +1425,7 @@ fn enter(app: &App, req: &Req, a: &Auth, body: &Value) -> Result<Value, ApiErr> 
 }
 
 fn activity_view(app: &App, req: &Req, a: &Auth) -> Result<Value, ApiErr> {
-    if !is_controller(req, a) {
+    if !is_controller(app, req, a) {
         return perm("Only an owner or co-owner can see activity");
     }
     let q = |k: &str| -> Option<String> { Some(qs_first(&req.query, k)).filter(|s| !s.is_empty()) };

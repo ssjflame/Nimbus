@@ -35,6 +35,23 @@ pub fn set_details(f: DetailsFn) {
     let _ = DETAILS.set(f);
 }
 
+/// Straight from the shared TMDB cache (what the Python server's _request_details does).
+fn default_details(app: &App, kind: &str, tid: i64) -> Option<Value> {
+    static T: OnceLock<std::sync::Arc<crate::tmdb::Tmdb>> = OnceLock::new();
+    let t = T.get_or_init(|| crate::tmdb::Tmdb::new(app.data.clone(), app.config.clone()));
+    let d = t.cached(&format!("/{}/{}", if kind == "show" { "tv" } else { "movie" }, tid), &[], 7.0 * 86400.0).ok()?;
+    if !d.is_object() || !truthy(d.get("id")) {
+        return None;
+    }
+    let date = [d.get("release_date"), d.get("first_air_date")].into_iter().flatten().filter_map(|v| v.as_str()).find(|s| !s.is_empty()).unwrap_or("").to_string();
+    let head: String = date.chars().take(4).collect();
+    let year: Option<i64> = if head.len() == 4 && head.bytes().all(|c| c.is_ascii_digit()) { head.parse().ok() } else { None };
+    let title = [d.get("title"), d.get("name")].into_iter().flatten().filter_map(|v| v.as_str()).find(|s| !s.is_empty()).unwrap_or("").to_string();
+    let base = std::env::var("TMDB_IMG").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "https://image.tmdb.org/t/p/".to_string());
+    let poster: Option<String> = d.get("poster_path").and_then(|p| p.as_str()).filter(|p| !p.is_empty()).map(|p| format!("{}w342{}", base, p));
+    Some(json!({"title": title, "year": year, "poster": poster, "adult": truthy(d.get("adult"))}))
+}
+
 struct Store {
     file: Option<PathBuf>,
     mtime: Option<std::time::SystemTime>,
@@ -137,9 +154,9 @@ fn limit_of(d: &Value) -> i64 {
 
 // ---------------------------------------------------------------- who is asking
 /// May this request approve / decline (i.e. add things to the server)?
-pub fn can_approve(req: &Req, a: &Auth) -> bool {
+pub fn can_approve(app: &App, req: &Req, a: &Auth) -> bool {
     if !a.active {
-        return crate::accounts::Accounts::is_loopback(req);
+        return crate::features::legacy_manage(app, req);
     }
     match &a.user {
         Some(u) => crate::accounts::has_perm(Some(u), "canAddToServer"),
@@ -324,7 +341,7 @@ fn public(r: &Value, who: &str, approver: bool) -> Value {
 
 fn listing(app: &App, req: &Req, a: &Auth, pid: &str) -> Result<Value, RequestError> {
     reconcile(app);
-    let approver = can_approve(req, a);
+    let approver = can_approve(app, req, a);
     let who_key = match who(app, a, pid) {
         Ok((w, _)) => w,
         Err(e) => {
@@ -409,9 +426,12 @@ fn create(app: &App, req: &Req, a: &Auth, pid: &str, body: &Value) -> Result<Val
     let seasons = if kind == "show" { seasons_arg(body.get("seasons"))? } else { None };
     let note = text(body.get("note"), 280);
     let (who_key, name) = who(app, a, pid)?;
-    let approver = can_approve(req, a);
+    let approver = can_approve(app, req, a);
 
-    let det: Option<Value> = DETAILS.get().and_then(|f| f(app, kind, tid));
+    let det: Option<Value> = match DETAILS.get() {
+        Some(f) => f(app, kind, tid),
+        None => default_details(app, kind, tid),
+    };
     let det_title = det.as_ref().and_then(|d| d.get("title")).filter(|t| truthy(Some(*t)));
     let title = text(det_title.or_else(|| body.get("title")), 200);
     if title.is_empty() {
@@ -526,7 +546,7 @@ fn create(app: &App, req: &Req, a: &Auth, pid: &str, body: &Value) -> Result<Val
 
 /// Approver: {status: approved|declined|available|pending, reason}.
 fn decide(app: &App, req: &Req, a: &Auth, pid: &str, rid: &str, body: &Value) -> Result<Value, RequestError> {
-    if !can_approve(req, a) {
+    if !can_approve(app, req, a) {
         return fail(403, "Only people who can add to the server can answer requests.");
     }
     let status = match body.get("status").and_then(|s| s.as_str()) {
@@ -560,7 +580,7 @@ fn decide(app: &App, req: &Req, a: &Auth, pid: &str, rid: &str, body: &Value) ->
 
 /// Requester takes their own ask back (the request goes when nobody wants it any more); approvers can remove it.
 fn withdraw(app: &App, req: &Req, a: &Auth, pid: &str, rid: &str) -> Result<Value, RequestError> {
-    let approver = can_approve(req, a);
+    let approver = can_approve(app, req, a);
     let who_key = match who(app, a, pid) {
         Ok((w, _)) => w,
         Err(e) => {
@@ -628,8 +648,8 @@ fn seen(app: &App, a: &Auth, pid: &str, body: &Value) -> Result<Value, RequestEr
     Ok(json!({"ok": true, "seen": n}))
 }
 
-fn set_settings(req: &Req, a: &Auth, body: &Value) -> Result<Value, RequestError> {
-    if !can_approve(req, a) {
+fn set_settings(app: &App, req: &Req, a: &Auth, body: &Value) -> Result<Value, RequestError> {
+    if !can_approve(app, req, a) {
         return fail(403, "Only people who can add to the server can change this.");
     }
     let v = match int_strict(body.get("limit")) {
@@ -681,7 +701,7 @@ pub fn route(app: &App, req: &Req, a: &Auth) -> Option<Resp> {
                 return seen(app, a, &pid, &body);
             }
             if rest == "settings" {
-                return set_settings(req, a, &body);
+                return set_settings(app, req, a, &body);
             }
             if body.get("withdraw") == Some(&Value::Bool(true)) {
                 // for clients that can't send DELETE
