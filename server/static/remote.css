@@ -1,0 +1,21 @@
+/* Settings → Remote access */
+.rem-card [hidden] { display: none !important; }
+.rem-chip { margin-left: auto; font-size: 12px; }
+.rem-modes { display: inline-flex; gap: 4px; padding: 4px; margin: 10px 0 6px; border: 1px solid var(--border, rgba(255,255,255,.12)); border-radius: 999px; background: rgba(255,255,255,.04); }
+.rem-mode { border: 0; background: none; color: var(--text-dim); font: inherit; font-weight: 600; font-size: 14px; padding: 7px 16px; border-radius: 999px; cursor: pointer; }
+.rem-mode:hover { color: var(--text); }
+.rem-mode.on { background: var(--text); color: var(--bg, #111); }
+.rem-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rem-check { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 6px 0 12px; cursor: pointer; }
+.rem-check input { accent-color: var(--accent); width: 16px; height: 16px; }
+.rem-pf { margin-bottom: 12px; }
+.rem-pf .fa-btns { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rem-info { display: grid; gap: 8px; max-width: 760px; }
+.rem-info p { margin: 0; }
+.rem-rule, .rem-urls { display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--border, rgba(255,255,255,.1)); border-radius: var(--r-md, 10px); background: rgba(255,255,255,.03); font-size: 14px; }
+.rem-rule b, .rem-urls b { font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--text-faint); font-weight: 700; }
+.rem-urls em { font-style: normal; color: var(--text-faint); font-size: 12px; margin-left: 6px; }
+.rem-card code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; background: rgba(var(--accent-rgb), .12); color: var(--text); padding: 1px 6px; border-radius: var(--r-xs, 4px); user-select: all; }
+.rem-warn { color: var(--text); font-size: 13px; padding: 9px 12px; border-radius: var(--r-md, 10px); background: rgba(var(--accent-rgb), .14); border: 1px solid rgba(var(--accent-rgb), .3); }
+.rem-fp { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rem-msg.rem-bad { color: #ff8a80; }
