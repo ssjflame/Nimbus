@@ -7,6 +7,21 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import app.nimbus.android.ui.pressScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -100,6 +115,10 @@ class ProwlarrUi(val title: Title, owned: Boolean) {
     var picking by mutableStateOf<Release?>(null)
     var targets by mutableStateOf<SaveTargets?>(null)
     var sending by mutableStateOf(false)
+    /** The ticked places in the Download popup (PHONE_TARGET or a target id). null = not touched yet: the default applies. */
+    var chosen by mutableStateOf<Set<String>?>(null)
+    /** The download went out: the button shows its tick for a moment before the popup closes. */
+    var sent by mutableStateOf(false)
     /** Set when the server refused because its VPN is off: offer "connect and retry" / "download anyway". */
     var vpnRefused by mutableStateOf<SaveTarget?>(null)
     var phoneVpn by mutableStateOf(true)
@@ -115,6 +134,8 @@ interface ProwlarrActions {
     fun loadComplete()
     fun pick(r: Release)
     fun send(target: SaveTarget, r: Release, anyway: Boolean)
+    /** Sends to every ticked server or linked device, then hands it to this phone's torrent app when that is ticked too. */
+    fun download(r: Release, targets: List<SaveTarget>, phone: Boolean) {}
     fun connectVpnAndSend(target: SaveTarget, r: Release)
     fun openOnPhone(r: Release)
     fun openVpnSettings()
@@ -132,16 +153,7 @@ private fun Badge(text: String, strong: Boolean = false) {
 }
 
 @Composable
-private fun SmallDownload(enabled: Boolean, onClick: () -> Unit) {
-    Button(
-        onClick = onClick, enabled = enabled, modifier = Modifier.height(36.dp), shape = RoundedCornerShape(10.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0F1218), disabledContainerColor = Nimbus.SurfaceHigh, disabledContentColor = Nimbus.Faint),
-        contentPadding = PaddingValues(horizontal = 12.dp),
-    ) {
-        Icon(Icons.Outlined.FileDownload, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
-        Text("Download", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-    }
-}
+private fun SmallDownload(enabled: Boolean, onClick: () -> Unit) = AccentButton("Download", Icons.Outlined.FileDownload, enabled = enabled, compact = true, onClick = onClick)
 
 /** One result: the release name wraps, small quality badges, then size · seeders · indexer and the Download button. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -174,8 +186,8 @@ private fun ChipMenu(label: String, value: String?, options: List<String>, anyLa
     var open by remember { mutableStateOf(false) }
     Box {
         Row(
-            Modifier.clip(RoundedCornerShape(50)).background(if (value != null) Nimbus.SurfaceHigh else Color.Transparent)
-                .border(1.dp, if (value != null) Nimbus.Sky else Nimbus.Line, RoundedCornerShape(50)).clickable { open = true }.padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+            Modifier.clip(RoundedCornerShape(50)).background(if (value != null) Nimbus.Sky.copy(alpha = 0.16f) else Color.Transparent)
+                .border(1.dp, if (value != null) Nimbus.Sky else Nimbus.Line, RoundedCornerShape(50)).clickable { open = true }.padding(start = 13.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(label, color = Nimbus.Faint, fontSize = 13.sp)
@@ -252,7 +264,7 @@ fun ProwlarrContent(ui: ProwlarrUi, actions: ProwlarrActions, modifier: Modifier
         ui.toast?.let { msg ->
             LaunchedEffect(msg) { delay(3200); if (ui.toast == msg) ui.toast = null }
             Text(
-                msg, Modifier.align(Alignment.BottomCenter).padding(24.dp).clip(RoundedCornerShape(12.dp)).background(Nimbus.SurfaceHigh).padding(horizontal = 16.dp, vertical = 12.dp),
+                msg, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 40.dp).clip(RoundedCornerShape(12.dp)).background(Nimbus.SurfaceHigh).padding(horizontal = 16.dp, vertical = 12.dp),
                 color = Nimbus.Text, fontSize = 14.sp,
             )
         }
@@ -281,12 +293,8 @@ private fun SearchMode(ui: ProwlarrUi, actions: ProwlarrActions) {
         ChipMenu("HDR", f.hdr, ReleaseFilters.Hdrs) { ui.filters = f.copy(hdr = it) }
         ChipMenu("Audio", f.audio, ReleaseFilters.Audios) { ui.filters = f.copy(audio = it) }
         ChipMenu("Sort", f.sort.label, ReleaseSort.values().map { it.label }, anyLabel = "") { l -> ui.filters = f.copy(sort = ReleaseSort.values().firstOrNull { it.label == l } ?: ReleaseSort.Seeders) }
-        Text(
-            if (f.moreCount > 0) "More filters · ${f.moreCount}" else "More filters",
-            Modifier.clip(RoundedCornerShape(50)).border(1.dp, if (f.moreCount > 0) Nimbus.Sky else Nimbus.Line, RoundedCornerShape(50)).clickable { ui.moreFilters = true }.padding(horizontal = 12.dp, vertical = 7.dp),
-            color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-        )
-        if (f.any) Text("Reset", Modifier.clip(RoundedCornerShape(50)).clickable { ui.filters = ReleaseFilters(sort = f.sort) }.padding(horizontal = 10.dp, vertical = 7.dp), color = Nimbus.Sky, fontSize = 13.sp)
+        FilterChip(if (f.moreCount > 0) "More filters · ${f.moreCount}" else "More filters", f.moreCount > 0) { ui.moreFilters = true }
+        if (f.any) Text("Reset", Modifier.clip(RoundedCornerShape(50)).clickable { ui.filters = ReleaseFilters(sort = f.sort) }.padding(horizontal = 10.dp, vertical = 8.dp), color = Nimbus.Sky, fontSize = 13.sp)
     }
     val all = ui.results
     val shown = remember(all, f) { all?.let { f.apply(it) } }
@@ -295,7 +303,7 @@ private fun SearchMode(ui: ProwlarrUi, actions: ProwlarrActions) {
         ui.error != null -> Hint(ui.error ?: "")
         shown == null -> Hint("Search every indexer you've set up in Prowlarr. Edit the title if it needs a year or a different spelling.")
         shown.isEmpty() -> Hint(if (all.isNullOrEmpty()) "Nothing found for “${ui.query}”. Try a shorter title." else "Nothing matches these filters. ${all.size} result${if (all.size == 1) "" else "s"} hidden.")
-        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
             item(key = "count") { Text("${shown.size} of ${all?.size ?: shown.size} results", Modifier.padding(start = 20.dp, top = 12.dp), color = Nimbus.Faint, fontSize = 12.sp) }
             releases("s", shown, 200, actions::pick)
         }
@@ -312,7 +320,7 @@ private fun EpisodesMode(ui: ProwlarrUi, actions: ProwlarrActions) {
         else -> {
             val seasons = eps.map { it.season }.distinct().sortedDescending()
             val open = ui.openSeason ?: seasons.first()
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
                 seasons.forEach { sn ->
                     val list = eps.filter { it.season == sn }
                     item(key = "season$sn") {
@@ -361,7 +369,7 @@ private fun CompleteMode(ui: ProwlarrUi, actions: ProwlarrActions) {
         ui.error != null -> Hint(ui.error ?: "")
         groups == null -> Busy()
         groups.isEmpty() -> Hint("No complete seasons found. Try the Search tab, or the Episodes tab for single episodes.")
-        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
             groups.forEach { g ->
                 item(key = "g${g.key}") {
                     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -379,14 +387,104 @@ private fun CompleteMode(ui: ProwlarrUi, actions: ProwlarrActions) {
     }
 }
 
+enum class ActionState { Idle, Busy, Done }
+
+/** The app's "do it" button: accent gradient, press animation, and a spinner → tick while the work happens. */
 @Composable
-private fun Scrim(onClose: () -> Unit, content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize().background(Color(0x99000000)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose), contentAlignment = Alignment.BottomCenter) {
-        Column(
-            Modifier.widthIn(max = 520.dp).fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).background(Nimbus.Surface)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 20.dp),
-        ) { content() }
+fun AccentButton(
+    text: String, icon: ImageVector?, modifier: Modifier = Modifier, enabled: Boolean = true, state: ActionState = ActionState.Idle, compact: Boolean = false, onClick: () -> Unit,
+) {
+    val src = remember { MutableInteractionSource() }
+    val focused by src.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(if (compact) 10.dp else 12.dp)
+    val live = enabled || state != ActionState.Idle
+    Box(
+        modifier.height(if (compact) 38.dp else 50.dp).pressScale(src).clip(shape)
+            .background(if (live) Nimbus.Accent else SolidColor(Nimbus.SurfaceHigh))
+            .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else Color.White.copy(alpha = if (live) 0.14f else 0f), shape)
+            .clickable(interactionSource = src, indication = LocalIndication.current, enabled = enabled && state == ActionState.Idle, role = Role.Button, onClick = onClick)
+            .padding(horizontal = if (compact) 13.dp else 20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Crossfade(state, label = "button") { s ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                val tint = if (live) Color.White else Nimbus.Faint
+                when (s) {
+                    ActionState.Busy -> CircularProgressIndicator(Modifier.size(if (compact) 18.dp else 22.dp), color = Color.White, strokeWidth = 2.5.dp)
+                    ActionState.Done -> {
+                        Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(if (compact) 18.dp else 22.dp))
+                        if (!compact) { Spacer(Modifier.width(8.dp)); Text("Sent", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+                    }
+                    else -> {
+                        if (icon != null) { Icon(icon, null, tint = tint, modifier = Modifier.size(if (compact) 17.dp else 20.dp)); Spacer(Modifier.width(if (compact) 5.dp else 8.dp)) }
+                        Text(text, color = tint, fontSize = if (compact) 13.sp else 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+            }
+        }
     }
+}
+
+/** The quieter button that sits beside or under an AccentButton. */
+@Composable
+fun SoftButton(text: String, modifier: Modifier = Modifier, strong: Boolean = false, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    val focused by src.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier.height(46.dp).pressScale(src).clip(shape).background(if (strong) Nimbus.SurfaceHigh else Color.Transparent)
+            .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else if (strong) Nimbus.Line else Color.Transparent, shape)
+            .clickable(interactionSource = src, indication = LocalIndication.current, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = if (strong) Nimbus.Text else Nimbus.Dim, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
+}
+
+private val Warn = Color(0xFFFFC857)
+
+/** "VPN off · Open settings": a small pill, not a button the size of the screen. */
+@Composable
+private fun VpnChip(onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(Warn.copy(alpha = 0.12f)).border(1.dp, Warn.copy(alpha = 0.45f), RoundedCornerShape(50))
+            .clickable(role = Role.Button, onClick = onClick).padding(start = 9.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.Shield, null, tint = Warn, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(6.dp))
+        Text("VPN off", color = Warn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Text("  ·  Open settings", color = Nimbus.Text, fontSize = 12.sp)
+    }
+}
+
+/**
+ * A centred popup: dimmed screen, a rounded card that never grows past 80% of the height (its middle scrolls), and it
+ * keeps clear of the system bars and the keyboard on both of a foldable's screens.
+ */
+@Composable
+private fun Popup(onClose: () -> Unit, header: @Composable ColumnScope.() -> Unit, footer: @Composable ColumnScope.() -> Unit, body: @Composable ColumnScope.() -> Unit) {
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Color(0xB3000000)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose)
+            .navigationBarsPadding().imePadding().padding(horizontal = 20.dp, vertical = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val shape = RoundedCornerShape(20.dp)
+        Column(
+            Modifier.widthIn(max = if (maxWidth >= 600.dp) 480.dp else 420.dp).fillMaxWidth().heightIn(max = maxHeight * 0.8f).clip(shape).background(Nimbus.Surface).border(1.dp, Nimbus.Line, shape)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }.padding(20.dp),
+        ) {
+            header()
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { body() }
+            footer()
+        }
+    }
+}
+
+@Composable
+private fun FilterChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text, Modifier.clip(RoundedCornerShape(50)).background(if (selected) Nimbus.Sky.copy(alpha = 0.16f) else Color.Transparent).border(1.dp, if (selected) Nimbus.Sky else Nimbus.Line, RoundedCornerShape(50))
+            .clickable(onClick = onClick).padding(horizontal = 13.dp, vertical = 8.dp),
+        color = if (selected) Color.White else Nimbus.Text, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1,
+    )
 }
 
 @Composable
@@ -394,13 +492,7 @@ private fun OptionLine(label: String, options: List<Pair<String, Int>>, value: I
     Text(label, color = Nimbus.Dim, fontSize = 13.sp)
     Spacer(Modifier.height(8.dp))
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (text, v) ->
-            val sel = v == value
-            Text(
-                text, Modifier.clip(RoundedCornerShape(50)).background(if (sel) Nimbus.SurfaceHigh else Color.Transparent).border(1.dp, if (sel) Nimbus.Sky else Nimbus.Line, RoundedCornerShape(50)).clickable { onPick(v) }.padding(horizontal = 12.dp, vertical = 7.dp),
-                color = Nimbus.Text, fontSize = 13.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
-            )
-        }
+        options.forEach { (text, v) -> FilterChip(text, v == value) { onPick(v) } }
     }
     Spacer(Modifier.height(16.dp))
 }
@@ -408,36 +500,53 @@ private fun OptionLine(label: String, options: List<Pair<String, Int>>, value: I
 @Composable
 private fun MoreFilters(ui: ProwlarrUi) {
     val f = ui.filters
-    Scrim(onClose = { ui.moreFilters = false }) {
-        Text("More filters", style = MaterialTheme.typography.titleMedium, color = Nimbus.Text)
-        Spacer(Modifier.height(14.dp))
+    Popup(
+        onClose = { ui.moreFilters = false },
+        header = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("More filters", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = Nimbus.Text)
+                if (f.moreCount > 0) Text("Reset", Modifier.clip(RoundedCornerShape(50)).clickable { ui.filters = f.copy(minSeeders = 0, maxGb = 0, indexer = null) }.padding(horizontal = 10.dp, vertical = 6.dp), color = Nimbus.Sky, fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(14.dp))
+        },
+        footer = {
+            Spacer(Modifier.height(4.dp))
+            val n = remember(ui.results, f) { ui.results?.let { f.apply(it).size } }
+            AccentButton(if (n == null) "Done" else "Show $n result" + (if (n == 1) "" else "s"), null, Modifier.fillMaxWidth()) { ui.moreFilters = false }
+        },
+    ) {
         OptionLine("Seeders", listOf("Any" to 0, "5+" to 5, "20+" to 20, "50+" to 50), f.minSeeders) { ui.filters = f.copy(minSeeders = it) }
         OptionLine("Size", listOf("Any" to 0, "Under 5 GB" to 5, "Under 15 GB" to 15, "Under 40 GB" to 40), f.maxGb) { ui.filters = f.copy(maxGb = it) }
         val indexers = remember(ui.results) { ui.results.orEmpty().map { it.indexer }.filter { it.isNotBlank() }.distinct().sorted() }
         if (indexers.size > 1) {
             Text("Indexer", color = Nimbus.Dim, fontSize = 13.sp)
             Spacer(Modifier.height(8.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                (listOf<String?>(null) + indexers).forEach { ix ->
-                    val sel = f.indexer == ix
-                    Text(
-                        ix ?: "Any", Modifier.clip(RoundedCornerShape(50)).background(if (sel) Nimbus.SurfaceHigh else Color.Transparent).border(1.dp, if (sel) Nimbus.Sky else Nimbus.Line, RoundedCornerShape(50)).clickable { ui.filters = f.copy(indexer = ix) }.padding(horizontal = 12.dp, vertical = 7.dp),
-                        color = Nimbus.Text, fontSize = 13.sp, maxLines = 1,
-                    )
-                }
-            }
-            Spacer(Modifier.height(16.dp))
+            FlowRowOf((listOf<String?>(null) + indexers)) { ix -> FilterChip(ix ?: "Any", f.indexer == ix) { ui.filters = f.copy(indexer = ix) } }
+            Spacer(Modifier.height(12.dp))
         }
-        TextButton(onClick = { ui.moreFilters = false }, modifier = Modifier.fillMaxWidth()) { Text("Done", color = Nimbus.Sky, fontWeight = FontWeight.SemiBold) }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TargetLine(title: String, detail: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun <T> FlowRowOf(items: List<T>, item: @Composable (T) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { items.forEach { item(it) } }
+}
+
+/** One place a download can go, with a tick box. */
+@Composable
+private fun CheckRow(title: String, detail: String, checked: Boolean, enabled: Boolean = true, onToggle: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(Nimbus.SurfaceHigh).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(shape).background(if (checked) Nimbus.SurfaceHigh else Color.Transparent).border(1.dp, if (checked) Nimbus.Sky.copy(alpha = 0.55f) else Nimbus.Line, shape)
+            .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = { onToggle() }).padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box(
+            Modifier.size(22.dp).clip(RoundedCornerShape(7.dp)).background(if (checked) Nimbus.Accent else Clear).border(1.5.dp, if (checked) Color.Transparent else Nimbus.Faint, RoundedCornerShape(7.dp)),
+            contentAlignment = Alignment.Center,
+        ) { if (checked) Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = if (enabled) Nimbus.Text else Nimbus.Faint, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (detail.isNotBlank()) Text(detail, color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
@@ -445,47 +554,88 @@ private fun TargetLine(title: String, detail: String, enabled: Boolean = true, o
     }
 }
 
-/** "Save to": every device this person may add to, this phone's own torrent app, or a request when neither is possible. */
+/** The id the tick list uses for "this phone" (its own torrent app), next to the servers' and linked devices' ids. */
+const val PHONE_TARGET = "phone"
+
+/** What is ticked when the popup opens: this phone when the release can be opened here, otherwise the usual server. */
+fun defaultTargets(r: Release, targets: SaveTargets): Set<String> = when {
+    isMagnet(r.magnet) -> setOf(PHONE_TARGET)
+    targets.targets.isEmpty() -> emptySet()
+    else -> setOf((targets.targets.firstOrNull { it.id == targets.default } ?: targets.targets.first()).id)
+}
+
+/** "Download": tick where it should go (this phone's torrent app, the server, linked devices), then one button. */
 @Composable
 private fun TargetPicker(ui: ProwlarrUi, r: Release, actions: ProwlarrActions) {
-    Scrim(onClose = { if (!ui.sending) { ui.picking = null; ui.vpnRefused = null } }) {
-        Text("Download", style = MaterialTheme.typography.titleMedium, color = Nimbus.Text)
-        Text(r.title, color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(12.dp))
-        val refused = ui.vpnRefused
-        val targets = ui.targets
-        when {
-            ui.sending -> Busy()
-            refused != null -> {
-                Row(verticalAlignment = Alignment.Top) {
-                    Icon(Icons.Outlined.Info, null, tint = Nimbus.Red, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
-                    Text("The VPN on ${refused.name} isn't connected, so nothing was sent.", color = Nimbus.Text, fontSize = 14.sp, lineHeight = 19.sp)
+    val close = { if (!ui.sending && !ui.sent) { ui.picking = null; ui.vpnRefused = null; ui.chosen = null } }
+    val refused = ui.vpnRefused
+    val targets = ui.targets
+    val onPhone = isMagnet(r.magnet)
+    val chosen = ui.chosen ?: targets?.let { defaultTargets(r, it) } ?: emptySet()
+    val ids = targets?.let { (if (onPhone) listOf(PHONE_TARGET) else emptyList()) + it.targets.map { t -> t.id } } ?: emptyList()
+    fun toggle(id: String) { if (!ui.sending && !ui.sent) ui.chosen = if (id in chosen) chosen - id else chosen + id }
+    val nowhere = targets != null && ids.isEmpty()
+    Popup(
+        onClose = close,
+        header = {
+            Text("Download", style = MaterialTheme.typography.titleMedium, color = Nimbus.Text)
+            Spacer(Modifier.height(2.dp))
+            Text(r.title, color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(12.dp))
+        },
+        footer = {
+            Spacer(Modifier.height(12.dp))
+            when {
+                refused != null -> {
+                    AccentButton("Connect the VPN and retry", Icons.Outlined.Shield, Modifier.fillMaxWidth(), state = if (ui.sending) ActionState.Busy else ActionState.Idle) { actions.connectVpnAndSend(refused, r) }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SoftButton("Cancel", Modifier.weight(1f), onClick = close)
+                        SoftButton("Download anyway", Modifier.weight(1.4f), strong = true) { if (!ui.sending) actions.send(refused, r, true) }
+                    }
                 }
-                Spacer(Modifier.height(10.dp))
-                TargetLine("Connect the VPN and retry", "Nimbus switches it on there, then sends the download.") { actions.connectVpnAndSend(refused, r) }
-                TargetLine("Download anyway, this once", "Sends it without a VPN.") { actions.send(refused, r, true) }
+                nowhere -> {
+                    if (ui.canRequest) { AccentButton("Request this title", null, Modifier.fillMaxWidth(), onClick = actions::request); Spacer(Modifier.height(8.dp)) }
+                    SoftButton("Close", Modifier.fillMaxWidth(), onClick = close)
+                }
+                else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SoftButton("Cancel", Modifier.weight(1f), onClick = close)
+                    AccentButton(
+                        if (chosen.size > 1) "Download · ${chosen.size}" else "Download", Icons.Outlined.FileDownload, Modifier.weight(1.6f), enabled = chosen.isNotEmpty() && targets != null,
+                        state = when { ui.sent -> ActionState.Done; ui.sending -> ActionState.Busy; else -> ActionState.Idle },
+                    ) { actions.download(r, targets?.targets.orEmpty().filter { it.id in chosen }, PHONE_TARGET in chosen) }
+                }
+            }
+        },
+    ) {
+        when {
+            refused != null -> Row(verticalAlignment = Alignment.Top) {
+                Icon(Icons.Outlined.Info, null, tint = Warn, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
+                Text("The VPN on ${refused.name} isn't connected, so nothing was sent there. Nimbus can switch it on and send the download, or send it without a VPN this once.", color = Nimbus.Text, fontSize = 14.sp, lineHeight = 20.sp)
             }
             targets == null -> Busy()
+            nowhere -> Text("You can't add to the server from this account, and this release can't be opened on this phone. The server's owner can allow you, or you can ask for the title.", color = Nimbus.Dim, fontSize = 14.sp, lineHeight = 20.sp)
             else -> {
-                if (targets.targets.isNotEmpty()) Text("Save to", color = Nimbus.Faint, fontSize = 12.sp)
+                Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Save to", Modifier.weight(1f), color = Nimbus.Faint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    if (ids.size > 1) {
+                        val all = chosen.containsAll(ids)
+                        Text(if (all) "Clear all" else "Select all", Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { if (!ui.sending && !ui.sent) ui.chosen = if (all) emptySet() else ids.toSet() }.padding(horizontal = 10.dp, vertical = 6.dp), color = Nimbus.Sky, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (onPhone) {
+                    CheckRow("Download on this phone", "Opens in the torrent app on this phone", PHONE_TARGET in chosen) { toggle(PHONE_TARGET) }
+                    if (!ui.phoneVpn && PHONE_TARGET in chosen) Box(Modifier.padding(start = 2.dp, top = 2.dp, bottom = 6.dp)) { VpnChip(actions::openVpnSettings) }
+                }
                 targets.targets.forEach { t ->
-                    TargetLine(t.name, listOfNotNull(if (t.here) "Your server" else "Linked device", t.free?.takeIf { it > 0 }?.let { "${sizeText(it)} free" }).joinToString("  ·  ")) { actions.send(t, r, false) }
+                    CheckRow(
+                        "Download on ${t.name}", listOfNotNull(if (t.here) "Your server" else "Linked device", t.free?.takeIf { it > 0 }?.let { "${sizeText(it)} free" }).joinToString("  ·  "),
+                        t.id in chosen,
+                    ) { toggle(t.id) }
                 }
-                if (isMagnet(r.magnet)) {
-                    Spacer(Modifier.height(6.dp))
-                    TargetLine("Open on this phone", if (ui.phoneVpn) "Hands it to a torrent app on this phone." else "Your VPN is off on this phone. A torrent app would connect without it.") { actions.openOnPhone(r) }
-                    if (!ui.phoneVpn) TextButton(onClick = actions::openVpnSettings) { Text("Open VPN settings", color = Nimbus.Sky) }
-                }
-                if (targets.targets.isEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text("You can't add to the server from this account. Its owner can allow you, or you can ask for the title.", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
-                    Spacer(Modifier.height(6.dp))
-                    if (ui.canRequest) TargetLine("Request this title", "Whoever runs the server will see it.") { actions.request() }
-                }
+                if (!onPhone) Text("This release can only be sent to a server, not opened on this phone.", Modifier.padding(top = 6.dp), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
             }
         }
-        Spacer(Modifier.height(6.dp))
-        if (!ui.sending) TextButton(onClick = { ui.picking = null; ui.vpnRefused = null }, modifier = Modifier.fillMaxWidth()) { Text("Cancel", color = Nimbus.Dim) }
     }
 }
 
@@ -539,7 +689,7 @@ fun ProwlarrScreen(t: Title, owned: Boolean, onRequested: (String) -> Unit = {},
             }
             override fun pick(r: Release) {
                 val api = app.api ?: return
-                ui.phoneVpn = phoneVpnActive(ctx); ui.vpnRefused = null; ui.picking = r
+                ui.phoneVpn = phoneVpnActive(ctx); ui.vpnRefused = null; ui.chosen = null; ui.sent = false; ui.picking = r
                 if (ui.targets == null) scope.launch { ui.targets = api.saveTargets() }
             }
             override fun send(target: SaveTarget, r: Release, anyway: Boolean) {
@@ -554,6 +704,36 @@ fun ProwlarrScreen(t: Title, owned: Boolean, onRequested: (String) -> Unit = {},
                         else -> { ui.vpnRefused = null; ui.toast = res.message }
                     }
                 }
+            }
+            override fun download(r: Release, targets: List<SaveTarget>, phone: Boolean) {
+                val api = app.api
+                if (ui.sending || ui.sent || (targets.isEmpty() && !phone)) return
+                ui.sending = true
+                scope.launch {
+                    val done = ArrayList<SaveTarget>(); var refused: SaveTarget? = null; var failed: String? = null
+                    for (t in targets) {
+                        val res = try { api?.sendRelease(t, r, false) } catch (e: Exception) { null }
+                        when { res == null -> failed = "Couldn't reach ${t.name}."; res.ok -> done += t; res.vpn -> if (refused == null) refused = t; else -> failed = res.message }
+                    }
+                    ui.sending = false
+                    ui.chosen = (ui.chosen ?: (targets.map { it.id } + (if (phone) listOf(PHONE_TARGET) else emptyList())).toSet()) - done.map { it.id }.toSet()
+                    val wait = refused
+                    if (wait != null) { ui.vpnRefused = wait; return@launch }          // the popup now offers "connect the VPN and retry"
+                    if (failed != null && done.isEmpty() && !phone) { ui.toast = failed; return@launch }
+                    ui.sent = true
+                    delay(650)
+                    val phoneNote = if (phone) openMagnet(r) else null
+                    ui.sent = false; ui.picking = null; ui.chosen = null
+                    val places = done.map { it.name } + (if (phone && phoneNote == null) listOf("your torrent app") else emptyList())
+                    ui.toast = phoneNote ?: failed ?: when (places.size) { 0 -> null; 1 -> "Sent to ${places[0]}"; 2 -> "Sent to ${places[0]} and ${places[1]}"; else -> "Sent to ${places.size} places" }
+                }
+            }
+            /** Hands the magnet to a torrent app on this phone. Returns what to tell the user when that didn't work. */
+            private fun openMagnet(r: Release): String? {
+                val magnet = r.magnet ?: ""
+                if (!isMagnet(magnet)) return "This release has no magnet link."
+                return try { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(magnet)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); null }
+                catch (e: ActivityNotFoundException) { "No torrent app on this phone can open it." } catch (e: Exception) { "Couldn't open it on this phone." }
             }
             override fun connectVpnAndSend(target: SaveTarget, r: Release) {
                 val api = app.api ?: return
