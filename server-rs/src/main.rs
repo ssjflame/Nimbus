@@ -600,9 +600,6 @@ fn send_stream(status: u16, headers: Vec<(String, String)>, reader: Box<dyn std:
     b.body(AxBody::from_stream(tokio_util::io::ReaderStream::with_capacity(rx, 256 * 1024))).unwrap_or_default()
 }
 
-#[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
