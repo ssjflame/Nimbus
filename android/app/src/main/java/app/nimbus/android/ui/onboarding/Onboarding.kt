@@ -2,6 +2,13 @@ package app.nimbus.android.ui.onboarding
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,6 +62,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -88,10 +96,13 @@ private enum class Step { Welcome, Connect, SignIn }
 /** Soft glow behind the onboarding screens (two blurred-looking radial gradients, no bitmap needed). */
 @Composable
 private fun Backdrop(content: @Composable () -> Unit) {
+    // the two glows drift very slowly, so the screen feels alive without drawing attention
+    val drift = rememberInfiniteTransition(label = "drift")
+    val a by drift.animateFloat(0f, 1f, infiniteRepeatable(tween(16000, easing = LinearEasing), RepeatMode.Reverse), label = "a")
     Box(
         Modifier.fillMaxSize().background(Nimbus.Bg)
-            .background(Brush.radialGradient(listOf(Nimbus.Blue.copy(alpha = 0.28f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(0f, 0f), radius = 1400f))
-            .background(Brush.radialGradient(listOf(Nimbus.Violet.copy(alpha = 0.20f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(1400f, 2600f), radius = 1600f)),
+            .background(Brush.radialGradient(listOf(Nimbus.Blue.copy(alpha = 0.28f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(a * 500f, a * 260f), radius = 1400f))
+            .background(Brush.radialGradient(listOf(Nimbus.Violet.copy(alpha = 0.20f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(1400f - a * 420f, 2600f - a * 300f), radius = 1600f)),
     ) { content() }
 }
 
@@ -165,7 +176,11 @@ fun Onboarding(pendingLink: PairLink?, onLinkUsed: () -> Unit) {
 
 @Composable
 private fun Welcome(onConnect: () -> Unit) {
-    Wordmark(56)
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val fade by animateFloatAsState(if (shown) 1f else 0f, tween(900), label = "fade")
+    val grow by animateFloatAsState(if (shown) 1f else 0.9f, tween(900), label = "grow")
+    Wordmark(56, Modifier.graphicsLayer { alpha = fade; scaleX = grow; scaleY = grow })
     Spacer(Modifier.height(18.dp))
     Text("Your films and shows,\nfrom your own server.", style = MaterialTheme.typography.headlineMedium, color = Nimbus.Text, textAlign = TextAlign.Center)
     Spacer(Modifier.height(12.dp))
@@ -324,7 +339,7 @@ private fun SignIn(address: String, onAddress: (String) -> Unit, onBack: () -> U
 
 private val AvatarColors = listOf(Color(0xFF4F7BFF), Color(0xFF3DDC84), Color(0xFFFFB020), Color(0xFFE5484D), Color(0xFF7B5CFF), Color(0xFF38C6F4), Color(0xFFFF7AB6), Color(0xFF9AA6BC))
 
-/** "Who's watching?" — wraps into centred rows, so 15 profiles never run off any screen. */
+/** "Who's watching?" — wraps into centred rows, so the full 10 profiles never run off any screen. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfilePicker() {
@@ -358,10 +373,10 @@ fun ProfilePicker() {
             if (list == null && error == null) Box(Modifier.height(140.dp)) { Loading() }
             if (list != null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(18.dp), modifier = Modifier.widthIn(max = 720.dp)) {
-                    list.take(15).forEach { p ->
+                    list.take(10).forEach { p ->
                         Column(
                             Modifier.width(96.dp).clip(RoundedCornerShape(16.dp)).clickable {
-                                app.session.update { it.copy(profileId = p.id, profileName = p.name) }
+                                app.session.update { it.copy(profileId = p.id, profileName = p.name, profileKids = p.kids) }
                                 app.syncNow()
                             }.padding(6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,

@@ -81,3 +81,18 @@ class ExoEngine(context: Context, http: OkHttpClient) : PlayerEngine {
     override val durationMs get() = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
     override fun release() { player.release() }
 }
+
+
+/** What the Quality menu offers. `Original` plays the file untouched; the rest ask the server to convert on the fly. */
+enum class Quality(val label: String, val height: Int?) {
+    Auto("Auto", null), Original("Original", null), P1080("1080p", 1080), P720("720p", 720), P480("480p", 480), DataSaver("Data saver", 360),
+}
+
+/**
+ * Chooses the address the engine plays for a file at a quality. The player only talks to this, so when the server's
+ * transcoding endpoint (HLS or progressive, with a quality parameter) lands, only an implementation of this changes.
+ */
+interface SourceResolver {
+    fun qualities(videoPath: String): List<Quality>
+    fun url(videoPath: String, quality: Quality, startSeconds: Double): String
+}

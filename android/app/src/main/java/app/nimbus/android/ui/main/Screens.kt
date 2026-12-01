@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -156,7 +157,7 @@ private fun Hero(t: Title, layout: Layout, open: (Title) -> Unit) {
         AsyncImage(model = api?.abs(t.backdrop ?: t.wide), contentDescription = t.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x66000000), Color.Transparent, Nimbus.Bg))))
         Column(Modifier.align(Alignment.BottomStart).padding(layout.gutter)) {
-            if (layout.compact) Wordmark(22, Modifier.padding(bottom = 8.dp))
+            if (layout.compact) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) { Wordmark(22); Spacer(Modifier.width(8.dp)); KidsBubble() }
             Text(t.title, color = Color.White, style = MaterialTheme.typography.displaySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(6.dp))
             Text(listOfNotNull(t.genres.firstOrNull(), t.year?.toString(), t.ageRating).joinToString("  ·  "), color = Nimbus.Dim)
@@ -167,7 +168,7 @@ private fun Hero(t: Title, layout: Layout, open: (Title) -> Unit) {
 @Composable
 private fun TitleGrid(items: List<Title>, layout: Layout, modifier: Modifier = Modifier, progress: (Title) -> Float? = { null }, open: (Title) -> Unit) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(layout.gridMin), modifier = modifier.fillMaxSize(),
+        columns = if (layout.columns > 0) GridCells.Fixed(layout.columns) else GridCells.Adaptive(layout.gridMin), modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = layout.gutter, end = layout.gutter, top = 8.dp, bottom = 28.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -325,6 +326,19 @@ fun SettingsScreen() {
             }
         }
         Spacer(Modifier.height(14.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Nimbus.Surface).padding(18.dp)) {
+            Text("Appearance", color = Nimbus.Dim, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            val cols = app.session.state.collectAsState().value.gridColumns
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Grid columns", Modifier.weight(1f), color = Nimbus.Text)
+                TextButton(onClick = { app.session.update { it.copy(gridColumns = (cols - 1).coerceAtLeast(0)) } }) { Text("−", fontSize = 20.sp) }
+                Text(if (cols == 0) "Auto" else "$cols", color = Nimbus.Text, fontWeight = FontWeight.Bold)
+                TextButton(onClick = { app.session.update { it.copy(gridColumns = (cols + 1).coerceAtMost(8)) } }) { Text("+", fontSize = 20.sp) }
+            }
+            Text("How many titles sit side by side in Search, My Lists and View more. Auto is 3 on phones.", color = Nimbus.Dim, fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(14.dp))
         DevicesCard()
         Spacer(Modifier.height(14.dp))
         Text("Watching as ${s.profileName ?: ""}. Progress, My List and ratings sync with the server automatically.", color = Nimbus.Dim, fontSize = 13.sp)
@@ -349,6 +363,8 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, onBack: () -> Unit
     var rating by remember(t0.id, data.version) { mutableStateOf(app.sync?.get("rating/${t0.id}").int()) }
     var inList by remember(t0.id, data.version) { mutableStateOf(app.sync?.get("item/mylist/${t0.id}") != null) }
     var rate by remember { mutableStateOf(false) }
+    var requested by remember(t0.id) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     var season by rememberSaveable(t.id) { mutableStateOf(t.episodes.firstOrNull()?.season ?: 1) }
     LaunchedEffect(t0.id) {
         val id = t.tmdbId ?: return@LaunchedEffect
@@ -394,6 +410,16 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, onBack: () -> Unit
                 ) { play(playable) }
             } else {
                 Text(if (t.released) "Not on your server yet." else "Coming soon.", color = Nimbus.Dim)
+                if (t.tmdbId != null) {
+                    Spacer(Modifier.height(10.dp))
+                    PrimaryButton(requested ?: "Request this title", Modifier.fillMaxWidth(), enabled = requested == null) {
+                        scope.launch {
+                            requested = try {
+                                api?.post("/api/requests", buildJsonObject { put("tmdbId", t.tmdbId); put("kind", t.type) }); "Requested"
+                            } catch (e: Exception) { e.message ?: "Couldn't send the request" }
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
