@@ -133,7 +133,7 @@ private fun finish(app: NimbusApp, baseUrl: String, fingerprint: String?, r: Aut
         it.copy(
             baseUrl = baseUrl, token = r.token,
             fingerprint = fingerprint ?: r.server?.fingerprint,
-            urls = Failover.keep(listOf(baseUrl) + (r.server?.urls ?: emptyList()) + (link?.urls ?: emptyList())),
+            urls = Failover.keep(listOf(baseUrl) + (r.server?.urls ?: emptyList()) + (link?.urls ?: emptyList()), r.server?.p2pId ?: link?.p2pId),
             p2pId = r.server?.p2pId ?: link?.p2pId, p2pRelay = r.server?.p2pRelay,
             serverName = r.server?.name, serverId = r.server?.id, userName = r.userName, role = r.role, profileId = null, profileName = null,
         )

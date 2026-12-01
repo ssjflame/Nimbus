@@ -189,12 +189,12 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                 Hairline()
                 var path by remember { mutableStateOf<String?>(null) }
                 LaunchedEffect(s.baseUrl) {     // how the tunnel is going, when the app is connected through it
-                    while (Failover.isTunnel(s.baseUrl)) {
+                    while (s.p2pId != null && Failover.isTunnel(s.baseUrl)) {
                         path = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Anywhere.path() }
                         kotlinx.coroutines.delay(5000)
                     }
                 }
-                Item(Icons.Outlined.Person, "Account & server", Failover.describe(s.baseUrl, s.fingerprint, path)) { page = "account" }
+                Item(Icons.Outlined.Person, "Account & server", Failover.describe(s.baseUrl, s.fingerprint, path, s.p2pId)) { page = "account" }
             }
         }
     }

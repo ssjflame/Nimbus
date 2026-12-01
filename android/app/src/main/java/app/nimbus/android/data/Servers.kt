@@ -45,7 +45,7 @@ data class SavedServer(
             val token = s.token ?: return null
             if (s.standalone) return null       // "Nimbus on this phone" isn't a server to sign in to
             // never the tunnel's local address (its port changes): a real one, the tunnel is opened again when needed
-            val base = s.baseUrl?.takeIf { !Failover.isTunnel(it) } ?: Failover.keep(s.urls).firstOrNull() ?: s.baseUrl ?: return null
+            val base = s.baseUrl?.takeIf { s.p2pId == null || !Failover.isTunnel(it) } ?: Failover.keep(s.urls, s.p2pId).firstOrNull() ?: s.baseUrl ?: return null
             return SavedServer(
                 keyOf(s), base, token, s.fingerprint, s.serverName, s.serverId, s.userName, s.role, s.urls,
                 s.profileId, s.profileName, s.profileAvatar, s.profileKids,
