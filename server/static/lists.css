@@ -37,7 +37,7 @@
 .row-title .ls-count { font-size: 12px; font-weight: 600; color: var(--text-dim); background: rgba(255,255,255,.08); border-radius: 999px; padding: 1px 8px; }
 .ls-page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding-right: var(--pad, 4%); }
 .ls-page .row-head { display: flex; align-items: center; gap: 10px; }
-.ls-menu-btn { margin-left: auto; background: none; border: 1px solid transparent; color: #bdbdbd; font-size: 20px; line-height: 1;
+.ls-menu-btn { margin-left: auto; background: none; border: 1px solid transparent; color: var(--text-dim); font-size: 20px; line-height: 1;
   width: 34px; height: 30px; border-radius: 8px; cursor: pointer; transition: background .15s, color .15s; }
 .ls-menu-btn:hover { background: rgba(255,255,255,.08); color: #fff; }
 .ls-empty-row .ls-empty { margin: 6px var(--pad, 4%) 0; padding: 22px; border: 1px dashed rgba(255,255,255,.16); border-radius: 10px; color: var(--text-faint); font-size: 14px; }
@@ -61,8 +61,8 @@
 .ls-dialog { width: min(420px, 92vw); background: var(--surface); border: 1px solid rgba(255,255,255,.12); border-radius: 14px; padding: 22px;
   display: flex; flex-direction: column; gap: 14px; box-shadow: 0 24px 70px rgba(0,0,0,.7); }
 .ls-dialog h3 { margin: 0; font-size: 20px; }
-.ls-dialog label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #bdbdbd; }
-.ls-dialog label span { color: #7a7a7a; }
+.ls-dialog label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-dim); }
+.ls-dialog label span { color: var(--text-faint); }
 
 /* "On Home" badge next to a list's title on the My List page */
 .ls-home-badge { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; padding: 2px 8px; border-radius: 999px;
