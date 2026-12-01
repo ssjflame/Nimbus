@@ -1,0 +1,85 @@
+package app.nimbus.android.data
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+
+/* The server's JSON is loosely typed (a year can be a number or a string, ratings can be null), so we read it
+   by hand with forgiving helpers instead of strict generated serializers. */
+
+fun JsonElement?.obj(): JsonObject? = this as? JsonObject
+fun JsonElement?.arr(): JsonArray = this as? JsonArray ?: JsonArray(emptyList())
+fun JsonElement?.str(): String? = (this as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.takeIf { it.isNotEmpty() }
+fun JsonElement?.int(): Int? = (this as? JsonPrimitive)?.let { it.intOrNull ?: it.doubleOrNull?.toInt() ?: it.content.toIntOrNull() }
+fun JsonElement?.long(): Long? = (this as? JsonPrimitive)?.let { it.longOrNull ?: it.doubleOrNull?.toLong() }
+fun JsonElement?.dbl(): Double? = (this as? JsonPrimitive)?.let { it.doubleOrNull ?: it.content.toDoubleOrNull() }
+fun JsonElement?.bool(): Boolean = (this as? JsonPrimitive)?.let { it.booleanOrNull ?: (it.content == "true") } ?: false
+fun JsonObject.s(k: String): String? = this[k].str()
+
+data class Episode(
+    val id: String, val season: Int, val episode: Int, val title: String, val description: String,
+    val thumb: String?, val videoPath: String?, val runtime: Int?,
+)
+
+data class Title(
+    val id: String, val type: String, val tmdbId: Int?, val title: String, val year: Int?,
+    val description: String, val genres: List<String>, val poster: String?, val backdrop: String?,
+    val card: String?, val logo: String?, val rating: Double?, val ageRating: String?,
+    val available: Boolean, val videoPath: String?, val runtime: Int?, val released: Boolean,
+    val recommended: Boolean, val reason: String?, val episodes: List<Episode>,
+) {
+    val isShow get() = type == "show"
+    val wide: String? get() = card ?: backdrop ?: poster
+
+    companion object {
+        fun from(o: JsonObject): Title? {
+            val id = o.s("id") ?: return null
+            return Title(
+                id = id,
+                type = if (o.s("type") == "show" || o.s("type") == "tv") "show" else "movie",
+                tmdbId = o["tmdbId"].int(),
+                title = o.s("title") ?: "",
+                year = o["year"].int(),
+                description = o.s("description") ?: "",
+                genres = o["genres"].arr().mapNotNull { it.str() },
+                poster = o.s("poster") ?: o.s("tmdbPoster"),
+                backdrop = o.s("backdropClean") ?: o.s("backdrop"),
+                card = o.s("cardImage"),
+                logo = o.s("cardLogo") ?: o.s("logo") ?: o.s("tmdbLogo"),
+                rating = o["rating"].dbl(),
+                ageRating = o.s("ageRating"),
+                available = o["available"].bool(),
+                videoPath = o.s("videoPath"),
+                runtime = o["runtime"].int(),
+                released = o["released"]?.bool() ?: true,
+                recommended = o["recommended"].bool(),
+                reason = o.s("reason"),
+                episodes = o["episodes"].arr().mapNotNull { e ->
+                    val eo = e.obj() ?: return@mapNotNull null
+                    Episode(
+                        id = eo.s("id") ?: eo.s("videoPath") ?: "${eo["season"].int()}x${eo["episode"].int()}",
+                        season = eo["season"].int() ?: 1, episode = eo["episode"].int() ?: 0,
+                        title = eo.s("title") ?: "", description = eo.s("description") ?: "",
+                        thumb = eo.s("thumb") ?: eo.s("still"), videoPath = eo.s("videoPath"), runtime = eo["runtime"].int(),
+                    )
+                },
+            )
+        }
+    }
+}
+
+data class Row(val key: String, val title: String, val items: List<Title>, val top10: Boolean)
+
+data class Profile(val id: String, val name: String, val color: Int, val face: Int, val kids: Boolean)
+
+data class ServerInfo(val id: String, val name: String, val fingerprint: String?)
+
+data class AuthResult(val token: String, val userName: String, val role: String, val server: ServerInfo?)
+
+class ApiException(val code: Int, message: String) : Exception(message)

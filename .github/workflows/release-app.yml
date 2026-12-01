@@ -106,3 +106,35 @@ jobs:
         with:
           name: release-build-log
           path: app/build.log
+
+  # The Android app (phones, foldables, tablets, Android TV) rides along on the same release.
+  # Signed with the repo's public debug key for now (see android/app/build.gradle.kts).
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          export NIMBUS_VERSION_NAME="${TAG#v}" NIMBUS_VERSION_CODE="${{ github.run_number }}"
+          ./gradlew --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/Nimbus-android.apk"
+      - name: Attach to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # the macOS job creates the release; wait for it (up to ~40 min), else create it ourselves
+          for i in $(seq 1 80); do
+            if gh release view "$TAG" >/dev/null 2>&1; then gh release upload "$TAG" Nimbus-android.apk --clobber && exit 0; fi
+            sleep 30
+          done
+          gh release create "$TAG" Nimbus-android.apk --title "Nimbus $TAG" --generate-notes --target "$GITHUB_SHA"

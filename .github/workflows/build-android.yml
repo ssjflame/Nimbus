@@ -1,0 +1,56 @@
+name: Build Nimbus Android
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/build-android.yml']
+  pull_request:
+    paths: ['android/**']
+  workflow_dispatch:
+
+concurrency:
+  group: build-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build, unit tests
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          ./gradlew --no-daemon --stacktrace assembleDebug testDebugUnitTest 2>&1 | tee build.log | grep -E '^e: |error:|warning:.*deprecat|FAILED|BUILD|Test.*FAILED|> Task :app:(compile|test)' || true
+          grep -q 'BUILD SUCCESSFUL' build.log || { echo "::error::Android build failed"; grep -E '^e: ' build.log | head -60 | while read -r l; do echo "::error::$l"; done; tail -60 build.log; exit 1; }
+
+      - name: Lint (report only)
+        run: ./gradlew --no-daemon lintDebug || true
+
+      - name: Name the APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/Nimbus-android.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nimbus-android-apk
+          path: Nimbus-android.apk
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-build-log
+          path: |
+            android/build.log
+            android/app/build/reports/
