@@ -39,3 +39,7 @@
 /api/activity*	features
 /api/requests*	features
 /api/avatars*	features
+/api/prowlarr*	features
+/api/shows/missing	features
+/api/vpn*	features
+/api/backup*	features
