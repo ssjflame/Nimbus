@@ -1369,3 +1369,12 @@ Codes: 6 digits, 5 minutes, single use, one live request per device; 5 wrong cod
 
 Onboarding for a new person (3 steps): sign in → "Bring my profile" (the app exports from a server it already has it on and
 imports here) or "Create a profile" → on further devices, show the hand-off code and approve from a device that has it.
+## Guests can't flood or overwrite shared things (guard.py)
+Signed-in people who can't add to the server (members, guests) get limits; the owner, admins and this computer never do.
+Writes (POST/PUT/PATCH/DELETE): 600 a minute per person, then **429** with a "try again in N seconds" error.
+`/api/activity/log`: 30 a minute, and `kind: "add"` only from people who can add to the server (403 otherwise).
+Request bodies over 8 MB: **413**. `/api/subs/autosync`: 6 a minute for guests. `/api/subs/offset` from a guest answers
+`{ok, offset, saved: false}` and changes nothing (the saved timing is shared by everyone; the guest's player keeps its own).
+Conversions: when every slot is busy, someone holding more than one gives up their least recently used one.
+All answers carry `X-Content-Type-Options: nosniff`. `server/tests/test_redteam.py` checks all of this and sends
+RT_N (default 10,000) random member requests, then asserts library files and everyone else's state are byte-identical.

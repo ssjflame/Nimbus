@@ -713,6 +713,18 @@ def _make_room(me):
         while len(others) >= limit:
             idle = sorted(others, key=lambda s: s.last)[0]
             if time.time() - idle.last < 12:
+                # fairness: one person must not hold every slot. If somebody else owns more than one running
+                # conversion, their least recently used one makes room for this viewer.
+                mine = getattr(me, "owner", None)
+                held = {}
+                for o in others:
+                    held.setdefault(o.owner, []).append(o)
+                greedy = [v for k, v in held.items() if k != mine and len(v) > 1]
+                if greedy:
+                    victim = sorted(max(greedy, key=len), key=lambda s: s.last)[0]
+                    victim.stop_proc()
+                    others = [s for s in _active() if s is not me and s is not victim]
+                    continue
                 raise Busy("The server is already converting %d other stream%s. Try Original quality, or wait a moment."
                            % (len(others), "" if len(others) == 1 else "s"))
             idle.stop_proc()
