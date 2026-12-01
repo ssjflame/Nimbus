@@ -2603,3 +2603,16 @@ kbd { display: inline-block; min-width: 22px; padding: 2px 7px; border-radius: v
 .avail-note { margin: 0 var(--pad) 10px; line-height: 1.4; font-size: 13px; color: var(--text-dim); }
 .avail-note .link-btn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
 .track:not(.loop-moved) > .clone-head { visibility: hidden; }
+
+/* ---------------------------------------------------- previous / next film in a collection (details modal) */
+.seq-section .seq-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; margin: 0 0 20px; }
+.seq-section .seq-pos { font-weight: 500; font-size: .8em; color: var(--text-soft); }
+.seq-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.seq-card { position: relative; }
+.seq-card .seq-label { position: absolute; z-index: 2; top: 10px; left: 10px; padding: 3px 9px; border-radius: var(--r-xs, 6px);
+  font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text, #fff);
+  background: rgba(var(--bg-rgb, 0,0,0), .72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); pointer-events: none; }
+.seq-card .seq-title { margin: 0 0 8px; font-size: 15px; font-weight: 700; color: var(--text, #fff); line-height: 1.25; }
+.seq-card .mc-meta { flex-wrap: wrap; }
+.seq-card .seq-have { font-size: 11px; font-weight: 600; color: var(--accent); white-space: nowrap; }
+@media (max-width: 700px) { .seq-grid { grid-template-columns: repeat(2, 1fr); } }
