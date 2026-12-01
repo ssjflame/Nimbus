@@ -68,7 +68,18 @@ enum Shell {
             Thread.sleep(forTimeInterval: 0.05)
         }
         if process.isRunning {
+            // Timed out. Ask nicely, then insist — and never wait forever: a tool stuck inside the kernel
+            // (umount on a dead network mount) ignores both, and used to hang whoever called us (quitting, updating).
             process.terminate()
+            let soft = Date().addingTimeInterval(2)
+            while process.isRunning && Date() < soft { Thread.sleep(forTimeInterval: 0.05) }
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            let hard = Date().addingTimeInterval(3)
+            while process.isRunning && Date() < hard { Thread.sleep(forTimeInterval: 0.05) }
+            if process.isRunning {
+                pipe.fileHandleForReading.readabilityHandler = nil
+                return Result(code: -1, output: collector.string + "\n(timed out and would not stop)")
+            }
         }
         process.waitUntilExit()
         pipe.fileHandleForReading.readabilityHandler = nil

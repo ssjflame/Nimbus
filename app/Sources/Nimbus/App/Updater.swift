@@ -34,6 +34,13 @@ final class Updater: ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .idle
+    /// What "Installing…" is doing right now, in plain words.
+    @Published private(set) var step = ""
+    /// Set when Nimbus didn't close by itself, so the window can offer "Quit and Install".
+    @Published private(set) var stuck = false
+    private var cancelFlag: URL?
+    static let releasesPage = URL(string: "https://github.com/\(repo)/releases/latest")!
+    var downloadPage: URL { release?.pageURL ?? Self.releasesPage }
     private var release: Release?
     private var window: NSWindow?
     private var downloadTask: URLSessionDownloadTask?
@@ -98,8 +105,8 @@ final class Updater: ObservableObject {
         guard let tag = obj["tag_name"] as? String,
               (obj["draft"] as? Bool) != true, (obj["prerelease"] as? Bool) != true else { return nil }
         let assets = obj["assets"] as? [[String: Any]] ?? []
-        let zip = assets.first { ($0["name"] as? String) == "Nimbus.app.zip" }
-            ?? assets.first { (($0["name"] as? String) ?? "").lowercased().hasSuffix(".zip") }
+        guard let index = Self.pickAsset(assets.map { ($0["name"] as? String) ?? "" }) else { return nil }
+        let zip: [String: Any]? = assets[index]
         guard let zip, let s = zip["browser_download_url"] as? String, let assetURL = URL(string: s) else { return nil }
         let version = tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : tag
         return Release(version: version, tag: tag,
@@ -107,6 +114,16 @@ final class Updater: ObservableObject {
                        pageURL: (obj["html_url"] as? String).flatMap(URL.init(string:)),
                        assetURL: assetURL,
                        assetSize: (zip["size"] as? NSNumber)?.intValue ?? 0)
+    }
+
+    /// Which release file is the Mac app. Releases also carry other things (the Android .apk, maybe Windows or
+    /// Linux builds later), so go by name: exactly "Nimbus.app.zip", else a zip that says it's the Mac app.
+    /// Never "the first zip".
+    nonisolated static func pickAsset(_ names: [String]) -> Int? {
+        if let i = names.firstIndex(of: "Nimbus.app.zip") { return i }
+        let lower = names.map { $0.lowercased() }
+        if let i = lower.firstIndex(where: { $0.hasSuffix(".app.zip") && $0.contains("nimbus") }) { return i }
+        return lower.firstIndex { $0.hasSuffix(".zip") && $0.contains("nimbus") && ($0.contains("mac") || $0.contains("darwin")) }
     }
 
     /// Compares dotted version numbers: "0.10.0" > "0.9.3".
@@ -135,6 +152,9 @@ final class Updater: ObservableObject {
             phase = .failed("Nimbus can't replace itself in \(appURL.deletingLastPathComponent().path). Move it to your Applications folder and try again.")
             return
         }
+        stuck = false
+        step = ""
+        UpdaterLog.write("update: \(Self.currentVersion) -> \(release.version), downloading \(release.assetURL.lastPathComponent) into \(appURL.path)")
         phase = .downloading(0)
         let task = URLSession.shared.downloadTask(with: release.assetURL) { [weak self] tempURL, response, error in
             // Move the file before this callback returns — URLSession deletes it afterwards.
@@ -154,7 +174,7 @@ final class Updater: ObservableObject {
                 if cancelled { if let kept { try? FileManager.default.removeItem(at: kept) }; return }   // Cancel button
                 guard let kept, status == 200 else {
                     if let kept { try? FileManager.default.removeItem(at: kept) }
-                    self.phase = .failed("Download failed\(message.map { ": \($0)" } ?? " (status \(status))").")
+                    self.fail("Download failed\(message.map { ": \($0)" } ?? " (status \(status))").")
                     return
                 }
                 self.phase = .installing
@@ -178,16 +198,23 @@ final class Updater: ObservableObject {
         if let release { phase = .available(release) } else { phase = .idle }
     }
 
+    private func fail(_ message: String) {
+        UpdaterLog.write("update failed: \(message)")
+        step = ""
+        phase = .failed(message)
+    }
+
     private func prepareAndSwap(zip: URL, appURL: URL) async {
         let workDir = FileManager.default.temporaryDirectory.appendingPathComponent("Nimbus-update-\(UUID().uuidString)", isDirectory: true)
-        let result: Result<URL, UpdateError> = await Task.detached(priority: .userInitiated) {
+
+        step = "Unpacking the update…"
+        UpdaterLog.write("update: unpacking")
+        let unpacked: Result<URL, UpdateError> = await Task.detached(priority: .userInitiated) {
             do {
                 try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
-                let unzip = Shell.run("/usr/bin/ditto", ["-x", "-k", zip.path, workDir.path], timeout: 300)
+                let unzip = Shell.run("/usr/bin/ditto", ["-x", "-k", zip.path, workDir.path], timeout: 120)
                 guard unzip.ok else { throw UpdateError("Couldn't unpack the update: \(unzip.output)") }
                 guard let newApp = Self.findApp(in: workDir) else { throw UpdateError("The download didn't contain Nimbus.app.") }
-                let verify = Shell.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", newApp.path], timeout: 120)
-                guard verify.ok else { throw UpdateError("The update's signature didn't check out, so it wasn't installed.\n\(verify.output)") }
                 try? FileManager.default.removeItem(at: zip)
                 return .success(newApp)
             } catch let e as UpdateError {
@@ -196,24 +223,68 @@ final class Updater: ObservableObject {
                 return .failure(UpdateError(error.localizedDescription))
             }
         }.value
+        guard case .success(let newApp) = unpacked else {
+            if case .failure(let e) = unpacked { fail(e.message) }
+            return
+        }
 
-        switch result {
-        case .failure(let e):
-            phase = .failed(e.message)
-        case .success(let newApp):
-            do {
-                try launchSwapHelper(newApp: newApp, appURL: appURL)
-                NSApp.terminate(nil)            // stops the server (and Drive if we mounted it), then the helper swaps
-                // Still here a while later = quitting was cancelled ("Keep Encoding"). The helper gives up without
-                // touching anything once its wait runs out, so let the update be tried again.
-                try? await Task.sleep(nanoseconds: 75_000_000_000)
-                if case .installing = phase, let release {
-                    phase = .available(release)
+        step = "Checking the update…"
+        UpdaterLog.write("update: checking signature")
+        let verify = await Task.detached(priority: .userInitiated) {
+            Shell.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", newApp.path], timeout: 90)
+        }.value
+        guard verify.ok else {
+            fail("The update's signature didn't check out, so it wasn't installed.\n\(verify.output)")
+            return
+        }
+
+        step = "Closing Nimbus…"
+        do {
+            let flag = workDir.appendingPathComponent("cancel")
+            cancelFlag = flag
+            try launchSwapHelper(newApp: newApp, appURL: appURL, cancelFlag: flag)
+        } catch {
+            fail("Couldn't start the installer: \(error.localizedDescription)")
+            return
+        }
+        UpdaterLog.write("update: installer waiting; asking Nimbus to quit")
+        watchForStuckQuit()
+        window?.orderOut(nil)           // nothing of ours left on screen that could hold the quit up
+        NSApp.terminate(nil)            // stops the server (and Drive if we mounted it), then the helper swaps
+        // terminate only comes back when quitting was called off ("Keep Encoding"). Tell the installer to stand
+        // down straight away and offer the update again.
+        UpdaterLog.write("update: quit was cancelled; standing the installer down")
+        try? Data().write(to: workDir.appendingPathComponent("cancel"))
+        cancelFlag = nil
+        step = ""
+        stuck = false
+        if let release { phase = .available(release) } else { phase = .idle }
+        showWindow()
+    }
+
+    /// Quitting is normally over in a second or two, and AppDelegate forces it after 12 s. If Nimbus is somehow
+    /// still open well after the quit was confirmed, say so and offer a way out instead of spinning forever.
+    private func watchForStuckQuit() {
+        Task { @MainActor in
+            for _ in 0..<600 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard case .installing = self.phase, self.cancelFlag != nil else { return }
+                if let at = QuitGate.shared.confirmedAt, Date().timeIntervalSince(at) > 20 {
+                    UpdaterLog.write("update: Nimbus still open 20 s after quitting was confirmed")
+                    self.stuck = true
+                    self.step = "Nimbus didn't close by itself."
+                    self.showWindow()
+                    return
                 }
-            } catch {
-                phase = .failed("Couldn't start the installer: \(error.localizedDescription)")
             }
         }
+    }
+
+    /// "Quit and Install": leave right now. The installer is still waiting and swaps the app as soon as we're gone;
+    /// the bundled server stops by itself when the app disappears.
+    func quitAndInstall() {
+        UpdaterLog.write("update: Quit and Install pressed; exiting")
+        exit(0)
     }
 
     nonisolated private static func findApp(in dir: URL) -> URL? {
@@ -224,21 +295,30 @@ final class Updater: ObservableObject {
     }
 
     /// Waits for Nimbus to quit, moves the old app to the Trash, copies the new one in and reopens it.
-    private func launchSwapHelper(newApp: URL, appURL: URL) throws {
+    private func launchSwapHelper(newApp: URL, appURL: URL, cancelFlag: URL) throws {
         let script = """
         #!/bin/bash
-        PID="$1"; NEW="$2"; DEST="$3"
-        for _ in $(seq 1 300); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
+        PID="$1"; NEW="$2"; DEST="$3"; CANCEL="$4"; LOG="$5"
+        say() { echo "$(date '+%Y-%m-%d %H:%M:%S') installer: $*" >> "$LOG" 2>/dev/null; }
+        say "waiting for Nimbus ($PID) to quit"
+        # Up to 10 minutes: the "Quit while encoding?" question may be sitting on screen.
+        for _ in $(seq 1 3000); do
+          kill -0 "$PID" 2>/dev/null || break
+          [ -e "$CANCEL" ] && break
+          sleep 0.2
+        done
         # Nimbus didn't quit (quitting was cancelled): never swap the app out from under a running copy.
-        if kill -0 "$PID" 2>/dev/null; then rm -rf "$(dirname "$NEW")"; rm -f "$0"; exit 0; fi
+        if kill -0 "$PID" 2>/dev/null; then say "Nimbus is still running; nothing changed"; rm -rf "$(dirname "$NEW")"; rm -f "$0"; exit 0; fi
         STAMP="$(date +%Y%m%d-%H%M%S)"
         TRASH="$HOME/.Trash/Nimbus $STAMP.app"
-        if [ -d "$DEST" ]; then mv "$DEST" "$TRASH" || { open "$DEST"; exit 1; }; fi
+        if [ -d "$DEST" ]; then mv "$DEST" "$TRASH" || { say "could not move the old app aside"; open "$DEST"; exit 1; }; fi
         if /usr/bin/ditto "$NEW" "$DEST"; then
           /usr/bin/xattr -dr com.apple.quarantine "$DEST" 2>/dev/null
           rm -rf "$(dirname "$NEW")"
+          say "installed; reopening"
           open "$DEST"
         else
+          say "copy failed; putting the old app back"
           rm -rf "$DEST"; mv "$TRASH" "$DEST"; open "$DEST"
         fi
         rm -f "$0"
@@ -248,7 +328,8 @@ final class Updater: ObservableObject {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
-        p.arguments = [helper.path, String(ProcessInfo.processInfo.processIdentifier), newApp.path, appURL.path]
+        p.arguments = [helper.path, String(ProcessInfo.processInfo.processIdentifier), newApp.path, appURL.path,
+                       cancelFlag.path, UpdaterLog.url.path]
         p.standardInput = FileHandle.nullDevice
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
@@ -282,6 +363,29 @@ final class Updater: ObservableObject {
         if case .available = phase { return }
         if case .downloading = phase { return }
         phase = .idle
+    }
+}
+
+/// Plain-text trail of what the updater and the quit path did: ~/Library/Application Support/Nimbus/updater.log
+enum UpdaterLog {
+    static let url: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        let dir = base.appendingPathComponent("Nimbus", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("updater.log")
+    }()
+
+    static func write(_ line: String) {
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        guard let data = "\(stamp) \(line)\n".data(using: .utf8) else { return }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: url)
+        }
     }
 }
 
@@ -366,8 +470,15 @@ struct UpdateView: View {
             }
         case .installing:
             VStack(alignment: .leading, spacing: 10) {
-                ProgressView().controlSize(.small).tint(Theme.accent)
-                Text("Nimbus will close and reopen on the new version in a moment.")
+                if !updater.stuck { ProgressView().controlSize(.small).tint(Theme.accent) }
+                if !updater.step.isEmpty {
+                    Text(updater.step)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                }
+                Text(updater.stuck
+                     ? "The update is downloaded and ready. Press Quit and Install to close Nimbus now; it reopens on the new version. Or get the app from the download page."
+                     : "Nimbus will close and reopen on the new version in a moment.")
                     .font(.system(size: 14))
                     .foregroundStyle(Theme.muted)
             }
@@ -397,7 +508,21 @@ struct UpdateView: View {
             Button("Cancel") { updater.cancelDownload() }
                 .buttonStyle(NimbusButtonStyle(primary: false))
         case .installing:
-            EmptyView()
+            if updater.stuck {
+                Button("Open Download Page") { NSWorkspace.shared.open(updater.downloadPage) }
+                    .buttonStyle(NimbusButtonStyle(primary: false))
+                Button("Quit and Install") { updater.quitAndInstall() }
+                    .buttonStyle(NimbusButtonStyle(primary: true))
+                    .keyboardShortcut(.defaultAction)
+            } else {
+                EmptyView()
+            }
+        case .failed:
+            Button("Open Download Page") { NSWorkspace.shared.open(updater.downloadPage) }
+                .buttonStyle(NimbusButtonStyle(primary: false))
+            Button("Close") { updater.closeWindow() }
+                .buttonStyle(NimbusButtonStyle(primary: true))
+                .keyboardShortcut(.defaultAction)
         default:
             Button("Close") { updater.closeWindow() }
                 .buttonStyle(NimbusButtonStyle(primary: true))
