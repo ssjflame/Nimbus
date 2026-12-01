@@ -1647,8 +1647,17 @@ def _deny_parental(h):
     return True
 
 
+_stream_refs = {}        # (peer id, stream session) -> the linked video it converts
+_STREAM_SID = re.compile(r"/api/stream/([A-Za-z0-9_-]{16,40})/[A-Za-z0-9.-]{1,24}")
+
+
 def _ref_of_url(pid, rest, query):
-    """The linked ref a /linked/<peer><rest>?query request is about, or None when it names no file."""
+    """The linked ref a /linked/<peer><rest>?query request is about, or None when it names no file.
+    A conversion's playlists and segments are about the video it was started for ('' = a stream this device
+    doesn't know any more, which a restricted profile is refused: its player starts the stream again)."""
+    m = _STREAM_SID.fullmatch(rest)
+    if m:
+        return _stream_refs.get((pid, m.group(1)), "")
     for head in ("/media/", "/subs/"):
         if rest.startswith(head):
             return ID_PREFIX + pid + "/" + rest[len(head):]
@@ -1690,7 +1699,7 @@ def route(h, url, path):
                 return True
             pid, _, rest = path[len(URL_PREFIX):].partition("/")
             ref = _ref_of_url(pid, "/" + rest, url.query)
-            if ref and not _parental_ok(h, ref):      # same limits as files on this device
+            if ref is not None and not _parental_ok(h, ref):      # same limits as files on this device
                 return _deny_parental(h)
             return _proxy(h, pid, "/" + rest, url.query, method)
         if path.startswith("/api/link/"):
@@ -1700,6 +1709,8 @@ def route(h, url, path):
             for i, (k, v) in enumerate(q):
                 hit = _split_id(v) if k in _FORWARD_PARAMS else None
                 if hit:
+                    if not _parental_ok(h, v):        # e.g. /api/stream/qualities, which has no gate of its own
+                        return _deny_parental(h)
                     q[i] = (k, hit[1])
                     return _proxy(h, hit[0], path, urllib.parse.urlencode(q), method)
         if method == "POST" and path in _FORWARD_POST:
@@ -1749,6 +1760,10 @@ def _forward_post(h, path):
             return _deny_parental(h)
     st, j = _call(peer, "POST", path, body, timeout=40, cap=4 * 1024 * 1024)
     if isinstance(j, dict) and isinstance(j.get("session"), str) and j.get("session"):
+        if path == "/api/stream/start" and isinstance(body.get("video"), str):
+            if len(_stream_refs) > 400:
+                _stream_refs.clear()
+            _stream_refs[(pid, j["session"])] = ID_PREFIX + pid + "/" + body["video"]
         j["session"] = ID_PREFIX + pid + "/" + j["session"]
     _send(h, _xform_urls(pid, j), st)
     return True
@@ -1777,6 +1792,7 @@ def _proxy(h, pid, path, query, method):
         h.send_error_json(403, "Linked servers can't do that.")
         return True
     q = urllib.parse.parse_qsl(query or "", keep_blank_values=True)
+    token = next((v for (k, v) in q if k == "t" and v), "")
     q = [(k, v) for (k, v) in q if k not in ("t", "p", "lt")]      # this server's own token / profile stay here
     pathq = urllib.parse.quote(path, safe="/%:@!$&'()*+,;=~-._") + (("?" + urllib.parse.urlencode(q)) if q else "")
     hd = {k: h.headers[k] for k in _PASS_REQ if h.headers.get(k)}
@@ -1790,6 +1806,21 @@ def _proxy(h, pid, path, query, method):
             except ValueError:
                 j = {"error": "Bad answer from the linked server."}
             _send(h, j, r.status)
+            return True
+        if token and r.status == 200 and "mpegurl" in ctype.lower():
+            # a playlist: players that sign in with ?t= (mpv) need it on every address inside it
+            text = r.read(8 * 1024 * 1024).decode("utf-8", "replace")
+            add = "t=" + urllib.parse.quote(token, safe="")
+            data = "\n".join((ln + ("&" if "?" in ln else "?") + add) if ln.strip() and not ln.startswith("#") else ln
+                             for ln in text.split("\n")).encode("utf-8")
+            h.send_response(200)
+            h.send_header("Content-Type", ctype)
+            h.send_header("Content-Length", str(len(data)))
+            h.send_header("Cache-Control", "no-store")
+            h.send_header("X-Nimbus-Linked", pid)
+            h.end_headers()
+            if h.command != "HEAD":
+                h.wfile.write(data)
             return True
         h.send_response(r.status)
         for k in _PASS_RES:

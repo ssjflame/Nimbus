@@ -916,6 +916,14 @@ Auth is the normal gate (header, cookie or `?t=`); a `?t=` on a playlist request
   Picture subtitles are scaled to the frame, sit on its bottom edge (scope films), and are drawn after HDR→SDR tone-mapping.
   Text subtitles for every track stay separate WebVTT links in `subtitles`.
 - Limits are re-checked on every playlist and segment request: a stream that becomes blocked (parental controls) answers 403.
+- **Linked devices.** Everything above works with `video: "linked:<deviceId>/<path>"`: home passes the call on, `session`
+  comes back as `linked:<deviceId>/<id>` and `url` as `/linked/<deviceId>/api/stream/<id>/master.m3u8`. A `?t=` on such a
+  playlist is put on every address inside it by home (the other device never sees the token). Parental controls are applied
+  by home, to the merged title the file belongs to, on every route to a linked file: `/linked/<deviceId>/media|subs|api/…`,
+  `stream/start`, `stream/qualities`, the stream's playlists and segments (also mid-film), and `GET /api/link/play`
+  (no direct-play ticket for a blocked title) → 403 `{error, restricted: true}`. A linked stream id home doesn't know
+  (home restarted) answers 403 for restricted viewers: call `start` again. Converted streams always go through home;
+  direct-play tickets (`lt=`) cover the original file only.
 - `POST /api/stream/stop` `{session}`.
 - `GET /api/stream/settings` → `{lanDefault, remoteDefault, maxConcurrent, hardware, maxTempMB, caps}`; `POST` (host / manage) saves any of them.
 - `GET /api/stream/status` (manage) → sessions, temp size.
