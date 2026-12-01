@@ -73,7 +73,7 @@ capture_phone() {
 # The screen tour (debug builds): opens each screen of the app with invented data in a separate "tour" process and
 # photographs it. It never touches the real sign-in on the phone. It only runs when asked: writing a new word into
 # .buildlogs/tour.request starts one tour (optionally followed by the screen names to visit).
-TOUR_ALL="welcome connect signin setup profiles editprofile home search lists downloads you film show request player player_eps player_subs player_quality player_converting"
+TOUR_ALL="welcome connect signin setup profiles editprofile home search lists downloads you film show request player player_eps player_subs player_quality player_converting more"
 tour_phone() {
   adb devices 2>/dev/null | sed 1d | grep -q 'device$' || { status "tour: no phone connected"; return; }
   set -- $(cat "$LOGS/tour.request" 2>/dev/null); shift

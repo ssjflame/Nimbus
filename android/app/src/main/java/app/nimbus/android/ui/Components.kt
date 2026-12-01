@@ -8,6 +8,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,11 +36,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
@@ -94,6 +100,40 @@ fun ErrorText(msg: String?) {
     if (!msg.isNullOrEmpty()) Text(msg, color = Nimbus.Red, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
 }
 
+@Composable
+private fun BoxScope.CardTitleText(title: String) {
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))))
+    Text(title, Modifier.align(Alignment.BottomStart).padding(10.dp), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+}
+
+/**
+ * The title's logo over a clean card, fitted inside the lower-left of the card with padding (never cropped).
+ * The written title shows until the logo is in, and stays if it never loads. A failed load is retried with
+ * backoff (1.5 s, 3 s, 6 s); the request key is the logo URL, so a recycled card picks up the cached image.
+ */
+@Composable
+private fun BoxScope.CardLogo(url: String?, title: String) {
+    var ok by remember(url) { mutableStateOf(false) }
+    var attempt by remember(url) { mutableStateOf(0) }
+    var failed by remember(url) { mutableStateOf(false) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(url, failed) { if (failed && attempt < 3) { kotlinx.coroutines.delay(1500L shl attempt); attempt++; failed = false } }
+    if (!ok) CardTitleText(title)
+    else Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color(0x99000000))))
+    if (url != null && !(failed && attempt >= 3)) {
+        val req = remember(url, attempt) {
+            coil.request.ImageRequest.Builder(ctx).data(url).memoryCacheKey("logo:$url").diskCacheKey(url)
+                .setParameter("attempt", attempt, memoryCacheKey = null).crossfade(150).build()
+        }
+        AsyncImage(
+            model = req, contentDescription = title, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart,
+            onSuccess = { ok = true }, onError = { failed = true },
+            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth(0.62f).fillMaxHeight(0.42f).padding(start = 10.dp, bottom = 10.dp, end = 4.dp, top = 4.dp)
+                .graphicsLayer { alpha = if (ok) 1f else 0f },
+        )
+    }
+}
+
 /** A 16:9 card (the same wide artwork the desktop rows use). Shows a focus ring so D-pad / TV remotes work. */
 @Composable
 fun TitleCard(t: Title, width: Dp, rank: Int? = null, progress: Float? = null, poster: Boolean = false, fill: Boolean = false, onClick: () -> Unit) {
@@ -111,10 +151,8 @@ fun TitleCard(t: Title, width: Dp, rank: Int? = null, progress: Float? = null, p
                 .tvRemember().pressScale(src).clickable(interactionSource = src, indication = null) { CardOrigin.rect = bounds[0]; onClick() },
         ) {
             AsyncImage(model = api?.abs(if (usePoster) t.poster else t.wide), contentDescription = t.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            if (t.card == null && !usePoster) {   // plain backdrop: no title baked in, so write it
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))))
-                Text(t.title, Modifier.align(Alignment.BottomStart).padding(10.dp), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
+            if (!usePoster && t.cardLogo != null) CardLogo(api?.abs(t.cardLogo), t.title)      // clean art: the title's logo goes on top
+            else if (!usePoster && (t.card == null || t.cardNeedsTitle)) CardTitleText(t.title)   // plain backdrop: no title baked in, so write it
             if (rank != null) Text("$rank", Modifier.align(Alignment.TopStart).padding(8.dp).background(Color(0xCC000000), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp), color = Color.White, fontWeight = FontWeight.Black, fontSize = 16.sp)
             if (t.recommended) Text("RECOMMENDED", Modifier.align(Alignment.TopStart).padding(8.dp).background(Color(0xB3000000), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
             if (t.available && !t.recommended && rank == null) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(9.dp).background(Color(0xFF3DDC84), CircleShape))

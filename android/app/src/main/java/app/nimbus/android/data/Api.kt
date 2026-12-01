@@ -178,6 +178,13 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
         )
     }
 
+    /** One page of a row's "View more" list (`/api/catalog/row`): the titles and how many pages there are. */
+    suspend fun catalogRowPage(key: String, page: Int): Pair<List<Title>, Int> {
+        val o = get("/api/catalog/row?key=${enc(key)}&page=$page")
+        val items = (o["results"].arr().ifEmpty { o["items"].arr() }).mapNotNull { it.obj()?.let(Title::from) }
+        return items to (o["total_pages"].int() ?: o["totalPages"].int() ?: page)
+    }
+
     suspend fun catalogRows(page: String): List<Row> = rows(get("/api/catalog/rows?page=${enc(page)}"))
     suspend fun library(): List<Title> = get("/api/library")["titles"].arr().mapNotNull { it.obj()?.let(Title::from) }
     suspend fun search(q: String): List<Title> = get("/api/catalog/search?q=${enc(q)}")["results"].arr().mapNotNull { it.obj()?.let(Title::from) }

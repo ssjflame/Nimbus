@@ -84,7 +84,7 @@ fun GridBlock(items: List<Title>, layout: Layout, maxRows: Int = 2, progress: (T
 }
 
 @Composable
-fun TitleGrid(items: List<Title>, layout: Layout, modifier: Modifier = Modifier, top: Dp = 8.dp, progress: (Title) -> Float? = { null }, badge: (@Composable BoxScope.(Title) -> Unit)? = null, state: androidx.compose.foundation.lazy.grid.LazyGridState? = null, open: (Title) -> Unit) {
+fun TitleGrid(items: List<Title>, layout: Layout, modifier: Modifier = Modifier, top: Dp = 8.dp, progress: (Title) -> Float? = { null }, badge: (@Composable BoxScope.(Title) -> Unit)? = null, state: androidx.compose.foundation.lazy.grid.LazyGridState? = null, footer: (@Composable () -> Unit)? = null, open: (Title) -> Unit) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(layout.gridCols()), modifier = modifier.fillMaxSize(), state = state ?: androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
         contentPadding = PaddingValues(start = layout.gutter, end = layout.gutter, top = top, bottom = 28.dp),
@@ -93,7 +93,60 @@ fun TitleGrid(items: List<Title>, layout: Layout, modifier: Modifier = Modifier,
         items(items, key = { it.id }) { t ->
             Box { TitleCard(t, 0.dp, progress = progress(t), poster = layout.poster, fill = true) { open(t) }; if (badge != null) badge(t) }
         }
+        if (footer != null) item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { footer() }
     }
+}
+
+/**
+ * "View more" for a catalogue row: starts with what the row showed, then pages through `/api/catalog/row?key=&page=N`
+ * (as the web's expanded rows do) while you scroll. Lives in HomeScreen, so coming back from a title keeps the list
+ * and the scroll position. Titles already shown are never added twice; a row the server can't page (Recently Added,
+ * Continue Watching) just shows what it has.
+ */
+@Stable
+class PagedRow(val row: MediaRow) {
+    val items = mutableStateListOf<Title>().apply { addAll(row.items.distinctBy { it.id }) }
+    private val ids = HashSet(items.map { it.id })
+    val grid = LazyGridState()
+    var loading by mutableStateOf(false); private set
+    var done by mutableStateOf(row.top10 || row.key in setOf("recent", "continue") || row.key.isBlank()); private set
+    var failed by mutableStateOf(false); private set
+    private var next = 1        // page 1 too: Home drops titles that another row already showed, the full page fills those gaps
+
+    suspend fun more(api: app.nimbus.android.data.NimbusApi) {
+        if (loading || done) return
+        loading = true; failed = false
+        try {
+            var added = 0; var tries = 0
+            while (added == 0 && !done && tries++ < 4) {        // a page of titles we already have: go straight on to the next
+                val (got, total) = api.catalogRowPage(row.key, next)
+                for (t in got) if (ids.add(t.id)) { items.add(t); added++ }
+                if (got.isEmpty() || next >= total) done = true
+                next++
+            }
+        } catch (e: app.nimbus.android.data.ApiException) { if (e.code in 400..499) done = true else failed = true }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { failed = true }
+        finally { loading = false }
+    }
+}
+
+@Composable
+internal fun MoreGrid(p: PagedRow, layout: Layout, open: (Title) -> Unit) {
+    val api = app().api
+    val scope = rememberCoroutineScope()
+    // ask for the next page while about two screens of titles are still below
+    val near by remember(p) { derivedStateOf {
+        val info = p.grid.layoutInfo; val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+        last >= p.items.size - 1 - 2 * info.visibleItemsInfo.size.coerceAtLeast(layout.gridCols() * 3)
+    } }
+    LaunchedEffect(p, near, p.loading, p.failed) { if (near && !p.loading && !p.failed && api != null) p.more(api) }
+    TitleGrid(p.items, layout, state = p.grid, open = open, footer = if (p.done && !p.failed) null else ({
+        Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
+            if (p.failed) Text("Couldn't load more · Try again", color = Nimbus.Dim, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(50)).clickable { if (api != null) scope.launch { p.more(api) } }.padding(horizontal = 14.dp, vertical = 8.dp))
+            else CircularProgressIndicator(Modifier.size(24.dp), color = Nimbus.Dim, strokeWidth = 2.5.dp)
+        }
+    }))
 }
 
 @Composable
@@ -140,6 +193,7 @@ private fun CategoryStrip(filter: String, layout: Layout, onFilter: (String) -> 
 @Composable
 fun HomeScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit, onProfile: () -> Unit = {}) {
     var more by remember { mutableStateOf<MediaRow?>(null) }
+    val pages = remember(data.rows) { HashMap<String, PagedRow>() }      // expanded rows keep what they loaded (and where you were) until Home reloads
     var returnTo by remember { mutableStateOf<Any?>(null) }       // TV: what had focus when "View more" was opened
     LaunchedEffect(more) { if (more == null && returnTo != null) { withFrameNanos { }; withFrameNanos { }; TvFocus.restoreTo(returnTo); returnTo = null } }
     // Home stays alive under "View more" (not drawn, not focusable), so Back returns to the same row at the same scroll position
@@ -151,7 +205,7 @@ fun HomeScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit, onProfil
                 if (layout.tv) Spacer(Modifier.width(layout.gutter)) else IconButton(onClick = { more = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Nimbus.Text) }
                 Text(r.title, style = MaterialTheme.typography.titleLarge, color = Nimbus.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            TitleGrid(r.items.distinctBy { it.id }, layout, open = open)
+            MoreGrid(remember(r) { pages.getOrPut(r.key + ":" + r.items.size) { PagedRow(r) } }, layout, open)
         }
     }
 }

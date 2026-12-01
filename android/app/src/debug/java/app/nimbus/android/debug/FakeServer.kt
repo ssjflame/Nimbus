@@ -28,7 +28,7 @@ class FakeServer : NanoHTTPD("127.0.0.1", 0) {
                 """{"id":"$id/S01E0$e.mkv","season":1,"episode":$e,"title":"Chapter $e","description":"Things get complicated when an old friend turns up with a plan.","runtime":${40 + e},"videoPath":"$id/S01E0$e.mkv","thumb":"/img/still/$i-$e"}"""
             } else ""
             val video = if (!show && mine) ""","videoPath":"$id/film.mkv"""" else ""
-            return """{"id":"$id","type":"${if (show) "show" else "movie"}","tmdbId":${100 + i},"title":"${names[i]}","year":${2012 + i % 13},"description":"A small crew, one impossible job, and a city that never quite sleeps. Nothing goes to plan.","genres":["Drama","Thriller"],"poster":"/img/poster/$i","backdrop":"/img/backdrop/$i","rating":${6.1 + i % 4 * 0.7},"ageRating":"${listOf("12", "15", "PG", "18")[i % 4]}","available":$mine,"runtime":${95 + i},"released":true$video,"episodes":[$eps]}"""
+            return """{"id":"$id","type":"${if (show) "show" else "movie"}","tmdbId":${100 + i},"title":"${names[i]}","year":${2012 + i % 13},"description":"A small crew, one impossible job, and a city that never quite sleeps. Nothing goes to plan.","genres":["Drama","Thriller"],"poster":"/img/poster/$i","backdrop":"/img/backdrop/$i",${if (i % 2 == 1) "\"cardImage\":\"/img/clean/$i\",\"cardImageKind\":\"clean\",\"cardLogo\":\"/img/logo/$i\"," else ""}"rating":${6.1 + i % 4 * 0.7},"ageRating":"${listOf("12", "15", "PG", "18")[i % 4]}","available":$mine,"runtime":${95 + i},"released":true$video,"episodes":[$eps]}"""
         }
 
         fun list(r: IntRange, f: (Int) -> String = { title(it) }) = r.joinToString(",") { f(it) }
@@ -38,6 +38,12 @@ class FakeServer : NanoHTTPD("127.0.0.1", 0) {
 
     private fun png(key: String): ByteArray = synchronized(art) {
         art.getOrPut(key) {
+            if (key.startsWith("/img/logo/")) {      // a title logo: white lettering on transparent, wider than tall
+                val bmp = Bitmap.createBitmap(600, 200, Bitmap.Config.ARGB_8888)
+                val i = key.substringAfterLast('/').toIntOrNull() ?: 0
+                Canvas(bmp).drawText(names[Math.floorMod(i, names.size)].uppercase(), 300f, 130f, Paint().apply { color = 0xFFFFFFFF.toInt(); textSize = 72f; isFakeBoldText = true; textAlign = Paint.Align.CENTER; isAntiAlias = true })
+                return@getOrPut ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it); bmp.recycle() }.toByteArray()
+            }
             val wide = !key.contains("poster")
             val w = if (wide) 480 else 300; val h = if (wide) 270 else 450
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -57,6 +63,10 @@ class FakeServer : NanoHTTPD("127.0.0.1", 0) {
         if (session.method == Method.POST || session.method == Method.PUT) try { session.parseBody(HashMap()) } catch (e: Exception) { }
         val body = when {
             p.startsWith("/api/library") -> """{"titles":[${list(0..11) { title(it, mine = true) }}]}"""
+            p.startsWith("/api/catalog/row") && !p.startsWith("/api/catalog/rows") -> {     // View more: three pages of 12
+                val page = session.parms["page"]?.toIntOrNull() ?: 1
+                """{"title":"Hidden Gems","page":$page,"total_pages":3,"results":[${list((page - 1) * 12 until page * 12) { title(it + 20, mine = it % 4 == 0) }}]}"""
+            }
             p.startsWith("/api/catalog/rows") -> """{"rows":[{"key":"trending","title":"Trending Now","items":[${list(1..10)}]},{"key":"top10","title":"Top 10 Films Today","top10":true,"items":[${list(4..13)}]},{"key":"acclaimed","title":"Critically Acclaimed","items":[${list(6..15)}]},{"key":"scifi","title":"Sci-Fi & Fantasy","items":[${list(8..17)}]},{"key":"gems","title":"Hidden Gems","items":[${list(10..19)}]}]}"""
             p.startsWith("/api/catalog/search") -> """{"results":[${list(2..13)}],"people":[]}"""
             p.startsWith("/api/catalog/details") -> """{"description":"A small crew, one impossible job, and a city that never quite sleeps.","castNames":["Ada Voss","Idris Kane","Mei Tanaka","Sol Reyes","Lena Okafor","Tomas Brandt"],"directorNames":["Mara Lindqvist"],"originalLanguage":"English","runtime":118,"recommendations":[${list(5..16) { title(it, mine = false) }}],"collection":{"name":"The Orbit Collection","index":2,"total":3,"prev":${title(3, show = false, mine = false)},"next":${title(7, show = false, mine = false)}}}"""
