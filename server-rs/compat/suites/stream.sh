@@ -2,3 +2,4 @@
 # needs: ffmpeg
 python3 stream_test.py
 python3 stream_extra_test.py
+python3 adapt_test.py
