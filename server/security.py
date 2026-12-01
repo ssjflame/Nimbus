@@ -313,6 +313,9 @@ def route(h, a, url, path):
     A = _acc()
     m = "GET" if h.command == "HEAD" else h.command
     body = A._body(h) if m != "GET" else {}
+    if m == "GET" and path == "/api/auth/notices" and (not a.active or not a.user):
+        # the page asks on every load: no accounts yet / nobody signed in is an empty list, not an error in the console
+        return A._send(h, {"notices": [], "unseen": 0})
     A._need_user(a)
     uid = a.uid
 
