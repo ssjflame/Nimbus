@@ -108,7 +108,7 @@ const autoThumbs = new Map();
    follows you between devices. Changes are batched and sent every ~1.5 s.      */
 let PROFILES = [];
 let PROFILE = null;
-let STATE = { progress: {}, mylist: [], likes: {}, plays: {} };
+let STATE = { progress: {}, mylist: [], likes: {}, plays: {}, ratings: {} };
 let CAN_MANAGE = false;
 let SUBCFG = { os: false, subdl: false, langs: ["en"], auto: false, single: true };
 async function loadSubsConfig() { try { SUBCFG = await (await fetch("/api/subs/config", { cache: "no-store" })).json(); } catch {} }
@@ -1070,7 +1070,8 @@ function showPreview(cardEl, t, opts = {}) {
           ? `<button class="round-btn remind${inList(t) ? " on" : ""}" data-a="remind" title="${inList(t) ? "Reminder set" : "Remind me"}">${inList(t) ? I.check : BELL()}</button>`
           : `<button class="round-btn play" data-a="${t.available ? "play" : "more"}" title="${t.available ? "Play" : "Details"}">${I.play}</button>
         <button class="round-btn" data-a="list" title="${inList(t) ? "Remove from My List" : "Add to My List"}">${inList(t) ? I.check : I.plus}</button>`}
-        <button class="round-btn" data-a="like" title="I like this">${liked ? I.thumbOn : I.thumb}</button>
+        ${window.NimbusRecs ? NimbusRecs.rateBtn(t) : `<button class="round-btn" data-a="like" title="I like this">${liked ? I.thumbOn : I.thumb}</button>`}
+        ${window.NimbusRecs ? NimbusRecs.notIntBtn(t) : ""}
         <span class="spacer"></span>
         ${opts.cw ? `<button class="round-btn" data-a="cwremove" title="Remove from Continue Watching">${I.x}</button>` : ""}
         <button class="round-btn" data-a="more" title="More info">${I.down}</button>
@@ -1122,6 +1123,9 @@ function showPreview(cardEl, t, opts = {}) {
     if (a === "list") { const b = e.target.closest("button"); listBtn(t, b, (on) => { b.innerHTML = on ? I.check : I.plus; }); return; }
     if (a === "remind") { const b = e.target.closest("button"); const on = toggleList(t); b.innerHTML = on ? I.check : BELL(); b.classList.toggle("on", on); b.title = on ? "Reminder set" : "Remind me"; refreshListRow(); return; }
     if (a === "like") { e.target.closest("button").innerHTML = toggleLike(t.id) ? I.thumbOn : I.thumb; return; }
+    if (a === "rate") { window.NimbusRecs?.openRate(t, e.target.closest("button")); return; }   // 1-10 rating popup (recs.js)
+    if (a === "notint") { hidePreview(true); window.NimbusRecs?.notInterested(t); return; }
+    if (e.target.closest(".rt-pop")) return;
     if (a === "cwremove") { hidePreview(true); removeFromContinue(t); refreshContinueRow(); toast("Removed from Continue Watching"); return; }
     if (a === "more" || e.target.closest(".pv-media")) { hidePreview(); openModal(t); }
   };
@@ -1218,6 +1222,7 @@ function tileEl(t, opts = {}) {
 function cardEl(t, opts = {}) {
   t = resolve(t);
   const el = h(`<div class="card nf${t.available ? "" : " unavailable"}" tabindex="0" style="--h:${hue(t.title || "x")}" aria-label="${esc(t.title)}"></div>`);
+  el.dataset.tid = t.id || "";
   el.innerHTML = `<div class="card-media"></div><div class="card-shade"></div><div class="ct"><span class="ct-text">${esc(t.title)}</span></div>`
     + (opts.top10 ? (window.NimbusIcons?.top10 ? window.NimbusIcons.top10() : `<span class="badge-top10" title="#${opts.rank} in ${esc(opts.rankOf || "Top 10")}"><b>TOP</b><b>10</b></span>`) : "")
     + (isUnreleased(t) ? `<span class="card-coming" title="Not released yet"><i></i>${esc(comingLabel(t))}</span>`
@@ -1998,7 +2003,9 @@ function heroChips(t) {
   if (res && res.pct > 0) out.push(["play", "Continue watching"]);
   else if (t.available) out.push(["lib", "In your library"]);
   if (inList(t) && out.length < 2) out.push(["list", "In My List"]);
-  if (likes()[t.id] && out.length < 2) out.push(["like", "You liked this"]);
+  const rated = window.NimbusRecs?.heroChip(t);
+  if (rated && out.length < 2) out.push(["star", rated]);
+  else if (!window.NimbusRecs && likes()[t.id] && out.length < 2) out.push(["like", "You liked this"]);
   if ((+t.rating || 0) >= 7.5 && out.length < 2) out.push(["star", "We think you'll love this!"]);
   if (!t.available && out.length < 2) out.push(["lib", "Not in your library"]);
   return out.slice(0, 2).map(([i, x]) => `<span class="hero-chip">${CHIP_ICON[i]}${esc(x)}</span>`).join("");
@@ -2457,6 +2464,7 @@ function watchedToolLabel(t) {
 function mdToolsMenu(t) {
   const items = [];
   if (t.available) items.push(`<button type="button" data-a="watched">${watchedToolLabel(t)}</button>`);
+  if (window.NimbusRecs?.notIntItem(t)) items.push(NimbusRecs.notIntItem(t));
   if (CAN_MANAGE) {
     if (items.length) items.push("<hr>");
     items.push(`<button type="button" data-a="edit">${I.edit}<span>Edit details</span></button>`);
@@ -2492,7 +2500,7 @@ function openModal(t, keepScroll, scrollTo) {
             : CAN_MANAGE ? `<button class="btn btn-white md-play" data-a="addfile">${I.upload}<span>${t.type === "show" ? "Add episodes" : "Add your file"}</span></button>`
             : `<span class="na-pill">Not in library</span>`}
           <button class="round-btn" data-a="list" title="${inList(t) ? "Remove from My List" : "Add to My List"}">${inList(t) ? I.check : I.plus}</button>
-          <button class="round-btn" data-a="like" title="I like this">${likes()[t.id] ? I.thumbOn : I.thumb}</button>
+          ${window.NimbusRecs ? NimbusRecs.rateBtn(t) : `<button class="round-btn" data-a="like" title="I like this">${likes()[t.id] ? I.thumbOn : I.thumb}</button>`}
           ${mdToolsMenu(t)}
           <span class="md-media-btns"><button class="round-btn pp-toggle" title="Pause">${I.pause}</button>
           <button class="round-btn mute-toggle" title="Sound">${muted() ? I.mute : I.vol}</button></span>
@@ -2520,6 +2528,8 @@ function openModal(t, keepScroll, scrollTo) {
     if (a === "shrink") window.NimbusEncode?.openShrink(t);
     if (a === "list") listBtn(t, btn, (on) => { btn.innerHTML = on ? I.check : I.plus; });
     if (a === "like") btn.innerHTML = toggleLike(t.id) ? I.thumbOn : I.thumb;
+    if (a === "rate") window.NimbusRecs?.openRate(t, btn);   // 1-10 rating popup (recs.js)
+    if (a === "notint") { closeModal(); window.NimbusRecs?.notInterested(t); }
     if (a === "watched") {
       const on = !titleWatched(t);
       setWatched(titlePaths(t), t.id, on);
@@ -2599,6 +2609,7 @@ function renderModalBody(t, d) {
     <div class="md-grid">
       <div class="md-left">
         <div class="md-line1">${line1}</div>
+        ${window.NimbusRecs ? (NimbusRecs.bindScore(t, x), NimbusRecs.scoreLine(t, x)) : ""}
         ${certOf(x) || desc ? `<div class="md-line2">${ratingBadge(certOf(x))}<span>${esc(desc)}</span></div>` : ""}
         ${hook ? `<p class="md-hook">${hook}</p>` : ""}
         <p class="md-desc">${esc(x.description || (d === null && t.tmdbId ? "" : "No description yet."))}</p>
@@ -4295,6 +4306,7 @@ function renderManage(app, tab) {
   const body = page.querySelector(".tab-body");
   ({ movie: manageMovie, show: manageShow, library: manageLibrary, settings: manageSettings }[tab] || manageMovie)(body);
   if (tab === "settings") window.NimbusTheme?.mountSettings(body);   // Settings → Appearance (theme.js)
+  if (tab === "settings") window.NimbusRecs?.mountSettings(body);   // Settings → Recommendations ▸ (recs.js)
   if (tab === "settings") window.NimbusFilters?.mountData(body);   // Settings → Data (filters.js)
   if (tab === "settings") window.NimbusLang?.mountPlayback(body);   // Settings → Playback · audio language (lang.js)
   if (tab === "settings") window.NimbusEncode?.mountDefaults(body);   // Settings → Shrinking · languages & subtitles (encode.js)
@@ -5612,6 +5624,7 @@ function profileEditor(p) {
     });
     const items = [["Manage Profiles", () => showProfileGate(true)], ["Switch Profile", () => showProfileGate(false)]];
     if (window.NimbusTheme) items.push(["Appearance", () => NimbusTheme.openPanel()]);
+    if (window.NimbusRecs) items.push(["Recommendations", () => NimbusRecs.openPanel()]);
     if (CAN_MANAGE) items.push(["Add & Manage Titles", () => (location.hash = "#/manage")]);
     if (m.children.length) m.append(h(`<hr>`));
     items.forEach(([label, fn]) => { const b = h(`<button>${label}</button>`); b.onclick = () => { m.remove(); fn(); }; m.append(b); });
