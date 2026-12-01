@@ -65,6 +65,10 @@ window.NimbusProwlarr = (() => {
         ${isShow ? `${number("season", "Season")}${number("episode", "Episode")}` : ""}
         <button class="btn btn-accent prow-go" type="submit">${I.search}<span>Search</span></button>
       </form>
+      <div class="prow-search-source" hidden>
+        <label class="prow-pill"><span class="prow-pill-k">Search indexer</span><select aria-label="Search indexer">
+          <option value="">Settings default</option></select>${I.down}</label>
+      </div>
       <form class="prow-filters" hidden>
         <div class="prow-pills">
           ${pill("resolution", "Resolution", Object.keys(tags.resolution))}
@@ -80,7 +84,7 @@ window.NimbusProwlarr = (() => {
           ${select("channels", "Audio channels", Object.keys(tags.channels))}
           ${select("language", "Language tag", Object.keys(tags.language))}
           <label class="field"><span>Remux</span><select name="remux"><option value="">Include</option><option value="only">Only remux</option><option value="no">Exclude remux</option></select></label>
-          ${select("indexer", "Indexer", [])}
+          ${select("indexer", "Result indexer", [])}
           ${select("protocol", "Protocol", ["torrent", "usenet"])}
           ${number("minSize", "Min GB", 0.1)}
           ${number("maxSize", "Max GB", 0.1)}
@@ -105,12 +109,13 @@ window.NimbusProwlarr = (() => {
     const list = wrap.querySelector(".prow-results");
     const more = wrap.querySelector(".prow-more");
     const searchField = query.elements.query;
+    const searchSource = wrap.querySelector(".prow-search-source");
+    const searchIndexer = searchSource.querySelector("select");
     const attempted = new AbortController();
     let pending, items = [], limit = 50, searched = false, activeQuery = "";
-    let edited = false;
+    let selectedTitle = title.title || "", selectedYear = title.year || "";
 
-    searchField.value = title.title || "";
-    searchField.addEventListener("input", () => { edited = true; });
+    searchField.value = selectedTitle;
     close.onclick = () => { attempted.abort(); pending?.abort(); wrap.remove(); sourceButton?.focus(); };
     wrap.onclick = (event) => { if (event.target === wrap) close.click(); };
     wrap.addEventListener("keydown", (event) => {
@@ -202,9 +207,12 @@ window.NimbusProwlarr = (() => {
       setState("loading", "Searching Prowlarr…");
       skeleton();
       try {
-        const answer = await request("search", { kind: isShow ? "show" : "movie", q: term }, run.signal);
+        const params = { kind: isShow ? "show" : "movie", q: term };
+        if (!isShow && selectedYear && text.toLowerCase() === selectedTitle.trim().toLowerCase()) params.year = selectedYear;
+        if (searchIndexer.value) params.indexer = searchIndexer.value;
+        const answer = await request("search", params, run.signal);
         if (run.signal.aborted) return;
-        activeQuery = term;
+        activeQuery = answer.query || term;
         items = answer.results;
         const indexer = filters.elements.indexer;
         const previous = indexer.value;
@@ -220,13 +228,14 @@ window.NimbusProwlarr = (() => {
     }
 
     query.onsubmit = (event) => { event.preventDefault(); search(); };
+    searchIndexer.onchange = search;
     filters.oninput = () => { limit = 50; render(); };
     filters.onreset = () => requestAnimationFrame(() => { limit = 50; render(); });
     more.onclick = () => { limit += 50; render(); };
 
     // Prefer the canonical TMDB name even when a local library entry has an edited display title.
     const canonical = title.tmdbId ? DETAILS_READY.get(`${title.type}:${title.tmdbId}`) : null;
-    if (canonical?.title) searchField.value = canonical.title;
+    if (canonical?.title) searchField.value = selectedTitle = canonical.title;
     const tmdb = title.tmdbId && !canonical ? catalogDetails(title.type, title.tmdbId) : Promise.resolve(canonical);
     request("config", null, attempted.signal).then(async (config) => {
       if (attempted.signal.aborted) return;
@@ -235,9 +244,17 @@ window.NimbusProwlarr = (() => {
         setup.querySelector("a").focus();
         return;
       }
+      request("indexers", null, attempted.signal).then(({ indexers, selected }) => {
+        if (attempted.signal.aborted || !indexers.length) return;
+        const count = selected.length || indexers.length;
+        searchIndexer.options[0].textContent = `Settings default (${count})`;
+        searchIndexer.append(...indexers.map((row) => new Option(row.name, row.id)));
+        searchSource.hidden = false;
+      }).catch(() => {}); // Searching still works if the optional picker cannot load.
       const details = await Promise.race([tmdb, new Promise((resolve) => setTimeout(resolve, 1200))]);
       if (attempted.signal.aborted || !wrap.isConnected) return;
-      if (!edited && details?.title) searchField.value = details.title;
+      if (details?.title) searchField.value = selectedTitle = details.title;
+      selectedYear = details?.year || selectedYear;
       query.hidden = filters.hidden = false;
       searchField.focus();
       search();
@@ -266,6 +283,16 @@ window.NimbusProwlarr = (() => {
         </div>
       </form>
       <p class="set-sub prow-connection-status" role="status"></p>
+      <form class="prow-indexer-settings" hidden>
+        <fieldset>
+          <legend>Default search indexers</legend>
+          <p class="set-sub">Choose the indexers Nimbus searches by default. You can pick a different one for an individual search.</p>
+          <div class="prow-indexer-choices"></div>
+        </fieldset>
+        <div class="fa-btns"><button class="btn btn-accent" type="submit" disabled>Save indexers</button>
+          <button class="small-btn ghost" type="button" data-all disabled>Use all enabled</button></div>
+        <p class="set-sub prow-connection-status" role="status"></p>
+      </form>
     </section>`);
     after.after(card);
     const form = card.querySelector("form");
@@ -275,12 +302,64 @@ window.NimbusProwlarr = (() => {
     const clear = form.querySelector("[data-clear]");
     const saved = form.querySelector("[data-saved]");
     const status = card.querySelector("[role=status]");
+    const indexerForm = card.querySelector(".prow-indexer-settings");
+    const choices = indexerForm.querySelector(".prow-indexer-choices");
+    const saveIndexers = indexerForm.querySelector("[type=submit]");
+    const allIndexers = indexerForm.querySelector("[data-all]");
+    const indexerStatus = indexerForm.querySelector("[role=status]");
+    let indexerLoad;
+
+    async function loadIndexers() {
+      indexerLoad?.abort();
+      const run = new AbortController();
+      indexerLoad = run;
+      saveIndexers.disabled = allIndexers.disabled = true;
+      choices.replaceChildren();
+      indexerStatus.textContent = "Loading indexers…";
+      try {
+        const { indexers, selected } = await request("indexers", null, run.signal);
+        if (run.signal.aborted) return;
+        choices.append(...indexers.map(({ id, name }) => {
+          const label = h(`<label class="check"><input name="indexer" type="checkbox" value="${id}"> ${esc(name)}</label>`);
+          label.querySelector("input").checked = !selected.length || selected.includes(id);
+          return label;
+        }));
+        saveIndexers.disabled = allIndexers.disabled = !indexers.length;
+        indexerStatus.textContent = indexers.length ? "" : "Enable an indexer in Prowlarr to search from Nimbus.";
+      } catch (error) {
+        if (!run.signal.aborted) indexerStatus.textContent = error.message;
+      }
+    }
+
+    async function saveSelection(ids) {
+      saveIndexers.disabled = allIndexers.disabled = true;
+      try {
+        const { selected } = await api("/api/prowlarr/indexers", { ids });
+        choices.querySelectorAll("input").forEach((box) => { box.checked = !selected.length || selected.includes(Number(box.value)); });
+        indexerStatus.textContent = selected.length ? "Default indexers saved." : "Using all enabled indexers.";
+      } catch (error) {
+        indexerStatus.textContent = error.message;
+      } finally {
+        saveIndexers.disabled = allIndexers.disabled = false;
+      }
+    }
+
+    indexerForm.onsubmit = (event) => {
+      event.preventDefault();
+      const ids = new FormData(indexerForm).getAll("indexer").map(Number);
+      if (!ids.length) { indexerStatus.textContent = "Select at least one indexer."; return; }
+      saveSelection(ids);
+    };
+    allIndexers.onclick = () => saveSelection([]);
 
     function apply(config) {
       url.value = config.url || "http://localhost:9696";
       key.value = "";
       key.placeholder = config.configured ? "Saved — paste a new key to replace it" : "Prowlarr API key";
       clear.hidden = saved.hidden = !config.configured;
+      indexerForm.hidden = !config.configured;
+      if (config.configured) loadIndexers();
+      else indexerLoad?.abort();
       card.querySelector(".prow-chip").innerHTML = config.configured ? `<span class="chip-ok">● connected</span>` : `<span class="chip-na">off</span>`;
     }
 

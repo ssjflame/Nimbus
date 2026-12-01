@@ -112,3 +112,9 @@
   .prow-query:has([name=season]) .prow-query-title { grid-column: 1 / -1; }
 }
 .prow-sheet .md-close { z-index: 3; }
+
+.prow-search-source { margin-top: 10px; }
+.prow-indexer-settings { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); max-width: 760px; }
+.prow-indexer-settings fieldset { margin: 0; padding: 0; border: 0; }
+.prow-indexer-settings legend { margin-bottom: 5px; font-weight: 700; }
+.prow-indexer-choices { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 12px; }
