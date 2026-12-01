@@ -5453,7 +5453,13 @@ function titleEditor(t, startTab) {
   wrap.querySelector("[data-tmdbtitle]")?.addEventListener("click", async (e) => {
     e.target.disabled = true; e.target.textContent = "Fetching…";
     try { const r = await api("/api/tmdb", { id: t.id }); close("saved"); await refreshAfter(r.id || t.id, "details"); toast("Updated from TMDB"); }
-    catch (err) { toast(err.message); e.target.disabled = false; e.target.textContent = "Fetch details from TMDB"; }
+    catch (err) {
+      if (/^Unknown title/.test(err.message)) {   // the files moved since the page loaded (e.g. a tidy of fresh files)
+        close(); await refreshAfter(t.id); toast("Library was still updating. It's refreshed now; try again.");
+        return;
+      }
+      toast(err.message); e.target.disabled = false; e.target.textContent = "Fetch details from TMDB";
+    }
   });
 
   // ---- episodes
