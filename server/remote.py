@@ -889,11 +889,14 @@ def set_p2p_settings(body):
 
 
 def gateway_bin():
-    """Where the helper program is: NIMBUS_P2P_GATEWAY (the Mac app sets it), next to this file, or on PATH."""
+    """Where the helper program is: NIMBUS_P2P_GATEWAY, the Mac app's Resources/p2p/ (next to Resources/server/),
+    a source checkout's server-rs build, or PATH."""
     cands = [os.environ.get("NIMBUS_P2P_GATEWAY", "")]
     here = Path(__file__).resolve().parent
     exe = "nimbus-p2p-gateway" + (".exe" if os.name == "nt" else "")
-    cands += [str(here / exe), str(here / "bin" / exe), shutil.which(exe) or ""]
+    cands += [str(here.parent / "p2p" / exe), str(here / exe),
+              str(here.parent / "server-rs" / "target" / "release" / exe),
+              str(here.parent / "server-rs" / "target" / "debug" / exe), shutil.which(exe) or ""]
     for c in cands:
         if c and os.path.isfile(c) and os.access(c, os.X_OK):
             return c
