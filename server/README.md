@@ -97,6 +97,16 @@ Get a free API key at themoviedb.org (Settings → API) and paste it into the ba
 - **Filters** on every tab combine: Downloaded / Not downloaded, Films / Series, **Genres** (tap once to include ✓, twice to exclude ✕), **Franchise** (Marvel, DC, Star Wars, Harry Potter…) and Sort.
 - **Continue Watching** remembers each profile's position to the second, and moves on to the next episode when one finishes.
 
+### Search Prowlarr from a movie or show
+On the computer running Nimbus, open a title and choose **⋯ → Search Prowlarr**. Enter your Prowlarr base URL
+(default `http://localhost:9696`) and API key on first use. Find the key in **Prowlarr → Settings → General**.
+Prowlarr must be running and have at least one searchable indexer. Nimbus saves the key in its server config.
+
+Nimbus starts with the TMDB title, or the library title if TMDB is unavailable. You can edit the search and
+target a season or episode. Use the filters to narrow the returned results by resolution, source, video codec,
+HDR, audio, language tag, remux, indexer, protocol, size, and seeders. Media tags come from the release name.
+A result can link to its details page or open a magnet link in your torrent app when Prowlarr supplies one.
+
 ### Subtitles from the internet (optional)
 In **+ Add → Settings & Help → Subtitles**, paste a free **OpenSubtitles** key (opensubtitles.com → API consumers)
 and/or a free **SubDL** key (subdl.com → account → API). Then in the player, open 💬 → **Find subtitles online**,
