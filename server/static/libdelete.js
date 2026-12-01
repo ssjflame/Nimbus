@@ -89,7 +89,7 @@ window.NimbusLibDelete = (() => {
 
   /* ------------------------------------------------------------ Library page */
   function mountLibrary(body, refresh) {
-    if (typeof CAN_MANAGE !== "undefined" && !CAN_MANAGE) return;
+    if (typeof CAN_DELETE !== "undefined" ? !CAN_DELETE : (typeof CAN_MANAGE !== "undefined" && !CAN_MANAGE)) return;   // bulk delete needs canDeleteFromServer
     const list = body.querySelector(".lib-list"); const rescan = body.querySelector("#rescan");
     if (!list || !rescan || body.querySelector(".ld-select")) return;
     const btn = h(`<button class="small-btn ld-select" type="button">Select</button>`);
@@ -184,7 +184,7 @@ window.NimbusLibDelete = (() => {
 
   /* ------------------------------------------------------------ Downloads page (title cards) */
   function mountDownloads(wrap, body, refill) {
-    if (typeof CAN_MANAGE !== "undefined" && !CAN_MANAGE) return;
+    if (typeof CAN_DELETE !== "undefined" ? !CAN_DELETE : (typeof CAN_MANAGE !== "undefined" && !CAN_MANAGE)) return;   // bulk delete needs canDeleteFromServer
     const head = wrap.querySelector(".page-title"); if (!head || wrap.querySelector(".ld-select")) return;
     const btn = h(`<button class="small-btn ld-select ld-select-page" type="button">Select</button>`);
     head.append(btn);

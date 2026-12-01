@@ -646,7 +646,7 @@
       el.querySelector('[data-a="create"]')?.addEventListener("click", createAccount);
       return;
     }
-    const u = AUTH.user || {}, srv = AUTH.server || {}, admin = rank(u.role) >= 2, boss = perm(u, "canManageUsers");
+    const u = AUTH.user || {}, srv = AUTH.server || {}, boss = perm(u, "canManageUsers"), admin = boss;   // People (/api/users) is for the owner / co-owner
     const hasToken = AUTH.signedIn && (!AUTH.local || !!AUTH.requireLocalSignIn);
     el.innerHTML = `<section class="set-card acct-set"><h3>Account ${AUTH.local ? `<span class="set-opt acct-chip">this device is the server</span>` : ""}</h3>
         <div class="acct-me"><span class="acct-ava">${esc((u.name || "?").slice(0, 1).toUpperCase())}</span>
@@ -714,7 +714,7 @@
           ${fixed ? `<span class="acct-chip">${esc(roleName[p.role] || "")}</span>` : `<label class="acct-switch" title="Lets them use Prowlarr, upload and edit the library"><input type="checkbox" data-perm="canAddToServer"${perm(p, "canAddToServer") ? " checked" : ""}><i></i><span>Can add to server</span></label>
             <select class="acct-role" aria-label="Role for ${esc(p.name)}">${opts.map((r) => `<option value="${r}"${p.role === r ? " selected" : ""}>${roleName[r]}</option>`).join("")}</select>
             <button type="button" class="acct-ghost sm">Remove</button>`}</div>
-          <div class="acct-row-extra acct-mount" data-acct-mount="user" data-user-id="${esc(p.id)}"></div></div>`);
+          ${me || rank(p.role) >= rank(u.role) ? "" : `<div class="acct-row-extra acct-mount" data-acct-mount="user" data-user-id="${esc(p.id)}"></div>`}</div>`);
         row.querySelector("select")?.addEventListener("change", async (e) => {
           const r = await api("PATCH", "/api/users/" + encodeURIComponent(p.id), { role: e.target.value });
           if (r.ok) { p.role = e.target.value; const sub = row.querySelector(".acct-row > div > span"); if (sub && !(p.pending || p.invited)) sub.textContent = roleName[p.role]; { const fresh = r.j.user || r.j; if (fresh && (fresh.perms || fresh.permissions)) p.perms = fresh.perms || fresh.permissions; else p.perms = null; row.querySelector("[data-perm]").checked = perm(p, "canAddToServer"); } say(`${p.name} is now ${/^[aeiou]/.test(roleName[p.role].toLowerCase()) ? "an" : "a"} ${roleName[p.role].toLowerCase()}`); }

@@ -114,6 +114,8 @@ let PROFILES = [];
 let PROFILE = null;
 let STATE = { progress: {}, mylist: [], likes: {}, plays: {}, ratings: {} };
 let CAN_MANAGE = false;
+let CAN_ADMIN = false, CAN_DELETE = false;   // server settings (owner / co-owner) · bulk delete — from /api/library
+const ON_HOST = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);   // the page is open on the computer running Nimbus
 let SUBCFG = { os: false, subdl: false, langs: ["en"], auto: false, single: true };
 async function loadSubsConfig() { try { SUBCFG = await (await fetch("/api/subs/config", { cache: "no-store" })).json(); } catch {} }
 let pending = {};
@@ -299,11 +301,15 @@ async function loadLibrary() {
   if (PROFILE) { try { sweepFinished(); shareVersionProgress(); } catch {} }
   TMDB = !!j.tmdb;
   CAN_MANAGE = !!j.canManage && !window.NimbusAccount?.isMember();   // members only watch (account.js)
+  CAN_ADMIN = CAN_MANAGE && (j.canAdmin === undefined ? true : !!j.canAdmin);   // older servers don't send it: same as manage
+  CAN_DELETE = CAN_MANAGE && (j.canDelete === undefined ? true : !!j.canDelete);
   if (CAN_MANAGE && j.version !== APP_VERSION) showRestartBanner();
   if (typeof j.online === "boolean") setOnline(j.online);
   if (j.folders) FOLDERS = j.folders;
   if (j.reviewCount) setTimeout(() => reviewNudge(j.reviewCount), 1500);
   document.body.classList.toggle("can-manage", CAN_MANAGE);
+  document.body.classList.toggle("can-admin", CAN_ADMIN);
+  document.body.classList.toggle("can-delete", CAN_DELETE);
   BYID = new Map(LIB.map((t) => [t.id, t]));
   OWNED = new Map(LIB.filter((t) => t.tmdbId).map((t) => [ownedKey(t), t]));
   for (const k of Object.keys(CAT_ROWS)) CAT_ROWS[k].forEach((r) => (r.items = r.items.map((x) => (x.catalog ? x : CAT.get(catId(x)) || x))));
@@ -1011,7 +1017,7 @@ const SVG_SM = (d) => `<svg viewBox="0 0 24 24">${d}</svg>`;
 I.finder = SVG_SM('<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M14 13h-6M11 10l-3 3 3 3"/>');
 /** "Show in Finder" (the computer running Nimbus only) */
 function revealBtn(path, { label = "Show in Finder", cls = "link-btn" } = {}) {
-  if (!CAN_MANAGE || !path) return "";
+  if (!CAN_MANAGE || !ON_HOST || !path) return "";   // opens Finder on the server: only offered there
   return `<button type="button" class="${cls} reveal-btn" data-reveal="${esc(path)}" title="Show in Finder">${cls.includes("round-btn") ? I.finder : `${I.finder}<span>${esc(label)}</span>`}</button>`;
 }
 const titleRevealPath = (t) => (!t || !t.available ? "" : titleRel(t));
@@ -1971,7 +1977,7 @@ function infiniteGrid(body, { url, grid, seen = new Set(), keep = () => true, on
       foot.querySelector("button").onclick = load;
       return;
     }
-    if (j.error === "no_key") { if (CAN_MANAGE && !body.querySelector(".key-banner")) body.prepend(keyBanner()); return finish(""); }
+    if (j.error === "no_key") { if (CAN_ADMIN && !body.querySelector(".key-banner")) body.prepend(keyBanner()); return finish(""); }
     page++;
     add(j.results || []);
     if (page >= (j.total_pages || 1) || !(j.results || []).length) return finish(seen.size ? "That's everything 🎬" : "");
@@ -2480,7 +2486,7 @@ function renderBrowse(app, kind) {
       if (my !== token || !document.body.contains(body)) return;
       sk.remove();
       if (!catRows.length) {
-        if ((NO_KEY || CAT_ERROR) && CAN_MANAGE && ONLINE) body.prepend(keyBanner(CAT_ERROR));
+        if ((NO_KEY || CAT_ERROR) && CAN_ADMIN && ONLINE) body.prepend(keyBanner(CAT_ERROR));
         genreRows(avail, body);
         if (!avail.length && !CAN_MANAGE && ONLINE) body.append(h(`<p class="search-empty">The catalogue isn't available right now.</p>`));
         return;
@@ -2640,7 +2646,7 @@ function renderNew(app) {
       const want = /top 10|new|coming|trending|popular/i;
       rows.filter((r) => want.test(r.title)).forEach((r) => add(rowEl(r.title, r.items.map(resolve), { numbered: r.numbered, mark: true, more: r.numbered ? null : r.key })));
       if (rows.length) body.append(tmdbFooter());
-      else if ((NO_KEY || CAT_ERROR) && CAN_MANAGE && ONLINE) body.prepend(keyBanner(CAT_ERROR));
+      else if ((NO_KEY || CAT_ERROR) && CAN_ADMIN && ONLINE) body.prepend(keyBanner(CAT_ERROR));
     });
   };
   wrap.append(filterBar("new", {}, fill), body);
@@ -2794,7 +2800,7 @@ async function renderPage(hash) {
     case "downloads": renderDownloads(app); break;
     case "browse": renderRowPage(app, params); break;
     case "person": renderPerson(app, parts[1] || ""); break;
-    case "encoding": if (window.NimbusEncode && CAN_MANAGE) window.NimbusEncode.renderPage(app); else renderBrowse(app, null); break;
+    case "encoding": if (window.NimbusEncode && CAN_ADMIN) window.NimbusEncode.renderPage(app); else renderBrowse(app, null); break;
     case "account": if (window.NimbusAccount) window.NimbusAccount.renderPage(app); else renderBrowse(app, null); break;
     case "manage": MANAGE_PARAMS = params; renderManage(app, params.get("tab") || "movie"); break;
     case "settings": MANAGE_PARAMS = params; renderManage(app, "settings"); break;
@@ -2849,9 +2855,9 @@ function mdToolsMenu(t) {
       if (t.type === "show") items.push(`<button type="button" data-a="prowcomplete">${I.search}<span>Find complete season/series</span></button>`);
     }
     if (t.tmdbId) items.push(`<button type="button" data-a="artpick">${I.artpick}<span>Change artwork</span></button>`);
-    if (t.available && window.NimbusEncode) items.push(`<button type="button" data-a="shrink">${I.shrink}<span>Shrink file size</span></button>`);
+    if (t.available && window.NimbusEncode && CAN_ADMIN) items.push(`<button type="button" data-a="shrink">${I.shrink}<span>Shrink file size</span></button>`);
     const rp = titleRevealPath(t);
-    if (rp) items.push(`<button type="button" class="reveal-btn" data-reveal="${esc(rp)}">${I.finder}<span>Show in Finder</span></button>`);
+    if (rp && ON_HOST) items.push(`<button type="button" class="reveal-btn" data-reveal="${esc(rp)}">${I.finder}<span>Show in Finder</span></button>`);
   }
   if (!items.length) return "";
   return `<span class="md-more-wrap"><button class="round-btn md-more-btn" data-a="tools" title="More" aria-haspopup="menu">${DOTS}</button><div class="md-tools" role="menu">${items.join("")}</div></span>`;
@@ -4716,7 +4722,7 @@ function showShortcuts() {
 }
 document.addEventListener("keydown", (e) => {
   // , → Settings and L → Library (hosts only; never while typing or watching). ⌘, does the same in the Mac app's menu.
-  if ((e.key === "," || e.key === "l" || e.key === "L") && !e.metaKey && !e.ctrlKey && !e.altKey && CAN_MANAGE) {
+  if ((e.key === "," || e.key === "l" || e.key === "L") && !e.metaKey && !e.ctrlKey && !e.altKey && (CAN_MANAGE || e.key === ",")) {
     const t = e.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     if (location.hash.startsWith("#/watch") || document.querySelector(".kb-overlay, .modal-wrap.open, #player.open") || document.body.classList.contains("gated")) return;
     e.preventDefault(); location.hash = e.key === "," ? "#/settings" : "#/manage?tab=library"; return;
@@ -4735,39 +4741,46 @@ function discHTML(label, inner, { open = false, hint = "", cls = "" } = {}) {
 window.NimbusDisc = { html: discHTML, chev: DISC_CHEV };
 
 function renderManage(app, tab) {
-  if (!CAN_MANAGE) {
-    app.append(h(`<section class="hero empty"><div class="empty-state fade-in"><h1>Hosts only 🔒</h1>
-      <p>Adding and editing titles works on the computer that's running ${esc(BRAND)}. Everyone else can watch!</p>
-      <a class="btn btn-white" href="#/">${I.play} Back to browsing</a></div></section>`));
-    return;
-  }
   // Two separate pages, each with its own top-right button: Library (#/manage — folders, matching, every title,
   // "Add custom" under Advanced) and Settings (#/settings; old #/manage?tab=settings links still work).
   // Old links (#/manage?tab=movie / show) open Library with "Add custom" expanded on that type.
   const addType = tab === "movie" || tab === "show" ? tab : (MANAGE_PARAMS.get("add") || "");
   if (tab !== "settings") tab = "library";
-  const page = h(`<div class="manage fade-in">
+  if (tab === "library" && !CAN_MANAGE) {
+    const acct = window.NimbusAccount?.enabled?.() && window.NimbusAccount.state()?.setup;
+    app.append(h(`<section class="hero empty"><div class="empty-state fade-in"><h1>${acct ? "Not for this account 🔒" : "Hosts only 🔒"}</h1>
+      <p>${acct ? `Adding and editing titles is for people the owner allows to add to ${esc(BRAND)}. You can still watch everything, and ask for a title with <b>Request</b>.`
+        : `Adding and editing titles works on the computer that's running ${esc(BRAND)}. Everyone else can watch!`}</p>
+      <a class="btn btn-white" href="#/">${I.play} Back to browsing</a></div></section>`));
+    return;
+  }
+  // Settings is for everyone: "This server" cards (keys, matching, remote access, backups, encoding…) only for
+  // the owner / co-owner (CAN_ADMIN); everyone gets their own account, appearance, recommendations and playback.
+  const page = h(`<div class="manage fade-in${tab === "settings" && !CAN_ADMIN ? " set-personal" : ""}">
     <h1>${tab === "settings" ? "Settings" : "Library"}</h1>
-    <p class="sub">${tab === "settings" ? "Keys, matching, subtitles, appearance and playback." : `The folders ${esc(BRAND)} plays from, and everything in them.`}</p>
+    <p class="sub">${tab === "settings" ? (CAN_ADMIN ? "Keys, matching, subtitles, appearance and playback." : "Your account, appearance and playback.") : `The folders ${esc(BRAND)} plays from, and everything in them.`}</p>
     <div class="tab-body"></div></div>`);
   app.append(page);
   const body = page.querySelector(".tab-body");
-  if (tab === "settings") manageSettings(body);
-  else manageLibrary(body, { addType });
-  if (tab === "settings") window.NimbusTheme?.mountSettings(body);   // Settings → Appearance (theme.js)
-  if (tab === "settings") window.NimbusRecs?.mountSettings(body);   // Settings → Recommendations ▸ (recs.js)
-  if (tab === "settings") window.NimbusLists?.mountSettings(body);   // Settings → Lists · priority lists (lists.js)
-  if (tab === "settings") window.NimbusFilters?.mountData(body);   // Settings → Data (filters.js)
-  if (tab === "settings") window.NimbusLang?.mountPlayback(body);   // Settings → Playback · audio language (lang.js)
-  if (tab === "settings" && CAN_MANAGE) window.NimbusQuality?.mountSettings(body);   // Settings → Playback · streaming quality (quality.js)
-  if (tab === "settings") window.NimbusEncode?.mountDefaults(body);   // Settings → Shrinking · languages & subtitles (encode.js)
-  if (tab === "settings") window.NimbusVPN?.mountSettings(body, MANAGE_PARAMS.get("section") === "vpn");   // Settings → Downloads · VPN (vpnguard.js)
-  if (tab === "settings") window.NimbusAccount?.mountSettings(body);   // first card: Settings → Account · Devices · People (account.js)
-  if (tab === "settings") {
-    const foot = h(`<p class="set-foot"><button type="button" class="link-btn">Keyboard shortcuts</button> · press <kbd>?</kbd> anywhere</p>`);
-    foot.querySelector("button").onclick = () => showShortcuts();
-    body.append(foot);
+  if (tab !== "settings") { manageLibrary(body, { addType }); return; }
+  if (CAN_ADMIN) manageSettings(body);
+  else {   // no server cards: just an anchor for the personal ones
+    const anchor = h(`<span class="set-anchor" hidden></span>`); body.append(anchor);
+    window.NimbusSecurity?.mountSettings(body);   // two-factor, recent sign-ins (security.js)
+    window.NimbusParental?.mountSettings(anchor);   // this profile's limits (parental.js)
   }
+  window.NimbusTheme?.mountSettings(body);   // Settings → Appearance (theme.js)
+  window.NimbusRecs?.mountSettings(body);   // Settings → Recommendations ▸ (recs.js)
+  window.NimbusLists?.mountSettings(body);   // Settings → Lists · priority lists (lists.js)
+  if (CAN_ADMIN) window.NimbusFilters?.mountData(body);   // Settings → Data · backups (filters.js) — owner / co-owner
+  window.NimbusLang?.mountPlayback(body);   // Settings → Playback · audio language (lang.js)
+  if (CAN_ADMIN) window.NimbusQuality?.mountSettings(body);   // Settings → Playback · streaming quality (quality.js)
+  if (CAN_ADMIN) window.NimbusEncode?.mountDefaults(body);   // Settings → Shrinking · languages & subtitles (encode.js)
+  if (CAN_MANAGE) window.NimbusVPN?.mountSettings(body, MANAGE_PARAMS.get("section") === "vpn");   // Settings → Downloads · VPN (vpnguard.js)
+  window.NimbusAccount?.mountSettings(body);   // first card: Settings → Account · Devices · People (account.js)
+  const foot = h(`<p class="set-foot"><button type="button" class="link-btn">Keyboard shortcuts</button> · press <kbd>?</kbd> anywhere</p>`);
+  foot.querySelector("button").onclick = () => showShortcuts();
+  body.append(foot);
 }
 
 function manageMovie(body) {
@@ -5097,7 +5110,7 @@ async function copyText(text) {
 function pathLine(relPath) {
   const p = absPath(relPath);
   if (!p) return "";
-  return `<div class="path-line"><code title="${esc(p)}">${esc(p)}</code><button type="button" class="link-btn" data-copy="${esc(p)}">Copy</button><button type="button" class="link-btn" data-reveal="${esc(relPath)}">Show in Finder</button></div>`;
+  return `<div class="path-line"><code title="${esc(p)}">${esc(p)}</code><button type="button" class="link-btn" data-copy="${esc(p)}">Copy</button>${ON_HOST ? `<button type="button" class="link-btn" data-reveal="${esc(relPath)}">Show in Finder</button>` : ""}</div>`;
 }
 document.addEventListener("click", async (e) => {
   if (!e.target.closest) return;   // synthetic events can target document/window
@@ -5130,13 +5143,13 @@ async function renderFolders(box) {
         <div class="lf-path" title="${esc(f.path)}">${esc(f.path)}</div>
         ${f.error && f.status !== "ok" ? `<div class="lf-err">${esc(f.error)}</div>` : ""}
       </div>
-      <label class="lf-toggle" title="When on, ${BRAND} renames and files things here to match TMDB (undoable). When off, files here are never touched.">
+      ${CAN_ADMIN ? `<label class="lf-toggle" title="When on, ${BRAND} renames and files things here to match TMDB (undoable). When off, files here are never touched.">
         <input type="checkbox" data-rename ${f.rename ? "checked" : ""}><span class="lf-switch"></span><span>Tidy &amp; rename files here</span></label>
       <div class="lf-btns">
         <button class="small-btn" data-rescan>Rescan</button>
         ${f.main ? "" : `<button class="small-btn ghost" data-remove>Remove</button>`}
-      </div>
-    </div>`).join("") + `<button class="lf-add" data-add>${I.plus}<span>Add folder</span></button>`;
+      </div>` : ""}
+    </div>`).join("") + (CAN_ADMIN ? `<button class="lf-add" data-add>${I.plus}<span>Add folder</span></button>` : `<p class="set-sub lf-note">Folders are added and removed by the owner.</p>`);
   box.onclick = async (e) => {
     if (e.target.closest("[data-add]")) return openFolderPicker(() => renderFolders(box));
     const row = e.target.closest(".lf-row"); if (!row) return;
@@ -6102,7 +6115,7 @@ function profileEditor(p) {
     if (window.NimbusRecs) items.push(["Recommendations", () => NimbusRecs.openPanel()]);
     if (window.NimbusAccount?.enabled()) items.push(["Account", () => (location.hash = "#/account")]);
     if (CAN_MANAGE) items.push(["Library", () => (location.hash = "#/manage?tab=library")]);
-    if (CAN_MANAGE) items.push(["Settings", () => (location.hash = "#/settings")]);
+    items.push(["Settings", () => (location.hash = "#/settings")]);
     if (m.children.length) m.append(h(`<hr>`));
     items.forEach(([label, fn]) => { const b = h(`<button>${label}</button>`); b.onclick = () => { m.remove(); fn(); }; m.append(b); });
     $(".nav-right").append(m);

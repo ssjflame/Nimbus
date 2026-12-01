@@ -523,7 +523,8 @@ body, button, input, textarea, select { font-family: "Nunito", ui-rounded, "SF P
 .search { border-radius: 999px; padding: 5px 10px; }
 .add-btn { border-radius: 999px; padding: 6px 14px 6px 10px; transition: transform .3s var(--spring), background .2s; }
 .add-btn:hover { }
-body:not(.can-manage) .add-btn { display: none; }
+body:not(.can-manage) .lib-btn { display: none; }   /* Settings is for everyone; Library for people who can add */
+body.gated .set-btn, body.no-profile .set-btn { display: none; }
 .avatar { width: 36px; height: 36px; border-radius: 11px; background: none; cursor: pointer; transition: transform .35s var(--spring); }
 .avatar::before, .avatar::after { display: none; }
 .avatar:hover { }
