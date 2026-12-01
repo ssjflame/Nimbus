@@ -39,6 +39,9 @@ import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Subtitles
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -62,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.nimbus.android.data.Episode
 import app.nimbus.android.ui.theme.Nimbus
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -87,6 +91,12 @@ class PlayerUiState {
     var quality by mutableStateOf(Quality.Original)
     var seekStep by mutableStateOf(10)
     var gestures by mutableStateOf(true)
+    var shown by mutableStateOf(true)
+    var sheet by mutableStateOf("")           // "", "subs", "audio", "more", "eps"
+    var episodes by mutableStateOf<List<Episode>>(emptyList())
+    var currentPath by mutableStateOf("")
+    var art: (String?) -> String? = { it }
+    var downloaded: (String?) -> Boolean = { false }
     var tabletopTop by mutableStateOf(0)      // px: on a half-folded phone the video ends here and controls go below
 }
 
@@ -106,6 +116,8 @@ interface PlayerActions {
     fun setQuality(q: Quality)
     fun brightness(delta: Float): Float
     fun volume(delta: Float): Float
+    fun playEpisode(path: String)
+    fun downloadEpisode(e: Episode)
 }
 
 internal fun clock(s: Double): String {
@@ -165,8 +177,8 @@ private fun Segments(options: List<Pair<String, String>>, value: String, onPick:
  */
 @Composable
 fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
-    var shown by remember { mutableStateOf(true) }
-    var sheet by remember { mutableStateOf("") }          // "", "subs", "audio", "more"
+    var shown by ui::shown
+    var sheet by ui::sheet
     var scrub by remember { mutableStateOf<Double?>(null) }
     var hud by remember { mutableStateOf<String?>(null) }
     var poke by remember { mutableStateOf(0) }
@@ -248,6 +260,7 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                         BarButton(Icons.Outlined.GraphicEq, "Audio") { sheet = "audio" }
                         BarButton(Icons.Outlined.Settings, if (ui.quality == Quality.Original) "Quality" else ui.quality.label) { sheet = "more" }
                         BarButton(Icons.Outlined.AspectRatio, if (ui.fill) "Fill" else "Fit") { act.setFill(!ui.fill); poke++ }
+                        if (ui.episodes.size > 1) BarButton(Icons.Outlined.VideoLibrary, "Episodes") { sheet = "eps" }
                         if (ui.hasNext) BarButton(Icons.Filled.SkipNext, "Next") { act.next() }
                     }
                 }
@@ -257,11 +270,40 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
         // sheets slide over the right edge (landscape-friendly) and never cover the whole picture
         if (sheet.isNotEmpty()) Box(Modifier.fillMaxSize().background(Color(0x66000000)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { sheet = "" }) {
             Column(
-                Modifier.align(Alignment.CenterEnd).fillMaxHeight().widthIn(max = 360.dp).fillMaxWidth(0.86f).background(Color(0xF2151920)).systemBarsPadding()
+                Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(if (sheet == "eps") 320.dp else 280.dp).background(Color(0xF2151920)).systemBarsPadding()
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }.verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
             ) {
                 @Composable fun head(t: String) = Text(t.uppercase(), Modifier.padding(start = 14.dp, top = 10.dp, bottom = 6.dp), color = Nimbus.Faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 when (sheet) {
+                    "eps" -> {
+                        var season by remember { mutableStateOf(ui.episodes.firstOrNull { it.videoPath == ui.currentPath }?.season ?: ui.episodes.firstOrNull()?.season ?: 1) }
+                        val seasons = ui.episodes.map { it.season }.distinct().sortedBy { if (it == 0) Int.MAX_VALUE else it }
+                        var pick by remember { mutableStateOf(false) }
+                        Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x1FFFFFFF)).clickable { pick = !pick }.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (season == 0) "Specials" else "Season $season", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            if (seasons.size > 1) Icon(Icons.Filled.ArrowDropDown, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                        if (pick && seasons.size > 1) seasons.forEach { sn -> SheetRow(if (sn == 0) "Specials" else "Season $sn", sn == season) { season = sn; pick = false } }
+                        else ui.episodes.filter { it.season == season }.forEach { e ->
+                            val cur = e.videoPath == ui.currentPath
+                            val src = remember(e.id) { MutableInteractionSource() }
+                            val focused by src.collectIsFocusedAsState()
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).clip(RoundedCornerShape(10.dp)).background(if (focused) Color(0x33FFFFFF) else if (cur) Color(0x1AFFFFFF) else Color.Transparent)
+                                .clickable(interactionSource = src, indication = null, enabled = e.videoPath != null) { e.videoPath?.let { act.playEpisode(it) }; sheet = "" }.padding(6.dp), verticalAlignment = Alignment.Top) {
+                                Box(Modifier.width(96.dp).height(54.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x22FFFFFF))) {
+                                    coil.compose.AsyncImage(model = ui.art(e.thumb), contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    if (cur) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Nimbus.Accent))
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(e.title.ifBlank { "Episode ${e.episode}" }, color = if (cur) Color.White else Color(0xFFE6E9EF), fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("E${e.episode}" + (e.runtime?.takeIf { it > 0 }?.let { " · $it min" } ?: ""), color = Nimbus.Faint, fontSize = 11.sp)
+                                    if (e.description.isNotBlank()) Text(e.description, color = Nimbus.Dim, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (e.videoPath != null) Icon(if (ui.downloaded(e.videoPath)) Icons.Filled.Check else Icons.Outlined.FileDownload, "Download", tint = Nimbus.Dim, modifier = Modifier.padding(top = 2.dp).size(32.dp).clip(CircleShape).clickable { act.downloadEpisode(e) }.padding(6.dp))
+                            }
+                        }
+                    }
                     "subs" -> {
                         head("Subtitles")
                         SheetRow("Off", ui.subtitles.none { it.selected }) { act.pickSubtitle(null) }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.nimbus.android.NimbusApp
+import app.nimbus.android.data.Episode
 import app.nimbus.android.data.Profile
 import app.nimbus.android.data.Title
 import app.nimbus.android.data.obj
@@ -162,11 +163,19 @@ class ScreenshotTest {
         override fun pickAudio(id: String) {} ; override fun pickSubtitle(id: String?) {} ; override fun setSubSize(v: String) {} ; override fun setSubPos(v: String) {}
         override fun setSpeed(v: Float) {} ; override fun setFill(v: Boolean) {} ; override fun setQuality(q: Quality) {}
         override fun brightness(delta: Float) = 0.5f ; override fun volume(delta: Float) = 0.5f
+        override fun playEpisode(path: String) {} ; override fun downloadEpisode(e: Episode) {}
     }
     @Composable private fun FakeVideo(content: @Composable () -> Unit) = androidx.compose.foundation.layout.Box(
         androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(androidx.compose.ui.graphics.Color(0xFF27496D), androidx.compose.ui.graphics.Color(0xFF8A3D5C)))),
     ) { content() }
     @Test @Config(qualifiers = "w915dp-h412dp-land-420dpi") fun phone_09_player() = shot("phone_09_player") { FakeVideo { PlayerOverlay(playerState, noActions) } }
+    @Test @Config(qualifiers = "w915dp-h412dp-land-420dpi") fun phone_10_player_episodes() = shot("phone_10_player_episodes") {
+        FakeVideo { PlayerOverlay(playerState.apply { episodes = titles(0..0, true)[0].episodes; currentPath = episodes[2].videoPath ?: ""; sheet = "eps" }, noActions) }
+    }
+    @Test @Config(qualifiers = "w915dp-h412dp-land-420dpi") fun phone_11_player_subtitles() = shot("phone_11_player_subtitles") { FakeVideo { PlayerOverlay(playerState.apply { sheet = "subs" }, noActions) } }
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-240dpi") fun tablet_02_film() = shot("tablet_02_film") {
+        DetailScreen(titles(1..1, true)[0], data(), layoutFor(androidx.compose.material3.windowsizeclass.WindowWidthSizeClass.Expanded, 0, true, false)) { }
+    }
     @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi") fun tv_02_player() = shot("tv_02_player") { FakeVideo { PlayerOverlay(playerState, noActions) } }
     @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi") fun tv_03_details() = shot("tv_03_details") {
         DetailScreen(titles(1..1, true)[0], data(), layoutFor(androidx.compose.material3.windowsizeclass.WindowWidthSizeClass.Expanded, 0, true, true)) { }

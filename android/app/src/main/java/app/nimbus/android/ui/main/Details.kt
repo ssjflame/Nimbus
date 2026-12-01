@@ -118,19 +118,21 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
             }
             Spacer(Modifier.height(14.dp))
             if (playable != null) {
-                WideButton(
-                    if (t.isShow && next != null) "Play S${next.season} E${next.episode}" else if (progressOf(app, t) != null) "Resume" else "Play",
-                    Icons.Filled.PlayArrow, true, Modifier.fillMaxWidth(),
-                ) { playTitle(ctx, app, t, playable) }
-                if (!t.isShow) {
-                    Spacer(Modifier.height(8.dp))
-                    val d = downloads.firstOrNull { it.videoPath == t.videoPath }
-                    WideButton(dlLabel(t.videoPath), if (d?.done == true) Icons.Filled.Check else Icons.Outlined.FileDownload, false, Modifier.fillMaxWidth(), enabled = d == null || d.error != null) { download(t.videoPath, t.year?.toString() ?: "") }
+                // phones: two full-width buttons stacked; wider screens: side by side, sized to their labels' column
+                val playLabel = if (t.isShow && next != null) "Play S${next.season} E${next.episode}" else if (progressOf(app, t) != null) "Resume" else "Play"
+                val d = downloads.firstOrNull { it.videoPath == t.videoPath }
+                val buttons: @Composable (Modifier) -> Unit = { m ->
+                    WideButton(playLabel, Icons.Filled.PlayArrow, true, m) { playTitle(ctx, app, t, playable) }
+                    if (!t.isShow) {
+                        Spacer(Modifier.size(8.dp))
+                        WideButton(dlLabel(t.videoPath), if (d?.done == true) Icons.Filled.Check else Icons.Outlined.FileDownload, false, m, enabled = d == null || d.error != null) { download(t.videoPath, t.year?.toString() ?: "") }
+                    }
                 }
+                if (layout.compact) buttons(Modifier.fillMaxWidth()) else Row { buttons(Modifier.width(220.dp)) }
             } else {
                 // not on the server: asking for it is the main action
                 val can = t.tmdbId != null && requested == null
-                WideButton(requested ?: if (t.released) "Request this title" else "Request when it's out", if (requested != null) Icons.Filled.Check else Icons.Outlined.NotificationsNone, can, Modifier.fillMaxWidth(), enabled = can) {
+                WideButton(requested ?: if (t.released) "Request this title" else "Request when it's out", if (requested != null) Icons.Filled.Check else Icons.Outlined.NotificationsNone, can, if (layout.compact) Modifier.fillMaxWidth() else Modifier.width(300.dp), enabled = can) {
                     scope.launch { requested = try { api?.request(t.tmdbId ?: 0, t.type); "Requested" } catch (e: Exception) { e.message ?: "Couldn't send the request" } }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -150,9 +152,9 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
             }
             if (description.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
-                Text(description, color = Nimbus.Text.copy(alpha = 0.86f), fontSize = 14.sp, lineHeight = 20.sp, maxLines = if (more) 40 else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { more = !more })
+                Text(description, color = Nimbus.Text.copy(alpha = 0.86f), fontSize = 14.sp, lineHeight = 20.sp, maxLines = if (more || !layout.compact) 40 else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 720.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { more = !more })
             }
-            if (cast.isNotEmpty() || t.genres.isNotEmpty()) {
+            if (layout.compact && (cast.isNotEmpty() || t.genres.isNotEmpty())) {
                 Spacer(Modifier.height(8.dp))
                 if (cast.isNotEmpty()) Text("Cast: " + cast.joinToString(", "), color = Nimbus.Faint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (t.genres.isNotEmpty()) Text(t.genres.take(4).joinToString(" · "), color = Nimbus.Faint, fontSize = 12.sp, maxLines = 1)
@@ -213,7 +215,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                     SectionTitle(collection.s("name") ?: "Collection")
                     Text("Film ${collection["index"].int() ?: 1} of ${collection["total"].int() ?: 1}", color = Nimbus.Faint, fontSize = 12.sp)
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.widthIn(max = 560.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         listOf("Previous" to prev, "Next" to nxt).forEach { (label, c) ->
                             if (c == null) Spacer(Modifier.weight(1f)) else Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Nimbus.Surface).clickable { open(c) }) {
                                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
@@ -230,13 +232,32 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 }
             }
 
+            // wider screens: a tidy two-column credits block under the collection
+            if (!layout.compact) {
+                val credits = listOfNotNull(
+                    (extra?.get("directorNames").arr()?.mapNotNull { it.str() } ?: emptyList()).takeIf { it.isNotEmpty() }?.let { (if (t.isShow) "Created by" else "Directed by") to it.take(3).joinToString(", ") },
+                    (extra?.get("castNames").arr()?.mapNotNull { it.str() } ?: emptyList()).takeIf { it.isNotEmpty() }?.let { "Cast" to it.take(8).joinToString(", ") },
+                    t.genres.takeIf { it.isNotEmpty() }?.let { "Genres" to it.joinToString(", ") },
+                    extra?.s("originalLanguage")?.let { "Language" to it },
+                )
+                if (credits.isNotEmpty()) {
+                    Spacer(Modifier.height(24.dp))
+                    credits.forEach { (label, value) ->
+                        Row(Modifier.padding(vertical = 4.dp).widthIn(max = 720.dp)) {
+                            Text(label, Modifier.width(120.dp), color = Nimbus.Faint, fontSize = 13.sp)
+                            Text(value, Modifier.weight(1f), color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
+                        }
+                    }
+                }
+            }
+
             if (similar.isNotEmpty()) {
                 Spacer(Modifier.height(24.dp))
                 SectionTitle("More like this")
                 Spacer(Modifier.height(10.dp))
             }
         }
-        if (similar.isNotEmpty()) GridBlock(similar, if (layout.expanded) layout.copy(columns = 3) else layout, maxRows = 4, open = open)
+        if (similar.isNotEmpty()) GridBlock(similar, layout, maxRows = if (layout.compact) 4 else 2, open = open)
         Spacer(Modifier.height(32.dp))
     }
 

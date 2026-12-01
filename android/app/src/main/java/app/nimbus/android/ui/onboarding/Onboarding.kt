@@ -408,7 +408,7 @@ fun ProfilePicker() {
     var avatars by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     LaunchedEffect(Unit) { avatars = app.api?.avatars()?.toMap() ?: emptyMap() }
     WhoIsWatching(profiles, error, { p -> avatarUrl(app, avatars, p) }, onPick = { p ->
-        app.session.update { it.copy(profileId = p.id, profileName = p.name, profileKids = p.kids, profileAvatar = avatarUrl(app, avatars, p)) }
+        app.session.update { it.copy(profileId = p.id, profileName = p.name, profileKids = p.kids, profileAvatar = avatarUrl(app, avatars, p), prefs = it.prefs + ("pColor" to p.color.toString()) + ("pFace" to p.face.toString())) }
         app.syncNow()
     }, onRetry = { scope.launch { load() } }, onSignOut = { scope.launch { app.api?.logout(); app.session.signOut() } })
 }

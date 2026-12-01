@@ -129,7 +129,7 @@ fun MainShell(size: WindowSizeClass) {
         if (detail != null) key(detail.id) { DetailScreen(detail, data, layout, open) { back() } }
         else Box(Modifier.fillMaxSize().background(Nimbus.Bg)) {
             val floating = session.pref("bar", "minimal") == "floating"
-            content(Modifier.padding(bottom = if (floating) 0.dp else 56.dp).then(if (floating) Modifier else Modifier.navigationBarsPadding()))
+            content(Modifier.padding(bottom = if (floating) 0.dp else 52.dp).then(if (floating) Modifier else Modifier.navigationBarsPadding()))
             Box(Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) { NimbusBottomBar(tab, floating, session.flag("barLabels", true)) { tab = it } }
         }
     } else {
@@ -167,8 +167,8 @@ fun NimbusBottomBar(tab: Tab, floating: Boolean = false, labels: Boolean = true,
         }
         return
     }
-    Column(Modifier.fillMaxWidth().background(Nimbus.Bg.copy(alpha = 0.98f))) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Nimbus.Line))
+    Column(Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color.Transparent, 0.28f to Nimbus.Bg.copy(alpha = 0.94f), 1f to Nimbus.Bg))) {
+        Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth().navigationBarsPadding().height(55.dp)) {
             Tab.entries.forEach { t ->
                 val sel = tab == t

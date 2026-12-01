@@ -103,7 +103,7 @@ private fun FilterChip(text: String, selected: Boolean, onClick: () -> Unit) {
 
 /** Wordmark left, profile right, Shows / Films chips under it. Clear over the hero, solid once you scroll. */
 @Composable
-private fun HomeTopBar(solid: Boolean, filter: String, layout: Layout, onFilter: (String) -> Unit, onProfile: () -> Unit) {
+private fun HomeTopBar(solid: Boolean, layout: Layout, onProfile: () -> Unit) {
     val s = app().session.state.collectAsState().value
     val bg by animateColorAsState(if (solid) Nimbus.Bg.copy(alpha = 0.97f) else Color.Transparent, tween(220), label = "bar")
     Column(
@@ -114,19 +114,36 @@ private fun HomeTopBar(solid: Boolean, filter: String, layout: Layout, onFilter:
         Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
             if (layout.compact) { Wordmark(21); Spacer(Modifier.width(8.dp)); KidsBubble() }
             Spacer(Modifier.weight(1f))
-            Avatar(s.profileName ?: "", (s.profileName ?: "").hashCode(), (s.profileName ?: "").length, s.profileAvatar, 30.dp, Modifier.clickable(onClick = onProfile))
+            ProfileAvatar(30.dp, Modifier.clickable(onClick = onProfile))
         }
-        Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip("Shows", filter == "show") { onFilter(if (filter == "show") "all" else "show") }
-            FilterChip("Films", filter == "movie") { onFilter(if (filter == "movie") "all" else "movie") }
-            FilterChip("On my server", filter == "mine") { onFilter(if (filter == "mine") "all" else "mine") }
-        }
+    }
+}
+
+/** Shows / Films / On my server: a centred strip between the hero's buttons and Continue Watching. */
+@Composable
+private fun CategoryStrip(filter: String, onFilter: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+        FilterChip("Shows", filter == "show") { onFilter(if (filter == "show") "all" else "show") }
+        FilterChip("Films", filter == "movie") { onFilter(if (filter == "movie") "all" else "movie") }
+        FilterChip("On my server", filter == "mine") { onFilter(if (filter == "mine") "all" else "mine") }
     }
 }
 
 @Composable
 fun HomeScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit, onProfile: () -> Unit = {}) {
     val app = app()
+    var more by remember { mutableStateOf<MediaRow?>(null) }
+    more?.let { r ->
+        BackHandler { more = null }
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { more = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Nimbus.Text) }
+                Text(r.title, style = MaterialTheme.typography.titleLarge, color = Nimbus.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            TitleGrid(r.items.distinctBy { it.id }, layout, open = open)
+        }
+        return
+    }
     val rows = data.rows
     @Suppress("UNUSED_VARIABLE") val v = data.version
     if (rows == null) { HomeSkeleton(layout); return }
@@ -141,28 +158,29 @@ fun HomeScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit, onProfil
     val solid by remember { derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 260 } }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = 28.dp)) {
-            item("hero") { if (hero != null) Hero(hero, data, layout, open) else Spacer(Modifier.statusBarsPadding().height(110.dp)) }
+            item("hero") { if (hero != null) Hero(hero, data, layout, open) else Spacer(Modifier.statusBarsPadding().height(64.dp)) }
+            item("filters") { CategoryStrip(filter) { filter = it } }
             if (continuing.isNotEmpty()) item("continue") {
                 RowSection(MediaRow("continue", "Continue Watching for ${app.session.current.profileName ?: "you"}", continuing, false), layout.card, layout.gutter, { progressOf(app, it) }, open)
             }
             if (recent.isNotEmpty()) item("recent") {
                 Column(Modifier.padding(top = 22.dp)) {
-                    SectionTitle("Recently added", Modifier.padding(horizontal = layout.gutter)); Spacer(Modifier.height(10.dp))
+                    RowHeader("Recently Added", layout.gutter) { more = MediaRow("recent", "Recently Added", recent, false) }
                     GridBlock(recent, layout, open = open)
                 }
             }
             itemsIndexed(shown, key = { i, r -> "row:$i:${r.key}" }) { i, r ->
                 // every third row opens up into a small grid, so Home isn't only strips
                 if (i % 3 == 2 && !r.top10 && r.items.size >= layout.gridCols()) Column(Modifier.padding(top = 22.dp)) {
-                    SectionTitle(r.title, Modifier.padding(horizontal = layout.gutter)); Spacer(Modifier.height(10.dp))
+                    RowHeader(r.title, layout.gutter) { more = r }
                     GridBlock(r.items, layout, open = open)
-                } else RowSection(r, layout.card, layout.gutter, onOpen = open)
+                } else RowSection(r, layout.card, layout.gutter, onOpen = open, onMore = if (r.top10) null else ({ more = r }))
             }
             if (shown.isEmpty() && recent.isEmpty()) item("empty") {
                 Text(data.error ?: if (filter == "all") "Nothing here yet. Add films or shows on the server." else "Nothing matches that filter.", Modifier.padding(layout.gutter), color = Nimbus.Dim)
             }
         }
-        HomeTopBar(solid, filter, layout, { filter = it }, onProfile)
+        HomeTopBar(solid, layout, onProfile)
     }
 }
 
