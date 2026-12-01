@@ -6707,13 +6707,16 @@ def _sync_run(pid, fn):
         st = get_state(pid)
         meta = nimbus_sync.ensure_meta(read_json(mf) if mf.exists() else None)
         before = (meta["seq"], meta["floor"], len(meta["ids"]))
-        out, dirty = fn(st, meta, now)
+        sig = lambda: "%d:%d" % (f.stat().st_mtime_ns, f.stat().st_size) if f.exists() else ""   # noqa: E731
+        was = meta.get("sig")
+        out, dirty = fn(st, meta, now, was is not None and was == sig())
         if dirty:
             st["lists"] = _norm_lists(st["lists"])
             st["mylist"] = [i["key"] for i in st["lists"][0]["items"]]
             STATE_DIR.mkdir(parents=True, exist_ok=True)
             write_json(f, st)
-        if dirty or before != (meta["seq"], meta["floor"], len(meta["ids"])) or not mf.exists():
+        meta["sig"] = sig()                                  # state file unchanged next time -> nothing to diff
+        if dirty or meta["sig"] != was or before != (meta["seq"], meta["floor"], len(meta["ids"])) or not mf.exists():
             SYNC_DIR.mkdir(parents=True, exist_ok=True)
             tmp = mf.with_suffix(".json.tmp")
             tmp.write_text(json.dumps(meta, separators=(",", ":"), ensure_ascii=False), "utf-8")
@@ -6722,13 +6725,13 @@ def _sync_run(pid, fn):
 
 
 def sync_pull(pid, since, limit=None):
-    return _sync_run(pid, lambda st, meta, now: (nimbus_sync.pull(st, meta, since, now, limit or nimbus_sync.MAX_PAGE), False))
+    return _sync_run(pid, lambda st, meta, now, settled: (nimbus_sync.pull(st, meta, since, now, limit or nimbus_sync.MAX_PAGE, settled), False))
 
 
 def sync_push(pid, body):
     if not isinstance(body, dict):
         raise ValueError("Expected {changes: [...]}")
-    return _sync_run(pid, lambda st, meta, now: nimbus_sync.push(st, meta, body, now))
+    return _sync_run(pid, lambda st, meta, now, settled: nimbus_sync.push(st, meta, body, now))
 
 
 def patch_state(pid, patch):

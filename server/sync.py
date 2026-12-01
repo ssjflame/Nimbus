@@ -234,12 +234,16 @@ def compact(meta, now):
 
 # ---------------------------------------------------------------- pull
 
-def pull(state, meta, since, now, limit=MAX_PAGE):
-    """Changes after `since` (a cursor from an earlier pull, or empty for everything)."""
-    reconcile(state, meta, now)
+def pull(state, meta, since, now, limit=MAX_PAGE, settled=False):
+    """Changes after `since` (a cursor from an earlier pull, or empty for everything).
+    settled: the caller knows the state file hasn't changed since the last reconcile (skips the diff)."""
+    if not settled:
+        reconcile(state, meta, now)
     seq = _parse_cursor(meta, since)
     reset = seq is None
     seq = 0 if reset else seq
+    if seq == meta["seq"]:
+        return {"cursor": cursor_of(meta), "changes": [], "more": False, "serverTime": now}
     flat = flatten(state, meta)
     todo = sorted((e["s"], k) for k, e in meta["e"].items() if e["s"] > seq and not (reset and e.get("d")))
     limit = max(1, min(int(limit or MAX_PAGE), MAX_PAGE))
