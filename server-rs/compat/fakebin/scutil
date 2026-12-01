@@ -1,0 +1,10 @@
+#!/bin/bash
+echo "scutil $*" >> "$VPNFAKE/calls"
+if [ "$1" = "--nc" ] && [ "$2" = "list" ]; then cat "$VPNFAKE/nc_list" 2>/dev/null; exit 0; fi
+if [ "$1" = "--nc" ] && [ "$2" = "start" ]; then
+  [ -f "$VPNFAKE/start_fail" ] && exit 1
+  if [ -f "$VPNFAKE/start_connects" ]; then ( sleep 1; sed -i 's/(Disconnected)/(Connected)/' "$VPNFAKE/nc_list"; echo utun7 > "$VPNFAKE/iface" ) >/dev/null 2>&1 & fi
+  exit 0
+fi
+if [ "$1" = "--nwi" ]; then echo "Network information"; echo "   Network interfaces: $(cat "$VPNFAKE/iface" 2>/dev/null || echo en0) en0"; fi
+exit 0

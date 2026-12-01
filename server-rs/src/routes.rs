@@ -107,10 +107,12 @@ pub fn dispatch(c: &Ctx) -> Option<Resp> {
         .or_else(|| crate::library::endpoints(c))
         .or_else(|| crate::media::endpoints(c))
         .or_else(|| crate::p2p::endpoints(c))
+        .or_else(|| crate::prowlarr::endpoints(c))
         .or_else(|| crate::state::endpoints(c))
         .or_else(|| crate::sync::endpoints(c))
         .or_else(|| crate::titlerequests::route(c.app, c.req, c.a))
         .or_else(|| crate::transcode::endpoints(c))
+        .or_else(|| crate::vpnguard::endpoints(c))
 }
 
 #[allow(dead_code)]

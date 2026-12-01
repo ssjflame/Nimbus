@@ -17,6 +17,7 @@ mod media;
 mod tmdb;
 mod p2p;
 mod parental;
+mod prowlarr;
 mod qr;
 mod routes;
 mod security;
@@ -25,6 +26,7 @@ mod sync;
 mod titlerequests;
 mod transcode;
 mod util;
+mod vpnguard;
 
 use accounts::{Accounts, Auth, Gate};
 use axum::body::Body as AxBody;
