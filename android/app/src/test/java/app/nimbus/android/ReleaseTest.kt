@@ -1,0 +1,116 @@
+package app.nimbus.android
+
+import app.nimbus.android.data.obj
+import app.nimbus.android.downloads.DownloadPlan
+import app.nimbus.android.prowlarr.AiredEpisode
+import app.nimbus.android.prowlarr.Release
+import app.nimbus.android.prowlarr.ReleaseFilters
+import app.nimbus.android.prowlarr.ReleaseGroup
+import app.nimbus.android.prowlarr.ReleaseSort
+import app.nimbus.android.prowlarr.ReleaseTags
+import app.nimbus.android.prowlarr.isMagnet
+import app.nimbus.android.prowlarr.sizeText
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ReleaseTest {
+    private fun rel(title: String, size: Long? = null, seeders: Int? = null, indexer: String = "X", date: String? = null) =
+        Release(title, indexer, "torrent", size, seeders, null, date, null, "magnet:?xt=urn:btih:abc123", null)
+
+    @Test fun readsTagsFromCommonNames() {
+        val a = ReleaseTags.parse("VisionQuest.S01E03.2160p.DSNP.WEB-DL.DV.HDR10+.DDP5.1.Atmos.H265.MP4-BTM")
+        assertEquals("4K", a.resolution); assertEquals("WEB-DL", a.source); assertEquals(listOf("DV", "HDR10+"), a.hdr)
+        assertEquals("HEVC", a.codec); assertTrue("Atmos" in a.audio); assertTrue("DD+" in a.audio)
+        val b = ReleaseTags.parse("Dune.Part.Two.2024.1080p.BluRay.REMUX.AVC.DTS-HD.MA.7.1-FGT")
+        assertEquals("1080p", b.resolution); assertEquals("Remux", b.source); assertTrue(b.hdr.isEmpty()); assertEquals("H.264", b.codec); assertTrue("DTS-HD" in b.audio)
+        val c = ReleaseTags.parse("Sherlock S01 720p BluRay x264 AAC")
+        assertEquals("720p", c.resolution); assertEquals("BluRay", c.source); assertEquals("H.264", c.codec); assertEquals(listOf("AAC"), c.audio)
+        val d = ReleaseTags.parse("Some Home Video")
+        assertNull(d.resolution); assertNull(d.source); assertTrue(d.badges.isEmpty())
+    }
+
+    @Test fun doesNotMistakeLettersInsideWords() {
+        val t = ReleaseTags.parse("Hidden.Words.2019.1080p.WEBRip.x265")   // "dd" inside Hidden, "ts" inside Words
+        assertEquals("WEBRip", t.source); assertTrue(t.audio.isEmpty())
+    }
+
+    @Test fun parsesServerRowsAndSkipsBrokenOnes() {
+        val o = Json.parseToJsonElement("""{"results":[{"title":"A 1080p","indexer":"TPB","size":4930000000,"seeders":297,"magnet":"magnet:?xt=urn:btih:abc"},{"indexer":"no title"},{"title":"B","grab":"g1","size":null}]}""").obj()!!
+        val list = Release.list(o)
+        assertEquals(2, list.size); assertEquals(297, list[0].seeders); assertTrue(list[0].canDownload); assertEquals("g1", list[1].grab); assertTrue(list[1].canDownload)
+        assertFalse(Release("C", "", null, null, null, null, null, null, null, null).canDownload)
+    }
+
+    @Test fun parsesGroupsAndEpisodes() {
+        val g = Json.parseToJsonElement("""{"groups":[{"key":"all","label":"Complete series (S01–S03)","full":true,"results":[{"title":"Show S01-S03 1080p","chip":"S01–S03 · complete"}]},{"key":"s2","label":"Season 2","full":false,"results":[]}]}""").obj()!!
+        val groups = ReleaseGroup.list(g)
+        assertEquals(2, groups.size); assertTrue(groups[0].full); assertEquals("S01–S03 · complete", groups[0].results[0].chip); assertFalse(groups[1].full)
+        val m = Json.parseToJsonElement("""{"missing":[{"season":3,"episode":2,"title":"Two","airDate":"2026-11-20","new":true},{"season":3,"title":"no number"}]}""").obj()!!
+        val eps = AiredEpisode.list(m)
+        assertEquals(1, eps.size); assertEquals("S03E02", eps[0].code); assertTrue(eps[0].isNew); assertEquals("s3e2", eps[0].key)
+    }
+
+    @Test fun filtersAndSorts() {
+        val list = listOf(
+            rel("Film 2160p WEB-DL DV HDR Atmos", 20_000_000_000L, 50, "A", "2026-01-02"),
+            rel("Film 1080p BluRay x264 DTS", 9_000_000_000L, 300, "B", "2026-01-05"),
+            rel("Film 1080p WEB-DL DDP5.1", 4_000_000_000L, 3, "A", "2026-01-01"),
+            rel("Film 720p HDTV", 1_000_000_000L, null, "B", null),
+        )
+        assertEquals(listOf(300, 50, 3, null), ReleaseFilters().apply(list).map { it.seeders })
+        assertEquals(2, ReleaseFilters(resolution = "1080p").apply(list).size)
+        assertEquals(1, ReleaseFilters(resolution = "1080p", source = "WEB-DL").apply(list).size)
+        assertEquals(1, ReleaseFilters(hdr = "DV").apply(list).size); assertEquals(1, ReleaseFilters(hdr = "HDR").apply(list).size); assertEquals(3, ReleaseFilters(hdr = "SDR").apply(list).size)
+        assertEquals(1, ReleaseFilters(audio = "Atmos").apply(list).size)
+        assertEquals(2, ReleaseFilters(minSeeders = 20).apply(list).size)
+        assertEquals(2, ReleaseFilters(maxGb = 5).apply(list).size)
+        assertEquals(2, ReleaseFilters(indexer = "A").apply(list).size)
+        assertEquals(1_000_000_000L, ReleaseFilters(sort = ReleaseSort.Smallest).apply(list).first().size)
+        assertEquals(20_000_000_000L, ReleaseFilters(sort = ReleaseSort.Largest).apply(list).first().size)
+        assertEquals("2026-01-05", ReleaseFilters(sort = ReleaseSort.Newest).apply(list).first().date)
+        assertEquals(3, ReleaseFilters(minSeeders = 5, maxGb = 15, indexer = "B").moreCount)
+        assertFalse(ReleaseFilters().any); assertTrue(ReleaseFilters(minSeeders = 5).any)
+    }
+
+    @Test fun sizesAndMagnets() {
+        assertEquals("4.9 GB", sizeText(4_930_000_000L)); assertEquals("700 MB", sizeText(700_000_000L)); assertEquals("—", sizeText(null))
+        assertTrue(isMagnet("magnet:?xt=urn:btih:ABCDEF0123&dn=x")); assertTrue(isMagnet("magnet:?xt=urn:btmh:1220abcd"))
+        assertFalse(isMagnet("http://example.com/x.torrent")); assertFalse(isMagnet("magnet:?dn=x")); assertFalse(isMagnet(null)); assertFalse(isMagnet("intent://evil"))
+    }
+
+    // ---- the "Download X?" sheet
+    private val GB = 1_000_000_000L
+    private fun plan(show: Boolean = true, count: Int = 12, total: Int = 12, bytes: Long = 8_400_000_000L, unknown: Int = 0, sizing: Boolean = false, free: Long = 21 * 1_000_000_000L, metered: Boolean = false, wifiOnly: Boolean = true) =
+        DownloadPlan.of("Sherlock", show, count, total, bytes, unknown, sizing, free, metered, wifiOnly)
+
+    @Test fun planSaysWhatAndHowBig() {
+        val p = plan()
+        assertEquals("Download all 12 episodes of Sherlock?", p.headline); assertEquals("8.4 GB  ·  21.0 GB free on this device", p.sizeLine)
+        assertNull(p.warning); assertFalse(p.blocked); assertEquals("Download 12", p.button)
+        assertEquals("Download 3 episodes of Sherlock?", plan(count = 3).headline)
+        assertEquals("Download 1 episode of Sherlock?", plan(count = 1, total = 1).headline)
+        val film = plan(show = false, count = 1, total = 1, bytes = 14_900_000_000L)
+        assertEquals("Download Sherlock?", film.headline); assertEquals("Download", film.button); assertTrue(film.sizeLine.startsWith("14.9 GB"))
+    }
+
+    @Test fun planWarnsAndBlocks() {
+        val tooBig = plan(bytes = 30 * GB)
+        assertTrue(tooBig.blocked); assertTrue(tooBig.warning!!.contains("enough room"))
+        assertTrue(plan(bytes = 20 * GB + 600_000_000L).blocked)                       // keeps half a gigabyte spare
+        val none = plan(count = 0, bytes = 0)
+        assertTrue(none.blocked); assertEquals("Pick what to download", none.headline)
+        assertTrue(plan(metered = true, wifiOnly = true).warning!!.contains("Wi-Fi")); assertFalse(plan(metered = true, wifiOnly = true).blocked)
+        assertTrue(plan(metered = true, wifiOnly = false).warning!!.contains("mobile data"))
+        assertTrue(plan(bytes = 18 * GB).warning!!.contains("less than 5 GB"))
+    }
+
+    @Test fun planCopesWithUnknownSizes() {
+        assertTrue(plan(bytes = 0, unknown = 12, sizing = true).sizeLine.startsWith("Working out the size"))
+        assertTrue(plan(bytes = 0, unknown = 12, sizing = false).sizeLine.startsWith("Size unknown")); assertFalse(plan(bytes = 0, unknown = 12).blocked)
+        assertTrue(plan(bytes = 2 * GB, unknown = 3).sizeLine.startsWith("At least 2.0 GB"))
+    }
+}

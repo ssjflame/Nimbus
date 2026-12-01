@@ -36,7 +36,7 @@ import java.security.MessageDigest
 /** One film or episode saved on this device. */
 data class Download(
     val videoPath: String, val titleId: String, val title: String, val subtitle: String, val art: String?,
-    val file: String, val bytes: Long, val total: Long, val done: Boolean, val error: String?,
+    val file: String, val bytes: Long, val total: Long, val done: Boolean, val error: String?, val paused: Boolean = false,
 ) {
     val fraction: Float get() = if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else 0f
 }
@@ -59,7 +59,7 @@ class DownloadStore(private val ctx: Context) {
                 Download(
                     videoPath = o.s("videoPath") ?: return@mapNotNull null, titleId = o.s("titleId") ?: "", title = o.s("title") ?: "",
                     subtitle = o.s("subtitle") ?: "", art = o.s("art"), file = path, bytes = if (f.exists()) f.length() else 0L,
-                    total = o["total"].long() ?: 0L, done = o["done"].bool() && f.exists(), error = o.s("error"),
+                    total = o["total"].long() ?: 0L, done = o["done"].bool() && f.exists(), error = o.s("error"), paused = o["paused"].bool(),
                 )
             }
         } catch (e: Exception) { }
@@ -73,7 +73,7 @@ class DownloadStore(private val ctx: Context) {
                 list.forEach { d ->
                     add(buildJsonObject {
                         put("videoPath", d.videoPath); put("titleId", d.titleId); put("title", d.title); put("subtitle", d.subtitle)
-                        d.art?.let { put("art", it) }; put("file", d.file); put("total", d.total); put("done", d.done); d.error?.let { put("error", it) }
+                        d.art?.let { put("art", it) }; put("file", d.file); put("total", d.total); put("done", d.done); d.error?.let { put("error", it) }; if (d.paused) put("paused", true)
                     })
                 }
             }.toString())
@@ -111,7 +111,11 @@ class DownloadStore(private val ctx: Context) {
             val ext = videoPath.substringAfterLast('.', "mkv").take(5)
             val name = MessageDigest.getInstance("SHA-1").digest(videoPath.toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
             save(items.value + Download(videoPath, titleId, title, subtitle, art, File(dir, "$name.$ext").path, 0, 0, false, null))
-        } else update(videoPath) { it.copy(error = null) }
+        } else update(videoPath) { it.copy(error = null, paused = false) }
+        enqueue(videoPath)
+    }
+
+    private fun enqueue(videoPath: String) {
         WorkManager.getInstance(ctx).enqueueUniqueWork(
             "dl:$videoPath", ExistingWorkPolicy.KEEP,
             OneTimeWorkRequestBuilder<DownloadWorker>()
@@ -123,6 +127,35 @@ class DownloadStore(private val ctx: Context) {
     }
 
     private fun wifiOnly(): Boolean = try { (ctx.applicationContext as NimbusApp).session.current.flag("wifiOnly", true) } catch (e: Exception) { false }
+
+    /** Stops a download where it is; the part already saved is kept, so Resume carries on from there. */
+    @Synchronized fun pause(videoPath: String) {
+        WorkManager.getInstance(ctx).cancelUniqueWork("dl:$videoPath")
+        update(videoPath) { if (it.done) it else it.copy(paused = true, error = null) }
+    }
+
+    @Synchronized fun resume(videoPath: String) {
+        val d = get(videoPath) ?: return
+        if (d.done) return
+        update(videoPath) { it.copy(paused = false, error = null) }
+        enqueue(videoPath)
+    }
+
+    fun pauseAll() = items.value.filter { !it.done && !it.paused }.forEach { pause(it.videoPath) }
+    fun resumeAll() = items.value.filter { !it.done && (it.paused || it.error != null) }.forEach { resume(it.videoPath) }
+
+    /** Unfinished downloads, in the order they were added. */
+    fun queue(): List<Download> = items.value.filter { !it.done }
+
+    /** Moves an unfinished download one place up or down the list (the order they are shown and resumed in). */
+    @Synchronized fun move(videoPath: String, up: Boolean) {
+        val list = items.value.toMutableList()
+        val i = list.indexOfFirst { it.videoPath == videoPath }
+        val j = if (up) i - 1 else i + 1
+        if (i < 0 || j < 0 || j >= list.size) return
+        val x = list[i]; list[i] = list[j]; list[j] = x
+        save(list)
+    }
 
     /** Removes the local copies only. */
     @Synchronized fun delete(paths: Collection<String>) {
@@ -140,6 +173,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         val videoPath = inputData.getString("videoPath") ?: return@withContext Result.failure()
         val store = app.downloads
         val d = store.get(videoPath) ?: return@withContext Result.failure()
+        if (d.paused || d.done) return@withContext Result.success()
         if (app.session.current.baseUrl == null) app.session.load()
         val api = app.api ?: return@withContext Result.retry()
         try { setForeground(info(d.title, 0)) } catch (e: Exception) { /* still runs, just without the notification */ }
@@ -164,7 +198,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                     var last = 0L
                     body.byteStream().use { input ->
                         while (true) {
-                            if (isStopped) return@withContext Result.retry()
+                            if (isStopped) return@withContext if (store.get(videoPath)?.paused == true) Result.success() else Result.retry()
                             val n = input.read(buf)
                             if (n < 0) break
                             out.write(buf, 0, n); have += n
@@ -184,6 +218,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             saveSubtitles(app, videoPath, file)
             Result.success()
         } catch (e: Exception) {
+            if (store.get(videoPath)?.paused == true) return@withContext Result.success()
             if (runAttemptCount > 30) { store.update(videoPath) { it.copy(error = "Download stopped. Tap to try again") }; Result.failure() } else Result.retry()
         }
     }

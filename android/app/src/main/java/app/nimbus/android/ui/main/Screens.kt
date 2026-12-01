@@ -68,6 +68,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.nimbus.android.NimbusApp
+import app.nimbus.android.downloads.DownloadQueueBar
+import app.nimbus.android.downloads.DownloadRowActions
 import app.nimbus.android.data.Episode
 import app.nimbus.android.data.Row as MediaRow
 import app.nimbus.android.data.Title
@@ -141,6 +143,7 @@ fun DownloadsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { PageTitle("Downloads", layout) }
+            if (selecting && list.isNotEmpty()) TextButton(onClick = { picked = if (picked.size == list.size) emptySet() else list.map { it.videoPath }.toSet() }, modifier = Modifier.statusBarsPadding().padding(top = 10.dp)) { Text(if (picked.size == list.size) "Clear" else "Select all", color = Nimbus.Sky) }
             if (list.isNotEmpty()) TextButton(onClick = { selecting = !selecting; picked = emptySet() }, modifier = Modifier.statusBarsPadding().padding(end = 8.dp, top = 10.dp)) { Text(if (selecting) "Done" else "Select", color = Nimbus.Sky) }
         }
         val used = app.downloads.usedBytes(); val free = app.downloads.freeBytes()
@@ -159,6 +162,7 @@ fun DownloadsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
             }
             if (warn != null) Text(warn, color = if (free < LOW_STORAGE_BYTES && app.canDownloadHere) Nimbus.Red else Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp))
         }
+        if (!selecting) DownloadQueueBar(Modifier.padding(horizontal = layout.gutter))
         if (list.isEmpty()) Text("Nothing downloaded yet. Open a film or episode and tap Download to watch it without a connection.", Modifier.padding(layout.gutter), color = Nimbus.Dim)
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = layout.gutter, vertical = 8.dp)) {
             items(list, key = { it.videoPath }) { d ->
@@ -167,7 +171,7 @@ fun DownloadsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                     Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(12.dp)).background(if (sel) Nimbus.SurfaceHigh else Color.Transparent).clickable {
                         if (selecting) picked = if (sel) picked - d.videoPath else picked + d.videoPath
                         else if (d.done) ctx.startActivity(PlayerActivity.intent(ctx, d.videoPath, d.titleId))
-                        else if (d.error != null) app.downloads.start(d.videoPath, d.titleId, d.title, d.subtitle, d.art)
+                        else if (d.error != null || d.paused) app.downloads.resume(d.videoPath)
                     }.padding(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -180,10 +184,11 @@ fun DownloadsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                         Text(d.title, color = Nimbus.Text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (d.subtitle.isNotBlank()) Text(d.subtitle, color = Nimbus.Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            when { d.error != null -> d.error; d.done -> gb(d.bytes); d.total > 0 -> "Downloading ${(d.fraction * 100).toInt()}% of ${gb(d.total)}"; else -> "Waiting…" },
+                            when { d.error != null -> d.error; d.done -> gb(d.bytes); d.paused -> if (d.total > 0) "Paused at ${(d.fraction * 100).toInt()}% of ${gb(d.total)}" else "Paused"; d.total > 0 -> "Downloading ${(d.fraction * 100).toInt()}% of ${gb(d.total)}"; else -> "Waiting…" },
                             color = if (d.error != null) Nimbus.Red else Nimbus.Dim, fontSize = 12.sp,
                         )
                     }
+                    if (!selecting) DownloadRowActions(d, first = list.firstOrNull { !it.done }?.videoPath == d.videoPath)
                 }
             }
         }

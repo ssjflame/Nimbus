@@ -41,6 +41,10 @@ import androidx.compose.ui.unit.sp
 import app.nimbus.android.NimbusApp
 import app.nimbus.android.data.*
 import app.nimbus.android.data.Row as MediaRow
+import app.nimbus.android.downloads.DownloadConfirmSheet
+import app.nimbus.android.downloads.DownloadItem
+import app.nimbus.android.prowlarr.ProwlarrScreen
+import app.nimbus.android.prowlarr.prowlarrAccess
 import app.nimbus.android.ui.*
 import app.nimbus.android.ui.player.PlayerActivity
 import app.nimbus.android.ui.theme.Accents
@@ -70,6 +74,10 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     var rate by remember { mutableStateOf(false) }
     var more by remember(t0.id) { mutableStateOf(false) }
     var requested by remember(t0.id) { mutableStateOf<String?>(null) }
+    var askDownload by remember(t0.id) { mutableStateOf<List<DownloadItem>?>(null) }   // always confirmed first: what, how big, how much room
+    var canFind by remember(t0.id) { mutableStateOf(false) }                             // the server says who may search Prowlarr
+    var find by remember(t0.id) { mutableStateOf(false) }
+    LaunchedEffect(t0.id) { canFind = try { api?.prowlarrAccess()?.let { it.allowed && it.configured } ?: false } catch (e: Exception) { false } }
     val scope = rememberCoroutineScope()
     var season by rememberSaveable(t.id) { mutableStateOf(t.episodes.firstOrNull { it.season > 0 }?.season ?: t.episodes.firstOrNull()?.season ?: 1) }
     LaunchedEffect(t0.id) {
@@ -81,7 +89,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
         } catch (e: Exception) { }
     }
     val downloads = app.downloads.items.value
-    fun download(path: String?, sub: String) { if (path != null) app.downloads.start(path, t.id, t.title, sub, api?.abs(t.wide)) }
+    fun download(path: String?, sub: String) { if (path != null) askDownload = listOf(DownloadItem(path, sub.ifBlank { t.title }, subtitle = sub)) }
     fun dlLabel(path: String?): String = downloads.firstOrNull { it.videoPath == path }.let { d ->
         when { d == null -> "Download"; d.done -> "Downloaded"; d.error != null -> "Retry download"; d.total > 0 -> "Downloading ${(d.fraction * 100).toInt()}%"; else -> "Starting…" }
     }
@@ -148,8 +156,11 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 }
                 IconAction(if (rating != null) Icons.Filled.Star else Icons.Outlined.StarBorder, if (rating != null) "$rating / 10" else "Rate", tint = if (rating != null) Nimbus.Sky else Nimbus.Text) { rate = true }
                 if (t.isShow && playable != null && app.canDownloadHere) IconAction(Icons.Outlined.FileDownload, "Season") {
-                    t.episodes.filter { it.season == season }.forEach { e -> if (downloads.none { it.videoPath == e.videoPath }) download(e.videoPath, "S${e.season} E${e.episode} · ${e.title}") }
+                    askDownload = t.episodes.filter { e -> e.season == season && e.videoPath != null && downloads.none { it.videoPath == e.videoPath } }
+                        .map { e -> DownloadItem(e.videoPath ?: "", "${e.episode}. ${e.title.ifBlank { "Episode ${e.episode}" }}", minutes(e.runtime) ?: "", "S${e.season} E${e.episode} · ${e.title}") }
+                        .takeIf { it.isNotEmpty() }
                 }
+                if (canFind) IconAction(Icons.Filled.Search, "Find") { find = true }
             }
             if (description.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
@@ -264,6 +275,9 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
         if (similar.isNotEmpty()) GridBlock(similar, layout, maxRows = if (layout.compact) 4 else 3, open = open)
         Spacer(Modifier.height(32.dp))
     }
+
+    askDownload?.let { items -> DownloadConfirmSheet(t.title, t.id, t.isShow, api?.abs(t.wide), items) { askDownload = null } }
+    if (find) ProwlarrScreen(t, owned = playable != null || t.episodes.isNotEmpty(), onRequested = { requested = it }) { find = false }
 
     if (rate) ModalBottomSheet(onDismissRequest = { rate = false }, containerColor = Nimbus.Surface) {
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
