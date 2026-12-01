@@ -101,7 +101,10 @@ pub fn json_ok(v: Value) -> Resp {
 
 /// Every module's endpoints, alphabetical by module. First module that answers wins.
 pub fn dispatch(c: &Ctx) -> Option<Resp> {
-    None.or_else(|| crate::admin::endpoints(c))
+    // linked devices first (out of order on purpose): a call about a video on a linked device (`linked:` ids, /linked/…)
+    // must be passed on before bars / media / transcode try to find the file here
+    None.or_else(|| crate::linked::endpoints(c))
+        .or_else(|| crate::admin::endpoints(c))
         .or_else(|| crate::avatars::route(c.app, c.req, c.a))
         .or_else(|| crate::backup::endpoints(c))
         .or_else(|| crate::bars::endpoints(c))

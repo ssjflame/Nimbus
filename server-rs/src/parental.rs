@@ -1024,6 +1024,9 @@ pub fn title_for_ref(app: &App, reference: &str) -> Option<Value> {
         return None;
     }
     let lib = app.lib.scan();
+    if r.starts_with(crate::linked::ID_PREFIX) {
+        return crate::linked::title_for_ref(lib["titles"].as_array().map(|a| a.as_slice()).unwrap_or(&[]), reference);
+    }
     let mut best: Option<Value> = None;
     let mut best_len: i64 = -1;
     for t in lib["titles"].as_array().cloned().unwrap_or_default() {
