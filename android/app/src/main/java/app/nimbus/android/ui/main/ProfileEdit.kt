@@ -1,5 +1,6 @@
 package app.nimbus.android.ui.main
 
+import app.nimbus.android.ui.pin.PinSection
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -300,6 +301,7 @@ internal fun ProfileEditPage(onBack: () -> Unit) {
                 }
             }
         }
+        PinSection()
         Spacer(Modifier.height(24.dp))
     }
     photo?.let { bmp ->

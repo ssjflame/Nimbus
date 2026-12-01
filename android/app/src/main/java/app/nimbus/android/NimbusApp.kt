@@ -4,6 +4,16 @@ import android.app.Application
 import android.os.Build
 import app.nimbus.android.data.Http
 import app.nimbus.android.data.NimbusApi
+import app.nimbus.android.data.PortableRelay
+import app.nimbus.android.data.SavedServer
+import app.nimbus.android.data.ServerBook
+import app.nimbus.android.data.arr
+import app.nimbus.android.data.exportProfile
+import app.nimbus.android.data.importProfile
+import app.nimbus.android.data.s
+import app.nimbus.android.data.portablePull
+import app.nimbus.android.data.portablePush
+import app.nimbus.android.data.profileCards
 import app.nimbus.android.data.Session
 import app.nimbus.android.ui.tv.*
 import app.nimbus.android.data.SessionStore
@@ -35,6 +45,84 @@ class NimbusApp : Application(), ImageLoaderFactory {
     private val syncLock = Mutex()
 
     val downloads by lazy { app.nimbus.android.downloads.DownloadStore(this) }
+
+    /** Every server this app is signed in to. The session holds the one in use; the others wait here. */
+    val servers by lazy { ServerBook(if (isTour) null else File(filesDir, "servers.json")) }
+
+    /** Keeps the current server signed in (in the book) and shows the connect screens for one more. */
+    fun addServer() {
+        servers.remember(session.current)
+        session.update { Session(deviceId = it.deviceId, gridColumns = it.gridColumns, prefs = it.prefs) }
+    }
+
+    /** Makes another saved server the one in use, with the profile that was open there. */
+    fun switchServer(key: String) {
+        val to = servers.get(key) ?: return
+        servers.remember(session.current)
+        session.update { to.toSession(it) }
+        syncNow()
+    }
+
+    /** Signs this device out of a saved server that isn't the one in use, and forgets it. */
+    fun forgetServer(key: String) {
+        val o = servers.get(key) ?: return
+        servers.remove(key)
+        scope.launch(Dispatchers.IO) { try { apiOf(o).logout() } catch (e: Exception) { } }
+    }
+
+    private fun apiOf(o: SavedServer): NimbusApi {
+        lateinit var a: NimbusApi
+        a = NimbusApi(o.baseUrl, Http.client(o.fingerprint, { a.host }, { o.token }, { o.profileId }, 8))
+        return a
+    }
+
+    /** "Bring my profile": copies a profile from another server this app is signed in to onto the one in use. Returns its id here. */
+    suspend fun bringProfile(from: SavedServer): String? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val bundle = apiOf(from).exportProfile(from.profileId ?: return@withContext null)
+        val id = api?.importProfile(bundle)
+        bundle.s("uuid")?.let { uuid -> servers.put(from.copy(profileUuid = uuid)) }
+        id
+    }
+
+    private val relayLock = Mutex()
+
+    /**
+     * A roaming profile: the same person's profile on several servers. Ratings, lists and the profile's look are carried
+     * between them by this app (the servers never talk to each other). Watch progress stays per server.
+     */
+    fun relayPortable() {
+        val s = session.current
+        if (s.standalone || isTour) return
+        val pid = s.profileId ?: return
+        val here = api ?: return
+        scope.launch(Dispatchers.IO) {
+            relayLock.withLock {
+                try {
+                    val key = SavedServer.keyOf(s)
+                    if (servers.get(key)?.profileUuid == null || servers.get(key)?.profileId != pid) servers.remember(s, here.profileCards().firstOrNull { it.id == pid }?.uuid)
+                    val uuid = servers.get(key)?.profileUuid ?: return@withLock
+                    for (o in servers.others(s)) {
+                        val opid = o.profileId ?: continue
+                        if (o.profileUuid != uuid) continue
+                        try {
+                            val there = apiOf(o)
+                            var rec = o
+                            // this server -> that one, then back; marks stop a change from bouncing between the two for ever
+                            for ((from, fromPid, to, toPid, cur) in listOf(Hop(here, pid, there, opid, "in:$key"), Hop(there, opid, here, pid, "out:$key"))) {
+                                val page = from.portablePull(fromPid, rec.cursors[cur])
+                                val (body, marks) = PortableRelay.plan(page["changes"].arr(), rec.relayed, s.deviceId, System.currentTimeMillis())
+                                if (body != null) to.portablePush(toPid, body)
+                                val next = (page["cursor"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                                rec = rec.copy(relayed = marks, cursors = if (next != null) rec.cursors + (cur to next) else rec.cursors)
+                                servers.put(rec)
+                            }
+                        } catch (e: Exception) { /* that server is off or out of reach: next time */ }
+                    }
+                } catch (e: Exception) { }
+            }
+        }
+    }
+    private data class Hop(val from: NimbusApi, val fromPid: String, val to: NimbusApi, val toPid: String, val cursor: String)
 
     /** "Nimbus on this phone": the folders the user picked on this device, scanned and served through the same API as a real server. */
     val local by lazy { app.nimbus.android.local.LocalLibrary(this) }
@@ -229,6 +317,7 @@ class NimbusApp : Application(), ImageLoaderFactory {
                     override suspend fun push(body: JsonObject): JsonObject = api.syncPush(pid, body)
                 })
             }
+            relayPortable()
         }
     }
 

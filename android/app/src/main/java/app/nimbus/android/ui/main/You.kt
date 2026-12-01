@@ -1,5 +1,11 @@
 package app.nimbus.android.ui.main
 
+import app.nimbus.android.ui.people.PeoplePage
+import app.nimbus.android.ui.people.AllDevicesPage
+import app.nimbus.android.ui.people.ServersPage
+import app.nimbus.android.ui.people.ThisDeviceCard
+import app.nimbus.android.ui.handoff.BringProfile
+import app.nimbus.android.ui.pin.PinRuleSection
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
@@ -133,6 +139,10 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
         "account" -> AccountPage(back)
         "profile" -> ProfileEditPage(back)
         "library" -> LocalLibraryPage(back)
+        "people" -> PeoplePage(back)
+        "alldevices" -> AllDevicesPage(back)
+        "servers" -> ServersPage(back)
+        "addprofile" -> BringProfile(first = false, onDone = { page = ""; app.session.update { it.copy(profileId = null, profileName = null, profileAvatar = null) } }, onClose = back)
         else -> Column(Modifier.fillMaxSize().statusBarsPadding().tvSafe(h = 16).tvEnter(scope = "you", steal = false).verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) {
             val ratings = remember(data.version) { app.sync?.keys("rating/")?.size ?: 0 }
             Column(Modifier.fillMaxWidth().padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -164,6 +174,16 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                 Item(Icons.Outlined.Devices, "Library on this device", if (app.local.scanning) "Scanning…" else "${app.local.titles.size} titles") { page = "library" }
             } else Group("Account") {
                 Item(Icons.Outlined.Devices, "Devices") { page = "devices" }
+                Hairline()
+                if (s.role == "owner" || s.role == "admin" || s.role == "coowner") {
+                    Item(Icons.Outlined.Person, "People", "Roles and what each person may do") { page = "people" }
+                    Hairline()
+                    Item(Icons.Outlined.Devices, "All devices", "Limits and profiles for each device") { page = "alldevices" }
+                    Hairline()
+                }
+                Item(Icons.Outlined.Person, "Add one of my profiles to this device") { page = "addprofile" }
+                Hairline()
+                Item(Icons.Outlined.Devices, "Servers", "Switch, add or remove a server") { page = "servers" }
                 Hairline()
                 Item(Icons.Outlined.Person, "Account & server", if (s.fingerprint != null) "Encrypted" else "Home network") { page = "account" }
             }
@@ -322,6 +342,8 @@ private fun AccountPage(onBack: () -> Unit) {
                 Text(if (s.fingerprint != null) "Encrypted, and checked against the code you scanned" else "Home network connection", color = Nimbus.Faint, fontSize = 12.sp)
             }
         }
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { ThisDeviceCard(null) }
+        PinRuleSection()
         Group {
             Item(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Sign out of this device", danger = true) { signOut = true }
             Hairline()

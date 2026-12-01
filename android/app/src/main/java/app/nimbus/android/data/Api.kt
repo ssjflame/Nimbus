@@ -44,7 +44,7 @@ object Http {
                 val req = chain.request()
                 val t = token()
                 if (t != null && req.url.host == serverHost() && req.header("Authorization") == null) {
-                    val b2 = req.newBuilder().header("Authorization", "Bearer $t")
+                    val b2 = req.newBuilder().header("Authorization", "Bearer $t").header("X-Nimbus-Caps", "pins")
                     // parental limits are applied per profile on the server; say which profile is watching
                     profile()?.let { if (req.header("X-Nimbus-Profile") == null) b2.header("X-Nimbus-Profile", it) }
                     chain.proceed(b2.build())
