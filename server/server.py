@@ -8694,7 +8694,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = self.read_body_json() if n else {}
                 if not isinstance(body, dict):
                     raise ValueError("Expected a JSON object.")
-                local = self.is_local_host()
+                local = self.is_this_computer()   # not a proxy on this machine relaying another device
                 if path == "/api/vpn/ensure":
                     kind = "magnet" if body.get("kind") == "magnet" else "grab"
                     st = nimbus_vpn.ensure(kind, local, connect_now=body.get("connect") is True)
