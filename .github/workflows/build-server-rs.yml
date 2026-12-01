@@ -42,6 +42,12 @@ jobs:
           pip install --quiet opencv-python-headless numpy
           cd compat
           NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 acct_tests.py 2>&1 | tee ../compat.log
+      - name: Library scan - the Rust server against the Python server on the same folders
+        run: |
+          set -o pipefail
+          cd compat
+          python3 lib_fixture.py golden && git diff --exit-code -- lib_golden.json lib_manifest.json
+          NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 lib_diff.py 2>&1 | tee -a ../compat.log
       - name: Show the server log when something failed
         if: failure()
         run: tail -n 80 compat/env/acct/qa_server.log || true
