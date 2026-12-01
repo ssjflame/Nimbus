@@ -664,6 +664,23 @@ taste-profile cache key, so rows rebuild straight away.
 - `POST /api/prowlarr/grab {id}` → downloads the `.torrent` through Prowlarr (API key, no redirects, ≤5 MB, must be bencoded), saves it in `<data>/torrents/` and opens it with the default torrent app → `{opened:true}`; if Prowlarr redirects to a magnet link → `{magnet}` for the page to open. Unknown/expired id → 400, upstream problems → 502.
 - Mac app: the page asks the app to open magnet links with `{action:"openMagnet", url}`; only well-formed `magnet:?xt=urn:btih|btmh:` links from the Nimbus page (not iframes) are handed to macOS.
 
+### Prowlarr with accounts on (perm2) — search for everyone, saving by permission
+- Every signed-in person may search (same-site browser requests or native apps), unless parental controls restrict
+  their account or the profile in use (403). Without accounts the old host-only rule above holds.
+- `GET /api/prowlarr/config` → `{configured, canSearch: true, targets: [{id, name, here}], canGrab, canAdmin, url}`.
+  `url` is `""` unless the caller has `settings`; the key is never sent. `targets` = where this person, on this device, may
+  save a result: `"local"` (this server; needs `download`) and linked devices that allow them. No targets → offer
+  "Request this" (below) and "Open on this device" (the row's `magnet`; never touches the server).
+- Search rows: `grab` (opaque id, about an hour) is set for .torrent **and** magnet results; `magnet` is still there.
+- `POST /api/prowlarr/grab {id, target?, title?, anyway?}`: `target: "local"` → this server's torrent app opens it,
+  .torrent or magnet → `{opened: true}` (+ `kind: "magnet"`); needs `download`; the VPN guard applies here (409 `{vpn: true}`,
+  `anyway: true` to go on). `target: <linked device id>` → handed to that device, which applies its own grants and VPN guard
+  → `{ok, device}`. No `target`: as before (.torrent opens here; a magnet redirect comes back as `{magnet}`).
+  A raw magnet or URL is never accepted in `id`.
+- Requests carry a release: `POST /api/requests {tmdbId, kind, title, release: {title, size, seeders, indexer, grab | magnet}}`.
+  Approvers see `release` (`hasFile` / `magnet`, never the download address). `POST /api/requests/<id>/download` (needs
+  `approveRequests` and `download`) approves it and opens the .torrent on the server (409 when the VPN guard blocks), or
+  returns `{magnet}` for the approver's own device.
 
 ## Accounts, devices and pairing (`accounts.py`)
 
@@ -715,20 +732,47 @@ scrypt password hashes, devices with sha256 token hashes, pending invites, the s
 | `GET /api/pair/qr.svg?code=` | SVG QR of that link (built-in encoder, byte mode, level M) |
 | `POST /api/pair/claim` `{code,deviceName,platform}` | → `{token,user,device,server}`; 5 wrong codes kill live codes and lock the IP for 5 min |
 
-## Who may call what (role matrix) — enforced in `server.py`, tested route by route
+## Who may call what (role matrix) — enforced in `accounts.py` + `server.py`, tested route by route
 Before an owner account exists nothing below applies: the old rules hold (this computer manages, everyone on the network watches).
 Once accounts are on, every request is one of: **this computer** (loopback peer + `localhost` Host, acts as the owner),
-a **signed-in device** (owner > coowner > admin > member, plus per-user switches), or **nobody** (401; from the internet
-over plain http: 403 for everything, even the open routes).
+a **signed-in device**, or **nobody** (401; from the internet over plain http: 403 for everything, even the open routes).
+
+**Three roles**: `owner` > `admin` > `member` (`rank` 3 / 2 / 0). An admin can do everything except the owner-only things
+(remove or change the owner or another admin, make admins, delete the server's owner account). `"coowner"` is still accepted
+as input and means `admin`. Old `accounts.json` files are folded once (`rolesV: 2`): coowner → admin; the old admin → member
+with all five grants; a member with the old add switch → member with all five grants.
+
+**Permissions.** Five can be granted to a member by the owner / an admin, per person and optionally only on some of that
+person's devices: `download`, `upload`, `editLibrary`, `approveRequests`, `convert`. Three never can: `delete`, `settings`,
+`users` (owner and admins). A user object carries `perms` (what the person holds on at least one device; the legacy
+`canAddToServer` = any of download / upload / editLibrary, `canDeleteFromServer`, `canManageUsers` stay for old clients)
+and `grants` (`{perm: true | [device ids]}`, members only). A device object (`/api/auth/state`.device, `/api/devices`)
+carries `perms` = what holds **on that device** (grants, narrowed to the device, minus its limits — limits.py). Gate UI on `device.perms`.
 
 | Level | Who | Guard | Routes |
 |---|---|---|---|
-| open | anyone who can reach the server | — | `GET /`, static files, `GET /api/status` (no paths), `GET /api/ping`, `/api/auth/*` (sign-in, setup state), `POST /api/pair/claim`, `GET /img` (public TMDB / fanart artwork only) |
-| user | any signed-in account | accounts gate (+ `?p=` must be one of the caller's own profiles) | `/api/library`, `/api/catalog/*`, `/api/art*`, `/api/genres`, `/api/franchises*`, `/api/library/filter`, `/api/ratings`, `/api/recs*`, `/api/profiles` (own), `/api/state`, `/api/lists`, `/api/sync`, `/api/play`, `/api/stream`, `/media/*`, `/subs/*`, `/api/subtrack`, `/api/subs/list`, `/api/subs/syncstatus`, `/api/subs/config` (GET: booleans), `/api/fanart/config` (GET: booleans), `/api/thumb`, `/api/epthumb`, `/api/mediainfo`, `/api/media-info` (no ffmpeg path), `/api/markers` (GET), `/api/markers/status`, `/api/markers/prefetch`, `/api/bars`, `/api/bars/playing`, `/api/shows/missing`, `/api/folders` (GET: names only), `/api/tidy/status` (empty for non-managers), `POST /api/subs/autosync`, `POST /api/subs/offset` (shared timing fix), `/api/avatars`, `/api/avatars/u/*`, `POST|DELETE /api/profiles/<own id>/avatar`, `/api/stream/qualities`, `GET /api/stream/settings`, `POST /api/stream/start|stop`, `/api/stream/<session>/*` (the session's owner), `/api/devices`, `/api/pair/start`, `/api/auth/2fa*`, `/api/auth/notices*` |
-| add | `canAddToServer` (owner, co-owner, admin by default; switchable per user) | `can_manage()` / `can_use_prowlarr()` | `/api/library/sizes`, `/api/folders` (GET with paths), `/api/prowlarr/search`, `/api/prowlarr/episode`, `/api/prowlarr/complete`, `/api/prowlarr/grab`, `GET /api/prowlarr/config`, `GET /api/prowlarr/indexers`, `/api/subs/search`, `/api/subs/download`, `/api/subs/auto`, `/api/subs/delete`, `/api/tidy`, `/api/tidy/apply`, `/api/tidy/undo`, `/api/tidy/search`, `/api/titles`, `/api/titles/update`, `/api/episodes`, `/api/episodes/tmdb`, `/api/tmdb`, `/api/upload`, `/api/autothumb`, `/api/art/pin`, `POST /api/markers` |
-| delete | `canDeleteFromServer` (owner, co-owner by default) **and** add | `can_delete()` | `POST /api/library/delete` |
-| admin | owner / co-owner only (never switchable) | `can_admin()` | `/api/config` (API keys), `POST /api/subs/config`, `POST /api/fanart/config`, `POST /api/prowlarr/config`, `POST /api/prowlarr/indexers`, `POST /api/folders`, `/api/browse` (server file browser), `/api/tidy/config`, `/api/encode/*`, `POST /api/stream/settings`, `/api/stream/status`, `/api/backup`, `/api/backups`, `/api/backup/import`, `/api/remote/status`, `/api/users*`, `/api/status` extras (`dataDir`, `configPath`) |
-| this computer | the server machine itself, as owner / co-owner | `is_this_computer()` + `can_admin()` | `POST /api/remote/*` (settings, cert, automap, publicip, test), `POST /api/reveal` (Show in Finder), `GET /api/perf` |
+| open | anyone who can reach the server | — | `GET /`, static files, `GET /api/status` (no paths), `GET /api/ping`, `/api/auth/*` (sign-in, setup state), `POST /api/pair/claim`, `GET /img` (public artwork only) |
+| user | any signed-in account | accounts gate (+ `?p=` must be one of the caller's own profiles, and on this device) | watching, catalogue, profiles (own), state / lists / sync / recs, subtitles list, `/api/devices` (own), `/api/requests` (ask), **`/api/prowlarr/config|search|episode|complete|indexers` (GET)**, `/api/vpn/status|qbt|ensure`, `/api/link/targets|send` — Prowlarr and requests are refused (403) when parental controls restrict the account / profile |
+| download | owner, admins, members with `download` | `can_grab_here()` / `accounts.can(h, "download")` | `POST /api/prowlarr/grab` with no target or `target:"local"`, `POST /api/requests/<id>/download` (also needs `approveRequests`) |
+| upload | … `upload` | `can_manage()` (route map) | `POST /api/upload`, `POST /api/titles` |
+| editLibrary | … `editLibrary` | `can_manage()` (route map) | `POST /api/titles/update`, `/api/tmdb`, `/api/episodes*`, `/api/tidy`, `/api/tidy/apply|undo`, `GET /api/tidy/search`, `/api/subs/search|download|auto|delete`, `/api/art/pin`, `/api/autothumb`, `/api/markers` |
+| approveRequests | … `approveRequests` | `titlerequests.can_approve` | `POST /api/requests/<id>/approve|deny|…` |
+| convert | … `convert` | `accounts.can(h, "convert")` | `/api/encode/*` except `POST /api/encode/defaults` (a setting) |
+| any grant | anyone holding at least one of the five | `can_manage()` on a GET | `GET /api/library/sizes` |
+| delete | owner, admins | `can_delete()` | `POST /api/library/delete` |
+| settings | owner, admins | `can_admin()` | `/api/config`, `POST /api/subs/config|fanart/config|tidy/config|prowlarr/config|prowlarr/indexers|folders|encode/defaults`, `/api/browse`, `/api/backup*`, `GET /api/remote/status`, `/api/link/*` management, `/api/stream/settings|status`, `/api/activity`, `/api/presence` |
+| users | owner, admins | accounts API | `/api/users*`, `GET /api/devices?all=1|?user=`, `PATCH /api/devices/<id>` (grants, limits), `DELETE` of other people's devices |
+| this computer | the server machine itself | `is_this_computer()` + `can_admin()` | `POST /api/remote/*`, `POST /api/reveal`, `GET /api/perf`, `GET /api/selfcheck`, `POST /api/vpn/settings|connect|qbt/bind` |
+
+Granting: `PATCH /api/users/<id> {grants: {download: true|false|["d…"]…}}` (legacy `{perms:{canAddToServer: bool}}` = all five
+on / off; granting to an admin, or granting delete / settings / users → 400). Per device: `PATCH /api/devices/<id>
+{grants: {download: bool, …}, password}` (owner / admin; the caller's password unless on this computer → 403 `{password:"required"}`);
+it turns the person's grant into a device list as needed, and removes it when no device is left.
+Devices: `GET /api/devices` = only your own. Owner / admins: `?all=1` (every device, each with `user:{id,name,role}` and
+`canChange`) or `?user=<id>`; a member asking for anyone else's → 403. `DELETE /api/devices/<id>`: your own; owner / admins:
+devices of people below them.
+Server-side helpers: `accounts.has_perm(user, device, perm)`, `accounts.device_perms(user, device)`, `accounts.can(h, perm)`,
+`accounts.route_perm(path, method)`, `accounts.add_device_filter(fn)` (device limits may only remove rights).
 
 - `GET /api/library` carries `canManage` (add), `canAdmin`, `canDelete` so the page can hide what the caller can't use.
 - Device tokens: `Authorization: Bearer`, the `nimbus_token` cookie (HttpOnly, SameSite=Lax, `Secure` over https), or `?t=`
@@ -736,8 +780,8 @@ over plain http: 403 for everything, even the open routes).
 - Backups: `accounts.json` + `security.json` (password hashes, paired devices, two-factor secrets) are included only with
   `?keys=1` ("Include accounts & API keys"). Restoring one reloads accounts at once; profiles left without an owner go to the owner.
   The HTTPS certificate is not in backups: a restored server on a new machine gets a new fingerprint (pair again).
-- Tests: `/home/claude/qa-harden/roles_matrix.py` (every route × owner / co-owner / admin / member / switched permissions /
-  nobody on the LAN / nobody from the internet over http and https; it fails when `server.py` gains a route with no row)
+- Tests: `/home/claude/qa-harden/roles_matrix.py` (every route × owner / admin / member / member with all five grants /
+  member with exactly one grant, for each of the five / nobody on the LAN / nobody from the internet over http and https; it fails when `server.py` gains a route with no row)
   and `e2e_accounts.py` (pair → browse → stream → sync → refused → backups → logs).
 
 ## Sync for other devices (sync.py) — per profile, `?p=<profile id>`
