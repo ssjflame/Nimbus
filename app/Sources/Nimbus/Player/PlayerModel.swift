@@ -64,6 +64,9 @@ final class PlayerModel: ObservableObject {
 
     /// Accent for checkmarks/selection in the player menus: the Nimbus theme colour if the page sent one.
     var accent: Color {
+        // The live scheme (ThemeStore, updated over the bridge) wins; the colour sent with the play request is the
+        // fallback for a page that predates the theme bridge.
+        if UserDefaults.standard.data(forKey: "nimbus.theme.palette.v1") != nil { return Theme.accent }
         if let hex = request.themeAccentHex?.trimmingCharacters(in: CharacterSet(charactersIn: "# ")),
            hex.count == 6, let v = UInt32(hex, radix: 16) { return Color(hex: v) }
         return Theme.accent
