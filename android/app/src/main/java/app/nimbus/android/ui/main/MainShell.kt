@@ -85,7 +85,18 @@ class BrowseData {
     var version by mutableStateOf(0)        // bumped when synced state (progress, lists, ratings) changes
     var reload by mutableStateOf(0)         // bumped by "Try again": loads the library and rows again
     var offline by mutableStateOf(false)    // the server didn't answer last time
+    val search = SearchState()
     fun owned(t: Title): Title? = if (t.videoPath != null || t.episodes.isNotEmpty()) t else library.firstOrNull { it.tmdbId != null && it.tmdbId == t.tmdbId && it.type == t.type }
+}
+
+/** What the Search page was doing: the query, its results and where the grid was scrolled to. */
+class SearchState {
+    var q by mutableStateOf("")
+    var mode by mutableStateOf("titles")
+    var results by mutableStateOf<List<Title>>(emptyList())
+    var people by mutableStateOf<List<kotlinx.serialization.json.JsonObject>>(emptyList())
+    var loaded: String? = null
+    val grid = androidx.compose.foundation.lazy.grid.LazyGridState()
 }
 
 /** Window width → sizes. Shared with tests and the TV layout. */
@@ -127,7 +138,7 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
     val open: (Title) -> Unit = { t -> app.titles[t.id] = t; stack = stack + t.id }
     val back = { stack = stack.dropLast(1) }
     val detail = stack.lastOrNull()?.let { app.titles[it] }
-    BackHandler(detail != null) { back() }
+    if (tv) BackHandler(detail != null) { back() }
     BackHandler(detail == null && tab != Tab.Home) { tab = Tab.Home }
 
     val content: @Composable (Modifier) -> Unit = { m ->
@@ -136,7 +147,7 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
             if (tab == Tab.Home) HomeScreen(data, layout, open) { tab = Tab.Settings }
             else Appear(tab) {
                 when (tab) {
-                    Tab.Search -> SearchScreen(layout, open)
+                    Tab.Search -> SearchScreen(layout, open, data.search)
                     Tab.Lists -> ListScreen(data, layout, open)
                     Tab.Downloads -> DownloadsScreen(data, layout, open)
                     else -> SettingsScreen(data, layout, open)
@@ -146,26 +157,26 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
         }
     }
 
-    if (layout.compact) {
-        // phone / cover screen: bottom tabs, details take the whole screen
-        if (detail != null) key(detail.id) { GrowFrom(detail.id) { DetailScreen(detail, data, layout, open) { back() } } }
-        else Box(Modifier.fillMaxSize().background(Nimbus.Bg)) {
+    if (!tv) {
+        // phones, cover screens, unfolded foldables and tablets: one layout, bottom bar everywhere. The tree is the same
+        // whatever the window size, so folding / unfolding / rotating keeps every page's state (search, scroll, tab);
+        // details open on top of the page, which stays composed underneath and comes back exactly as it was.
+        Box(Modifier.fillMaxSize().background(Nimbus.Bg)) {
             val floating = session.pref("bar", "minimal") == "floating"
             content(Modifier.padding(bottom = if (floating) 0.dp else 52.dp).then(if (floating) Modifier else Modifier.navigationBarsPadding()))
-            Box(Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) { NimbusBottomBar(tab, floating, session.flag("barLabels", true)) { tab = it } }
+            Box(Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) { NimbusBottomBar(tab, floating, session.flag("barLabels", true)) { tab = it; stack = emptyList() } }
+            if (detail != null) Box(Modifier.fillMaxSize().background(Nimbus.Bg)
+                .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { }) {
+                BackHandler { back() }      // composed after the page, so it wins over the page's own back handling
+                key(detail.id) { GrowFrom(detail.id) { DetailScreen(detail, data, layout, open) { back() } } }
+            }
         }
     } else {
-        // unfolded foldable / tablet / TV: side rail; on wide windows details open beside the list
+        // Android TV: side rail (easy with a remote), details take the page
         Row(Modifier.fillMaxSize().background(Nimbus.Bg)) {
             NimbusRail(tab) { tab = it; stack = emptyList() }
-            if (detail != null && (!layout.expanded || tv)) key(detail.id) { DetailScreen(detail, data, layout, open) { back() } }
-            else {
-                content(Modifier.weight(1f))
-                if (detail != null) {
-                    Box(Modifier.width(1.dp).fillMaxHeight().background(Nimbus.Line))
-                    Box(Modifier.weight(0.8f).fillMaxHeight()) { key(detail.id) { DetailScreen(detail, data, layout.copy(gutter = 20.dp, compact = true, expanded = false), open) { back() } } }
-                }
-            }
+            if (detail != null) key(detail.id) { DetailScreen(detail, data, layout, open) { back() } }
+            else content(Modifier.weight(1f))
         }
     }
 }
@@ -208,7 +219,7 @@ fun NimbusBottomBar(tab: Tab, floating: Boolean = false, labels: Boolean = true,
     }
 }
 
-/** The side rail for unfolded foldables, tablets and TV: wordmark on top, quiet icons, white when selected. */
+/** The side rail, Android TV only: wordmark on top, quiet icons, white when selected. */
 @Composable
 fun NimbusRail(tab: Tab, onTab: (Tab) -> Unit) {
     Column(Modifier.width(84.dp).fillMaxHeight().background(Nimbus.Bg).statusBarsPadding().padding(vertical = 14.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
