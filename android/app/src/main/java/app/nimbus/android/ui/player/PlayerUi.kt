@@ -89,7 +89,9 @@ class PlayerUiState {
     var subPos by mutableStateOf("normal")
     var speed by mutableStateOf(1f)
     var fill by mutableStateOf(false)
-    var quality by mutableStateOf(Quality.Original)
+    var qualityId by mutableStateOf("original")
+    var qualities by mutableStateOf<List<app.nimbus.android.data.QualityOption>>(emptyList())
+    var switching by mutableStateOf(false)    // waiting for the server to start a converted stream
     var seekStep by mutableStateOf(10)
     var gestures by mutableStateOf(true)
     var shown by mutableStateOf(true)
@@ -114,7 +116,7 @@ interface PlayerActions {
     fun setSubPos(v: String)
     fun setSpeed(v: Float)
     fun setFill(v: Boolean)
-    fun setQuality(q: Quality)
+    fun setQuality(id: String)
     fun brightness(delta: Float): Float
     fun volume(delta: Float): Float
     fun playEpisode(path: String)
@@ -252,7 +254,7 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                         BarButton(Icons.Outlined.Subtitles, "Subtitles") { sheet = "subs" }
                         BarButton(Icons.Outlined.GraphicEq, "Audio") { sheet = "audio" }
-                        BarButton(Icons.Outlined.Settings, if (ui.quality == Quality.Original) "Quality" else ui.quality.label) { sheet = "more" }
+                        BarButton(Icons.Outlined.Settings, if (ui.qualityId == "original") "Quality" else (ui.qualities.firstOrNull { it.id == ui.qualityId }?.label ?: "Quality")) { sheet = "more" }
                         BarButton(Icons.Outlined.AspectRatio, if (ui.fill) "Fill" else "Fit") { act.setFill(!ui.fill); poke++ }
                         if (ui.episodes.size > 1) BarButton(Icons.Outlined.VideoLibrary, "Episodes") { sheet = "eps" }
                         if (ui.hasNext) BarButton(Icons.Filled.SkipNext, "Next") { act.next() }
@@ -321,7 +323,9 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                     else -> {
                         head("Quality")
                         if (ui.local) Text("Playing the copy on this device.", Modifier.padding(14.dp), color = Nimbus.Dim, fontSize = 13.sp)
-                        else listOf(Quality.Original, Quality.P1080, Quality.P720, Quality.P480, Quality.DataSaver).forEach { q -> SheetRow(if (q == Quality.Original) "Original (best)" else q.label, ui.quality == q) { act.setQuality(q); sheet = "" } }
+                        else if (ui.qualities.isEmpty()) SheetRow("Original (best)", true) { sheet = "" }
+                        else ui.qualities.forEach { q -> SheetRow(if (q.direct) "Original (best)" else q.label + (if (q.detail.isNotBlank()) "  ·  " + q.detail else ""), ui.qualityId == q.id) { if (ui.qualityId != q.id) act.setQuality(q.id); sheet = "" } }
+                        if (!ui.local && ui.qualities.size > 1) Text("Lower qualities use less data. The server shrinks the film while it plays.", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Nimbus.Faint, fontSize = 11.sp, lineHeight = 14.sp)
                         head("Speed"); Segments(listOf("0.75" to "0.75×", "1.0" to "1×", "1.25" to "1.25×", "1.5" to "1.5×", "2.0" to "2×"), ui.speed.toString()) { act.setSpeed(it.toFloat()) }
                     }
                 }

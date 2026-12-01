@@ -115,7 +115,8 @@ private fun finish(app: NimbusApp, baseUrl: String, fingerprint: String?, r: Aut
     app.session.update {
         it.copy(
             baseUrl = baseUrl, token = r.token,
-            fingerprint = if (baseUrl.startsWith("https://")) (fingerprint ?: r.server?.fingerprint) else null,
+            fingerprint = fingerprint ?: r.server?.fingerprint,
+            urls = (listOf(baseUrl) + (r.server?.urls ?: emptyList())).distinct(),
             serverName = r.server?.name, serverId = r.server?.id, userName = r.userName, role = r.role, profileId = null, profileName = null,
         )
     }
@@ -128,7 +129,7 @@ private suspend fun tryServers(app: NimbusApp, urls: List<String>, fingerprint: 
     for (u in urls.sortedBy { if (it.startsWith("https://")) 1 else 0 }) {
         if (u.startsWith("https://") && fingerprint == null) { last = "Scan the QR code on the server to connect securely"; continue }
         try {
-            val r = call(app.clientFor(u, if (u.startsWith("https://")) fingerprint else null) { null })
+            val r = call(app.clientFor(u, if (u.startsWith("https://")) fingerprint else null, 5) { null })
             finish(app, u, fingerprint, r)
             return null
         } catch (e: ApiException) {
@@ -354,6 +355,8 @@ private fun SignIn(address: String, onAddress: (String) -> Unit, onBack: () -> U
     var useInvite by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var needCode by rememberSaveable { mutableStateOf(false) }     // the account has two-factor sign-in on
+    var code by remember { mutableStateOf("") }
     val found by remember { Discovery.servers(ctx) }.collectAsState(initial = emptyList())
 
     fun submit() {
@@ -362,7 +365,16 @@ private fun SignIn(address: String, onAddress: (String) -> Unit, onBack: () -> U
         if (password.isEmpty() || (!useInvite && name.isBlank()) || (useInvite && invite.isBlank())) { error = "Fill in every box"; return }
         busy = true; error = null
         scope.launch {
-            error = tryServers(app, urls, null) { if (useInvite) it.acceptInvite(invite.trim().uppercase(), password, app.deviceName) else it.login(name.trim(), password, app.deviceName) }
+            val asked = needCode
+            error = tryServers(app, urls, null) {
+                if (useInvite) it.acceptInvite(invite.trim().uppercase(), password, app.deviceName)
+                else try { it.login(name.trim(), password, app.deviceName, code.takeIf { needCode }) } catch (e: ApiException) {
+                    if (e.twoFactor == "required") needCode = true
+                    throw e
+                }
+            }
+            if (needCode && !asked && error != null) error = null      // first time: just show the code box
+            if (error != null && app.session.current.signedIn.not() && needCode && asked) code = ""
             busy = false
         }
     }
@@ -372,7 +384,13 @@ private fun SignIn(address: String, onAddress: (String) -> Unit, onBack: () -> U
     Spacer(Modifier.height(10.dp))
     if (useInvite) Field(invite, { invite = it }, "Invite code") else Field(name, { name = it }, "Name")
     Spacer(Modifier.height(10.dp))
-    Field(password, { password = it }, if (useInvite) "Choose a password" else "Password", password = true, imeAction = ImeAction.Done, onDone = ::submit)
+    Field(password, { password = it }, if (useInvite) "Choose a password" else "Password", password = true, imeAction = if (needCode && !useInvite) ImeAction.Next else ImeAction.Done, onDone = ::submit)
+    if (needCode && !useInvite) {
+        Spacer(Modifier.height(10.dp))
+        Field(code, { code = it }, "6-digit code from your authenticator app", keyboard = KeyboardType.Number, imeAction = ImeAction.Done, onDone = ::submit)
+        Spacer(Modifier.height(6.dp))
+        Text("This account uses two-step sign-in. No phone to hand? Type one of your recovery codes instead.", color = Nimbus.Dim, fontSize = 12.sp, textAlign = TextAlign.Center)
+    }
     ErrorText(error)
     Spacer(Modifier.height(20.dp))
     PrimaryButton(if (useInvite) "Join" else "Sign in", Modifier.fillMaxWidth(), busy = busy, onClick = ::submit)
@@ -413,14 +431,7 @@ fun ProfilePicker() {
     }, onRetry = { scope.launch { load() } }, onSignOut = { scope.launch { app.api?.logout(); app.session.signOut() } })
 }
 
-private fun avatarUrl(app: NimbusApp, library: Map<String, String>, p: Profile): String? {
-    val a = p.avatar ?: return null
-    return when {
-        a.startsWith("http") || a.startsWith("/") -> app.api?.abs(a)
-        a.startsWith("custom:") -> app.api?.abs("/api/profiles/${p.id}/avatar?v=${a.removePrefix("custom:")}")
-        else -> library[a]
-    }
-}
+private fun avatarUrl(app: NimbusApp, library: Map<String, String>, p: Profile): String? = app.api?.avatarUrl(p.avatar)
 
 /** Who's watching: big rounded-square faces in centred rows (two across on a phone, up to five on big screens). */
 @OptIn(ExperimentalLayoutApi::class)

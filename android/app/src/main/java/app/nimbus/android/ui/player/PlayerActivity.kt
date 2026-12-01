@@ -44,9 +44,10 @@ class PlayerActivity : ComponentActivity() {
     private var queue = arrayListOf<String>()
     private var intro: Pair<Double, Double>? = null
     private var credits: Double? = null
-    private var convert = 0            // 0 = original file, 1 = server converts the audio, 2 = server converts everything
-    private var streamBase = 0.0       // where a converted stream started (its own clock starts at 0)
+    private var hlsSession: String? = null   // set while the server converts on the fly (Quality menu, or a format this device can't play)
     private var knownDuration = 0.0
+    private var streamRetries = 0
+    private var loadJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,7 +72,11 @@ class PlayerActivity : ComponentActivity() {
         setContentView(root)
 
         engine.onEnded = { ended = true; saveProgress(); if (!(app.session.current.flag("autoNext", true) && playNext())) finish() }
-        engine.onError = { msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+        engine.onError = { msg ->
+            // a converted stream stops on the server after a long pause (or a server restart): ask for it again, once or twice
+            if (hlsSession != null && streamRetries < 2) { streamRetries++; changeQuality(ui.qualityId, announce = false) }
+            else Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        }
         engine.onUnsupported = { convertOnServer() }
 
         engine.onTracksChanged = { refreshTracks() }
@@ -86,7 +91,7 @@ class PlayerActivity : ComponentActivity() {
                     PlayerOverlay(ui, object : PlayerActions {
                         override fun back() { finish() }
                         override fun toggle() { if (engine.isPlaying) engine.pause() else engine.play() }
-                        override fun seekBy(seconds: Int) { seekSeconds((streamBase + engine.positionMs / 1000.0 + seconds).coerceAtLeast(0.0)) ; tick() }
+                        override fun seekBy(seconds: Int) { seekSeconds((engine.positionMs / 1000.0 + seconds).coerceAtLeast(0.0)) ; tick() }
                         override fun seekTo(seconds: Double) { seekSeconds(seconds); tick() }
                         override fun skip() { ui.skipAction?.invoke() }
                         override fun next() { ended = true; saveProgress(); if (!playNext()) finish() }
@@ -96,7 +101,7 @@ class PlayerActivity : ComponentActivity() {
                         override fun setSubPos(v: String) { app.session.setPref("subPos", v); ui.subPos = v; applySubtitleStyle() }
                         override fun setSpeed(v: Float) { ui.speed = v; engine.setSpeed(v) }
                         override fun setFill(v: Boolean) { ui.fill = v; engine.setZoom(v) }
-                        override fun setQuality(q: Quality) { changeQuality(q) }
+                        override fun setQuality(id: String) { changeQuality(id) }
                         override fun playEpisode(path: String) {
                             if (path == videoPath) return
                             saveProgress()
@@ -161,8 +166,8 @@ class PlayerActivity : ComponentActivity() {
             android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, android.view.KeyEvent.KEYCODE_SPACE -> { if (down && event.repeatCount == 0) { if (engine.isPlaying) engine.pause() else engine.play() }; return true }
             android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> { if (down) engine.play(); return true }
             android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (down) engine.pause(); return true }
-            android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down) seekSeconds(streamBase + engine.positionMs / 1000.0 + 30); return true }
-            android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) seekSeconds((streamBase + engine.positionMs / 1000.0 - 30).coerceAtLeast(0.0)); return true }
+            android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down) seekSeconds(engine.positionMs / 1000.0 + 30); return true }
+            android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) seekSeconds((engine.positionMs / 1000.0 - 30).coerceAtLeast(0.0)); return true }
             android.view.KeyEvent.KEYCODE_BACK, android.view.KeyEvent.KEYCODE_ESCAPE -> {
                 if (ui.sheet.isNotEmpty()) { if (!down) ui.sheet = ""; return true }
                 if (ui.shown && engine.isPlaying && packageManager.hasSystemFeature("android.software.leanback")) { if (!down) ui.shown = false; return true }
@@ -172,7 +177,7 @@ class PlayerActivity : ComponentActivity() {
             when (event.keyCode) {
                 android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     // held down = scrub faster the longer it's held
-                    if (down) { val step = ui.seekStep * (1 + event.repeatCount / 6).coerceAtMost(6); seekSeconds((streamBase + engine.positionMs / 1000.0 + if (event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT) -step else step).coerceAtLeast(0.0)); tick() }
+                    if (down) { val step = ui.seekStep * (1 + event.repeatCount / 6).coerceAtMost(6); seekSeconds((engine.positionMs / 1000.0 + if (event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT) -step else step).coerceAtLeast(0.0)); tick() }
                     return true
                 }
                 android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (down && event.repeatCount == 0) { if (engine.isPlaying) engine.pause() else engine.play(); ui.shown = true }; return true }
@@ -184,10 +189,10 @@ class PlayerActivity : ComponentActivity() {
 
     private fun tick() {
         val app = application as NimbusApp
-        val pos = streamBase + engine.positionMs / 1000.0
+        val pos = engine.positionMs / 1000.0
         ui.position = pos
-        ui.duration = if (convert > 0 && knownDuration > 0) knownDuration else engine.durationMs / 1000.0
-        ui.playing = engine.isPlaying; ui.buffering = engine.isBuffering; ui.hasNext = queue.isNotEmpty()
+        ui.duration = (engine.durationMs / 1000.0).takeIf { it > 0 } ?: knownDuration
+        ui.playing = engine.isPlaying; ui.buffering = engine.isBuffering || ui.switching; ui.hasNext = queue.isNotEmpty()
         val i = intro; val c = credits
         when {
             i != null && pos >= i.first && pos < i.second - 1 -> {
@@ -218,24 +223,38 @@ class PlayerActivity : ComponentActivity() {
         engine.setSubtitleStyle(screen * user, bottom, s.flag("subBox", false))
     }
 
-    private fun changeQuality(q: Quality) {
-        ui.quality = q
-        val at = streamBase + engine.positionMs / 1000.0
-        if (q == Quality.Original) { convert = 0; streamBase = 0.0; val app = application as NimbusApp; val api = app.api ?: return
-            engine.load(app.downloads.localFile(videoPath)?.let { android.net.Uri.fromFile(it).toString() } ?: api.mediaUrl(videoPath, app.session.current.token), (at * 1000).toLong()) }
-        else { convert = 2; val path = videoPath; val app = application as NimbusApp; val api = app.api ?: return
-            lifecycleScope.launch {
-                if (knownDuration <= 0) knownDuration = try { api.get("/api/play?v=" + enc(path) + "&caps=%7B%7D")["duration"].dbl() ?: 0.0 } catch (e: Exception) { 0.0 }
-                if (videoPath == path) loadConverted(at, q.height)
-            } }
+    /** Plays the same film at another quality from where we are: "original" is the file itself, the rest the server converts as it streams. */
+    private fun changeQuality(id: String, announce: Boolean = true) {
+        val app = application as NimbusApp
+        val api = app.api ?: return
+        val path = videoPath
+        val at = engine.positionMs / 1000.0
+        val before = ui.qualityId
+        ui.qualityId = id; ui.switching = true
+        loadJob?.cancel()
+        loadJob = lifecycleScope.launch {
+            try {
+                val r = api.streamStart(path, id, at, clientId())
+                if (videoPath != path) return@launch
+                hlsSession = r.session
+                r.duration?.takeIf { it > 0 }?.let { knownDuration = it }
+                engine.load(if (r.direct) api.mediaUrl(path, app.session.current.token) else r.url, (at * 1000).toLong())
+                if (announce) streamRetries = 0
+            } catch (e: Exception) {
+                if (videoPath == path) { ui.qualityId = before; if (announce) Toast.makeText(this@PlayerActivity, e.message ?: "Couldn't change the quality", Toast.LENGTH_LONG).show() }
+            } finally { ui.switching = false }
+        }
     }
+
+    private fun clientId(): String = (application as NimbusApp).session.current.deviceId.filter { it.isLetterOrDigit() || it == '-' }.ifEmpty { "android" }
 
     /** Loads a film or episode: the downloaded copy if this device has one, else the stream. Resumes where the profile left off. */
     private fun start(path: String) {
         val app = application as NimbusApp
         val api = app.api ?: return
-        videoPath = path; ended = false; intro = null; credits = null; convert = 0; streamBase = 0.0; knownDuration = 0.0; skippedIntro = false
-        ui.quality = Quality.Original; ui.local = app.downloads.localFile(path) != null
+        videoPath = path; ended = false; intro = null; credits = null; hlsSession = null; knownDuration = 0.0; skippedIntro = false; streamRetries = 0
+        loadJob?.cancel()
+        ui.qualityId = "original"; ui.qualities = emptyList(); ui.local = app.downloads.localFile(path) != null
         ui.currentPath = path; ui.episodes = app.titles[titleId]?.episodes?.filter { it.videoPath != null } ?: emptyList()
         ui.art = { api.abs(it) }; ui.downloaded = { p -> p != null && app.downloads.localFile(p) != null }
         app.titles[titleId]?.let { t -> ui.title = t.title; ui.subtitle = t.episodes.firstOrNull { it.videoPath == path }?.let { e -> "S${e.season} E${e.episode}  ${e.title}" } ?: "" }
@@ -244,7 +263,24 @@ class PlayerActivity : ComponentActivity() {
         val d = saved?.get("d").dbl() ?: 0.0
         val startMs = if (t > 30 && (d <= 0 || t < d * 0.95)) (t * 1000).toLong() else 0L
         val local = app.downloads.localFile(path)
-        engine.load(if (local != null) android.net.Uri.fromFile(local).toString() else api.mediaUrl(path, app.session.current.token), startMs)
+        // "Streaming quality" in Settings: Original, or let the server shrink the film as it streams (always, or only on mobile data)
+        val wanted = app.session.current.pref("quality", "original").let { q -> if (q != "original" && app.session.current.flag("qualityMobileOnly", true) && app.onUnmetered) "original" else q }
+        if (local != null) engine.load(android.net.Uri.fromFile(local).toString(), startMs)
+        else if (wanted == "original") engine.load(api.mediaUrl(path, app.session.current.token), startMs)
+        else {
+            ui.qualityId = wanted; ui.switching = true
+            loadJob = lifecycleScope.launch {
+                val r = try { api.streamStart(path, wanted, startMs / 1000.0, clientId()) } catch (e: Exception) { null }
+                if (videoPath != path) return@launch
+                ui.switching = false
+                if (r == null || r.direct) { ui.qualityId = "original"; engine.load(api.mediaUrl(path, app.session.current.token), startMs) }
+                else { hlsSession = r.session; ui.qualityId = r.quality; r.duration?.takeIf { it > 0 }?.let { knownDuration = it }; engine.load(r.url, startMs) }
+            }
+        }
+        if (local == null) lifecycleScope.launch {
+            val opts = try { api.qualities(path) } catch (e: Exception) { emptyList() }
+            if (videoPath == path) ui.qualities = opts.filter { it.id != "auto" }
+        }
         lifecycleScope.launch {
             try {
                 val m = api.get("/api/markers?id=" + enc(path))
@@ -259,27 +295,14 @@ class PlayerActivity : ComponentActivity() {
     /** Phones often can't decode TrueHD/DTS audio (or some video): ask the server to convert on the fly, from where we were. */
     private fun convertOnServer(): Boolean {
         val app = application as NimbusApp
-        val api = app.api ?: return false
-        if (convert >= 2 || app.downloads.localFile(videoPath) != null) return false
-        convert++
-        val at = streamBase + engine.positionMs / 1000.0
-        val path = videoPath
-        lifecycleScope.launch {
-            if (knownDuration <= 0) knownDuration = try { api.get("/api/play?v=" + enc(path) + "&caps=%7B%7D")["duration"].dbl() ?: 0.0 } catch (e: Exception) { 0.0 }
-            if (videoPath == path) loadConverted(at)
-        }
+        if (hlsSession != null || app.downloads.localFile(videoPath) != null) return false      // already converted, or an offline file
+        // the best quality the server offers that isn't the untouched file (the list leaves out steps above the source)
+        val id = ui.qualities.firstOrNull { !it.direct }?.id ?: "1080p"
+        changeQuality(id, announce = false)
         return true
     }
 
-    private fun loadConverted(at: Double, height: Int? = null) {
-        val app = application as NimbusApp
-        val api = app.api ?: return
-        streamBase = at
-        val token = app.session.current.token
-        engine.load(api.baseUrl + "/api/stream?v=" + enc(videoPath) + "&start=" + at + "&vc=" + (if (convert == 1) "1" else "0") + "&sid=" + app.session.current.deviceId.filter { it.isLetterOrDigit() } + (if (height != null) "&h=$height" else "") + (if (token != null) "&t=" + enc(token) else ""), 0)
-    }
-
-    private fun seekSeconds(to: Double) { if (convert > 0) loadConverted(to) else engine.seekTo((to * 1000).toLong()) }
+    private fun seekSeconds(to: Double) { engine.seekTo((to * 1000).toLong()) }
 
     private fun playNext(): Boolean {
         val next = queue.removeFirstOrNull() ?: return false
@@ -290,8 +313,8 @@ class PlayerActivity : ComponentActivity() {
 
     private fun saveProgress() {
         val app = application as NimbusApp
-        val pos = streamBase + engine.positionMs / 1000.0
-        val dur = if (convert > 0) knownDuration else engine.durationMs / 1000.0
+        val pos = engine.positionMs / 1000.0
+        val dur = (engine.durationMs / 1000.0).takeIf { it > 0 } ?: knownDuration
         if (pos < 5 && !ended) return
         app.sync?.set("progress/$videoPath", buildJsonObject {
             put("t", if (ended && dur > 0) dur else pos); put("d", dur); put("at", System.currentTimeMillis())
@@ -317,6 +340,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        hlsSession?.let { sid -> (application as NimbusApp).let { app -> app.scope.launch(kotlinx.coroutines.Dispatchers.IO) { app.api?.streamStop(sid) } } }
         if (this::engine.isInitialized) engine.release()
         super.onDestroy()
     }

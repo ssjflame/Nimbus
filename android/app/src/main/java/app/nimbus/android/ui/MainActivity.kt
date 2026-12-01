@@ -66,5 +66,5 @@ class MainActivity : ComponentActivity() {
         try { askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) } catch (e: Exception) { }
     }
 
-    override fun onResume() { super.onResume(); (application as NimbusApp).let { if (loaded) { it.syncNow(); maybeAskNotifications() } } }
+    override fun onResume() { super.onResume(); (application as NimbusApp).let { if (loaded) { it.networkChanged(); it.syncNow(); maybeAskNotifications() } } }
 }

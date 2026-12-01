@@ -44,14 +44,89 @@ class NimbusApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         session = SessionStore(this, scope)
+        watchNetwork()
     }
 
-    fun clientFor(baseUrl: String, fingerprint: String?, token: () -> String?): NimbusApi {
+    fun clientFor(baseUrl: String, fingerprint: String?, connectSeconds: Long = 8, token: () -> String?): NimbusApi {
         lateinit var api: NimbusApi
-        val client = Http.client(fingerprint, { api.host }, token)
+        val client = Http.client(fingerprint, { api.host }, token, { session.current.profileId }, connectSeconds)
         api = NimbusApi(baseUrl, client)
         return api
     }
+
+    private val reconnectLock = Mutex()
+    private var lastReconnect = 0L
+
+    /**
+     * Finds an address of the signed-in server that answers right now and switches to it: the current one first, then
+     * the rest in the server's own order (home Wi-Fi, direct over the internet, Tailscale). An address only counts when
+     * the Nimbus behind it has our server's id, and https ones only with the certificate we pinned when pairing.
+     */
+    suspend fun reconnect(): Boolean = reconnectLock.withLock {
+        val s = session.current
+        val base = s.baseUrl ?: return@withLock false
+        lastReconnect = System.currentTimeMillis()
+        for (u in (listOf(base) + s.urls).distinct()) {
+            if (u.startsWith("https://") && s.fingerprint == null) continue
+            val ok = try {
+                val id = kotlinx.coroutines.withTimeoutOrNull(4500) { clientFor(u, s.fingerprint, 3) { null }.ping() }
+                id != null && (s.serverId.isNullOrEmpty() || id == s.serverId)
+            } catch (e: Exception) { false }
+            if (!ok) continue
+            if (u != base) session.update { it.copy(baseUrl = u) }
+            refreshServerInfo()
+            return@withLock true
+        }
+        false
+    }
+
+    /** Keeps the list of addresses fresh (the server's IP changes, remote access gets switched on later…). */
+    private suspend fun refreshServerInfo() {
+        try {
+            val info = api?.serverInfo() ?: return
+            if (info.id.isNotEmpty() && !session.current.serverId.isNullOrEmpty() && info.id != session.current.serverId) return
+            session.update {
+                it.copy(
+                    urls = (listOfNotNull(it.baseUrl) + info.urls + it.urls).distinct().take(8),
+                    fingerprint = it.fingerprint ?: info.fingerprint,      // never replaces a certificate we already pinned
+                    serverName = info.name.ifBlank { it.serverName ?: "" },
+                )
+            }
+        } catch (e: Exception) { }
+    }
+
+    /** Wi-Fi ↔ mobile data ↔ VPN: look for the server again whenever the network changes. */
+    private fun watchNetwork() {
+        try {
+            val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) { networkChanged() }
+                override fun onLost(network: android.net.Network) { networkChanged() }
+            })
+        } catch (e: Exception) { }
+    }
+
+    /** Also called when the app comes back to the front. */
+    fun networkChanged() {
+        if (!this::session.isInitialized || !session.current.signedIn) return
+        scope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(800)        // let the new network settle (and collapse bursts of callbacks)
+            if (System.currentTimeMillis() - lastReconnect < 700) return@launch
+            if (reconnect()) syncNow()
+        }
+    }
+
+    /** True when the phone's current connection goes through a VPN (shown before downloads to the server are started). */
+    val vpnActive: Boolean get() = try {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
+    } catch (e: Exception) { false }
+
+    /** True on Wi-Fi / ethernet (not metered mobile data): used by "Download on Wi-Fi only". */
+    val onUnmetered: Boolean get() = try {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+    } catch (e: Exception) { true }
 
     /** The API for the signed-in server (rebuilt when the server or its pinned certificate changes). */
     val api: NimbusApi?
@@ -100,6 +175,7 @@ class NimbusApp : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .okHttpClient { httpClient }      // adds the token for the server's own images, pins its certificate
+        .components { add(coil.decode.SvgDecoder.Factory()) }      // the built-in avatar library is SVG
         .crossfade(true)
         .build()
 }
