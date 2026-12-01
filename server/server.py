@@ -2232,6 +2232,15 @@ AVAIL_THEMES = [
       ("tv", "/discover/tv", {"with_genres": "10751|10762", "sort_by": "popularity.desc", "vote_count.gte": 50})]),
 ]
 AVAIL_ROW_LEN = 18
+# which /api/recs row keys (catalogue registry keys + "popular") feed each theme; films first, then shows
+AVAIL_RECS = {
+    "popular": ["popular"], "acclaimed": ["top-movie", "top-tv"], "hidden-gems": ["hidden-gems"],
+    "comedy": ["genre-movie-35", "genre-tv-35"], "action": ["genre-movie-28"], "scifi": ["genre-movie-878", "genre-tv-10765"],
+    "thriller": ["genre-movie-53"], "drama": ["genre-tv-18"], "anime": ["anime-movie", "anime"],
+    "feelgood": ["feelgood-films"], "crime": ["genre-movie-80", "genre-tv-80"], "animation": ["genre-movie-16"],
+    "korean": ["korean-tv"], "horror": ["genre-movie-27"], "romance": ["genre-movie-10749"],
+    "documentary": ["genre-movie-99", "genre-tv-99"], "family": ["genre-movie-10751"],
+}
 
 
 def _gids(d):
@@ -2277,7 +2286,7 @@ def available_rows(page="home", own_cap=0, exclude=(), recommend=True):
                     jobs[(key, j[1], json.dumps(j[2], sort_keys=True))] = j
         with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
             got = dict(zip(jobs.keys(), ex.map(fill_src, jobs.values())))
-    used, rows = {}, []
+    used, rows, reg = {}, [], row_registry()
     for key, title, own_fn, srcs in AVAIL_THEMES:
         mine = []
         for t, k, d in dets:
@@ -2307,7 +2316,10 @@ def available_rows(page="home", own_cap=0, exclude=(), recommend=True):
                 fill.append(dict(it, recommended=True, reason=f"Popular in {title}" if key != "popular" else "Popular right now"))
         if len(own) + len(fill) < (6 if recommend else 1):
             continue
-        rows.append({"key": key, "title": title, "own": own, "fill": fill})
+        recs = [r for r in AVAIL_RECS.get(key, []) if r == "popular" or (r in reg and reg[r][3] in kinds)]
+        if page != "home" and recs == ["popular"]:
+            recs = ["popular-movie" if kinds == {"movie"} else "popular-tv"]
+        rows.append({"key": key, "title": title, "own": own, "fill": fill, "recs": recs})
     return {"rows": rows, "libraryPlaced": len(dets), "libraryTotal": len(titles)}
 
 

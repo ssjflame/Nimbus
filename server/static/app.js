@@ -1098,6 +1098,7 @@ function showPreview(cardEl, t, opts = {}) {
       </div>
       ${res && res.pct > 0 ? `<div class="pv-progress"><div class="bar"><i style="width:${res.pct * 100}%"></i></div><span>${res.ep ? `S${res.ep.season}:E${res.ep.episode} · ` : ""}${fmtLeft(res.d - res.t)}</span></div>` : ""}
       <div class="pv-meta${metaNow == null ? " pending" : ""}">${metaNow == null ? `<i class="pv-sk" style="width:58%"></i>` : metaNow}</div>
+      ${opts.rec ? `<div class="pv-rec"><span class="card-rec sm">Recommended</span>${esc(opts.rec)}</div>` : ""}
       ${opts.rank ? `<div class="pv-rank"><span class="badge-top10 sm"><b>TOP</b><b>10</b></span>#${opts.rank} in ${esc(opts.rankOf || "Top 10")}</div>` : ""}
       <div class="pv-tags${tagsNow == null ? " pending" : ""}">${tagsNow == null ? `<i class="pv-sk" style="width:72%"></i>` : tagsNow}</div>
     </div>`;
@@ -1247,6 +1248,7 @@ function cardEl(t, opts = {}) {
     + (opts.top10 ? (window.NimbusIcons?.top10 ? window.NimbusIcons.top10() : `<span class="badge-top10" title="#${opts.rank} in ${esc(opts.rankOf || "Top 10")}"><b>TOP</b><b>10</b></span>`) : "")
     + (isUnreleased(t) ? `<span class="card-coming" title="Not released yet"><i></i>${esc(comingLabel(t))}</span>`
       : opts.runtime && lengthLabel(t) && lengthLabel(t) !== "Series" ? `<span class="card-rt">${esc(lengthLabel(t))}</span>` : "")
+    + (opts.rec ? `<span class="card-rec" title="${esc(opts.rec)}">Recommended</span>` : "")
     + (opts.label ? `<span class="card-ep">${esc(opts.label)}</span>` : opts.progress ? "" : isUnreleased(t) ? "" : cardBadge(t));
   if (opts.progress) { el.classList.add("has-progress"); el.insertAdjacentHTML("beforeend", `<div class="progress"><i style="width:${Math.max(3, opts.progress * 100)}%"></i></div>`); }
   paintArt(t, { host: el, media: el.querySelector(".card-media"), title: el.querySelector(".ct"), card: true, lazy: true });
@@ -1270,15 +1272,67 @@ function rowEl(title, items, opts = {}) {
       </div>
     </section>`);
   const track = row.querySelector(".track");
-  items.forEach((it, i) => track.append(tileEl(it.t || it, opts.numbered ? { top10: true, rank: i + 1, rankOf: title } : { progress: it.progress, label: it.label, cw: opts.key === "continue" })));
+  const all = [...items];                   // the row's real titles (grows as more pages load)
+  const tileOpts = opts.tileOpts || ((it, i) => opts.numbered ? { top10: true, rank: i + 1, rankOf: title }
+    : { progress: it.progress, label: it.label, cw: opts.key === "continue", rec: it.recommended ? (it.reason || "Recommended for you") : null });
+  const makeTile = (it, i) => { const el = tileEl(it.t || it, tileOpts(it, i)); el._i = i; return el; };
+  all.forEach((it, i) => track.append(makeTile(it, i)));
   const L = row.querySelector(".left"), R = row.querySelector(".right"), dots = row.querySelector(".dots");
   let offset = 0;
+  /* Looping rows (opts.loop): once every page is in (opts.loadMore fetches more while you scroll) the row becomes an
+     endless carousel — K copies of the last cards go in front, K copies of the first cards go behind, and whenever
+     the position drifts into the copies it silently jumps by one full lap (W), which looks identical. */
+  const LP = { on: false, K: 0, base: 0, W: 0, moved: false, loading: false, done: !opts.loadMore, page: 1, seen: new Set(all.map((x) => (x.t || x).id)) };
   const pad = () => parseFloat(getComputedStyle(track).paddingLeft) || 0;
   const step = () => { const a = track.children[0], b = track.children[1]; return b ? b.offsetLeft - a.offsetLeft : a.offsetWidth; };
   const maxOff = () => { const last = track.lastElementChild; return Math.max(0, last.offsetLeft + last.offsetWidth + pad() - track.clientWidth); };
   const view = () => track.clientWidth - pad() * 2;
-  const clamp = (o) => Math.max(0, Math.min(maxOff(), o));
-  const snap = (o) => clamp(Math.round(o / step()) * step());
+  const clamp = (o) => LP.on ? o : Math.max(0, Math.min(maxOff(), o));
+  const snap = (o) => LP.on ? LP.base + Math.round((o - LP.base) / step()) * step() : clamp(Math.round(o / step()) * step());
+  const reflow = () => void track.offsetWidth;
+  const norm = () => {          // back into the real lap; returns the shift so a live drag can follow it
+    if (!LP.on || !LP.W) return 0;
+    let d = 0;
+    while (offset + d >= LP.base + LP.W) d -= LP.W;
+    while (offset + d < LP.base) d += LP.W;
+    if (d) { offset += d; track.style.transition = "none"; track.style.transform = `translateX(${-offset}px)`; reflow(); }
+    return d;
+  };
+  const unloop = () => {
+    if (!LP.on) return;
+    const st = step(), i = Math.round((offset - LP.base) / st);
+    track.querySelectorAll(":scope > .clone").forEach((c) => c.remove());
+    LP.on = false; offset = Math.max(0, ((i % all.length) + all.length) % all.length) * st;
+  };
+  const buildLoop = () => {
+    if (!opts.loop || !LP.done || LP.on || all.length < 3 || !track.isConnected) return;
+    const st = step(), v = view();
+    if (!st || !v || all.length * st < v * 1.3) return;      // fits on (about) one screen: nothing to loop
+    const K = Math.min(all.length, Math.ceil(v / st) * 2 + 3);
+    const clone = (i) => { const el = makeTile(all[i], i); el.classList.add("clone"); el.setAttribute("aria-hidden", "true"); el.querySelectorAll("[tabindex]").forEach((x) => x.tabIndex = -1); return el; };
+    const head = document.createDocumentFragment();
+    for (let i = all.length - K; i < all.length; i++) head.append(clone(i));
+    for (let i = 0; i < K; i++) track.append(clone(i));
+    track.prepend(head);
+    LP.on = true; LP.K = K; LP.base = K * st; LP.W = all.length * st;
+    offset += LP.base; apply(false);
+  };
+  const loadMore = async () => {
+    if (LP.done || LP.loading) return;
+    LP.loading = true;
+    try {
+      const got = await opts.loadMore(++LP.page);        // an array, or {items, end} when a page can be all duplicates
+      const more = Array.isArray(got) ? got : (got?.items || []), end = Array.isArray(got) ? !got.length : !!got?.end;
+      const fresh = more.filter((x) => { const id = (x.t || x).id; if (!id || LP.seen.has(id)) return false; LP.seen.add(id); return true; });
+      fresh.forEach((it) => { all.push(it); track.append(makeTile(it, all.length - 1)); });
+      if (end || all.length >= (opts.target || 60) || LP.page >= (opts.maxPages || 5)) LP.done = true;
+    } catch { LP.done = true; }
+    LP.loading = false;
+    if (!track.isConnected) return;
+    if (LP.done) buildLoop();
+    apply(false);
+    if (!LP.done && offset > maxOff() - view() * 2.5) loadMore();
+  };
   const warmAhead = () => {     // cards from the current position to two screens ahead load before you get there
     const st = step() || 1, first = Math.max(0, Math.floor(offset / st) - 1), n = Math.ceil((view() * 2.5) / st) + 2;
     for (let i = first; i < first + n && i < track.children.length; i++) nearLoad(track.children[i]);
@@ -1288,23 +1342,52 @@ function rowEl(title, items, opts = {}) {
     track.style.transition = anim ? "" : "none";
     track.style.transform = `translateX(${-offset}px)`;
     if (offset > 0) warmAhead();
+    if (LP.on) {
+      L.classList.toggle("hidden", !LP.moved);   // like Netflix: the back arrow appears once you've moved
+      R.classList.remove("hidden");
+      const v = view() || 1, pages = Math.max(1, Math.ceil(LP.W / v - 0.05));
+      const pos = (((offset - LP.base) % LP.W) + LP.W) % LP.W, cur = Math.min(pages - 1, Math.round(pos / v)) % pages;
+      dots.innerHTML = pages > 1 ? Array.from({ length: pages }, (_, i) => `<i class="${i === cur ? "on" : ""}"></i>`).join("") : "";
+      return;
+    }
     const m = maxOff();
     L.classList.toggle("hidden", offset <= 2);
-    R.classList.toggle("hidden", offset >= m - 2);
+    R.classList.toggle("hidden", offset >= m - 2 && LP.done);
     const pages = m > 2 ? Math.ceil(m / view()) + 1 : 1;
     const cur = Math.min(pages - 1, Math.round(offset / view()));
     dots.innerHTML = pages > 1 ? Array.from({ length: pages }, (_, i) => `<i class="${i === cur ? "on" : ""}"></i>`).join("") : "";
+    if (!LP.done && offset > m - view() * 2.5) loadMore();
   };
   const pageBy = (dir) => {
     const per = Math.max(1, Math.floor((view() + 2) / step()));
+    if (LP.on) norm();
+    else if (dir > 0 && offset >= maxOff() - 2 && !LP.done) { loadMore(); return; }   // still fetching the next page
+    LP.moved = true;
     offset = snap(offset + dir * per * step());
     hidePreview(true); SFX.swish(); apply();
   };
+  track.addEventListener("transitionend", (e) => { if (e.target === track && LP.on && !drag) { norm(); apply(false); } });
+  // keyboard: a card that gets focus is brought into view (the slider itself never scrolls)
+  track.addEventListener("focusin", (e) => {
+    const tile = e.target.closest(".tile"); if (!tile || tile.classList.contains("clone")) return;
+    track.parentElement.scrollLeft = 0;
+    const x = tile.offsetLeft - pad(), v = view();
+    if (x >= offset - 1 && x + tile.offsetWidth <= offset + v + 1) return;
+    LP.moved = true;
+    offset = snap(x + tile.offsetWidth <= offset ? x : x > offset + v ? x - v + tile.offsetWidth : x);
+    if (!LP.on) offset = clamp(offset);
+    apply(true);
+  });
   L.onclick = () => pageBy(-1);
   R.onclick = () => pageBy(1);
   row.addEventListener("pointerenter", () => { for (let i = 0, c = track.firstElementChild; c && i < 14; i++, c = c.nextElementSibling) nearLoad(c); }, { passive: true });
-  requestAnimationFrame(() => apply(false));
-  addEventListener("resize", () => { offset = clamp(offset); apply(false); });
+  requestAnimationFrame(() => { apply(false); buildLoop(); });
+  const onResize = () => {
+    if (!track.isConnected) return removeEventListener("resize", onResize);
+    if (LP.on) { unloop(); buildLoop(); }
+    offset = clamp(offset); apply(false);
+  };
+  addEventListener("resize", onResize);
 
   // click-and-drag (mouse) / swipe (touch, pen)
   let drag = null;
@@ -1325,8 +1408,11 @@ function rowEl(title, items, opts = {}) {
     }
     let o = drag.start - dx;
     const m = maxOff();
-    if (o < 0) o = o / 3; else if (o > m) o = m + (o - m) / 3;   // rubber-band at the ends
-    offset = o; apply(false);
+    if (LP.on) { offset = o; drag.start += norm(); offset = drag.start - dx; LP.moved = true; apply(false); }
+    else {
+      if (o < 0) o = o / 3; else if (o > m) o = m + (o - m) / 3;   // rubber-band at the ends
+      offset = o; apply(false);
+    }
     const now = performance.now();
     drag.v = (e.clientX - drag.lx) / Math.max(1, now - drag.lt);
     drag.lx = e.clientX; drag.lt = now;
@@ -1356,7 +1442,7 @@ function rowEl(title, items, opts = {}) {
     e.preventDefault();
     PV.scrollUntil = performance.now() + 250; clearTimeout(PV.timer); PV.timer = null;   // no cards popping open mid-swipe
     hidePreview(true);
-    offset = clamp(offset + dx); apply(false);
+    offset = clamp(offset + dx); if (LP.on) { norm(); LP.moved = true; } apply(false);
     clearTimeout(wheelT);
     wheelT = setTimeout(() => { offset = snap(offset); apply(true); }, 140);
     return true;
@@ -1364,6 +1450,7 @@ function rowEl(title, items, opts = {}) {
   track.addEventListener("wheel", wheel, { passive: false });
   // the hover card sits on top of the row: it forwards sideways swipes and drags to the row underneath
   track._wheel = wheel; track._grab = grab; track._dragMove = dragMove; track._dragEnd = end;
+  row._loop = LP;
   return row;
 }
 function fmtLeft(s) {
@@ -1588,9 +1675,20 @@ function unifyGenres(list) {
   return out;
 }
 const FILTERS = {};
-const blankFilter = () => ({ avail: "all", type: "all", genres: [], exclude: [], franchise: "", sort: "popular", ...(window.NimbusFilters?.blank() || {}) });
+/* "Available" chip — three modes, remembered in prefs (STATE.prefs.availMode), kept when Home/logo resets filters:
+   all = normal browsing · have = only your library titles (rows like normal) · rec = your titles + recommendations,
+   in themed rows (Home/Shows/Movies; elsewhere it behaves like "have"). f.avail mirrors it ("have" when not all). */
+const AVAIL_MODES = ["all", "have", "rec"];
+const AVAIL_LABEL = { all: "All", have: "Available", rec: "Available + Recommended" };
+const availMode = () => (AVAIL_MODES.includes(STATE.prefs?.availMode) ? STATE.prefs.availMode : "all");
+function setAvailMode(m) {
+  STATE.prefs = { ...(STATE.prefs || {}), availMode: m };
+  queueState({ prefs: { availMode: m } });
+  for (const k of Object.keys(FILTERS)) if (FILTERS[k].avail !== "not") FILTERS[k].avail = m === "all" ? "all" : "have";
+}
+const blankFilter = () => ({ avail: availMode() === "all" ? "all" : "have", type: "all", genres: [], exclude: [], franchise: "", sort: "popular", ...(window.NimbusFilters?.blank() || {}) });
 const getFilter = (page) => FILTERS[page] || (FILTERS[page] = blankFilter());
-const filterActive = (f) => f.avail !== "all" || f.type !== "all" || f.genres.length > 0 || f.exclude.length > 0 || !!f.franchise || f.sort !== "popular" || !!window.NimbusFilters?.active(f);
+const filterActive = (f) => f.avail === "not" || f.type !== "all" || f.genres.length > 0 || f.exclude.length > 0 || !!f.franchise || f.sort !== "popular" || !!window.NimbusFilters?.active(f);
 let FRANCHISES = [];
 const franchisesReady = fetch("/api/franchises").then((r) => r.json()).then((j) => (FRANCHISES = j.franchises || [])).catch(() => []);
 const frNames = () => store.get("frNames", {});
@@ -1683,7 +1781,7 @@ function sortLocal(list, sort) {
 function filterBar(page, { avail = true, type = true, sort = true, franchise = true } = {}, onChange) {
   const f = getFilter(page);
   const bar = h(`<div class="filter-wrap"><div class="filter-bar">
-    ${avail ? `<div class="seg" data-k="avail"><button data-v="all">All</button><button data-v="have">${I.play} Downloaded</button><button data-v="not">Not downloaded</button></div>` : ""}
+    ${avail ? `<button class="fb-btn avail-chip" data-a="avail" aria-live="polite"><i class="ac-dot"></i><span class="ac-label"></span></button>` : ""}
     ${type ? `<div class="seg" data-k="type"><button data-v="all">Films &amp; Series</button><button data-v="movie">Films</button><button data-v="show">Series</button></div>` : ""}
     <button class="fb-btn" data-a="genres">Genres <span class="fb-count"></span>${I.down}</button>
     ${franchise ? `<button class="fb-btn" data-a="franchise"><span class="fb-fr-label">Franchise</span>${I.down}</button>` : ""}
@@ -1719,6 +1817,13 @@ function filterBar(page, { avail = true, type = true, sort = true, franchise = t
     picker?.refresh();
     const sel = bar.querySelector("select"); if (sel) sel.value = f.sort;
     bar.querySelector(".fb-clear").classList.toggle("show", filterActive(f));
+    const ac = bar.querySelector(".avail-chip");
+    if (ac) {
+      const m = availMode(), next = AVAIL_MODES[(AVAIL_MODES.indexOf(m) + 1) % AVAIL_MODES.length];
+      ac.dataset.mode = m; ac.querySelector(".ac-label").textContent = AVAIL_LABEL[m];
+      ac.classList.toggle("on", m !== "all");
+      ac.title = `Showing: ${AVAIL_LABEL[m]} — tap for ${AVAIL_LABEL[next]}`;
+    }
     bar._fx?.();   // extra filters (filters.js)
   };
   const openPanel = (name) => {
@@ -1744,6 +1849,7 @@ function filterBar(page, { avail = true, type = true, sort = true, franchise = t
     }
     if (fb) { f.franchise = f.franchise === fb.dataset.fr ? "" : fb.dataset.fr; sync(); onChange(); }
     if (a === "genres" || a === "franchise") openPanel(a);
+    if (a === "avail") { setAvailMode(AVAIL_MODES[(AVAIL_MODES.indexOf(availMode()) + 1) % AVAIL_MODES.length]); sync(); onChange(); }
     if (a === "clear") { Object.assign(f, blankFilter()); bar.dataset.open = ""; bar.querySelectorAll(".fb-panel.open, .expanded").forEach((x) => x.classList.remove("open", "expanded")); sync(); onChange(); }
   });
   const sel = bar.querySelector("select"); if (sel) sel.onchange = (e) => { f.sort = e.target.value; sync(); onChange(); };
@@ -1814,7 +1920,7 @@ async function filteredGrid(body, f, { kind = null, source = "all" } = {}) {
   }
   if (!document.body.contains(g)) return;
   local.forEach((t) => { if (!seen.has(t.id)) { seen.add(t.id); g.append(tileEl(t, { mark: true })); } });
-  const useCatalog = ONLINE && source === "all" && f.avail !== "have";
+  const useCatalog = ONLINE && source === "all" && f.avail !== "have" && !f.onDisk;   // "Downloaded (on this device)" is library-only
   if (!useCatalog) { if (!seen.size) body.append(empty); return; }
   const type = kind || f.type;
   const q = (p) => `/api/catalog/filter?type=${type}&genres=${encodeURIComponent(f.genres.join(","))}&exclude=${encodeURIComponent(f.exclude.join(","))}&franchise=${encodeURIComponent(f.franchise)}&sort=${f.sort}${window.NimbusFilters?.query(f) || ""}&page=${p}`;
@@ -2215,6 +2321,7 @@ function renderBrowse(app, kind) {
   rows = h(`<div class="rows${hero ? "" : " page-top"}"></div>`);
   app.append(rows);
   const f = getFilter(page);
+  if (f.avail !== "not") f.avail = availMode() === "all" ? "all" : "have";   // prefs may have arrived after the filter was made
   const body = h(`<div class="page-body"></div>`);
   let token = 0;
   const fill = () => {
@@ -2223,6 +2330,7 @@ function renderBrowse(app, kind) {
     if (filterActive(f)) return filteredGrid(body, f, { kind });
     const add = (r) => r && body.append(r);
     add(rowEl(cwTitle(), continueItems().filter((x) => !kind || x.t.type === kind), { key: "continue" }));
+    if (availMode() !== "all") return availableRows(body, page, kind, availMode(), () => my === token && document.body.contains(body));
     const anchor = h(`<i class="row-anchor-list"></i>`);
     if (kind) anchor.dataset.kind = kind;
     body.append(anchor);
@@ -2230,7 +2338,7 @@ function renderBrowse(app, kind) {
     (window.NimbusLists?.homeRows(kind) || []).forEach(add);
     const homeKeys = (STATE.lists || []).filter((l) => l.showOnHome).flatMap((l) => l.items.map((x) => x.key));
     if (homeKeys.length) resolveIds(homeKeys).then((n) => { if (n && my === token && document.body.contains(body)) refreshListRow(); });
-    add(rowEl("Your Downloads", [...avail].sort((a, b) => b.added - a.added).slice(0, 30), { mark: true }));
+    add(rowEl("Your Downloads", [...avail].sort((a, b) => b.added - a.added).slice(0, 30), { mark: true, loop: true }));
     if (!ONLINE) { genreRows(avail, body); return; }
     const sk = skeletonRows(3);
     body.append(sk);
@@ -2251,8 +2359,14 @@ function renderBrowse(app, kind) {
           if (t) { heroPick[page] = t.id; heroRemember(t.id); placeHero(heroEl([t], page)); }
         }, 2500);
       }
+      const onPage = new Set(catRows.flatMap((r) => r.items.map((x) => x.id)));   // lazy pages never repeat another row's titles
       catRows.forEach((r, i) => {
-        add(rowEl(r.title, r.items.map(resolve), { numbered: r.numbered, mark: true, more: r.numbered ? null : r.key }));
+        add(rowEl(r.title, r.items.map(resolve), { numbered: r.numbered, mark: true, more: r.numbered ? null : r.key, loop: true,
+          loadMore: r.numbered ? null : (p) => fetchJSON(`/api/catalog/row?key=${encodeURIComponent(r.key)}&page=${p}`).then((j) => {
+            const res = j.results || [];
+            res.forEach((it) => CAT.set(it.id, it));
+            return { items: res.filter((x) => !onPage.has(x.id) && !isUnreleased(x) === !j.comingSoon).map(resolve), end: !res.length || p >= (j.total_pages || 1) };
+          }) }));
         if (i === 2 && !kind && ONLINE) body.append(franchiseRow(page));
       });
       body.append(tmdbFooter());
@@ -2261,6 +2375,72 @@ function renderBrowse(app, kind) {
   if (!hero) rows.append(h(`<h1 class="page-title">${kind === "show" ? "Shows" : kind === "movie" ? "Movies" : "Home"}</h1>`));
   rows.append(filterBar(page, { avail: true, type: !kind }, fill), body);
   fill();
+}
+/* Home/Shows/Movies in the Available modes: themed rows (films + shows together) of your own titles; in
+   "Available + Recommended" each row is topped up to ~18 with recommendations (GET /api/recs, falling back to the
+   server's own picks), tagged "Recommended" with the reason on hover. A recommended title shows in at most 2 rows. */
+const AV_ROWS = {};          // page|mode -> {at, sig, rows}
+const AV_TTL = 10 * 60e3, AV_LEN = 18;
+const avSig = () => [LIB.length, AVAIL().length, (STATE.lists || []).reduce((n, l) => n + (l.items?.length || 0), 0),
+  Object.keys(STATE.ratings || {}).length, Object.keys(likes() || {}).length, STATE.recsTick || 0, STATE.prefs?.recsOwn ?? ""].join("|");
+["nimbus:recs", "nimbus:recs-changed", "nimbus:ratings"].forEach((ev) => addEventListener(ev, () => { STATE.recsTick = (STATE.recsTick || 0) + 1; }));
+async function availableRowsData(page, mode) {
+  const k = page + "|" + mode, hit = AV_ROWS[k], sig = avSig();
+  if (hit && hit.sig === sig && Date.now() - hit.at < AV_TTL) return hit.rows;
+  const own = +(STATE.recsSettings?.ownTitlesPerRow) || 0;   // recs setting: "all" (0) or a cap per row
+  const listKeys = (STATE.lists || []).flatMap((l) => (l.items || []).map((x) => x.key)).filter(Boolean);
+  const j = await fetchJSON(`/api/catalog/available-rows?page=${page}&own=${own}&recommend=${mode === "rec" ? 1 : 0}&exclude=${encodeURIComponent(listKeys.slice(0, 300).join(","))}`, 45000);
+  if (j.error) throw new Error(j.error);
+  let rows = (j.rows || []).map((r) => ({ ...r, own: r.own.map((id) => getAny(id)).filter((t) => t && t.available) }));
+  if (mode === "rec" && PROFILE) {
+    // ask the recommender for each row's picks; any row it can't answer keeps the server's fill
+    const used = new Map(), excl = new Set(listKeys);
+    LIB.forEach((t) => { const c = catId(t); if (c) excl.add(c); });
+    const recFor = async (r) => {
+      const want = AV_LEN - r.own.length;
+      if (want <= 0 || !(r.recs || []).length) return null;
+      const ex = [...excl, ...r.own.map((t) => catId(t)).filter(Boolean)];
+      const lists = await Promise.all(r.recs.map((key) => fetchJSON(`/api/recs?p=${encodeURIComponent(PROFILE.id)}&row=${encodeURIComponent(key)}&count=${want + 4}&exclude=${encodeURIComponent(ex.slice(0, 400).join(","))}`, 20000)
+        .then((x) => (x && !x.error && Array.isArray(x.items) ? x.items : null)).catch(() => null)));
+      if (lists.every((x) => !x)) return null;
+      const out = [], pools = lists.map((x) => [...(x || [])]);
+      while (pools.some((pl) => pl.length) && out.length < want * 2) for (const pl of pools) if (pl.length) out.push(pl.shift());
+      return out;
+    };
+    const recs = await Promise.all(rows.map((r) => recFor(r).catch(() => null)));
+    rows = rows.map((r, i) => {
+      const src = recs[i] || r.fill, fill = [], seen = new Set(r.own.map((t) => t.id));
+      for (const it of src) {
+        if (r.own.length + fill.length >= AV_LEN) break;
+        if (!it || !it.id || seen.has(it.id) || excl.has(it.id) || (used.get(it.id) || 0) >= 2 || OWNED.get(ownedKey(it))) continue;
+        seen.add(it.id); used.set(it.id, (used.get(it.id) || 0) + 1);
+        CAT.set(it.id, { catalog: true, ...it });
+        fill.push({ catalog: true, ...it, recommended: true, reason: it.reason || "Recommended for you" });
+      }
+      return { ...r, fill };
+    }).filter((r) => r.own.length + r.fill.length >= 6);
+  } else rows = rows.map((r) => ({ ...r, fill: mode === "rec" ? r.fill.map((it) => (CAT.set(it.id, { catalog: true, ...it }), { catalog: true, ...it })) : [] }))
+    .filter((r) => r.own.length + r.fill.length >= (mode === "rec" ? 6 : 1));
+  AV_ROWS[k] = { at: Date.now(), sig, rows };
+  return rows;
+}
+function availableRows(body, page, kind, mode, alive) {
+  const avail = AVAIL().filter((t) => !kind || t.type === kind);
+  const add = (r) => r && body.append(r);
+  const note = h(`<p class="avail-note">${mode === "rec" ? "Your titles, topped up with recommendations" : "Only titles in your library"} · <button class="link-btn" data-a="avail-all">Show everything</button></p>`);
+  note.querySelector("button").onclick = () => { setAvailMode("all"); renderedHash = null; route(true); };
+  body.append(note);
+  add(rowEl("Recently Added", [...avail].sort((a, b) => b.added - a.added).slice(0, 30), { mark: true, loop: true }));
+  if (!ONLINE) { genreRows(avail, body); return; }
+  const sk = skeletonRows(3);
+  body.append(sk);
+  availableRowsData(page, mode).then((rows) => {
+    if (!alive()) return;
+    sk.remove();
+    if (!rows.length) { genreRows(avail, body); return; }
+    rows.forEach((r) => add(rowEl(r.title, [...r.own, ...r.fill], { key: "av-" + r.key, mark: true, loop: true })));
+    if (mode === "rec") body.append(tmdbFooter());
+  }).catch(() => { if (!alive()) return; sk.remove(); genreRows(avail, body); });
 }
 function renderGrid(app, title, items, emptyMsg) {
   const wrap = h(`<div class="rows page-top fade-in"><h1 class="page-title">${esc(title)}</h1></div>`);
@@ -2283,7 +2463,7 @@ function renderNew(app) {
   const fill = () => {
     const my = ++token;
     body.innerHTML = "";
-    if (filterActive(f)) return filteredGrid(body, f, {});
+    if (filterActive(f) || f.avail === "have") return filteredGrid(body, f, {});
     const add = (r) => r && body.append(r);
     const avail = AVAIL();
     add(rowEl("New in Your Downloads", [...avail].sort((a, b) => b.added - a.added).slice(0, 20), { mark: true }));
