@@ -65,6 +65,16 @@ class PlayerActivity : ComponentActivity() {
     private var loadJob: kotlinx.coroutines.Job? = null
     private var sideSubs: List<SideSub> = emptyList()
     private var subsChosen = false
+    // Auto at home: the server sent the file untouched (direct:true); move to the ladder if it stalls (2 rebuffers in a minute, or one over 2 s)
+    private var autoDirect = false
+    private var stallStart = 0L
+    private val stalls = ArrayDeque<Long>()
+    private var wasPlaying = false
+    // converted streams: sound track / picture subtitle chosen from the server's lists (null = the server's choice / none)
+    private var serverAudio: List<app.nimbus.android.data.ServerTrack> = emptyList()
+    private var serverPics: List<app.nimbus.android.data.ServerTrack> = emptyList()
+    private var chosenAudio: Int? = null
+    private var chosenBurn: Int? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -112,8 +122,20 @@ class PlayerActivity : ComponentActivity() {
                         override fun seekTo(seconds: Double) { seekSeconds(seconds); tick() }
                         override fun skip() { ui.skipAction?.invoke() }
                         override fun next() { ended = true; saveProgress(); if (!playNext()) finish() }
-                        override fun pickAudio(id: String) { engine.selectTrack(TRACK_AUDIO, id); refreshTracks() }
-                        override fun pickSubtitle(id: String?) { engine.selectTrack(TRACK_TEXT, id); refreshTracks() }
+                        override fun pickAudio(id: String) {
+                            if (id.startsWith("srv:")) { val i = id.removePrefix("srv:").toIntOrNull() ?: return; if (i != chosenAudio) { chosenAudio = i; restartConverted() }; return }
+                            engine.selectTrack(TRACK_AUDIO, id); refreshTracks()
+                        }
+                        override fun pickSubtitle(id: String?) {
+                            if (id != null && id.startsWith("pic:")) {     // picture subtitles are drawn into the converted picture: start again from here
+                                val i = id.removePrefix("pic:").toIntOrNull() ?: return
+                                engine.selectTrack(TRACK_TEXT, null)
+                                if (i != chosenBurn) { chosenBurn = i; restartConverted() } else refreshTracks()
+                                return
+                            }
+                            engine.selectTrack(TRACK_TEXT, id)
+                            if (chosenBurn != null) { chosenBurn = null; restartConverted() } else refreshTracks()
+                        }
                         override fun setSubSize(v: String) { app.session.setPref("subSize", v); ui.subSize = v; applySubtitleStyle() }
                         override fun setSubPos(v: String) { app.session.setPref("subPos", v); ui.subPos = v; applySubtitleStyle() }
                         override fun setSpeed(v: Float) { ui.speed = v; engine.setSpeed(v) }
@@ -269,6 +291,7 @@ class PlayerActivity : ComponentActivity() {
         ui.buffered = engine.bufferedMs / 1000.0
         ui.duration = (engine.durationMs / 1000.0).takeIf { it > 0 } ?: knownDuration
         ui.playing = engine.isPlaying; ui.buffering = engine.isBuffering || ui.switching; ui.hasNext = queue.isNotEmpty()
+        watchStalls()
         val dur = ui.duration
         // the server may still be working the markers out (or the first ask failed): ask again every 5 s while playing,
         // and once more near the end when the credits are still unknown
@@ -285,6 +308,24 @@ class PlayerActivity : ComponentActivity() {
                 else { ui.skipLabel = if (offer?.kind == SkipOffer.RECAP) "Skip recap" else "Skip intro"; ui.skipAction = { seekSeconds(to) } }
             }
         }
+    }
+
+    /** Auto playing the untouched file: two rebuffers within a minute, or one longer than 2 s, moves playback onto the ladder from here. */
+    private fun watchStalls() {
+        if (engine.isPlaying) wasPlaying = true
+        if (!autoDirect || ui.switching) { stallStart = 0L; return }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (engine.isBuffering && wasPlaying && now - lastSeek > 3000) {      // loading after a seek isn't a stall
+            if (stallStart == 0L) { stallStart = now; stalls.addLast(now) }
+            while (stalls.isNotEmpty() && now - stalls.first() > 60_000) stalls.removeFirst()
+            if (now - stallStart > 2000 || stalls.size >= 2) { stallStart = 0L; stalls.clear(); changeQuality("auto", announce = false, reload = true) }
+        } else stallStart = 0L
+    }
+
+    /** New sound track or picture subtitle in a converted stream: the server starts again from the current position. */
+    private fun restartConverted() {
+        if (hlsSession == null) return
+        changeQuality(if (ui.qualityId == "original") "auto" else ui.qualityId, announce = true, reload = true)
     }
 
     /** Intro, recap and credits times for this file (seconds). Keeps `markersPending` set while the server is still detecting. */
@@ -307,9 +348,17 @@ class PlayerActivity : ComponentActivity() {
     }
     private var skippedIntro = false
 
-    private fun refreshTracks() {
-        ui.audio = engine.tracks(TRACK_AUDIO)
-        ui.subtitles = engine.tracks(TRACK_TEXT)
+    private fun refreshTracks() = refreshTracksOnly()
+
+    private fun refreshTracksOnly() {
+        val converted = hlsSession != null
+        // a converted stream carries one sound track: offer the file's tracks from the server's list instead
+        ui.audio = if (converted && serverAudio.size > 1) serverAudio.map { TrackOption("srv:${it.index}", it.label, it.index == (chosenAudio ?: serverAudio.firstOrNull { a -> a.selected }?.index ?: 0)) }
+                   else engine.tracks(TRACK_AUDIO)
+        val text = engine.tracks(TRACK_TEXT)
+        ui.subtitles = if (converted && serverPics.isNotEmpty())
+            text.map { if (chosenBurn != null) it.copy(selected = false) else it } + serverPics.map { TrackOption("pic:${it.index}", it.label + "  ·  picture", it.index == chosenBurn) }
+        else text
         // "Subtitles on by default" (Settings → Advanced): once per film, turn on the track in the phone's language (else English, else the first), or turn them off
         if (!subsChosen && ui.subtitles.isNotEmpty()) {
             subsChosen = true
@@ -318,9 +367,9 @@ class PlayerActivity : ComponentActivity() {
             else if (ui.subtitles.none { it.selected }) {
                 val mine = java.util.Locale.getDefault().displayLanguage
                 val pick = ui.subtitles.firstOrNull { mine.isNotBlank() && it.label.startsWith(mine, ignoreCase = true) } ?: ui.subtitles.firstOrNull { it.label.startsWith("English", ignoreCase = true) } ?: ui.subtitles.first()
-                engine.selectTrack(TRACK_TEXT, pick.id)
+                if (!pick.id.startsWith("pic:")) engine.selectTrack(TRACK_TEXT, pick.id)      // picture subtitles are never switched on by themselves (they need a restart)
             }
-            ui.subtitles = engine.tracks(TRACK_TEXT)
+            refreshTracksOnly()
         }
     }
 
@@ -353,6 +402,8 @@ class PlayerActivity : ComponentActivity() {
         val app = application as NimbusApp
         val api = app.api ?: return
         if (id != "original" && adaptiveLoaded && !reload) { ui.qualityId = id; engine.setVideoStep(stepFor(id)); return }
+        if (id == "auto" && autoDirect && !reload) return       // already Auto (the untouched file, ladder if it stalls)
+        autoDirect = false
         val path = videoPath
         val at = engine.positionMs / 1000.0
         val before = ui.qualityId
@@ -360,9 +411,11 @@ class PlayerActivity : ComponentActivity() {
         loadJob?.cancel()
         loadJob = lifecycleScope.launch {
             try {
-                val r = api.streamStart(path, if (id == "original") "original" else "auto", at, clientId())
+                val r = api.streamStart(path, if (id == "original") "original" else "auto", at, clientId(),
+                    direct = if (id == "original") null else false, audio = chosenAudio, burn = chosenBurn)
                 if (videoPath != path) return@launch
                 hlsSession = r.session; adaptiveLoaded = !r.direct; if (r.renditions.isNotEmpty()) ladder = r.renditions
+                if (!r.direct) { serverAudio = r.audioTracks; serverPics = r.pictureSubs }
                 r.duration?.takeIf { it > 0 }?.let { knownDuration = it }
                 engine.load(if (r.direct) api.mediaUrl(path, app.session.current.token) else r.url, (at * 1000).toLong(), sideSubs)
                 if (!r.direct) engine.setVideoStep(stepFor(id))
@@ -387,6 +440,7 @@ class PlayerActivity : ComponentActivity() {
         val app = application as NimbusApp
         val api = app.api ?: return
         videoPath = path; ended = false; intro = null; recap = null; credits = null; markersPending = false; markersLate = false; hlsSession = null; adaptiveLoaded = false; ladder = emptyList(); knownDuration = 0.0; skippedIntro = false; streamRetries = 0
+        autoDirect = false; wasPlaying = false; stalls.clear(); stallStart = 0L; serverAudio = emptyList(); serverPics = emptyList(); chosenAudio = null; chosenBurn = null
         loadJob?.cancel()
         loadMarkers(path)       // asked for straight away, alongside the stream itself, so Skip intro is ready at second 0
         ui.qualityId = "original"; ui.qualities = emptyList(); ui.sourceHeight = 0; ui.playingHeight = 0; ui.local = app.downloads.localFile(path) != null
@@ -413,12 +467,18 @@ class PlayerActivity : ComponentActivity() {
             loadJob = lifecycleScope.launch {
                 // subtitle files next to the video have to be known before loading; don't hold playback up for a slow answer
                 sideSubs = kotlinx.coroutines.withTimeoutOrNull(1500) { try { api.subtitleFiles(path) } catch (e: Exception) { emptyList() } }?.map { (u, label, lang) -> SideSub(u, label, lang) } ?: emptyList()
-                val r = if (wanted == "original") null else try { api.streamStart(path, "auto", startMs / 1000.0, clientId()) } catch (e: Exception) { null }
+                // Auto says "this phone can play the file": at home the server may send it untouched, and we move to the ladder on stalls
+                val r = if (wanted == "original") null else try { api.streamStart(path, "auto", startMs / 1000.0, clientId(), direct = wanted == "auto") } catch (e: Exception) { null }
                 if (videoPath != path) return@launch
                 ui.switching = false
-                if (r == null || r.direct) { ui.qualityId = "original"; engine.load(api.mediaUrl(path, app.session.current.token), startMs, sideSubs) }
+                if (r == null || r.direct) {
+                    autoDirect = r != null && r.auto && wanted == "auto"
+                    ui.qualityId = if (autoDirect) "auto" else "original"
+                    engine.load(api.mediaUrl(path, app.session.current.token), startMs, sideSubs)
+                }
                 else {
                     hlsSession = r.session; adaptiveLoaded = true; ladder = r.renditions; ui.qualityId = wanted
+                    serverAudio = r.audioTracks; serverPics = r.pictureSubs
                     r.duration?.takeIf { it > 0 }?.let { knownDuration = it }
                     engine.load(r.url, startMs, sideSubs); engine.setVideoStep(stepFor(wanted))
                 }
@@ -435,11 +495,12 @@ class PlayerActivity : ComponentActivity() {
         val app = application as NimbusApp
         if (hlsSession != null || app.downloads.localFile(videoPath) != null || app.session.current.standalone) return false      // already converted, or an offline file
         // the server's Auto ladder: steps this device can decode, switching by itself to avoid buffering
-        changeQuality("auto", announce = false)
+        changeQuality("auto", announce = false, reload = autoDirect)      // Auto that was playing the file untouched: onto the ladder now
         return true
     }
 
-    private fun seekSeconds(to: Double) { engine.seekTo((to * 1000).toLong()) }
+    private fun seekSeconds(to: Double) { lastSeek = android.os.SystemClock.elapsedRealtime(); engine.seekTo((to * 1000).toLong()) }
+    private var lastSeek = 0L
 
     private fun playNext(): Boolean {
         val next = queue.removeFirstOrNull() ?: return false
