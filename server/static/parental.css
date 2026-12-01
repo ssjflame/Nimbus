@@ -117,3 +117,6 @@
 .pc-activity .pc-sheet { min-height: min(70vh, 560px); }
 .pc-activity .pc-body { align-content: start; }
 @media (max-width: 620px) { .pc-kinds { border-radius: 18px; } }
+.pc-userrow { margin: 4px 0 2px; }
+.pc-userrow:empty { display: none; }
+.pc-userrow .pc-line { border-bottom: 0; padding: 4px 0; }
