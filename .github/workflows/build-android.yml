@@ -35,13 +35,13 @@ jobs:
         run: |
           chmod +x gradlew
           set -o pipefail
-          ./gradlew --no-daemon --stacktrace assembleDebug testDebugUnitTest -PnoShots 2>&1 | tee build.log | grep -E '^e: |error:|warning:.*deprecat|FAILED|BUILD|Test.*FAILED|> Task :app:(compile|test)' || true
+          ./gradlew --no-daemon --stacktrace assembleDebug testDebugUnitTest -PnoShots 2>&1 | tee build.log | grep -E '^e: |error:|warning:.*deprecat|FAILED|BUILD|Test.*FAILED|Exception|    at app\.nimbus|> Task :app:(compile|test)' || true
           grep -q 'BUILD SUCCESSFUL' build.log || { echo "::error::Android build failed"; grep -E '^e: ' build.log | head -60 | while read -r l; do echo "::error::$l"; done; tail -60 build.log; exit 1; }
 
       - name: Render screenshots of the real screens (Robolectric + Roborazzi)
         continue-on-error: true
         run: |
-          ./gradlew --no-daemon testDebugUnitTest -PonlyShots 2>&1 | tee shots.log | grep -E 'ScreenshotTest|FAILED|BUILD|Exception' | head -80 || true
+          ./gradlew --no-daemon testDebugUnitTest -PonlyShots 2>&1 | tee shots.log | grep -E 'ScreenshotTest|FAILED|BUILD|Exception|    at app\.nimbus|Caused by' | head -120 || true
           ls -la app/build/outputs/roborazzi 2>/dev/null || true
 
       - name: Publish the screenshots to the ci/android-screenshots branch (easy to view and diff)
