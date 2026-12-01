@@ -2963,7 +2963,7 @@ def hero_candidates(page="home", limit=20, _building=False):
     ranked = ranked[:limit + 10]
 
     def check(x):
-        d = catalog_details("tv" if x["type"] == "show" else "movie", x["tmdbId"])
+        d = catalog_details("show" if x["type"] == "show" else "movie", x["tmdbId"])   # "show", not "tv": catalog_details treats anything else as a film
         if not d.get("trailers") or not d.get("heroImage") or d.get("released") is False:
             return None
         out = dict(x)
