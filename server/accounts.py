@@ -22,7 +22,7 @@ from pathlib import Path
 ROLES = ("owner", "coowner", "admin", "member")   # highest rank first
 _RANK = {"owner": 3, "coowner": 2, "admin": 1, "member": 0}
 PERMS = ("canAddToServer", "canDeleteFromServer", "canManageUsers")
-MAX_PROFILES_PER_ACCOUNT = 15
+MAX_PROFILES_PER_ACCOUNT = 10
 TOKEN_COOKIE = "nimbus_token"
 MAX_USERS = 50
 MAX_DEVICES_PER_USER = 30

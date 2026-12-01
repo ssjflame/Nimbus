@@ -686,7 +686,7 @@ scrypt password hashes, devices with sha256 token hashes, pending invites, the s
   never applies below co-owner. The owner always has everything.
 - `can_manage` (library edits, uploads, settings) = `canAddToServer`. Prowlarr endpoints = this computer, or any
   signed-in user with `canAddToServer` (same-site or native requests only).
-- Up to 15 profiles per account.
+- Up to 10 profiles per account.
 - A damaged `accounts.json` falls back to `accounts.json.bak`; with neither, other devices get `503` (never open access)
   and this computer can run setup again.
 - For other server modules: `accounts.current_user(h)`, `accounts_active(h)`, `rank(user)`, `perms(user)`,
