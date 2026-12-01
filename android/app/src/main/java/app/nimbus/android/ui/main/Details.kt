@@ -77,6 +77,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     var requested by remember(t0.id) { mutableStateOf<String?>(null) }
     var requestRow by remember(t0.id) { mutableStateOf<kotlinx.serialization.json.JsonObject?>(null) }
     var sendTo by remember(t0.id) { mutableStateOf<List<kotlinx.serialization.json.JsonObject>?>(null) }
+    var reqTargets by remember(t0.id) { mutableStateOf<List<kotlinx.serialization.json.JsonObject>?>(null) }
     var cancelling by remember(t0.id) { mutableStateOf(false) }
     var cancelError by remember(t0.id) { mutableStateOf<String?>(null) }
     var askDownload by remember(t0.id) { mutableStateOf<List<DownloadItem>?>(null) }   // always confirmed first: what, how big, how much room
@@ -113,6 +114,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
         val id = t.tmdbId ?: return@LaunchedEffect
         extra = try { api?.details(t.type, id) } catch (e: Exception) { null }
         if (t.isShow && t.episodes.isNotEmpty()) missing = try { api?.missing(t.id) } catch (e: Exception) { null }
+        if (!t.available) reqTargets = try { api?.requestTargets() ?: emptyList() } catch (e: Exception) { emptyList() }   // ready before Request is pressed
         if (requested == null) try {
             api?.requests()?.firstOrNull { it["tmdbId"].int() == id && ((it.s("kind") ?: t.type) == "show") == t.isShow && it["mine"].bool() && it.s("status") != "cancelled" }?.let { requestRow = it; requested = requestStatusLabel(it.s("status")).let { l -> if (l == "Waiting") "Requested" else l } }
         } catch (e: Exception) { }
@@ -171,9 +173,12 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 // not on the server: asking for it is the main action
                 val can = t.tmdbId != null && requested == null
                 WideButton(requested ?: if (t.released) "Request this title" else "Request when it's out", if (requested != null) Icons.Filled.Check else Icons.Outlined.NotificationsNone, can, if (layout.compact) Modifier.fillMaxWidth() else Modifier.width(300.dp), enabled = can) {
-                    scope.launch {
+                    val known = reqTargets
+                    if (known != null) { if (known.size > 1) sendTo = known else sendRequest(null) }   // linked servers too: pick where it goes
+                    else scope.launch {
                         val ts = try { api?.requestTargets() ?: emptyList() } catch (e: Exception) { emptyList() }
-                        if (ts.size > 1) sendTo = ts else sendRequest(null)   // linked servers too: pick where it goes
+                        reqTargets = ts
+                        if (ts.size > 1) sendTo = ts else sendRequest(null)
                     }
                 }
                 if (requestRow != null && requestOpen(requestRow?.s("status"))) {
