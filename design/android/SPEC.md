@@ -65,3 +65,40 @@ Scaffold (edge-to-edge), TopBar (transparent to solid), BottomBar A/B, NavRail, 
 - Player: landscape on phones; tablets and unfolded foldables may rotate. Subtitles / Audio / Quality open as a narrow right-side panel (280dp). Episodes opens a 320dp right-side panel: season dropdown, then thumbnail, title, "E3 · 23 min", two-line synopsis, download icon; the current episode is highlighted.
 - Wide film details: backdrop (320dp), title, meta, Play + Download side by side, synopsis, Collection (Previous / Next), a two-column credits block (Directed by / Cast / Genres / Language), then the More like this grid.
 - Remote / keyboard in the player: left/right seek (faster while held), OK or Play/Pause toggles, up/down show the controls, Back closes a panel, then hides the controls, then leaves.
+
+
+## Motion (v3)
+One system, implemented in `ui/Motion.kt`. Quick and quiet: 150–300 ms, never bouncy, and everything stands still when
+Settings → Advanced → Reduce motion is on.
+
+| Token | Duration | Used for |
+|---|---|---|
+| `Motion.Fast` | 150 ms | press states, bottom-bar selection (icon + label colour glide, icon grows 8%) |
+| `Motion.Base` | 220 ms | content arriving: fade + 28 px rise (`Appear`) on tab changes, sub-pages, details (40 px) |
+| `Motion.Slow` | 300 ms | panels and sheets sliding in, storage bars filling (600 ms count-up) |
+
+- Press: cards give 4% under the finger on a critically damped spring (`Modifier.pressScale`), no overshoot.
+- Loading: placeholders get a soft light sweep (`Modifier.shimmer`), 1.2 s loop, instead of pulsing.
+- Welcome: wordmark fades and scales in (1.1 s), copy and buttons rise 0.5 s later; the poster wall drifts very slowly.
+- Not yet built: a true shared-element move from a card's artwork into the details backdrop (Compose `SharedTransitionLayout`);
+  today details arrive with `Appear`.
+
+## Sizing (v3)
+Buttons are 50 dp high, 12 dp corners, 16 sp semibold labels and never wider than 360 dp (centred on wide phones and
+unfolded screens). Onboarding pages are a 420 dp column from the top: back arrow + small wordmark, title, helper text,
+inputs, actions. The six code boxes size themselves to the width (34–50 dp each, 8 dp gaps), so they fit a 360 dp phone.
+
+## Nimbus on this device (standalone, v1)
+Welcome offers **Set up Nimbus on this device** and **Connect to a device**. Standalone needs no computer:
+- The user picks folders (system folder picker); `local/LocalLibrary` scans them and names films and episodes with
+  `local/NameParser` (the essentials of the server's rules; unit-tested).
+- An optional TMDB key (the user's own, kept on the device) adds posters, descriptions and episode names. Without one,
+  cards show the file-name title over a frame taken from the video.
+- Profiles, progress, ratings and lists live on the device (the same `SyncEngine` store, never synced).
+- **The seam:** `local/LocalServer` answers the real Nimbus API on `127.0.0.1` (token-protected), so every screen, the image
+  loader and the player are unchanged. The embedded Rust core (server-rs built for Android) will listen on that same
+  loopback API instead of `LocalServer`/`LocalLibrary`, and bring linking, sharing this device's library and the catalogue.
+- Storage: the setup page, Downloads and You → Library show free space, warn under 10 GB, and TV boxes default to
+  "Don't store downloads on this device".
+- You → Library on this device: folders, Scan again, TMDB key, storage, and "Connect to another device instead" (keeps
+  everything; the first screen then offers "Open my library on this device").

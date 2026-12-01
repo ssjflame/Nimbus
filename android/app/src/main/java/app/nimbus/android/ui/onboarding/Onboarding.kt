@@ -88,6 +88,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import app.nimbus.android.ui.Avatar
+import app.nimbus.android.ui.StorageInfo
+import app.nimbus.android.ui.main.PinDialog
+import app.nimbus.android.ui.main.NumberPad
 import app.nimbus.android.ui.QuietButton
 import app.nimbus.android.ui.Wordmark
 import app.nimbus.android.ui.app
@@ -96,7 +99,7 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
 
-private enum class Step { Welcome, Connect, SignIn }
+private enum class Step { Welcome, Connect, SignIn, Local }
 
 /** Soft glow behind the onboarding screens (two blurred-looking radial gradients, no bitmap needed). */
 @Composable
@@ -142,9 +145,9 @@ private suspend fun tryServers(app: NimbusApp, urls: List<String>, fingerprint: 
 }
 
 @Composable
-fun Onboarding(pendingLink: PairLink?, onLinkUsed: () -> Unit, startAt: Int = 0) {
+fun Onboarding(pendingLink: PairLink?, startAt: Int = 0, onLinkUsed: () -> Unit) {
     val app = app()
-    var step by rememberSaveable { mutableStateOf(Step.values()[startAt.coerceIn(0, 2)]) }      // startAt: screenshots open straight on Connect / Sign in
+    var step by rememberSaveable { mutableStateOf(Step.values()[startAt.coerceIn(0, 3)]) }      // startAt: screenshots open straight on Connect / Sign in
     var address by rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -160,7 +163,11 @@ fun Onboarding(pendingLink: PairLink?, onLinkUsed: () -> Unit, startAt: Int = 0)
     LaunchedEffect(pendingLink) { if (pendingLink != null) { step = Step.Connect; onLinkUsed(); claim(pendingLink) } }
     BackHandler(step != Step.Welcome) { step = if (step == Step.SignIn) Step.Connect else Step.Welcome; error = null }
 
-    if (step == Step.Welcome) { WelcomeScreen(onConnect = { step = Step.Connect }); return }
+    if (step == Step.Welcome) {
+        // someone who already set this phone up (and then connected elsewhere) goes straight back to their library
+        WelcomeScreen(onLocal = { if (app.local.folders.isNotEmpty()) app.startStandalone() else step = Step.Local }, hasLocal = app.local.folders.isNotEmpty(), onConnect = { step = Step.Connect })
+        return
+    }
     Backdrop {
         BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
             val tall = maxHeight > 700.dp
@@ -176,6 +183,7 @@ fun Onboarding(pendingLink: PairLink?, onLinkUsed: () -> Unit, startAt: Int = 0)
                         onSignIn = { step = Step.SignIn; error = null },
                     )
                     Step.SignIn -> SignIn(address = address, onAddress = { address = it }, onBack = { step = Step.Connect; error = null })
+                    Step.Local -> SetupLocal(onBack = { step = Step.Welcome })
                 }
             }
         }
@@ -210,7 +218,7 @@ private fun PosterWall() {
 
 /** First screen: the wordmark is the hero, centred over the drifting wall; one line of copy; the buttons rise in last. */
 @Composable
-fun WelcomeScreen(onConnect: () -> Unit) {
+fun WelcomeScreen(onLocal: () -> Unit = {}, hasLocal: Boolean = false, onConnect: () -> Unit) {
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
     val fade by animateFloatAsState(if (shown) 1f else 0f, tween(1100), label = "fade")
@@ -227,9 +235,11 @@ fun WelcomeScreen(onConnect: () -> Unit) {
             Text("Your films and shows. Your server.", color = Nimbus.Text.copy(alpha = 0.9f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.graphicsLayer { alpha = late })
             Spacer(Modifier.weight(1.25f))
             Column(Modifier.widthIn(max = 420.dp).graphicsLayer { translationY = rise; alpha = late }, horizontalAlignment = Alignment.CenterHorizontally) {
-                PrimaryButton("Connect to a server", Modifier.fillMaxWidth(), onClick = onConnect)
+                PrimaryButton(if (hasLocal) "Open my library on this device" else "Set up Nimbus on this device", Modifier.fillMaxWidth(), onClick = onLocal)
+                Spacer(Modifier.height(12.dp))
+                QuietButton("Connect to a device", Modifier.fillMaxWidth(), onClick = onConnect)
                 Spacer(Modifier.height(14.dp))
-                Text("New here? Install Nimbus on a computer first and set it up as your server.", color = Nimbus.Dim, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
+                Text("Use the films and shows on this device, or connect to a computer or NAS that has your library.", color = Nimbus.Dim, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier.height(28.dp))
         }
@@ -326,6 +336,11 @@ private fun Connect(
         Spacer(Modifier.height(12.dp))
     }
     CodeBoxes(code, { code = it; onError(null) }, ::submit)
+    if (remember { ctx.packageManager.hasSystemFeature("android.software.leanback") }) {
+        // TV: an on-screen keyboard is clumsy with a remote, so the digits are right here
+        Spacer(Modifier.height(18.dp))
+        NumberPad(onDigit = { d -> if (code.length < 6) { code += d; onError(null) } }, onDelete = { code = code.dropLast(1) }, onDone = if (code.length == 6) ::submit else null, keySize = 46)
+    }
     Spacer(Modifier.height(22.dp))
     if (found.isNotEmpty()) {
         found.forEach { s ->
@@ -405,6 +420,52 @@ private fun SignIn(address: String, onAddress: (String) -> Unit, onBack: () -> U
     TextButton(onClick = { useInvite = !useInvite; error = null }) { Text(if (useInvite) "I already have an account" else "I have an invite code", color = Nimbus.Sky) }
 }
 
+/**
+ * "Set up Nimbus on this device": pick the folders the films and shows are in. Nothing leaves the device.
+ * A TMDB key is optional: with one, Nimbus fetches posters and descriptions; without, it names things from the files.
+ */
+@Composable
+fun SetupLocal(onBack: () -> Unit) {
+    val app = app()
+    val scope = rememberCoroutineScope()
+    var folders by remember { mutableStateOf(app.local.folders) }
+    var key by rememberSaveable { mutableStateOf(app.local.tmdbKey) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val pick = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) { app.local.addFolder(uri); folders = app.local.folders; error = null }
+    }
+    Header("Set up Nimbus on this device", "Choose the folders your films and shows are in. Everything stays on this device.", onBack)
+    folders.forEach { f ->
+        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(Nimbus.Surface).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(app.local.folderName(f), Modifier.weight(1f).padding(vertical = 14.dp), color = Nimbus.Text, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            TextButton(onClick = { app.local.removeFolder(f); folders = app.local.folders }) { Text("Remove", color = Nimbus.Dim) }
+        }
+    }
+    QuietButton(if (folders.isEmpty()) "Choose a folder" else "Add another folder", Modifier.fillMaxWidth()) {
+        try { pick.launch(null) } catch (e: Exception) { error = "This device has no folder picker. Connect to another device instead." }
+    }
+    Spacer(Modifier.height(20.dp))
+    StorageInfo()
+    Spacer(Modifier.height(20.dp))
+    Field(key, { key = it; error = null }, "TMDB key (optional)", imeAction = ImeAction.Done)
+    Spacer(Modifier.height(6.dp))
+    Text("Adds posters, descriptions and episode names. It's free: themoviedb.org → Settings → API → copy the \"API Key\". Without one, Nimbus uses the file names and a frame from each video.", color = Nimbus.Dim, fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center)
+    ErrorText(error)
+    Spacer(Modifier.height(20.dp))
+    PrimaryButton("Start watching", Modifier.fillMaxWidth(), enabled = folders.isNotEmpty(), busy = busy) {
+        busy = true; error = null
+        scope.launch {
+            val problem = if (key.isBlank()) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.local.checkKey(key) }
+            if (problem != null) { error = problem; busy = false; return@launch }
+            app.local.tmdbKey = key
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.startStandalone() }
+            busy = false
+        }
+    }
+    if (folders.isEmpty()) Text("Choose at least one folder to continue.", color = Nimbus.Faint, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+}
+
 private val AvatarColors = listOf(Color(0xFF4F7BFF), Color(0xFF3DDC84), Color(0xFFFFB020), Color(0xFFE5484D), Color(0xFF7B5CFF), Color(0xFF38C6F4), Color(0xFFFF7AB6), Color(0xFF9AA6BC))
 
 /** "Who's watching?" — wraps into centred rows, so the full 10 profiles never run off any screen. */
@@ -460,7 +521,7 @@ fun ProfilePicker() {
     WhoIsWatching(profiles, error, { p -> avatarUrl(app, avatars, p) }, onPick = { p -> if (!pinBusy) pick(p) },
         onRetry = { scope.launch { load() } }, onSignOut = { scope.launch { app.api?.logout(); app.session.signOut() } })
     pinFor?.let { p ->
-        app.nimbus.android.ui.main.PinDialog(
+        PinDialog(
             "Enter the PIN", "This device is locked to a profile with a PIN. Enter it to switch to ${p.name}.", pinError, pinBusy,
             onSubmit = { pick(p, it) }, onCancel = { pinFor = null; pinError = null },
         )

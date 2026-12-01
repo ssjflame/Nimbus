@@ -30,7 +30,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val app = application as NimbusApp
-        lifecycleScope.launch { app.session.load(); loaded = true }
+        lifecycleScope.launch { app.session.load(); kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.ensureLocal() }; loaded = true }
         handle(intent)
         setContent {
             NimbusTheme {

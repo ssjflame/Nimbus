@@ -127,6 +127,7 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
         "advanced" -> AdvancedPage(back)
         "account" -> AccountPage(back)
         "profile" -> ProfileEditPage(back)
+        "library" -> LocalLibraryPage(back)
         else -> Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) {
             val ratings = remember(data.version) { app.sync?.keys("rating/")?.size ?: 0 }
             Column(Modifier.fillMaxWidth().padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -136,7 +137,7 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                     Text(s.profileName ?: "You", style = MaterialTheme.typography.titleLarge, color = Nimbus.Text)
                     if (s.profileKids) { Spacer(Modifier.width(8.dp)); KidsBubble() }
                 }
-                Text(listOfNotNull(s.userName, s.serverName).joinToString("  ·  "), color = Nimbus.Faint, fontSize = 13.sp)
+                Text(listOfNotNull(s.userName?.ifBlank { null }, s.serverName).joinToString("  ·  "), color = Nimbus.Faint, fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Switch profile", color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
@@ -147,15 +148,16 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
             }
             Group {
                 Item(Icons.Outlined.StarBorder, "My ratings", if (ratings > 0) "$ratings" else null) { page = "ratings" }
-                Hairline()
-                Item(Icons.Outlined.NotificationsNone, "Requests") { page = "requests" }
+                if (!s.standalone) { Hairline(); Item(Icons.Outlined.NotificationsNone, "Requests") { page = "requests" } }
             }
             Group("This device") {
                 Item(Icons.Outlined.Palette, "Appearance") { page = "appearance" }
                 Hairline()
                 Item(Icons.Outlined.Tune, "Advanced") { page = "advanced" }
             }
-            Group("Account") {
+            if (s.standalone) Group("Library") {
+                Item(Icons.Outlined.Devices, "Library on this device", if (app.local.scanning) "Scanning…" else "${app.local.titles.size} titles") { page = "library" }
+            } else Group("Account") {
                 Item(Icons.Outlined.Devices, "Devices") { page = "devices" }
                 Hairline()
                 Item(Icons.Outlined.Person, "Account & server", if (s.fingerprint != null) "Encrypted" else "Home network") { page = "account" }
@@ -278,6 +280,9 @@ private fun AdvancedPage(onBack: () -> Unit) {
         }
         Group("Downloads") {
             Toggle("Download on Wi-Fi only", null, s.flag("wifiOnly", true)) { flag("wifiOnly", it) }
+            Hairline()
+            val tvBox = LocalContext.current.packageManager.hasSystemFeature("android.software.leanback")
+            Toggle("Don't store downloads on this device", "On by default on TV boxes, which have little storage.", s.flag("noDownloads", tvBox)) { flag("noDownloads", it) }
         }
         Group("Interface") {
             Toggle("Reduce motion", "Turns off the drifting backgrounds and scale effects.", s.flag("reduceMotion", false)) { flag("reduceMotion", it) }
@@ -350,5 +355,65 @@ private fun AccountPage(onBack: () -> Unit) {
             }) { Text("Delete account", color = if (ok) Nimbus.Red else Nimbus.Dim) }
         },
         dismissButton = { TextButton(onClick = { delete = false }) { Text("Cancel") } },
+    )
+}
+
+
+/** You → Library on this device (only in "Nimbus on this device" mode): folders, rescan, the optional TMDB key, storage. */
+@Composable
+private fun LocalLibraryPage(onBack: () -> Unit) {
+    val app = app()
+    val scope = rememberCoroutineScope()
+    @Suppress("UNUSED_VARIABLE") val v = app.libraryVersion.value        // redraw when a scan finishes
+    var folders by remember { mutableStateOf(app.local.folders) }
+    var key by remember { mutableStateOf(app.local.tmdbKey) }
+    var note by remember { mutableStateOf<String?>(null) }
+    var leave by remember { mutableStateOf(false) }
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) { app.local.addFolder(uri); folders = app.local.folders; app.rescanLocal() }
+    }
+    SubPage("Library on this device", onBack) {
+        Group("Folders") {
+            folders.forEachIndexed { i, f ->
+                if (i > 0) Hairline()
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(app.local.folderName(f), Modifier.weight(1f).padding(vertical = 16.dp), color = Nimbus.Text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = { app.local.removeFolder(f); folders = app.local.folders; app.rescanLocal() }) { Text("Remove", color = Nimbus.Dim) }
+                }
+            }
+            if (folders.isNotEmpty()) Hairline()
+            Item(Icons.Filled.Refresh, "Add a folder") { try { pick.launch(null) } catch (e: Exception) { note = "This device has no folder picker." } }
+        }
+        Text(if (app.local.scanning) "Looking through your folders…" else "${app.local.titles.size} films and shows found. Removing a folder here never deletes its files.", Modifier.padding(horizontal = 20.dp, vertical = 10.dp), color = Nimbus.Faint, fontSize = 12.sp)
+        Group {
+            Item(Icons.Filled.Refresh, "Scan again", if (app.local.scanning) "Scanning…" else null) { if (!app.local.scanning) app.rescanLocal() }
+        }
+        Group("Artwork and descriptions") {
+            Column(Modifier.padding(16.dp)) {
+                OutlinedTextField(value = key, onValueChange = { key = it; note = null }, singleLine = true, label = { Text("TMDB key (optional)") }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                Text("Free at themoviedb.org → Settings → API → \"API Key\". Without one, Nimbus uses the file names and a frame from each video.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
+                Spacer(Modifier.height(10.dp))
+                Text(if (key.trim() == app.local.tmdbKey) "Saved" else "Save key", color = if (key.trim() == app.local.tmdbKey) Nimbus.Faint else Nimbus.Sky, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable(enabled = key.trim() != app.local.tmdbKey) {
+                        scope.launch {
+                            val problem = if (key.isBlank()) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.local.checkKey(key) }
+                            if (problem != null) note = problem else { app.local.tmdbKey = key; key = app.local.tmdbKey; note = if (key.isEmpty()) "Key removed." else "Key saved. Fetching artwork…"; app.rescanLocal() }
+                        }
+                    }.padding(horizontal = 4.dp, vertical = 6.dp))
+                if (note != null) Text(note ?: "", color = Nimbus.Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+        Group("Storage") { StorageInfo(Modifier.padding(16.dp)) }
+        Group {
+            Item(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Connect to another device instead") { leave = true }
+        }
+        Text("Your folders, profiles and progress on this device are kept, and you can come back to them from the first screen.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp)
+    }
+    if (leave) AlertDialog(
+        onDismissRequest = { leave = false }, containerColor = Nimbus.SurfaceHigh,
+        title = { Text("Connect to another device?") }, text = { Text("Nimbus goes back to the first screen so you can connect to a computer or NAS. Nothing on this device is removed.") },
+        confirmButton = { TextButton(onClick = { leave = false; app.session.signOut() }) { Text("Continue", color = Nimbus.Sky) } },
+        dismissButton = { TextButton(onClick = { leave = false }) { Text("Cancel") } },
     )
 }

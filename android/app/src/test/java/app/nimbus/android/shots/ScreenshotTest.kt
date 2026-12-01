@@ -39,6 +39,8 @@ import app.nimbus.android.ui.player.PlayerOverlay
 import app.nimbus.android.ui.player.PlayerUiState
 import app.nimbus.android.data.QualityOption
 import app.nimbus.android.ui.main.NumberPad
+import app.nimbus.android.ui.main.ProfileEditPreview
+import app.nimbus.android.ui.onboarding.SetupLocal
 import app.nimbus.android.ui.main.PinDialog
 import app.nimbus.android.ui.onboarding.Onboarding
 import app.nimbus.android.ui.player.TrackOption
@@ -196,15 +198,15 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi") fun tv_01_home() = shot("tv_01_home") { MainShell(WindowSizeClass.calculateFromSize(DpSize(960.dp, 540.dp))) }
 
     // ---- onboarding at three widths (small phone, large phone, unfolded): buttons and code boxes must look composed on all of them
-    @Test @Config(qualifiers = "w360dp-h800dp-420dpi") fun phone_12_connect_small() = shot("phone_12_connect_360") { Onboarding(null, { }, startAt = 1) }
-    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_13_connect() = shot("phone_13_connect") { Onboarding(null, { }, startAt = 1) }
-    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_14_sign_in() = shot("phone_14_sign_in") { Onboarding(null, { }, startAt = 2) }
-    @Test @Config(qualifiers = "w840dp-h900dp-420dpi") fun fold_04_connect() = shot("fold_04_connect_unfolded") { Onboarding(null, { }, startAt = 1) }
+    @Test @Config(qualifiers = "w360dp-h800dp-420dpi") fun phone_12_connect_small() = shot("phone_12_connect_360") { Onboarding(null, startAt = 1) { } }
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_13_connect() = shot("phone_13_connect") { Onboarding(null, startAt = 1) { } }
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_14_sign_in() = shot("phone_14_sign_in") { Onboarding(null, startAt = 2) { } }
+    @Test @Config(qualifiers = "w840dp-h900dp-420dpi") fun fold_04_connect() = shot("fold_04_connect_unfolded") { Onboarding(null, startAt = 1) { } }
     @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_15_pin() = shot("phone_15_pin") {
         WhoIsWatching(profiles, null, { null }, { }, { }, { })
         PinDialog("Enter the PIN", "This device is locked to a profile with a PIN. Enter it to switch to Mara.", null, false, { }, { })
     }
-    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_16_edit_profile() = shot("phone_16_edit_profile") { app.nimbus.android.ui.main.ProfileEditPreview() }
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_16_edit_profile() = shot("phone_16_edit_profile") { ProfileEditPreview() }
     @Test @Config(qualifiers = "w915dp-h412dp-land-420dpi") fun phone_17_player_quality() = shot("phone_17_player_quality") {
         FakeVideo { PlayerOverlay(playerState.apply {
             qualities = listOf(QualityOption("original", "Original", "", true), QualityOption("1080p", "1080p", "6.2 Mbit/s", false), QualityOption("720p", "720p", "3.1 Mbit/s", false), QualityOption("480p", "480p", "1.3 Mbit/s", false), QualityOption("saver", "Data saver", "1.4 Mbit/s", false))
@@ -214,4 +216,5 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi") fun tv_04_number_pad() = shot("tv_04_number_pad") {
         androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF0B0E14)), contentAlignment = androidx.compose.ui.Alignment.Center) { NumberPad({ }, { }, { }) }
     }
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_18_setup_local() = shot("phone_18_setup_on_this_device") { Onboarding(null, startAt = 3) { } }
 }
