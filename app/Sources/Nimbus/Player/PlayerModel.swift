@@ -67,6 +67,10 @@ final class PlayerModel: ObservableObject {
     /// Black bars burned into the image (e.g. a 2.39:1 film in a 16:9 file), detected once per file.
     private var encodedCrop: BarDetector.Crop?
     private var currentFile: URL?
+    /// Burned-in bar detection for the current item: cache lookup at once, ffmpeg only after ~10 s of smooth
+    /// playback (so it never competes with mpv while the file is opening). Cancelled on close / next item.
+    private var barsTask: Task<Void, Never>?
+    private var barsStatus = "–"
 
     // UI
     @Published var controlsVisible = true { didSet { if controlsVisible != oldValue { updateSubtitlePosition() } } }
@@ -158,6 +162,9 @@ final class PlayerModel: ObservableObject {
         externalSubOffsets = [:]
         encodedCrop = nil
         currentFile = nil
+        barsTask?.cancel(); barsTask = nil
+        BarDetector.cancelAll()
+        barsStatus = "–"
         mpv?.set("video-crop", "")
         pausedForCache = false
         atEnd = false
@@ -229,7 +236,6 @@ final class PlayerModel: ObservableObject {
             updateHDRLabel()
             refreshVideoAspect()
             applyViewMode(Self.savedViewMode(for: request.titleId), announce: false, remember: false)
-            detectEncodedBars()
         default:
             break
         }
@@ -244,6 +250,7 @@ final class PlayerModel: ObservableObject {
             refreshTracks()
             updateHDRLabel()
             refreshVideoAspect()
+            scheduleBarDetection()
         case .tracksChanged:
             refreshTracks()
         case .endFile(let eof, let error):
@@ -252,6 +259,8 @@ final class PlayerModel: ObservableObject {
                 return
             }
             if eof { atEnd = true; updateSleepGuard(); finishedItem() }
+        case .playbackRestart:
+            break
         case .shutdown:
             break
         }
@@ -771,11 +780,20 @@ final class PlayerModel: ObservableObject {
         }
     }
 
+    /// Read on mpv's queue (a synchronous get on the main thread could wait on a busy mpv core and freeze the UI).
     private func updateHDRLabel() {
         guard hdrLabel == nil || hdrLabel?.isEmpty == true, let mpv else { return }
-        let primaries = mpv.getString("video-params/primaries") ?? ""
-        let gamma = mpv.getString("video-params/gamma") ?? ""
-        let h = Int(mpv.getString("video-params/h") ?? "") ?? 0
+        let itemId = item.id
+        mpv.readStrings(["video-params/primaries", "video-params/gamma", "video-params/h"]) { [weak self] v in
+            guard let self, self.item.id == itemId else { return }
+            func val(_ k: String) -> String { v[k].flatMap { $0 == "–" ? nil : $0 } ?? "" }
+            self.applyHDRLabel(primaries: val("video-params/primaries"), gamma: val("video-params/gamma"),
+                               h: Int(val("video-params/h")) ?? 0)
+        }
+    }
+
+    private func applyHDRLabel(primaries: String, gamma: String, h: Int) {
+        guard hdrLabel == nil || hdrLabel?.isEmpty == true else { return }
         let res = h >= 1600 ? "4K" : h >= 1000 ? "1080p" : h >= 700 ? "720p" : (h > 0 ? "\(h)p" : nil)
         let hdr: String? = gamma == "pq" ? "HDR10" : gamma == "hlg" ? "HLG" : (primaries == "bt.2020" ? "Wide colour" : nil)
         let label = [res, hdr].compactMap { $0 }.joined(separator: " · ")
@@ -864,27 +882,56 @@ final class PlayerModel: ObservableObject {
         UserDefaults.standard.set(all, forKey: viewModesKey)
     }
 
-    /// Files on this Mac (or the Drive mount) are sampled once with ffmpeg's cropdetect; if every sample agrees on
-    /// black bars burned into the picture, mpv crops them (`video-crop`) so Fit uses the whole screen width and the
-    /// subtitles sit in the bars area. Films with changing aspect (IMAX scenes) never get cropped.
-    private func detectEncodedBars() {
-        guard let file = currentFile, file.isFileURL else { return }
+    /// Burned-in black bars (a 2.39:1 film encoded in a 16:9 frame): if every sample agrees, mpv crops them
+    /// (`video-crop`, display-only) so Fit uses the whole screen width and subtitles sit in the bars area.
+    /// Films with changing aspect (IMAX scenes) never get cropped.
+    ///
+    /// Cost control (this used to freeze/starve playback): a cached answer is applied immediately for any file;
+    /// a fresh ffmpeg scan only runs for files on this Mac's own disk (never the Drive mount or HTTP), only after
+    /// ~10 s of uninterrupted playback, at background priority, one at a time, and it's killed on close / next item.
+    private func scheduleBarDetection() {
+        barsTask?.cancel()
+        guard let file = currentFile, file.isFileURL, let mpv else { barsStatus = "skipped (streamed)"; return }
         let itemId = item.id
-        mpv?.readStrings(["video-params/w", "video-params/h", "duration"]) { [weak self] v in
-            guard let self, self.item.id == itemId else { return }
+        let isRemote = sourceKind != .localFile
+        barsStatus = "checking cache"
+        barsTask = Task { [weak self] in
+            if let hit = await BarDetector.cached(path: file.path) {
+                guard let self, !Task.isCancelled, self.item.id == itemId else { return }
+                self.barsStatus = hit == nil ? "cached: none" : "cached: \(hit!.mpvValue)"
+                if let crop = hit { self.applyDetectedCrop(crop, announce: false) }
+                return
+            }
+            if isRemote { self?.barsStatus = "skipped (Drive, not cached)"; return }
+            // Wait for ~10 s of smooth playback (playing, not buffering/seeking); any hiccup restarts the count.
+            var stable = 0
+            while stable < 10 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, !Task.isCancelled, !self.closed, self.item.id == itemId else { return }
+                let smooth = !self.paused && !self.buffering && !self.atEnd && self.position > 0
+                stable = smooth ? stable + 1 : 0
+                self.barsStatus = "waiting for steady playback (\(stable)/10 s)"
+            }
+            guard let self, !Task.isCancelled else { return }
+            let v: [String: String] = await withCheckedContinuation { cont in mpv.readStrings(["video-params/w", "video-params/h", "duration"]) { cont.resume(returning: $0) } }
             let w = Int(v["video-params/w"] ?? "") ?? 0
             let h = Int(v["video-params/h"] ?? "") ?? 0
             let dur = Double(v["duration"] ?? "") ?? self.duration
-            guard w > 0, h > 0, dur > 120 else { return }
-            Task { [weak self] in
-                let crop = await BarDetector.cachedOrDetect(path: file.path, width: w, height: h, duration: dur)
-                guard let self, self.item.id == itemId, let crop else { return }
-                self.encodedCrop = crop
-                self.applyCrop()
-                self.updateSubtitlePosition()
-                if self.viewMode != .original { self.showOSD("Black bars hidden — Z to change") }
-            }
+            guard !Task.isCancelled, self.item.id == itemId, w > 0, h > 0, dur > 120 else { self.barsStatus = "skipped (short/unknown)"; return }
+            self.barsStatus = "scanning (background)"
+            let started = Date()
+            let crop = await BarDetector.cachedOrDetect(path: file.path, width: w, height: h, duration: dur, isRemote: false)
+            guard !Task.isCancelled, !self.closed, self.item.id == itemId else { return }
+            self.barsStatus = String(format: "scanned in %.0f s: %@", Date().timeIntervalSince(started), crop?.mpvValue ?? "none / gave up")
+            if let crop { self.applyDetectedCrop(crop, announce: true) }
         }
+    }
+
+    private func applyDetectedCrop(_ crop: BarDetector.Crop, announce: Bool) {
+        encodedCrop = crop
+        applyCrop()
+        updateSubtitlePosition()
+        if announce, viewMode != .original { showOSD("Black bars hidden — Z to change") }
     }
 
     // MARK: progress (→ Nimbus web page → server, exactly like the web player)
@@ -914,6 +961,8 @@ final class PlayerModel: ObservableObject {
         countdownTimer?.invalidate()
         markerTask?.cancel()
         loadTask?.cancel()
+        barsTask?.cancel()
+        BarDetector.cancelAll()
         mpv?.shutdown()
         mpv = nil
         bridge?.sendClosed(titleId: request.titleId, lastItem: item)

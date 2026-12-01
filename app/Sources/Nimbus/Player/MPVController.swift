@@ -16,6 +16,8 @@ final class MPVController: @unchecked Sendable {
         case fileLoaded
         case endFile(eof: Bool, error: String?)
         case tracksChanged
+        /// Playback (re)started after a load or seek: the first frame of a new file is on screen.
+        case playbackRestart
         case shutdown
     }
 
@@ -51,6 +53,14 @@ final class MPVController: @unchecked Sendable {
             ("target-colorspace-hint", "yes"),       // HDR10 / HLG / Dolby Vision → macOS EDR on the XDR display
             ("hdr-compute-peak", "auto"),
             ("video-sync", "display-resample"),
+            // Fit = perfectly centred: no alignment offset and no reserved margins (the SwiftUI controls overlay the
+            // picture, they never shrink it). Equal bars top and bottom for a 2.39:1 film in a 16:10 window.
+            ("video-align-x", "0"),
+            ("video-align-y", "0"),
+            ("video-margin-ratio-left", "0"),
+            ("video-margin-ratio-right", "0"),
+            ("video-margin-ratio-top", "0"),
+            ("video-margin-ratio-bottom", "0"),
             ("interpolation", "no"),
             ("keep-open", "yes"),                    // stay on the last frame so we can show "Next episode"
             ("idle", "yes"),
@@ -109,12 +119,18 @@ final class MPVController: @unchecked Sendable {
         observe("sid", MPV_FORMAT_NONE)
         observe("video-params/primaries", MPV_FORMAT_NONE)
 
+        // The callback holds a +1 reference that `shutdown` releases only after mpv is destroyed, so a wakeup that
+        // races the teardown can never touch a freed controller.
+        let retained = Unmanaged.passRetained(self)
+        callbackRef = retained
         mpv_set_wakeup_callback(h, { ctx in
             guard let ctx else { return }
             let me = Unmanaged<MPVController>.fromOpaque(ctx).takeUnretainedValue()
             me.queue.async { me.drainEvents() }
-        }, Unmanaged.passUnretained(self).toOpaque())
+        }, retained.toOpaque())
     }
+
+    private var callbackRef: Unmanaged<MPVController>?
 
     /// Spatial Audio: mpv's AVFoundation output (AVSampleBufferAudioRenderer) gets the full multichannel PCM and
     /// macOS virtualises it on MacBook speakers / AirPods. Off: CoreAudio, mixed to whatever the device has.
@@ -130,6 +146,9 @@ final class MPVController: @unchecked Sendable {
 
     // MARK: commands / properties (any thread)
 
+    // Everything callable from the main thread is ASYNC: mpv copies the arguments immediately and runs them on its
+    // core thread, so the UI can never freeze waiting for mpv (it used to, while a file on the Drive mount was still
+    // opening and the core was busy). Results/errors aren't needed by the callers.
     func command(_ args: [String]) {
         guard isAlive else { return }
         var cArgs: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) }
@@ -137,35 +156,35 @@ final class MPVController: @unchecked Sendable {
         defer { cArgs.forEach { free($0) } }
         cArgs.withUnsafeMutableBufferPointer { buffer in
             buffer.baseAddress!.withMemoryRebound(to: UnsafePointer<CChar>?.self, capacity: buffer.count) { ptr in
-                _ = mpv_command(handle, ptr)
+                _ = mpv_command_async(handle, 0, ptr)
             }
         }
     }
 
     func set(_ name: String, _ value: String) {
-        guard isAlive else { return }
-        mpv_set_property_string(handle, name, value)
+        setAsync(name, value)
     }
 
     func set(_ name: String, double value: Double) {
         guard isAlive else { return }
         var v = value
-        mpv_set_property(handle, name, MPV_FORMAT_DOUBLE, &v)
+        _ = mpv_set_property_async(handle, 0, name, MPV_FORMAT_DOUBLE, &v)
     }
 
     func set(_ name: String, flag value: Bool) {
         guard isAlive else { return }
         var v: Int32 = value ? 1 : 0
-        mpv_set_property(handle, name, MPV_FORMAT_FLAG, &v)
+        _ = mpv_set_property_async(handle, 0, name, MPV_FORMAT_FLAG, &v)
     }
 
-    func getString(_ name: String) -> String? {
+    /// Synchronous getters: only call these on `queue` (readTracks / readStrings), never from the main thread.
+    private func getString(_ name: String) -> String? {
         guard isAlive, let c = mpv_get_property_string(handle, name) else { return nil }
         defer { mpv_free(c) }
         return String(cString: c)
     }
 
-    func getDouble(_ name: String) -> Double? {
+    private func getDouble(_ name: String) -> Double? {
         guard isAlive else { return nil }
         var v: Double = 0
         return mpv_get_property(handle, name, MPV_FORMAT_DOUBLE, &v) >= 0 ? v : nil
@@ -257,9 +276,12 @@ final class MPVController: @unchecked Sendable {
         alive = false
         lock.unlock()
         let h = handle
+        let ref = callbackRef
+        callbackRef = nil
         mpv_set_wakeup_callback(h, nil, nil)
         queue.async {
             mpv_terminate_destroy(h)
+            ref?.release()
         }
     }
 
@@ -307,6 +329,8 @@ final class MPVController: @unchecked Sendable {
                     let msg = data.assumingMemoryBound(to: mpv_event_log_message.self).pointee
                     NSLog("mpv [%@] %@", String(cString: msg.prefix), String(cString: msg.text).trimmingCharacters(in: .newlines))
                 }
+            case MPV_EVENT_PLAYBACK_RESTART:
+                DispatchQueue.main.async { [weak self] in self?.onEvent?(.playbackRestart) }
             case MPV_EVENT_SHUTDOWN:
                 DispatchQueue.main.async { [weak self] in self?.onEvent?(.shutdown) }
                 return
