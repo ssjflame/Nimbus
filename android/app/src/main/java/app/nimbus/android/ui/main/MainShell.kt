@@ -17,7 +17,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -49,8 +49,8 @@ import app.nimbus.android.ui.app
 import app.nimbus.android.ui.theme.Nimbus
 
 enum class Tab(val label: String, val icon: ImageVector) {
-    Home("Home", Icons.Filled.Home), Search("Search", Icons.Filled.Search), Lists("My List", Icons.Filled.Bookmark),
-    Downloads("Downloads", Icons.Filled.Download), Settings("Settings", Icons.Filled.Settings),
+    Home("Home", Icons.Filled.Home), Search("Search", Icons.Filled.Search), Lists("My Lists", Icons.Filled.Bookmark),
+    Downloads("Downloads", Icons.Filled.Download), Settings("You", Icons.Filled.Person),
 }
 
 /** Sizes that change with the window: phone / cover screen, unfolded foldable or small tablet, big tablet / TV. */

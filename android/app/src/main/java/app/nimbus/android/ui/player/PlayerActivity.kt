@@ -9,6 +9,7 @@ import android.util.Rational
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -22,6 +23,7 @@ import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import app.nimbus.android.NimbusApp
 import app.nimbus.android.data.dbl
+import app.nimbus.android.data.enc
 import app.nimbus.android.data.obj
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -36,6 +38,10 @@ class PlayerActivity : ComponentActivity() {
     private var videoPath = ""
     private var titleId = ""
     private var ended = false
+    private lateinit var skip: Button
+    private var queue = arrayListOf<String>()
+    private var intro: Pair<Double, Double>? = null
+    private var credits: Double? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,16 +63,32 @@ class PlayerActivity : ComponentActivity() {
         root.addView(videoView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
 
-        engine.onEnded = { ended = true; saveProgress(); finish() }
+        engine.onEnded = { ended = true; saveProgress(); if (!playNext()) finish() }
         engine.onError = { msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
 
-        // resume where this profile left off (unless it was basically finished)
-        val saved = app.sync?.get("progress/$videoPath").obj()
-        val t = saved?.get("t").dbl() ?: 0.0
-        val d = saved?.get("d").dbl() ?: 0.0
-        val startMs = if (t > 30 && (d <= 0 || t < d * 0.95)) (t * 1000).toLong() else 0L
-        engine.load(api.mediaUrl(videoPath, app.session.current.token), startMs)
+        // "Skip intro" / "Next episode" pill, bottom right above the seek bar
+        skip = Button(this).apply {
+            visibility = View.GONE; isAllCaps = false; textSize = 15f
+            setTextColor(0xFF0F1218.toInt()); setBackgroundColor(0xFFFFFFFF.toInt()); setPadding(48, 20, 48, 20)
+        }
+        root.addView(skip, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, 64, 220) })
 
+        queue = intent.getStringArrayListExtra(EXTRA_QUEUE) ?: arrayListOf()
+        start(videoPath)
+
+        // once a second: show Skip intro while inside the intro, Next episode once the credits start
+        lifecycleScope.launch {
+            while (isActive) {
+                delay(1000)
+                val pos = engine.positionMs / 1000.0
+                val i = intro; val c = credits
+                when {
+                    i != null && pos >= i.first && pos < i.second - 1 -> showSkip("Skip intro") { engine.seekTo((i.second * 1000).toLong()) }
+                    c != null && pos >= c && queue.isNotEmpty() -> showSkip("Next episode") { ended = true; saveProgress(); playNext() }
+                    else -> skip.visibility = View.GONE
+                }
+            }
+        }
         lifecycleScope.launch {
             while (isActive) { delay(10_000); if (engine.isPlaying) saveProgress() }
         }
@@ -83,6 +105,40 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun showSkip(label: String, action: () -> Unit) {
+        skip.text = label; skip.visibility = View.VISIBLE
+        skip.setOnClickListener { skip.visibility = View.GONE; action() }
+    }
+
+    /** Loads a film or episode: the downloaded copy if this device has one, else the stream. Resumes where the profile left off. */
+    private fun start(path: String) {
+        val app = application as NimbusApp
+        val api = app.api ?: return
+        videoPath = path; ended = false; intro = null; credits = null
+        val saved = app.sync?.get("progress/$path").obj()
+        val t = saved?.get("t").dbl() ?: 0.0
+        val d = saved?.get("d").dbl() ?: 0.0
+        val startMs = if (t > 30 && (d <= 0 || t < d * 0.95)) (t * 1000).toLong() else 0L
+        val local = app.downloads.localFile(path)
+        engine.load(if (local != null) android.net.Uri.fromFile(local).toString() else api.mediaUrl(path, app.session.current.token), startMs)
+        lifecycleScope.launch {
+            try {
+                val m = api.get("/api/markers?id=" + enc(path))
+                val io = m["intro"].obj()
+                val s0 = io?.get("start").dbl(); val e0 = io?.get("end").dbl()
+                if (s0 != null && e0 != null && videoPath == path) intro = s0 to e0
+                m["credits"].obj()?.get("start").dbl()?.let { if (videoPath == path) credits = it }
+            } catch (e: Exception) { }
+        }
+    }
+
+    private fun playNext(): Boolean {
+        val next = queue.removeFirstOrNull() ?: return false
+        (application as NimbusApp).syncNow()
+        start(next)
+        return true
     }
 
     private fun saveProgress() {
@@ -121,7 +177,9 @@ class PlayerActivity : ComponentActivity() {
     companion object {
         const val EXTRA_VIDEO = "video"
         const val EXTRA_TITLE_ID = "titleId"
-        fun intent(ctx: Context, videoPath: String, titleId: String) =
-            Intent(ctx, PlayerActivity::class.java).putExtra(EXTRA_VIDEO, videoPath).putExtra(EXTRA_TITLE_ID, titleId)
+        const val EXTRA_QUEUE = "queue"
+        /** `queue`: the episodes that follow, so "Next episode" and auto-play work. */
+        fun intent(ctx: Context, videoPath: String, titleId: String, queue: List<String> = emptyList()): Intent =
+            Intent(ctx, PlayerActivity::class.java).putExtra(EXTRA_VIDEO, videoPath).putExtra(EXTRA_TITLE_ID, titleId).putStringArrayListExtra(EXTRA_QUEUE, ArrayList(queue))
     }
 }

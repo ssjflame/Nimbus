@@ -220,12 +220,85 @@ fun ListScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
     }
 }
 
+private fun gb(n: Long): String = if (n >= 1_000_000_000L) "%.1f GB".format(n / 1e9) else "${n / 1_000_000} MB"
+
+/** Works with no server: everything listed here is on this device. Delete = this device's copy only. */
 @Composable
 fun DownloadsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
+    val app = app()
+    val ctx = LocalContext.current
+    val list = app.downloads.items.value
+    var selecting by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf(setOf<String>()) }
+    var confirm by remember { mutableStateOf(false) }
+    var typed by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize()) {
-        PageTitle("Downloads", layout)
-        Text("Saving films and episodes on this device for offline viewing is coming in the next build.", Modifier.padding(horizontal = layout.gutter, vertical = 8.dp), color = Nimbus.Dim)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { PageTitle("Downloads", layout) }
+            if (list.isNotEmpty()) TextButton(onClick = { selecting = !selecting; picked = emptySet() }, modifier = Modifier.statusBarsPadding().padding(end = 8.dp, top = 10.dp)) { Text(if (selecting) "Done" else "Select", color = Nimbus.Sky) }
+        }
+        val used = app.downloads.usedBytes(); val free = app.downloads.freeBytes()
+        Column(Modifier.padding(horizontal = layout.gutter, vertical = 6.dp)) {
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(Nimbus.SurfaceHigh)) {
+                Box(Modifier.fillMaxWidth(if (used + free > 0) (used.toFloat() / (used + free)).coerceIn(0.01f, 1f) else 0.01f).height(6.dp).background(Nimbus.Accent))
+            }
+            Spacer(Modifier.height(6.dp))
+            Text("${gb(used)} used by Nimbus  ·  ${gb(free)} free on this device", color = Nimbus.Dim, fontSize = 12.sp)
+        }
+        if (list.isEmpty()) Text("Nothing downloaded yet. Open a film or episode and tap Download to watch it without a connection.", Modifier.padding(layout.gutter), color = Nimbus.Dim)
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = layout.gutter, vertical = 8.dp)) {
+            items(list, key = { it.videoPath }) { d ->
+                val sel = d.videoPath in picked
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(12.dp)).background(if (sel) Nimbus.SurfaceHigh else Color.Transparent).clickable {
+                        if (selecting) picked = if (sel) picked - d.videoPath else picked + d.videoPath
+                        else if (d.done) ctx.startActivity(PlayerActivity.intent(ctx, d.videoPath, d.titleId))
+                        else if (d.error != null) app.downloads.start(d.videoPath, d.titleId, d.title, d.subtitle, d.art)
+                    }.padding(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.width(124.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Nimbus.SurfaceHigh)) {
+                        AsyncImage(model = d.art, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        if (selecting) Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(22.dp).clip(CircleShape).background(if (sel) Nimbus.Blue else Color(0x99000000)), contentAlignment = Alignment.Center) { if (sel) Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(d.title, color = Nimbus.Text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (d.subtitle.isNotBlank()) Text(d.subtitle, color = Nimbus.Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            when { d.error != null -> d.error; d.done -> gb(d.bytes); d.total > 0 -> "Downloading ${(d.fraction * 100).toInt()}% of ${gb(d.total)}"; else -> "Waiting…" },
+                            color = if (d.error != null) Nimbus.Red else Nimbus.Dim, fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
+        }
+        if (selecting && picked.isNotEmpty()) {
+            val size = list.filter { it.videoPath in picked }.sumOf { it.bytes }
+            Row(Modifier.fillMaxWidth().background(Nimbus.Surface).padding(horizontal = layout.gutter, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${picked.size} selected  ·  ${gb(size)}", Modifier.weight(1f), color = Nimbus.Text)
+                TextButton(onClick = { typed = ""; confirm = true }) { Text("Delete…", color = Nimbus.Red, fontWeight = FontWeight.Bold) }
+            }
+        }
     }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false }, containerColor = Nimbus.SurfaceHigh,
+        title = { Text("Delete ${picked.size} download${if (picked.size == 1) "" else "s"}?") },
+        text = {
+            Column {
+                Text("This removes the copies on this device only. Nothing is deleted from the server, and your progress is kept.", color = Nimbus.Dim)
+                Spacer(Modifier.height(12.dp))
+                list.filter { it.videoPath in picked }.take(6).forEach { Text("•  ${it.title}${if (it.subtitle.isBlank()) "" else " — ${it.subtitle}"}", color = Nimbus.Text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                if (picked.size > 6) Text("…and ${picked.size - 6} more", color = Nimbus.Dim, fontSize = 13.sp)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(value = typed, onValueChange = { typed = it }, singleLine = true, label = { Text("Type  I am sure  to confirm") })
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = typed.trim().equals("I am sure", ignoreCase = true), onClick = { app.downloads.delete(picked); picked = emptySet(); selecting = false; confirm = false }) { Text("Delete", color = if (typed.trim().equals("I am sure", ignoreCase = true)) Nimbus.Red else Nimbus.Dim) }
+        },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -235,7 +308,7 @@ fun SettingsScreen() {
     val s = app.session.current
     var confirm by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp)) {
-        Text("Settings", style = MaterialTheme.typography.headlineMedium, color = Nimbus.Text)
+        Text("You", style = MaterialTheme.typography.headlineMedium, color = Nimbus.Text)
         Spacer(Modifier.height(18.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Nimbus.Surface).padding(18.dp)) {
             Text("Account", color = Nimbus.Dim, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -277,7 +350,16 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, onBack: () -> Unit
         val id = t.tmdbId ?: return@LaunchedEffect
         extra = try { api?.details(t.type, id) } catch (e: Exception) { null }
     }
-    fun play(path: String?) { if (path != null) ctx.startActivity(PlayerActivity.intent(ctx, path, t.id)) }
+    fun play(path: String?) {
+        if (path == null) return
+        val after = t.episodes.mapNotNull { it.videoPath }.let { all -> val i = all.indexOf(path); if (i >= 0) all.drop(i + 1) else emptyList() }
+        ctx.startActivity(PlayerActivity.intent(ctx, path, t.id, after))
+    }
+    val downloads = app.downloads.items.value
+    fun download(path: String?, sub: String) { if (path != null) app.downloads.start(path, t.id, t.title, sub, api?.abs(t.wide)) }
+    fun dlLabel(path: String?): String = downloads.firstOrNull { it.videoPath == path }.let { d ->
+        when { d == null -> "Download"; d.done -> "Downloaded"; d.error != null -> "Retry download"; d.total > 0 -> "Downloading ${(d.fraction * 100).toInt()}%"; else -> "Starting…" }
+    }
     val next = if (t.isShow) nextEpisode(app, t) else null
     val playable = if (t.isShow) next?.videoPath else t.videoPath
     val description = t.description.ifBlank { extra?.s("description") ?: t0.description }
@@ -318,6 +400,10 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, onBack: () -> Unit
                 }
                 QuietButton(if (rating != null) "★  $rating / 10" else "☆  Rate", Modifier.weight(1f)) { rate = true }
             }
+            if (!t.isShow && t.videoPath != null) {
+                Spacer(Modifier.height(10.dp))
+                QuietButton("↓  " + dlLabel(t.videoPath), Modifier.fillMaxWidth()) { download(t.videoPath, t.year?.toString() ?: "") }
+            }
             Spacer(Modifier.height(16.dp))
             if (description.isNotBlank()) Text(description, color = Nimbus.Text.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyLarge)
 
@@ -344,6 +430,12 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, onBack: () -> Unit
                         Column(Modifier.weight(1f)) {
                             Text("${e.episode}. ${e.title.ifBlank { "Episode ${e.episode}" }}", color = Nimbus.Text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (e.description.isNotBlank()) Text(e.description, color = Nimbus.Dim, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (e.videoPath != null) {
+                            val d = downloads.firstOrNull { it.videoPath == e.videoPath }
+                            TextButton(onClick = { download(e.videoPath, "S${e.season} E${e.episode} · ${e.title}") }, enabled = d == null || d.error != null) {
+                                Text(when { d == null -> "↓"; d.done -> "✓"; d.error != null -> "!"; else -> "${(d.fraction * 100).toInt()}%" }, color = if (d?.done == true) Nimbus.Ok else Nimbus.Text, fontSize = 16.sp)
+                            }
                         }
                     }
                 }

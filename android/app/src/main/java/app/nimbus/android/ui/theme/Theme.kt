@@ -15,16 +15,17 @@ import androidx.compose.ui.unit.sp
 
 /** Nimbus look: near-black blue background, sky → blue → violet accent (same as the desktop wordmark). */
 object Nimbus {
-    val Bg = Color(0xFF0B0F17)
-    val Surface = Color(0xFF141A26)
-    val SurfaceHigh = Color(0xFF1D2535)
-    val Line = Color(0xFF2A3347)
-    val Text = Color(0xFFF2F5FA)
-    val Dim = Color(0xFF9AA6BC)
-    val Sky = Color(0xFF38C6F4)
-    val Blue = Color(0xFF4F7BFF)
-    val Violet = Color(0xFF7B5CFF)
+    val Bg = Color(0xFF0F1218)
+    val Surface = Color(0xFF171B23)
+    val SurfaceHigh = Color(0xFF1F2530)
+    val Line = Color(0xFF2A3140)
+    val Text = Color(0xFFFFFFFF)
+    val Dim = Color(0xFFAAB2C0)
+    val Sky = Color(0xFF5AB8FF)
+    val Blue = Color(0xFF5A9BFF)
+    val Violet = Color(0xFF8F8CFF)
     val Red = Color(0xFFE5484D)
+    val Ok = Color(0xFF4CD98A)
     val Accent = Brush.linearGradient(listOf(Sky, Blue, Violet))
 }
 
