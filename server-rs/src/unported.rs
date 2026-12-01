@@ -34,7 +34,8 @@ const GET_ADD: &[&str] = &[
     "/api/prowlarr/complete", "/api/prowlarr/episode", "/api/prowlarr/indexers", "/api/prowlarr/search", "/api/subs/search",
     "/api/tidy/search", "/api/vpn/qbt", "/api/vpn/status",
 ];
-const GET_ADMIN: &[&str] = &["/api/backup", "/api/backups", "/api/link/sharing", "/api/link/status", "/api/remote/status"];
+const GET_ADMIN: &[&str] = &["/api/backup", "/api/backups", "/api/link/sharing", "/api/link/status", "/api/presence", "/api/remote/status"];
+const GET_LOCAL: &[&str] = &["/api/selfcheck"];
 const POST_USER: &[&str] = &[
     "/api/link/hide", "/api/link/send", "/api/link/unhide", "/api/recs/feedback", "/api/recs/rate", "/api/recs/settings",
     "/api/subs/autosync", "/api/subs/offset",
@@ -68,6 +69,8 @@ pub fn level_for(method: &str, path: &str) -> Option<Level> {
                 Some(Level::Add)
             } else if has(GET_ADMIN) || path.starts_with("/api/encode/") {
                 Some(Level::Admin)
+            } else if has(GET_LOCAL) {
+                Some(Level::Local)
             } else {
                 None
             }
