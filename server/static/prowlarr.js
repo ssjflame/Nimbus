@@ -49,6 +49,30 @@ window.NimbusProwlarr = (() => {
     return body;
   }
 
+  function resultRow(row, chip) {
+        const badges = ["resolution", "source", "codec"].flatMap((key) =>
+          Object.entries(tags[key]).filter(([, rule]) => rule.test(row.title.replace(/_/g, "."))).map(([label]) => label));
+        if (remux.test(row.title.replace(/_/g, "."))) badges.push("Remux");
+        const date = row.date && !Number.isNaN(Date.parse(row.date)) ? new Date(row.date).toLocaleDateString() : "";
+        const peers = row.leechers != null ? `${row.leechers} peers` : "";
+        return h(`<article class="prow-result">
+          <div class="prow-main"><div class="prow-name">${esc(row.title)}</div>
+            <div class="prow-tags">${chip ? `<span class="prow-cov${row.full === false ? " warn" : ""}">${esc(chip)}</span>` : ""}${badges.map((b) => `<span class="q-badge">${esc(b.replace(/ \/.*$/, ""))}</span>`).join("")}${date ? `<span class="prow-date">${esc(date)}</span>` : ""}</div></div>
+          <div class="prow-size">${row.size != null ? esc(fmtBytes(row.size)) : "—"}</div>
+          <div class="prow-seeds${row.seeders > 0 ? " live" : ""}" title="${esc(peers)}">${row.seeders != null ? esc(String(row.seeders)) : "—"}</div>
+          <div class="prow-idx">${esc(row.indexer || "—")}</div>
+          <div class="prow-links">
+            ${row.details ? `<a class="round-btn prow-act" href="${esc(row.details)}" target="_blank" rel="noopener noreferrer" title="Release details" aria-label="Release details">${I.info}</a>` : ""}
+            ${(() => {
+              const can = row.magnet || row.grab;
+              const tip = can ? "Download with your torrent app" : "No magnet or .torrent available for this release";
+              return `<button type="button" class="btn btn-accent prow-dl" ${row.magnet ? `data-magnet="${esc(row.magnet)}"` : ""} ${row.grab ? `data-grab="${esc(row.grab)}"` : ""} ${can ? "" : "disabled"} title="${tip}" aria-label="${tip}">${window.NimbusIcons ? NimbusIcons.icon("download", { size: 16 }) : I.down}<span>Download</span></button>`;
+            })()}
+          </div>
+        </article>`);
+
+  }
+
   function open(title, sourceButton) {
     const isShow = title.type === "show";
     const wrap = h(`<div class="review-wrap"><section class="review prow-sheet" role="dialog" aria-modal="true" aria-labelledby="prow-title">
@@ -168,28 +192,7 @@ window.NimbusProwlarr = (() => {
       else if (!found.length) setState("empty", `None of the ${items.length} results match these filters. Clear a filter to see more.`);
       else setState("", `${found.length === items.length ? found.length : `${found.length} of ${items.length}`} results for “${activeQuery}”`);
       if (found.length) list.append(h(`<div class="prow-cols" aria-hidden="true"><span>Release</span><span>Size</span><span>Seeds</span><span>Indexer</span><span></span></div>`));
-      list.append(...found.slice(0, limit).map((row) => {
-        const badges = ["resolution", "source", "codec"].flatMap((key) =>
-          Object.entries(tags[key]).filter(([, rule]) => rule.test(row.title.replace(/_/g, "."))).map(([label]) => label));
-        if (remux.test(row.title.replace(/_/g, "."))) badges.push("Remux");
-        const date = row.date && !Number.isNaN(Date.parse(row.date)) ? new Date(row.date).toLocaleDateString() : "";
-        const peers = row.leechers != null ? `${row.leechers} peers` : "";
-        return h(`<article class="prow-result">
-          <div class="prow-main"><div class="prow-name">${esc(row.title)}</div>
-            <div class="prow-tags">${badges.map((b) => `<span class="q-badge">${esc(b.replace(/ \/.*$/, ""))}</span>`).join("")}${date ? `<span class="prow-date">${esc(date)}</span>` : ""}</div></div>
-          <div class="prow-size">${row.size != null ? esc(fmtBytes(row.size)) : "—"}</div>
-          <div class="prow-seeds${row.seeders > 0 ? " live" : ""}" title="${esc(peers)}">${row.seeders != null ? esc(String(row.seeders)) : "—"}</div>
-          <div class="prow-idx">${esc(row.indexer || "—")}</div>
-          <div class="prow-links">
-            ${row.details ? `<a class="round-btn prow-act" href="${esc(row.details)}" target="_blank" rel="noopener noreferrer" title="Release details" aria-label="Release details">${I.info}</a>` : ""}
-            ${(() => {
-              const can = row.magnet || row.grab;
-              const tip = can ? "Download with your torrent app" : "No magnet or .torrent available for this release";
-              return `<button type="button" class="btn btn-accent prow-dl" ${row.magnet ? `data-magnet="${esc(row.magnet)}"` : ""} ${row.grab ? `data-grab="${esc(row.grab)}"` : ""} ${can ? "" : "disabled"} title="${tip}" aria-label="${tip}">${window.NimbusIcons ? NimbusIcons.icon("download", { size: 16 }) : I.down}<span>Download</span></button>`;
-            })()}
-          </div>
-        </article>`);
-      }));
+      list.append(...found.slice(0, limit).map((row) => resultRow(row)));
     }
 
     async function search() {
@@ -292,6 +295,193 @@ window.NimbusProwlarr = (() => {
     const btn = t && t.nodeType === 1 ? t.closest(".prow-dl") : null;
     if (btn) { e.preventDefault(); download(btn); }
   });
+
+
+  // ---------------------------------------------------------------- missing episodes + finder
+  const MISSING = new Map();   // title id -> Promise of /api/shows/missing
+  function missingInfo(t, fresh) {
+    if (fresh || !MISSING.has(t.id)) {
+      MISSING.set(t.id, fetch(`/api/shows/missing?id=${encodeURIComponent(t.id)}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null)).catch(() => null));
+    }
+    return MISSING.get(t.id);
+  }
+  const epCode = (m) => `S${String(m.season).padStart(2, "0")}E${String(m.episode).padStart(2, "0")}`;
+  const niceDate = (d) => { const x = d && new Date(d + "T12:00:00"); return x && !Number.isNaN(+x) ? x.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : ""; };
+
+  // Banner inside the show's details modal only (never on cards or rows).
+  async function missingBanner(t, body) {
+    if (!t || t.type !== "show" || !t.available || !body) return;
+    const info = await missingInfo(t);
+    if (!info || !info.matched || !info.missingCount || !body.isConnected) return;
+    body.querySelector(".md-newep")?.remove();
+    const n = info.newCount, total = info.missingCount;
+    const head = n ? `${n} new episode${n === 1 ? "" : "s"} available` : `${total} missing episode${total === 1 ? "" : "s"}`;
+    const extra = n && total > n ? ` · ${total - n} more missing` : "";
+    const ban = h(`<div class="md-newep${n ? " is-new" : ""}" role="status">
+      <span class="md-newep-ic">${window.NimbusIcons ? NimbusIcons.icon("download", { size: 18 }) : I.down}</span>
+      <div class="md-newep-txt"><b>${esc(head)}</b><span>${esc(info.label || "")}${esc(extra)}${info.next?.airDate ? ` · next ${esc(epCode(info.next))} on ${esc(niceDate(info.next.airDate))}` : ""}</span></div>
+      ${onHost() ? `<button type="button" class="btn btn-accent md-newep-go">${I.search}<span>Find episodes</span></button>` : ""}
+    </div>`);
+    ban.querySelector(".md-newep-go")?.addEventListener("click", (e) => openFinder(t, "episodes", e.currentTarget));
+    body.prepend(ban);
+  }
+
+  function openFinder(title, mode, sourceButton) {
+    const wrap = h(`<div class="review-wrap"><section class="review prow-sheet prow-finder" role="dialog" aria-modal="true" aria-labelledby="prowf-title">
+      <button class="md-close" type="button" data-x aria-label="Close">${I.x}</button>
+      <div class="prow-head">
+        <h2 id="prowf-title">Find with Prowlarr</h2>
+        <p class="rv-sub">${esc(title.title)}${title.year ? ` · ${esc(title.year)}` : ""}</p>
+        <div class="prow-setup" hidden>
+          <p class="set-sub">Connect Prowlarr in Settings to search your indexers.</p>
+          <a class="btn btn-accent" href="#/settings?section=prowlarr">Open Settings</a>
+        </div>
+        <div class="prow-pills prow-modes" role="tablist">
+          <button type="button" class="prow-pill" role="tab" data-mode="episodes">Missing episodes</button>
+          <button type="button" class="prow-pill" role="tab" data-mode="complete">Complete seasons</button>
+        </div>
+      </div>
+      <div class="prow-body"><p class="prow-status" role="status"></p><div class="prow-groups"></div></div>
+    </section></div>`);
+    const close = wrap.querySelector("[data-x]"), status = wrap.querySelector(".prow-status"), groups = wrap.querySelector(".prow-groups");
+    const ctl = new AbortController();
+    let run = 0;
+    close.onclick = () => { ctl.abort(); wrap.remove(); sourceButton?.focus(); };
+    wrap.onclick = (e) => { if (e.target === wrap) close.click(); };
+    wrap.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close.click(); return; }
+      if (e.key !== "Tab") return;
+      const c = [...wrap.querySelectorAll("button, a[href]")].filter((el) => !el.disabled && el.getClientRects().length);
+      const edge = e.shiftKey ? c[0] : c[c.length - 1];
+      if (document.activeElement !== edge) return;
+      e.preventDefault(); (e.shiftKey ? c[c.length - 1] : c[0])?.focus();
+    });
+    document.body.append(wrap);
+    requestAnimationFrame(() => wrap.classList.add("show"));
+    close.focus();
+    const setState = (kind, text) => {
+      status.className = "prow-status" + (kind ? " is-" + kind : "");
+      status.innerHTML = kind === "error" ? `${I.info}<span>${esc(text)}</span>` : esc(text);
+    };
+    const sk = (n) => Array.from({ length: n }, () => `<div class="prow-result prow-sk" aria-hidden="true"><div class="prow-main"><i class="sk-l"></i><i class="sk-s"></i></div><i class="sk-c"></i><i class="sk-c"></i><i class="sk-c"></i></div>`).join("");
+
+    // A group of results with "show more"; load() fills it.
+    function group(titleHtml, sub, chipClass) {
+      const g = h(`<section class="prow-group"><header class="prow-ghead"><div><h3>${titleHtml}</h3>${sub ? `<p>${sub}</p>` : ""}</div>${chipClass ? `<span class="prow-gchip ${chipClass}"></span>` : ""}</header>
+        <div class="prow-glist"></div><button type="button" class="small-btn ghost prow-gmore" hidden></button></section>`);
+      const list = g.querySelector(".prow-glist"), more = g.querySelector(".prow-gmore");
+      let rows = [], shown = 3, chipOf = null;
+      const paint = () => {
+        list.replaceChildren(...rows.slice(0, shown).map((r) => resultRow(r, chipOf ? chipOf(r) : "")));
+        more.hidden = rows.length <= shown;
+        more.textContent = `Show ${Math.min(rows.length - shown, 10)} more of ${rows.length - shown}`;
+      };
+      more.onclick = () => { shown += 10; paint(); };
+      g.fill = (r, opts = {}) => { rows = r; shown = opts.shown || 3; chipOf = opts.chip || null; if (!rows.length) list.innerHTML = `<p class="prow-gempty">${esc(opts.empty || "No matching releases found.")}</p>`; else paint(); };
+      g.loading = () => { list.innerHTML = sk(2); more.hidden = true; };
+      g.fail = (msg) => { list.innerHTML = `<p class="prow-gempty is-error">${I.info}<span>${esc(msg)}</span></p>`; };
+      g.idle = (label, fn) => {
+        list.innerHTML = `<p class="prow-gempty"><button type="button" class="small-btn ghost">${I.search}<span>${esc(label)}</span></button></p>`;
+        list.querySelector("button").onclick = fn;
+      };
+      return g;
+    }
+
+    async function episodes(my) {
+      setState("loading", "Checking which episodes you're missing…");
+      const info = await missingInfo(title, true);
+      if (my !== run) return;
+      if (!info || !info.matched) { setState("empty", "Match this show on TMDB first, so Nimbus knows which episodes exist."); return; }
+      if (!info.missing.length) {
+        setState("empty", `You're up to date.${info.next?.airDate ? ` Next: ${epCode(info.next)} on ${niceDate(info.next.airDate)}.` : ""}${info.earlierSeasons?.length ? ` Earlier seasons not in your library: ${info.earlierSeasons.join(", ")} — try Complete seasons.` : ""}`);
+        return;
+      }
+      setState("", `${info.missingCount} missing · ${info.newCount} new${info.earlierSeasons?.length ? ` · seasons ${info.earlierSeasons.join(", ")} not in your library (see Complete seasons)` : ""}`);
+      const jobs = [];
+      info.missing.slice(0, 40).forEach((m, i) => {
+        const g = group(`${esc(epCode(m))}${m.title ? ` · ${esc(m.title)}` : ""}${m.new ? ` <span class="prow-new">New</span>` : ""}`, m.airDate ? `Aired ${esc(niceDate(m.airDate))}` : "");
+        groups.append(g);
+        const go = async () => {
+          g.loading();
+          try {
+            const r = await request("episode", { id: title.id, season: m.season, episode: m.episode }, ctl.signal);
+            if (my === run) g.fill(r.results, { empty: "No release of this exact episode yet. Indexers can lag a few hours after airing." });
+          } catch (e) { if (my === run && !ctl.signal.aborted) g.fail(e.message); }
+        };
+        if (i < 6) jobs.push(go); else g.idle("Search", go);
+      });
+      const packSeasons = [...new Set(info.missing.map((m) => m.season))].slice(0, 3);
+      packSeasons.forEach((s) => {
+        const eps = info.missing.filter((m) => m.season === s);
+        const g = group(`Season ${s} packs`, `Covers ${eps.length} missing episode${eps.length === 1 ? "" : "s"} in one download`);
+        groups.append(g);
+        jobs.push(async () => {
+          g.loading();
+          try {
+            const r = await request("episode", { id: title.id, season: s, episode: eps[0].episode, packs: 1 }, ctl.signal);
+            if (my === run) g.fill(r.results, { empty: "No season pack found yet." });
+          } catch (e) { if (my === run && !ctl.signal.aborted) g.fail(e.message); }
+        });
+      });
+      for (const job of jobs) { if (my !== run || ctl.signal.aborted) return; await job(); }   // one at a time: easy on indexers
+    }
+
+    async function complete(my) {
+      setState("loading", "Searching for complete series and season packs…");
+      groups.innerHTML = `<section class="prow-group">${sk(4)}</section>`;
+      const paint = (r, append) => {
+        if (!append) groups.replaceChildren();
+        for (const gr of r.groups) {
+          const best = gr.results[0];
+          const g = group(esc(gr.label), gr.key === "all" ? "Everything in one download" : gr.full ? "" : "Partial pack: doesn't cover every season", "");
+          g.querySelector(".prow-gchip")?.remove();
+          if (best?.chip) g.querySelector(".prow-ghead").append(h(`<span class="prow-cov${gr.full ? "" : " warn"}">${esc(best.chip)}</span>`));
+          groups.append(g);
+          g.fill(gr.results, { chip: (row) => row.chip });
+        }
+      };
+      try {
+        const r = await request("complete", { id: title.id }, ctl.signal);
+        if (my !== run) return;
+        paint(r);
+        const n = r.groups.reduce((a, g) => a + g.results.length, 0);
+        setState(n ? "" : "empty", n ? `${n} packs across ${r.groups.length} group${r.groups.length === 1 ? "" : "s"} · ${r.seasons} season${r.seasons === 1 ? "" : "s"} on TMDB` : "No complete or season packs found. Try again later, or search by hand from the ⋯ menu.");
+        if (r.moreSeasons) {
+          const extra = h(`<div class="prow-moreseasons"><span>Search a later season:</span></div>`);
+          for (let s = 9; s <= r.seasons; s++) {
+            const b = h(`<button type="button" class="prow-pill">S${String(s).padStart(2, "0")}</button>`);
+            b.onclick = async () => {
+              b.disabled = true; b.classList.add("on");
+              try { const x = await request("complete", { id: title.id, season: s }, ctl.signal); if (my === run) paint({ groups: x.groups.filter((g) => g.key === `s${s}`) }, true); }
+              catch (e) { setState("error", e.message); }
+            };
+            extra.append(b);
+          }
+          groups.after(extra);
+        }
+      } catch (e) { if (my === run && !ctl.signal.aborted) { groups.replaceChildren(); setState("error", e.message); } }
+    }
+
+    function show(m) {
+      run++;
+      wrap.querySelectorAll(".prow-modes .prow-pill").forEach((b) => { const on = b.dataset.mode === m; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
+      wrap.querySelector(".prow-moreseasons")?.remove();
+      groups.replaceChildren();
+      (m === "complete" ? complete : episodes)(run);
+    }
+    wrap.querySelectorAll(".prow-modes .prow-pill").forEach((b) => { b.onclick = () => show(b.dataset.mode); });
+    request("config", null, ctl.signal).then((config) => {
+      if (ctl.signal.aborted) return;
+      if (!config.configured) {
+        wrap.querySelector(".prow-setup").hidden = false;
+        wrap.querySelector(".prow-modes").hidden = true;
+        wrap.querySelector(".prow-setup a").focus();
+        return;
+      }
+      show(mode === "complete" ? "complete" : "episodes");
+    }).catch((e) => { if (!ctl.signal.aborted) setState("error", e.message); });
+  }
 
   function onHost() {
     return ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
@@ -428,5 +618,5 @@ window.NimbusProwlarr = (() => {
     });
   }
 
-  return { open, onHost, mountSettings };
+  return { open, onHost, mountSettings, missingBanner, openFinder, missingInfo };
 })();

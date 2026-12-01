@@ -123,3 +123,41 @@
 .prow-indexer-settings fieldset { margin: 0; padding: 0; border: 0; }
 .prow-indexer-settings legend { margin-bottom: 5px; font-weight: 700; }
 .prow-indexer-choices { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 12px; }
+
+/* ---- finder: missing episodes + complete seasons */
+.prow-finder .prow-head .rv-sub { margin-bottom: 14px; }
+.prow-modes .prow-pill { font-weight: 600; }
+.prow-modes .prow-pill.on { background: var(--text-soft); border-color: var(--text-soft); color: var(--bg); }
+.prow-groups { display: grid; gap: 18px; }
+.prow-group { display: grid; gap: 6px; }
+.prow-ghead { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 2px 4px; }
+.prow-ghead h3 { margin: 0; font-size: 15px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.prow-ghead p { margin: 2px 0 0; font-size: 12px; color: var(--text-dim); }
+.prow-glist { display: grid; gap: 6px; }
+.prow-gmore { justify-self: start; }
+.prow-gempty { margin: 0; padding: 12px 14px; border-radius: var(--r-lg); background: rgba(var(--surface-rgb), .6); font-size: 13px; color: var(--text-dim);
+  display: flex; align-items: center; gap: 8px; }
+.prow-gempty.is-error svg { width: 16px; height: 16px; color: var(--accent); flex: none; }
+.prow-gempty .small-btn { display: inline-flex; align-items: center; gap: 6px; }
+.prow-gempty .small-btn svg { width: 14px; height: 14px; }
+.prow-new { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--accent); color: var(--on-accent, var(--bg));
+  font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.prow-cov { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--r-xs, 4px); font-size: 11px; font-weight: 700;
+  background: rgba(var(--accent-rgb), .16); color: var(--accent); white-space: nowrap; }
+.prow-cov.warn { background: rgba(var(--text-rgb), .1); color: var(--text-soft); }
+.prow-cov.warn::before { content: "⚠"; margin-right: 4px; }
+.prow-moreseasons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; font-size: 13px; color: var(--text-dim); }
+.prow-moreseasons .prow-pill.on { background: var(--text-soft); border-color: var(--text-soft); color: var(--bg); }
+
+/* "N new episodes" banner — inside the show's details modal only */
+.md-newep { display: flex; align-items: center; gap: 14px; margin: 0 0 22px; padding: 14px 16px; border-radius: var(--r-lg);
+  background: rgba(var(--surface-rgb), .85); border: 1px solid var(--border); }
+.md-newep.is-new { background: linear-gradient(100deg, rgba(var(--accent-rgb), .22), rgba(var(--accent-rgb), .06)); border-color: rgba(var(--accent-rgb), .45); }
+.md-newep-ic { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: rgba(var(--accent-rgb), .18); color: var(--accent); }
+.md-newep-ic svg { width: 18px; height: 18px; }
+.md-newep-txt { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.md-newep-txt b { font-size: 15px; color: var(--text); }
+.md-newep-txt span { font-size: 13px; color: var(--text-dim); overflow-wrap: anywhere; }
+.md-newep-go { flex: none; display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 16px; border-radius: 999px; font-weight: 700; }
+.md-newep-go svg { width: 16px; height: 16px; }
+@media (max-width: 700px) { .md-newep { flex-wrap: wrap; } .md-newep-go { width: 100%; justify-content: center; } }

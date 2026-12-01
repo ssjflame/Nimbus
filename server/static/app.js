@@ -2778,6 +2778,7 @@ function mdToolsMenu(t) {
     items.push(`<button type="button" data-a="edit">${I.edit}<span>Edit details</span></button>`);
     if (window.NimbusProwlarr?.onHost()) {
       items.push(`<button type="button" data-a="prowlarr">${I.search}<span>Search Prowlarr</span></button>`);
+      if (t.type === "show") items.push(`<button type="button" data-a="prowcomplete">${I.search}<span>Find complete season/series</span></button>`);
     }
     if (t.tmdbId) items.push(`<button type="button" data-a="artpick">${I.artpick}<span>Change artwork</span></button>`);
     if (t.available && window.NimbusEncode) items.push(`<button type="button" data-a="shrink">${I.shrink}<span>Shrink file size</span></button>`);
@@ -2836,6 +2837,7 @@ function openModal(t, keepScroll, scrollTo) {
     if (a === "remind") { const on = toggleList(t); btn.innerHTML = `${on ? I.check : BELL()}<span>${on ? "Reminder set" : "Remind me"}</span>`; refreshListRow(); }
     if (a === "edit") openEditor(t);
     if (a === "prowlarr") window.NimbusProwlarr?.open(t, moreWrap?.querySelector(".md-more-btn"));
+    if (a === "prowcomplete") window.NimbusProwlarr?.openFinder(t, "complete", moreWrap?.querySelector(".md-more-btn"));
     if (a === "artpick") openArtPicker(t);
     if (a === "shrink") window.NimbusEncode?.openShrink(t);
     if (a === "list") listBtn(t, btn, (on) => { btn.innerHTML = on ? I.check : I.plus; });
@@ -2948,6 +2950,7 @@ function renderModalBody(t, d) {
     </div>`;
   body.querySelector("[data-more]")?.addEventListener("click", (e) => { e.preventDefault(); $("#mdAbout").scrollIntoView({ behavior: "smooth", block: "start" }); });
   fillModalQuality(t);
+  if (t.type === "show") window.NimbusProwlarr?.missingBanner(t, body);   // "N new episodes" banner, inside the modal only
   if (t.type === "show") {
     if (t.episodes?.length) renderEpisodes(t, res?.ep?.season ?? seasonOrder(t)[0]);
     else if (d?.tmdbSeasons?.length) renderCatalogEpisodes(t, d, d.tmdbSeasons[0].season);
