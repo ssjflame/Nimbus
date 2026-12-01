@@ -5590,7 +5590,7 @@ function reviewNudge(n) {
   $("#reviewNudge")?.remove();
   const p = h(`<div id="reviewNudge" class="rv-nudge nav-nudge" role="button" tabindex="0" title="${n} ${n === 1 ? "title needs" : "titles need"} a quick check">
       <span class="rv-stack"></span>
-      <span class="rv-ntext"><b>${n}</b> to review</span>
+      <span class="rv-ntext"><b>${n}</b><span> to review</span></span>
       <button class="rv-nx" data-x aria-label="Dismiss">${I.x}</button></div>`);
   p.onclick = (e) => {
     if (e.target.closest("[data-x]")) { p.classList.add("bye"); setTimeout(() => p.remove(), 250); return; }

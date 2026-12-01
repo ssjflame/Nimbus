@@ -65,7 +65,11 @@ window.NimbusSetNav = (() => {
     // jump bar: click scrolls, scrolling highlights
     const calm = () => document.documentElement.dataset.motion === "off";
     const go = (g, smooth) => { if (box[g] && !box[g].hidden) box[g].scrollIntoView({ block: "start", behavior: smooth && !calm() ? "smooth" : "auto" }); };
-    const mark = (g) => nav.querySelectorAll("button").forEach((b) => { const on = b.dataset.g === g; b.classList.toggle("on", on); if (on) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current"); });
+    const mark = (g) => nav.querySelectorAll("button").forEach((b) => { const on = b.dataset.g === g; b.classList.toggle("on", on); if (on) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
+      if (on && nav.scrollWidth > nav.clientWidth + 2) { const br = b.getBoundingClientRect(), nr = nav.getBoundingClientRect(); nav.scrollLeft += (br.left + br.width / 2) - (nr.left + nr.width / 2); } });
+    // narrow screens: the bar scrolls sideways, so fade the edge that has more chips behind it
+    const edges = () => { const m = nav.scrollWidth - nav.clientWidth; nav.classList.toggle("more-r", nav.scrollLeft < m - 2); nav.classList.toggle("more-l", nav.scrollLeft > 2); };
+    nav.addEventListener("scroll", edges, { passive: true }); addEventListener("resize", edges); setTimeout(edges, 0);
     let quiet = 0;
     nav.addEventListener("click", (e) => {
       const b = e.target.closest("[data-g]"); if (!b) return;
