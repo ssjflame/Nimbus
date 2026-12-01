@@ -1198,3 +1198,22 @@ or `{profile: "choose"}` (a limited device that hasn't opened a profile yet). Tr
   show the PIN pad; on `setup-required` show "Set a PIN for this profile" (POST /api/limits/pin with the account password). Any other
   endpoint answering `403 {pin:…}` means the 12 h grant ran out: prompt and retry.
 - Data: `DATA/limits.json` (0600). Activity kind `security` records PIN / limit / rule changes. Tests: `qa-pins/pins_test.py`, `unit_test.py`.
+
+## Web UI: roles, Settings groups, motion (webpolish)
+- The page reads `canManage` / `canAdmin` / `canDelete` from `GET /api/library` (body classes `can-manage`, `can-admin`,
+  `can-delete`). Settings is open to every signed-in person: server cards (keys, matching, folders, remote access,
+  backups, encoding, stream limits, the Prowlarr connection, linked devices, People) need `canAdmin`; everyone gets
+  Account, Devices, Appearance, Recommendations, Lists and audio language. Library needs `canManage`; folder
+  add / remove / rescan and Shrink need `canAdmin`; bulk delete needs `canDelete`; Show in Finder only on the server.
+- Settings cards are grouped (`static/setnav.js`): `account`, `devices`, `library`, `playback`, `appearance`,
+  `advanced`. Deep link: `#/settings?tab=<group>` (`?section=vpn|prowlarr` still jumps to that card). A new card is
+  filed by `groupOf()` there (default: Library); nothing is hidden, so `#yourCard` stays on the page.
+- Requests: `POST /api/requests` answers `403 "Not available for this profile."` when the account's / profile's
+  parental limits don't allow the title (`titlerequests.init(allowed=…)` → `parental.ref_allowed`). Each ask is
+  logged to the activity log as kind `request` (`id` = `movie:<tmdb>` / `show:<tmdb>`, `detail` = seasons).
+- Motion (`static/motion.css`, `motion.js`): 150 / 220 / 300 ms, transform + opacity only. `html[data-motion]` is
+  `full` | `subtle` | `off` (Settings → Appearance → Animations; `localStorage["nimbus.motion"]`; `off` by default
+  when the system asks for reduced motion). Entrance animations must use `animation-fill-mode: backwards`, never
+  `both` / `forwards`: a kept transform on `#app` turns every `position: fixed` child into page-relative.
+  Sheets listed in `SHEETS` (motion.js) get focus on open, a Tab trap and focus back on close; corner notices
+  (`.sec-toast`, `.acct-nudge`) move to a free corner instead of covering primary buttons or the focused field.

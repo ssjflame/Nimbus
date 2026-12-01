@@ -205,7 +205,7 @@ final class AppModel: ObservableObject {
     func promptConnectToServer() {
         let alert = NSAlert()
         alert.messageText = "Connect to a Nimbus server"
-        alert.informativeText = "Enter the server's address (shown on the server under Settings → Account → Add a device), for example 192.168.1.20:8000."
+        alert.informativeText = "Enter the server's address (shown on the server under Settings → Devices → Add one of my devices), for example 192.168.1.20:8000."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
         field.placeholderString = "192.168.1.20:8000"
         alert.accessoryView = field
