@@ -1,0 +1,274 @@
+name: Build Nimbus desktop (Windows + Linux)
+
+# The Windows and Linux apps (desktop/, Tauri 2). They show the same web UI as the Mac app.
+# Runs when desktop/ or server-rs/ changes, by hand, and when the release workflow starts it with the tag to attach to.
+on:
+  push:
+    branches: [main]
+    paths: ["desktop/**", "server-rs/**", ".github/workflows/build-desktop.yml"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Attach the installers to this release (leave empty for a plain build)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-${{ github.ref }}-${{ inputs.release_tag || 'build' }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  NIMBUS_BUILD_ID: ${{ github.sha }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          TAG="${{ inputs.release_tag }}"
+          V="${TAG#v}"; [ -n "$V" ] || V="$(grep -m1 '^version' desktop/src-tauri/Cargo.toml | cut -d'"' -f2)"
+          echo "NIMBUS_VERSION=$V" >> "$GITHUB_ENV"
+          echo "NIMBUS_BUILD_ID=${GITHUB_SHA::10}" >> "$GITHUB_ENV"
+
+      - name: System packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf xvfb imagemagick dbus-x11 x11-utils
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            desktop/src-tauri
+            server-rs
+          cache-on-failure: true
+
+      - name: Build the Rust server (the app's built-in server when there is no Python)
+        run: |
+          cd server-rs && cargo build --release
+          cp target/release/nimbus-server ../desktop/src-tauri/bin/nimbus-server
+          chmod +x ../desktop/src-tauri/bin/nimbus-server
+
+      - name: Tauri CLI
+        run: |
+          curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash || true
+          cargo tauri --version 2>/dev/null || cargo binstall --no-confirm "tauri-cli@^2" || cargo install tauri-cli --version "^2" --locked
+          cargo tauri --version
+
+      - name: Unit tests (bridge rules, play requests, mpv command line)
+        working-directory: desktop/src-tauri
+        run: cargo test --release
+
+      - name: Build the app (.deb + AppImage)
+        working-directory: desktop/src-tauri
+        run: |
+          sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$NIMBUS_VERSION\"/" tauri.conf.json
+          cargo tauri build --bundles deb,appimage
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp target/release/bundle/deb/*.deb "$GITHUB_WORKSPACE/out/Nimbus-linux.deb"
+          cp target/release/bundle/appimage/*.AppImage "$GITHUB_WORKSPACE/out/Nimbus-linux.AppImage"
+          ls -la "$GITHUB_WORKSPACE/out"
+
+      - name: Smoke test (install the .deb, open the app on a virtual screen, wait for its server)
+        run: |
+          set -x
+          sudo apt-get install -y -q ./out/Nimbus-linux.deb
+          BIN=$(dpkg -c out/Nimbus-linux.deb | awk '{print $6}' | grep '^\./usr/bin/' | grep -v '/$' | head -1 | sed 's/^\.//')
+          echo "binary: $BIN"; test -x "$BIN"
+          Xvfb :99 -screen 0 1440x900x24 >/dev/null 2>&1 &
+          sleep 2
+          export DISPLAY=:99 WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
+          mkdir -p shots
+          run_once () {   # $1 = label, $2 = server kind to force ("" = automatic)
+            D="$RUNNER_TEMP/nimbus-$1"; rm -rf "$D"; mkdir -p "$D"
+            NIMBUS_DATA_DIR="$D" NIMBUS_DESKTOP_SERVER="$2" dbus-run-session -- "$BIN" > "$D/app.out" 2>&1 &
+            APP=$!
+            PORT=""
+            for i in $(seq 1 90); do
+              PORT=$(python3 -c "import json,sys;print(json.load(open('$D/desktop-state.json')).get('port') or '')" 2>/dev/null || true)
+              [ -n "$PORT" ] && curl -sf "http://127.0.0.1:$PORT/api/status" > "$D/status.json" && break
+              sleep 1
+            done
+            cat "$D/desktop-state.json" || true; echo
+            cat "$D/status.json" || { echo "::error::$1: the app's server did not answer"; cat "$D/logs/desktop.log" "$D/logs/server.out.log" "$D/app.out" 2>/dev/null | tail -60; kill $APP 2>/dev/null; return 1; }
+            kill -0 $APP || { echo "::error::$1: the app is not running"; tail -40 "$D/app.out"; return 1; }
+            sleep 12
+            import -window root "shots/desktop_linux_$1.png" || true
+            xwininfo -root -tree | grep -i nimbus | head -5 || true
+            pkill -f "^$BIN" 2>/dev/null || true
+            kill $APP 2>/dev/null || true
+            sleep 4
+            # the server must not outlive the app
+            if curl -sf "http://127.0.0.1:$PORT/api/status" >/dev/null; then echo "::warning::$1: the server was still answering 3 s after the app closed"; pkill -f nimbus-server || true; pkill -f "server.py --no-browser" || true; fi
+            cp "$D/desktop-state.json" "shots/state_linux_$1.json" 2>/dev/null || true
+          }
+          run_once python ""
+          run_once rust rust
+
+      - name: Publish the screenshots to the ci/desktop-screenshots branch
+        if: always()
+        continue-on-error: true
+        run: |
+          [ -d shots ] && ls shots/*.png >/dev/null 2>&1 || exit 0
+          tmp=$(mktemp -d); cp shots/* "$tmp"/; cd "$tmp"
+          git init -q -b ci/desktop-screenshots .
+          echo "From build-desktop.yml at ${GITHUB_SHA}. The app running on a virtual screen in CI, with an empty library." > README.md
+          git add -A && git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Desktop screenshots for ${GITHUB_SHA}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci/desktop-screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nimbus-linux
+          path: |
+            out/
+            shots/
+          if-no-files-found: ignore
+
+      - name: Attach to the release
+        if: inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 60); do gh release view "${{ inputs.release_tag }}" >/dev/null 2>&1 && break; sleep 20; done
+          gh release upload "${{ inputs.release_tag }}" out/Nimbus-linux.deb out/Nimbus-linux.AppImage --clobber
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        shell: bash
+        run: |
+          TAG="${{ inputs.release_tag }}"
+          V="${TAG#v}"; [ -n "$V" ] || V="$(grep -m1 '^version' desktop/src-tauri/Cargo.toml | cut -d'"' -f2)"
+          echo "NIMBUS_VERSION=$V" >> "$GITHUB_ENV"
+          echo "NIMBUS_BUILD_ID=${GITHUB_SHA::10}" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            desktop/src-tauri
+            server-rs
+          cache-on-failure: true
+
+      # The Rust server has only ever been built on Linux and macOS. If it does not build on Windows yet, the app still
+      # ships and offers "Connect to a device" (no library on this computer) — the step's log says why.
+      - name: Build the Rust server (Windows always uses it)
+        id: server
+        continue-on-error: true
+        shell: bash
+        run: |
+          cd server-rs && cargo build --release 2>&1 | tail -n 80
+          cp target/release/nimbus-server.exe ../desktop/src-tauri/bin/nimbus-server.exe
+
+      - name: Note when the server is missing
+        if: steps.server.outcome != 'success'
+        shell: bash
+        run: echo "::warning::server-rs did not build on Windows — this build has no local library (client mode only)"
+
+      # mpv is GPL (Nimbus is GPL-3.0-or-later). Not pinned to a checksum yet: see desktop/README.md.
+      - name: Bundle mpv (best effort)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          choco install mpv -y --no-progress
+          $m = Get-ChildItem "C:\ProgramData\chocolatey\lib" -Recurse -Filter mpv.exe -ErrorAction SilentlyContinue | Sort-Object Length -Descending | Select-Object -First 1
+          if (-not $m) { $m = Get-ChildItem "C:\Program Files\mpv*","C:\tools\mpv*" -Recurse -Filter mpv.exe -ErrorAction SilentlyContinue | Select-Object -First 1 }
+          if (-not $m) { Write-Host "::warning::mpv was not found after installing it"; exit 0 }
+          New-Item -ItemType Directory -Force desktop\src-tauri\bin\mpv | Out-Null
+          Copy-Item $m.FullName desktop\src-tauri\bin\mpv\mpv.exe
+          $dir = Split-Path $m.FullName
+          Get-ChildItem $dir -Filter *.dll -ErrorAction SilentlyContinue | Copy-Item -Destination desktop\src-tauri\bin\mpv\
+          $hash = (Get-FileHash desktop\src-tauri\bin\mpv\mpv.exe -Algorithm SHA256).Hash
+          "mpv.exe from the Chocolatey package 'mpv' at build time. SHA-256 $hash. Licence: GPL-2.0-or-later (https://mpv.io)." | Set-Content desktop\src-tauri\bin\mpv\README.txt
+          Write-Host "bundled $($m.FullName) ($hash)"
+
+      - name: Tauri CLI
+        shell: bash
+        run: |
+          cargo tauri --version 2>/dev/null || cargo install cargo-binstall --locked || true
+          cargo tauri --version 2>/dev/null || cargo binstall --no-confirm "tauri-cli@^2" || cargo install tauri-cli --version "^2" --locked
+          cargo tauri --version
+
+      - name: Build the app (installer)
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: |
+          sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$NIMBUS_VERSION\"/" tauri.conf.json
+          cargo tauri build --bundles nsis
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp target/release/bundle/nsis/*.exe "$GITHUB_WORKSPACE/out/Nimbus-windows-setup.exe"
+
+      - name: Portable zip
+        shell: pwsh
+        run: |
+          $p = "portable\Nimbus"
+          New-Item -ItemType Directory -Force $p | Out-Null
+          Copy-Item desktop\src-tauri\target\release\nimbus-desktop.exe "$p\Nimbus.exe"
+          Copy-Item -Recurse server "$p\server"
+          Copy-Item -Recurse desktop\src-tauri\bin "$p\bin"
+          Remove-Item "$p\bin\.gitkeep" -ErrorAction SilentlyContinue
+          "Nimbus (portable). Run Nimbus.exe. Needs the Microsoft Edge WebView2 runtime (part of Windows 11; on Windows 10 use Nimbus-windows-setup.exe, which installs it)." | Set-Content "$p\README.txt"
+          Compress-Archive -Path $p -DestinationPath out\Nimbus-windows-portable.zip -Force
+          Get-ChildItem out
+
+      - name: Smoke test (start the portable app, wait for its server)
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP "nimbus-data"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          $env:NIMBUS_DATA_DIR = $d
+          $app = Start-Process -FilePath "portable\Nimbus\Nimbus.exe" -PassThru
+          $port = $null
+          foreach ($i in 1..60) {
+            Start-Sleep -Seconds 1
+            if (Test-Path "$d\desktop-state.json") {
+              try { $s = Get-Content "$d\desktop-state.json" -Raw | ConvertFrom-Json; if ($s.port) { $port = $s.port; break } } catch {}
+              if ($i -gt 25) { break }
+            }
+          }
+          if (Test-Path "$d\desktop-state.json") { Get-Content "$d\desktop-state.json" } else { Write-Host "no state file" }
+          if (Test-Path "$d\logs\desktop.log") { Get-Content "$d\logs\desktop.log" -Tail 30 }
+          if ($app.HasExited) { Write-Host "::error::the app exited straight away (code $($app.ExitCode))"; exit 1 }
+          if ($port) {
+            $r = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/api/status" -TimeoutSec 15
+            Write-Host "server answered: $($r.Content)"
+          } elseif ("${{ steps.server.outcome }}" -eq "success") {
+            Write-Host "::error::the bundled server did not start"
+            if (Test-Path "$d\logs\server.out.log") { Get-Content "$d\logs\server.out.log" -Tail 40 }
+            Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+            exit 1
+          } else {
+            Write-Host "::warning::no local server in this build (client mode only) — the window opened"
+          }
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Get-Process nimbus-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nimbus-windows
+          path: out/
+          if-no-files-found: ignore
+
+      - name: Attach to the release
+        if: inputs.release_tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 60); do gh release view "${{ inputs.release_tag }}" >/dev/null 2>&1 && break; sleep 20; done
+          gh release upload "${{ inputs.release_tag }}" out/Nimbus-windows-setup.exe out/Nimbus-windows-portable.zip --clobber

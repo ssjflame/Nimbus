@@ -1,0 +1,9 @@
+{
+  "identifier": "nimbus-pages",
+  "description": "Nimbus pages served by this computer's server or by the server this app is connected to. The bridge command checks the page's origin itself and ignores every other site.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://*:*", "https://*:*"]
+  },
+  "permissions": ["core:default"]
+}

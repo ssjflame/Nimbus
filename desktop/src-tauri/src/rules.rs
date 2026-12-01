@@ -1,0 +1,230 @@
+//! Pure rules: what the bridge accepts. No Tauri types here so they are easy to test.
+use url::Url;
+
+/// `scheme://host:port` of an address, lower-cased, with the default port filled in.
+pub fn origin_of(u: &str) -> Option<String> {
+    let url = Url::parse(u).ok()?;
+    let scheme = url.scheme().to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let host = url.host_str()?.to_ascii_lowercase();
+    let port = url.port_or_known_default()?;
+    Some(format!("{}://{}:{}", scheme, host, port))
+}
+
+/// Is `page` (the address the message came from) one of the origins the app trusts right now?
+pub fn origin_allowed(page: &str, trusted: &[String]) -> bool {
+    match origin_of(page) {
+        Some(o) => trusted.iter().any(|t| origin_of(t).as_deref() == Some(o.as_str())),
+        None => false,
+    }
+}
+
+/// The bundled start page: `tauri://localhost` (Linux) or `http(s)://tauri.localhost` (Windows).
+pub fn is_bundled_page(page: &str) -> bool {
+    match Url::parse(page) {
+        Ok(u) => (u.scheme() == "tauri" && u.host_str() == Some("localhost")) || ((u.scheme() == "http" || u.scheme() == "https") && u.host_str() == Some("tauri.localhost")),
+        Err(_) => false,
+    }
+}
+
+/// Links the app will hand to the system browser: plain http(s) only, no credentials inside.
+pub fn safe_web_link(u: &str) -> Option<String> {
+    if u.len() > 4096 || u.chars().any(|c| c.is_control() || c == ' ') {
+        return None;
+    }
+    let url = Url::parse(u).ok()?;
+    if (url.scheme() != "http" && url.scheme() != "https") || url.host_str().is_none() {
+        return None;
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    Some(url.to_string())
+}
+
+/// `magnet:?xt=urn:btih:<40 hex | 32 base32>` or `urn:btmh:<multihash hex>` — nothing else is passed on.
+pub fn safe_magnet(m: &str) -> bool {
+    if m.len() > 8192 || m.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let rest = match m.strip_prefix("magnet:?") {
+        Some(r) => r,
+        None => return false,
+    };
+    rest.split('&').any(|kv| {
+        let low = kv.to_ascii_lowercase();
+        if let Some(h) = low.strip_prefix("xt=urn:btih:") {
+            (h.len() == 40 && h.chars().all(|c| c.is_ascii_hexdigit())) || (h.len() == 32 && h.chars().all(|c| c.is_ascii_alphanumeric()))
+        } else if let Some(h) = low.strip_prefix("xt=urn:btmh:") {
+            h.len() >= 40 && h.len() <= 140 && h.chars().all(|c| c.is_ascii_hexdigit())
+        } else {
+            false
+        }
+    })
+}
+
+/// A server address typed or scanned by the user: http(s), a host, no credentials, no query. Returns the base without
+/// a trailing slash.
+pub fn server_base(u: &str) -> Option<String> {
+    let mut s = u.trim().to_string();
+    if !s.contains("://") {
+        s = format!("http://{}", s);
+    }
+    let url = Url::parse(&s).ok()?;
+    if (url.scheme() != "http" && url.scheme() != "https") || url.host_str().is_none() {
+        return None;
+    }
+    if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+        return None;
+    }
+    let mut base = format!("{}://{}", url.scheme(), url.host_str()?);
+    if let Some(p) = url.port() {
+        base.push_str(&format!(":{}", p));
+    }
+    let path = url.path().trim_end_matches('/');
+    if !path.is_empty() {
+        base.push_str(path);
+    }
+    Some(base)
+}
+
+/// `nimbus://pair?u=<urls,comma separated>&c=<code>&s=<server id>&f=<fingerprint>&n=<p2p id>`
+pub struct PairLink {
+    pub urls: Vec<String>,
+    pub code: String,
+    pub server: String,
+    pub fingerprint: String,
+}
+
+pub fn parse_pair_link(link: &str) -> Option<PairLink> {
+    let url = Url::parse(link.trim()).ok()?;
+    if url.scheme() != "nimbus" {
+        return None;
+    }
+    let is_pair = url.host_str() == Some("pair") || url.path().trim_matches('/') == "pair";
+    if !is_pair {
+        return None;
+    }
+    let mut out = PairLink { urls: vec![], code: String::new(), server: String::new(), fingerprint: String::new() };
+    for (k, v) in url.query_pairs() {
+        match k.as_ref() {
+            "u" => out.urls = v.split(',').filter_map(server_base).collect(),
+            "c" => out.code = v.chars().filter(|c| c.is_ascii_digit()).take(6).collect(),
+            "s" => out.server = v.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect(),
+            "f" => out.fingerprint = v.chars().filter(|c| c.is_ascii_hexdigit()).take(64).collect(),
+            _ => {}
+        }
+    }
+    if out.urls.is_empty() {
+        return None;
+    }
+    Some(out)
+}
+
+/// Is release tag `latest` (e.g. "v0.3.1") newer than `current` ("0.3.0")?
+pub fn is_newer(latest: &str, current: &str) -> bool {
+    fn parts(v: &str) -> Vec<u64> {
+        v.trim().trim_start_matches('v').split('.').map(|p| p.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u64>().unwrap_or(0)).collect()
+    }
+    let (a, b) = (parts(latest), parts(current));
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+/// A string as a JavaScript literal (JSON is valid JS for strings once U+2028/9 are escaped).
+pub fn js_str(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into()).replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origins() {
+        assert_eq!(origin_of("http://127.0.0.1:8317/#/home").as_deref(), Some("http://127.0.0.1:8317"));
+        assert_eq!(origin_of("https://Example.com/x").as_deref(), Some("https://example.com:443"));
+        assert_eq!(origin_of("file:///etc/passwd"), None);
+        let trusted = vec!["http://127.0.0.1:8317".to_string()];
+        assert!(origin_allowed("http://127.0.0.1:8317/index.html?x=1#/a", &trusted));
+        assert!(!origin_allowed("http://127.0.0.1:8318/", &trusted));
+        assert!(!origin_allowed("http://localhost:8317/", &trusted));
+        assert!(!origin_allowed("https://www.youtube.com/embed/x", &trusted));
+        assert!(!origin_allowed("about:blank", &trusted));
+    }
+
+    #[test]
+    fn bundled_page() {
+        assert!(is_bundled_page("tauri://localhost/index.html"));
+        assert!(is_bundled_page("http://tauri.localhost/"));
+        assert!(is_bundled_page("https://tauri.localhost/index.html"));
+        assert!(!is_bundled_page("http://tauri.localhost.evil.example/"));
+        assert!(!is_bundled_page("http://127.0.0.1:8317/"));
+    }
+
+    #[test]
+    fn web_links() {
+        assert!(safe_web_link("https://github.com/ssjflame/Nimbus/releases").is_some());
+        assert!(safe_web_link("http://example.com/a?b=c").is_some());
+        assert!(safe_web_link("file:///C:/Windows/system32/calc.exe").is_none());
+        assert!(safe_web_link("javascript:alert(1)").is_none());
+        assert!(safe_web_link("https://user:pw@example.com/").is_none());
+        assert!(safe_web_link("https://example.com/a b").is_none());
+        assert!(safe_web_link("ms-settings:").is_none());
+    }
+
+    #[test]
+    fn magnets() {
+        assert!(safe_magnet("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Film"));
+        assert!(safe_magnet("magnet:?dn=x&xt=urn:btih:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"));
+        assert!(!safe_magnet("magnet:?xt=urn:btih:short"));
+        assert!(!safe_magnet("magnet:?dn=only-a-name"));
+        assert!(!safe_magnet("http://example.com/?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"));
+        assert!(!safe_magnet("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567 --run"));
+    }
+
+    #[test]
+    fn server_addresses() {
+        assert_eq!(server_base("192.168.1.20:8080").as_deref(), Some("http://192.168.1.20:8080"));
+        assert_eq!(server_base(" https://nas.example:8443/ ").as_deref(), Some("https://nas.example:8443"));
+        assert_eq!(server_base("http://host/nimbus/").as_deref(), Some("http://host/nimbus"));
+        assert!(server_base("ftp://host").is_none());
+        assert!(server_base("http://u:p@host").is_none());
+        assert!(server_base("http://host/?x=1").is_none());
+    }
+
+    #[test]
+    fn pair_links() {
+        let p = parse_pair_link("nimbus://pair?u=http%3A%2F%2F192.168.1.5%3A8080,https%3A%2F%2F1.2.3.4%3A8443&c=482913&s=srv_1&f=AB12").unwrap();
+        assert_eq!(p.urls, vec!["http://192.168.1.5:8080", "https://1.2.3.4:8443"]);
+        assert_eq!(p.code, "482913");
+        assert_eq!(p.server, "srv_1");
+        assert_eq!(p.fingerprint, "AB12");
+        assert!(parse_pair_link("nimbus://pair?c=123456").is_none());
+        assert!(parse_pair_link("https://pair?u=http://x").is_none());
+        assert!(parse_pair_link("nimbus://other?u=http://x").is_none());
+    }
+
+    #[test]
+    fn versions() {
+        assert!(is_newer("v0.2.1", "0.2.0"));
+        assert!(is_newer("0.10.0", "0.9.9"));
+        assert!(is_newer("v1.0", "0.9.9"));
+        assert!(!is_newer("v0.2.0", "0.2.0"));
+        assert!(!is_newer("v0.1.9", "0.2.0"));
+        assert!(!is_newer("garbage", "0.2.0"));
+    }
+
+    #[test]
+    fn js_strings() {
+        assert_eq!(js_str("a\"b"), "\"a\\\"b\"");
+        assert_eq!(js_str("</script>").len(), "</script>".len() + 2);
+    }
+}

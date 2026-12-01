@@ -138,3 +138,18 @@ jobs:
             sleep 30
           done
           gh release create "$TAG" Nimbus-android.apk --title "Nimbus $TAG" --generate-notes --target "$GITHUB_SHA"
+
+  # Windows and Linux installers (desktop/, Tauri): started as their own workflow run once the release exists, so
+  # nothing here can fail the Mac app or the Android APK. They attach themselves to the release when they finish.
+  desktop:
+    needs: release
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      actions: write
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Start "Build Nimbus desktop" for this release
+        run: gh workflow run build-desktop.yml -R "$GITHUB_REPOSITORY" --ref "$TAG" -f release_tag="$TAG"
