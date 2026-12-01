@@ -7939,12 +7939,22 @@ def _request_details(kind, tid):
             "poster": img(d.get("poster_path"), "w342"), "adult": bool(d.get("adult"))}
 
 
+def _request_grab_url(h, dl, anyway):
+    """Approve + download for a request's attached .torrent: fetched through Prowlarr, opened on this server."""
+    if not h.can_grab_here():
+        raise titlerequests.RequestError(403, "You can't add downloads to this server.")
+    if not nimbus_vpn.allow_grab(anyway):
+        return {"error": "Your VPN isn't connected.", "vpn": True}
+    return prowlarr.grab(load_config(), prowlarr.regrab(dl), str(DATA / "torrents"))
+
+
 titlerequests.init(DATA, scan=lambda: scan_library(), details=_request_details, profiles=lambda: load_profiles(),
                    legacy_manage=lambda h: h._can_manage_legacy(),
                    can_add=lambda user: accounts.has_perm(user, "canAddToServer"),
                    # parental limits apply to what can be asked for; every request lands in the activity log
                    allowed=lambda h, kind, tid, det: nimbus_parental.ref_allowed(h, kind=kind, tmdb=tid, url=urllib.parse.urlparse(h.path)),
-                   note=lambda h, pid, key, title, detail: nimbus_parental.note(h, "request", tid=key, title=title, detail=detail, profile=pid or None))
+                   note=lambda h, pid, key, title, detail: nimbus_parental.note(h, "request", tid=key, title=title, detail=detail, profile=pid or None),
+                   peek_grab=prowlarr.peek, grab_url=_request_grab_url)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -8163,8 +8173,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.is_local_host() and accounts.is_loopback(self)
 
     def can_use_prowlarr(self):
-        """Before accounts: this computer only. With accounts: also signed-in users who may add to the server."""
-        return accounts.can_use_prowlarr(self, self._can_use_prowlarr_legacy())
+        """Prowlarr SEARCH. Before accounts: this computer only. With accounts: every signed-in person, unless
+        parental controls limit their account or the profile in use (release names carry no age rating)."""
+        if not accounts.can_use_prowlarr(self, self._can_use_prowlarr_legacy()):
+            return False
+        try:
+            if accounts.accounts_active(self) and nimbus_parental.restricts(nimbus_parental.layers(self)):
+                return False
+        except Exception:
+            return False
+        return True
+
+    def can_grab_here(self):
+        """Hand a release to THIS server's torrent app: people who may add to this server (owner, co-owner, admin),
+        from a device that isn't limited. Everyone else requests it, or opens the magnet on their own device."""
+        if not self.can_use_prowlarr():
+            return False
+        return accounts.can(self, "download", self._can_manage_legacy())
 
     def _can_use_prowlarr_legacy(self):
         # A loopback peer alone is insufficient when this server is exposed through a proxy.
@@ -8290,8 +8315,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not self.can_use_prowlarr():
                     return self.send_error_json(403, "Prowlarr is available on the computer running Nimbus.")
                 cfg = load_config()
-                if path.endswith("/config"):
-                    return self.send_json({"url": cfg.get("prowlarr_url", ""), "configured": bool(cfg.get("prowlarr_api_key"))})
+                if path.endswith("/config"):   # the address is a server setting: only people who manage it see it
+                    # every signed-in person (not held back by parental controls) may ask: is there a search, and
+                    # where may I save a result? targets = this server ("local") and linked devices that allow it.
+                    try:
+                        targets = [{"id": t["id"], "name": t.get("name"), "here": bool(t.get("here"))}
+                                   for t in linked.targets(self)["targets"]]
+                    except Exception:
+                        targets = [{"id": "local", "name": BRAND, "here": True}] if self.can_grab_here() else []
+                    return self.send_json({"url": cfg.get("prowlarr_url", "") if self.can_admin() else "",
+                                           "configured": bool(cfg.get("prowlarr_api_key")), "canSearch": True,
+                                           "targets": targets,
+                                           "canGrab": self.can_grab_here(), "canAdmin": self.can_admin()})
                 try:
                     if path.endswith("/indexers"):
                         return self.send_json(prowlarr.indexers(cfg))
@@ -8365,8 +8400,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json(nimbus_recs.profile_summary(_recs_pid(url)))
                 except ValueError as e:
                     return self.send_error_json(400, str(e))
-            if path.startswith("/api/encode/"):   # shrink-files queue (host only)
-                if not self.can_admin():
+            if path.startswith("/api/encode/"):   # shrink-files queue: owner, admins and people with "convert"
+                if not accounts.can(self, "convert", self.can_admin()):
                     return self.send_error_json(403, "Only the host can manage encoding")
                 if path == "/api/encode/caps":
                     return self.send_json(nimbus_encode.caps())
@@ -8788,7 +8823,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     except nimbus_vpn.QbtError as e:
                         return self.send_error_json(502, str(e))
                 return self.send_error_json(404, "Unknown VPN endpoint")
-            if path == "/api/prowlarr/grab":   # .torrent via Prowlarr -> default torrent app (host only)
+            if path == "/api/prowlarr/grab":   # a search result (.torrent or magnet, by its grab id) -> a torrent app
                 if not self.can_use_prowlarr():
                     self.close_connection = True
                     return self.send_error_json(403, "Prowlarr is available on the computer running Nimbus.")
@@ -8798,8 +8833,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = self.read_body_json()
                 if not isinstance(body, dict) or not isinstance(body.get("id"), str) or len(body["id"]) > 64:
                     raise ValueError("Expected a result id.")
-                if not nimbus_vpn.allow_grab(body.get("anyway") is True):   # the .torrent opens on this computer
+                target = body.get("target")
+                if target not in (None, "", "local"):   # a linked device: it decides (its grants, its VPN guard)
+                    if not isinstance(target, str) or len(target) > 64:
+                        raise ValueError("Unknown device.")
+                    try:
+                        return self.send_json(linked.send_grab(self, {"target": target, "grab": body["id"],
+                                                                      "title": str(body.get("title") or "")[:200]}))
+                    except PermissionError as e:
+                        return self.send_error_json(403, str(e))
+                    except prowlarr.ProwlarrError as e:
+                        return self.send_error_json(502, str(e))
+                if not self.can_grab_here():
+                    return self.send_error_json(403, "You can't add downloads to this server. Request the title, or open it on your own device.")
+                if not nimbus_vpn.allow_grab(body.get("anyway") is True):   # it opens on this computer
                     return self.send_json({"error": "Your VPN isn't connected.", "vpn": True}, 409)
+                if target == "local" and str(prowlarr.peek(body["id"]) or "").startswith("magnet:"):
+                    linked._hand_over(magnet=prowlarr.peek(body["id"]))       # the magnet opens in this server's torrent app
+                    return self.send_json({"opened": True, "kind": "magnet"})
                 try:
                     return self.send_json(prowlarr.grab(load_config(), body["id"], str(DATA / "torrents")))
                 except prowlarr.ProwlarrError as e:
@@ -8879,8 +8930,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json(nimbus_recs.feedback(pid, body))
                 except ValueError as e:
                     return self.send_error_json(400, str(e))
-            if path.startswith("/api/encode/"):   # shrink-files queue (host only)
-                if not self.can_admin():
+            if path.startswith("/api/encode/"):   # shrink-files queue ("convert"); its defaults are a server setting
+                if not (self.can_admin() if path == "/api/encode/defaults" else accounts.can(self, "convert", self.can_admin())):
                     if n > 0:
                         self.rfile.read(min(n, 1024 * 1024))
                     return self.send_error_json(403, "Only the host can manage encoding")

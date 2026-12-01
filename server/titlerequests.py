@@ -17,7 +17,7 @@ DEFAULT_LIMIT = 10          # open (pending) requests one person may have at a t
 MAX_LIMIT = 100
 MAX_REQUESTS = 2000         # hard cap on the file; the oldest closed requests are dropped first
 NEWS_DAYS = 14              # how long "because you asked" stays on a fulfilled request
-_APPROVER_ROLES = ("owner", "coowner", "admin")
+_APPROVER_ROLES = ("owner", "admin", "coowner")
 
 _lock = threading.RLock()
 _deps = {}
@@ -109,6 +109,11 @@ def can_approve(h):
     u = getattr(a, "user", None)
     if not u:
         return False
+    if hasattr(a, "admin"):   # the person's right to add, minus this device's own limits (accounts.py)
+        try:
+            return bool(a.perms["approveRequests"]) if hasattr(a, "perms") else bool(a.admin)
+        except Exception:
+            return False
     fn = _deps.get("can_add")
     if fn:   # accounts.has_perm(user, "canAddToServer"): owner / co-owner / admin by default, or switched on for a member
         try:
@@ -212,6 +217,12 @@ def _public(r, who, approver):
            "by": by, "wanted": len(r["by"]), "others": len(r["by"]) - (1 if mine else 0)}
     if r.get("reason"):
         out["reason"] = r["reason"]
+    rel = r.get("release")
+    if isinstance(rel, dict):   # a release the requester picked in Prowlarr: approvers can send it in one click
+        out["release"] = {"title": rel.get("title", ""), "size": rel.get("size"), "seeders": rel.get("seeders"),
+                          "indexer": rel.get("indexer", "")}
+        if approver:
+            out["release"].update(magnet=rel.get("magnet", ""), hasFile=bool(rel.get("dl")), by=rel.get("by", ""))
     if approver and r.get("decidedBy"):
         out["decidedBy"] = r["decidedBy"]
     if r["status"] == "available" and mine:
@@ -258,6 +269,71 @@ def _text(v, n):
     return re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f]+", "", str(v or ""))).strip()[:n]
 
 
+_MAGNET = re.compile(r"magnet:\?xt=urn:bt(?:ih|mh):[a-z0-9]+(?:&[^\s\"'<>]*)?$", re.I)
+
+
+def _release(body, name):
+    """The Prowlarr result a requester attached: {title, size, seeders, indexer, magnet?, grab?}. The grab id is
+    swapped for the download address it stands for (kept server-side, never shown) so it outlives the search."""
+    rel = body.get("release") if isinstance(body, dict) else None
+    if not isinstance(rel, dict):
+        return None
+    title = _text(rel.get("title"), 300)
+    if not title:
+        return None
+    num = lambda v: v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 10 ** 15 else None
+    out = {"title": title, "size": num(rel.get("size")), "seeders": num(rel.get("seeders")),
+           "indexer": _text(rel.get("indexer"), 80), "by": name, "t": int(time.time() * 1000)}
+    m = rel.get("magnet")
+    if isinstance(m, str) and len(m) <= 4000 and _MAGNET.match(m):
+        out["magnet"] = m
+    g = rel.get("grab")
+    peek = _deps.get("peek_grab")
+    if isinstance(g, str) and 0 < len(g) <= 64 and peek:
+        try:
+            dl = peek(g)
+        except Exception:
+            dl = None
+        if dl:
+            out["dl"] = dl
+    return out if out.get("magnet") or out.get("dl") else None
+
+
+def download(h, pid, rid, body):
+    """Approver, one click: mark the request approved and send its attached release on. A .torrent opens in this
+    server's torrent app (the VPN guard applies here); a magnet link is returned for the approver's own device."""
+    if not can_approve(h):
+        raise RequestError(403, "Only people who can approve requests can do that.")
+    a = _auth(h)
+    if a is not None and getattr(a, "active", False) and hasattr(a, "perms") and not a.perms["download"]:
+        raise RequestError(403, "You can approve requests, but not send downloads to this server.")
+    with _lock:
+        r = _find(_load(), rid)
+        rel = dict(r.get("release") or {})
+    if not rel.get("magnet") and not rel.get("dl"):
+        raise RequestError(409, "This request has no release attached. Use Find with Prowlarr.")
+    out = {}
+    if rel.get("magnet"):
+        out["magnet"] = rel["magnet"]
+    else:
+        fn = _deps.get("grab_url")
+        if not fn:
+            raise RequestError(501, "Downloads aren't available on this server.")
+        try:
+            res = fn(h, rel["dl"], bool(isinstance(body, dict) and body.get("anyway") is True))
+        except RequestError:
+            raise
+        except Exception as e:
+            raise RequestError(502, str(e) or "Couldn't fetch that release. Use Find with Prowlarr.")
+        if isinstance(res, dict) and res.get("vpn"):
+            return dict(res, request=None)
+        out.update(res if isinstance(res, dict) else {})
+    dec = decide(h, pid, rid, {"status": "approved"})
+    out["request"] = dec["request"]
+    out["ok"] = True
+    return out
+
+
 def create(h, pid, body):
     if not isinstance(body, dict):
         raise RequestError(400, "Expected a request.")
@@ -270,6 +346,7 @@ def create(h, pid, body):
     note = _text(body.get("note"), 280)
     who, name = _who(h, pid)
     approver = can_approve(h)
+    release = _release(body, name)
 
     det = None
     try:
@@ -313,6 +390,9 @@ def create(h, pid, body):
                 if merged != r.get("seasons"):
                     r["seasons"] = merged
                     changed = True
+            if release:
+                r["release"] = release
+                changed = True
             if changed:
                 r["updated"] = now
                 _save()
@@ -328,6 +408,8 @@ def create(h, pid, body):
                 r["seasons"] = _merge_seasons(r.get("seasons"), seasons)
             if r["status"] == "declined":
                 r.update(status="pending", prevReason=r.pop("reason", ""), decidedBy=None)
+            if release:
+                r["release"] = release
             r["updated"] = now
             _save()
             _note(h, pid, kind, tid, r.get("title") or title, seasons)
@@ -335,6 +417,8 @@ def create(h, pid, body):
         d["seq"] = int(d.get("seq") or 0) + 1
         r = {"id": "r%d" % d["seq"], "kind": kind, "tmdbId": tid, "title": title, "year": year, "poster": poster,
              "seasons": seasons, "status": "pending", "by": [entry], "created": now, "updated": now}
+        if release:
+            r["release"] = release
         d["requests"].append(r)
         _save()
         _note(h, pid, kind, tid, title, seasons)
@@ -478,6 +562,9 @@ def route(h, method, path, pid, read_body):
                 return 200, seen(h, pid, body)
             if rest == "settings":
                 return 200, set_settings(h, body)
+            if rest.endswith("/download"):   # approve + send the attached release on
+                res = download(h, pid, rest[:-len("/download")].strip("/"), body)
+                return (409 if res.get("vpn") else 200), res
             if isinstance(body, dict) and body.get("withdraw") is True:   # for clients that can't send DELETE
                 return 200, withdraw(h, pid, rest)
             return 200, decide(h, pid, rest, body)

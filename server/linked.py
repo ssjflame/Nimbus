@@ -2178,7 +2178,9 @@ def targets(h):
     me = my_info()
     who = _user_name(h)
     out = []
-    if h.can_manage() and not st["noDownloads"]:
+    a = getattr(h, "auth", None)   # saving a download here needs the "download" permission on this device
+    here = _ctx["accounts"].can(h, "download", h.can_manage()) if a is not None and getattr(a, "active", False) else h.can_manage()
+    if here and not st["noDownloads"]:
         out.append({"id": "local", "name": me["name"], "here": True, "free": _free()})
     for p in peers("active"):
         if not online(p["id"]):
