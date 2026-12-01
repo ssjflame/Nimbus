@@ -105,7 +105,7 @@ pub fn dispatch(c: &Ctx) -> Option<Resp> {
         .or_else(|| crate::avatars::route(c.app, c.req, c.a))
         .or_else(|| crate::backup::endpoints(c))
         .or_else(|| crate::bars::endpoints(c))
-        .or_else(|| if c.get() { crate::catalog::route(&c.app.cat, c.req, &|| c.app.lib.scan(), c.can_manage && c.local()) } else { None })
+        .or_else(|| crate::catalog::endpoints(c))
         .or_else(|| crate::libdelete::endpoints(c))
         .or_else(|| crate::library::endpoints(c))
         .or_else(|| crate::media::endpoints(c))

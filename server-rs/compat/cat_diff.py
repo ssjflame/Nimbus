@@ -46,9 +46,17 @@ def start(cmd, cwd, name, port):
     wait(f"http://127.0.0.1:{port}/api/status")
 
 
-def get(port, path):
+PIDS = {}                # server port -> the test profile's id there ("{P}" in a path)
+
+
+def get(port, path, body=None):
+    path = path.replace("{P}", PIDS.get(port, ""))
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}")
+    if body is not None:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=180) as r:
+        with urllib.request.urlopen(req, timeout=180) as r:
             return r.status, json.loads(r.read() or b"null")
     except urllib.error.HTTPError as e:
         body = e.read()
@@ -100,7 +108,42 @@ def diff(path, a, b, out):
 
 
 def pending(j):
-    return ((j.get("ratingPending") or 0) + (j.get("artPending") or 0) + len(j.get("pending") or [])) if isinstance(j, dict) else 0
+    if not isinstance(j, dict):
+        return 0
+    p = j.get("pending")
+    return (j.get("ratingPending") or 0) + (j.get("artPending") or 0) + (len(p) if isinstance(p, list) else 1 if p else 0)
+
+
+def raw(port, path, headers=None):
+    """(status, content type, etag, cache-control, body) of a non-JSON answer."""
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, r.headers.get("Content-Type"), r.headers.get("ETag"), r.headers.get("Cache-Control"), r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers.get("Content-Type") if e.code != 304 else None, e.headers.get("ETag"), e.headers.get("Cache-Control") if e.code == 304 else None, e.read()
+
+
+def image_checks():
+    """/img: the picture proxy answers with the same bytes, type and caching headers on both servers."""
+    out = []
+    u = urllib.parse.quote(f"http://127.0.0.1:{PORT_MOCK}/t/p/w342/zz.png", safe="")
+    gone = urllib.parse.quote(f"http://127.0.0.1:{PORT_MOCK}/t/p/w342/missing.jpg", safe="")
+    for name, path, hdr in (("picture", f"/img?u={u}", None), ("picture again (from disk)", f"/img?u={u}", None),
+                            ("not on TMDB", f"/img?u={gone}", None), ("other host", "/img?u=http%3A%2F%2Fexample.com%2Fa.jpg", None),
+                            ("no url", "/img", None), ("not a url", "/img?u=file%3A%2F%2F%2Fetc%2Fpasswd", None)):
+        a, b = raw(PORT_RS, path, hdr), raw(PORT_PY, path, hdr)
+        if a != b:
+            out.append(f"{name}: rust {str(a)[:160]} / python {str(b)[:160]}")
+        elif name == "picture":
+            if a[0] != 200 or a[1] != "image/png" or not a[2]:
+                out.append(f"{name}: unexpected answer {str(a)[:160]}")
+            for port in (PORT_RS, PORT_PY):
+                again = raw(port, path, {"If-None-Match": a[2]})
+                if again[0] != 304 or again[2] != a[2]:
+                    out.append(f"If-None-Match on {port}: {str(again)[:160]}")
+    return out
+
 
 
 def settled(path):
@@ -189,6 +232,51 @@ CASES = [
     "/api/catalog/franchise-match?key=matrix&ids=movie:5001,movie:5002,show:5001",
     "/api/ratings?ids=movie:603,tv:1399,show:1399,movie:5,bad:1,movie:x",
     "/api/ratings?ids=",
+    # Available / Available + Recommended rows
+    "/api/catalog/available-rows?page=home",
+    "/api/catalog/available-rows?page=movies&exclude=movie:603,tmdb:show:1399,x",
+    "/api/catalog/available-rows?page=shows&own=3&perTitle=1",
+    "/api/catalog/available-rows?page=home&recommend=0",
+    # recommendations: a profile with no signals, then ratings, settings and feedback
+    "/api/recs?p={P}",
+    "/api/recs?p=nobody",
+    "/api/recs",
+    ("/api/recs/rate?p={P}", {"id": "tmdb:movie:603", "rating": 9}),
+    ("/api/recs/rate?p={P}", {"id": "tmdb:show:1399", "rating": 10}),
+    ("/api/recs/rate?p={P}", {"id": "tmdb:movie:27205", "rating": "8"}),
+    ("/api/recs/rate?p={P}", {"id": "tmdb:movie:948", "rating": 2}),
+    ("/api/recs/rate?p={P}", {"id": "tmdb:movie:13", "rating": 6}),
+    ("/api/recs/rate?p={P}", {"id": "tmdb:movie:13", "rating": None}),
+    ("/api/recs/rate?p={P}", {"id": "tmdb:movie:13", "rating": 11}),
+    ("/api/recs/rate?p={P}", {"rating": 5}),
+    ("/api/recs/rate?p=nobody", {"id": "tmdb:movie:13", "rating": 5}),
+    "/api/recs?p={P}&row=for-you&count=12",
+    "/api/recs?p={P}&row=popular",
+    "/api/recs?p={P}&row=trending&count=40",
+    "/api/recs?p={P}&row=genre-movie-35&count=10",
+    "/api/recs?p={P}&row=hidden-gems&exclude=tmdb:movie:1,tmdb:movie:2",
+    "/api/recs?p={P}&row=top-tv&count=8",
+    "/api/recs?p={P}&row=new-all",
+    "/api/recs?p={P}&row=nope",
+    "/api/recs?p={P}&count=x",
+    "/api/recs/profile?p={P}",
+    "/api/recs/profile?p=nobody",
+    "/api/catalog/available-rows?page=home&p={P}",
+    ("/api/recs/settings?p={P}", {"wildcardShare": 0.3, "ownRowsPerTitle": "all", "ownTitlesPerRow": 99, "excludeGenres": ["Horror", "Comedy"],
+                                  "maturityMax": "15", "freshness": 2, "includeAnime": 0, "listPrioWeight": "1.23456", "listOtherWeight": -1}),
+    "/api/recs?p={P}&row=for-you&count=12",
+    "/api/recs?p={P}&row=genre-movie-35&count=10",
+    "/api/catalog/available-rows?page=home&p={P}",
+    ("/api/recs/settings?p={P}", {"ownRowsPerTitle": 7, "ownTitlesPerRow": "", "maturityMax": "X", "wildcardShare": "x"}),
+    ("/api/recs/settings?p={P}", {"ownRowsPerTitle": 7, "ownTitlesPerRow": "", "maturityMax": "X"}),
+    ("/api/recs/feedback?p={P}", {"id": "tmdb:movie:5", "action": "not_interested"}),
+    ("/api/recs/feedback?p={P}", {"id": "tmdb:movie:6", "action": "seen"}),
+    ("/api/recs/feedback?p={P}", {"id": "tmdb:movie:6", "action": "undo"}),
+    ("/api/recs/feedback?p={P}", {"id": "tmdb:movie:6", "action": "like"}),
+    ("/api/recs/settings?p={P}", {"reset": True}),
+    "/api/recs?p={P}&row=popular&count=5",
+    "/api/recs/profile?p={P}",
+    "IMAGES",
 ]
 
 
@@ -202,14 +290,43 @@ def main():
     PROCS.append(subprocess.Popen([sys.executable, str(Q / "mock" / "mock.py")], env=mock_env, cwd=str(Q / "mock"),
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     wait(f"http://127.0.0.1:{PORT_MOCK}/__stats")
+    (Q / "mock" / "img").mkdir(exist_ok=True)       # one picture for the /img checks
+    (Q / "mock" / "img" / "zz.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 8)
     start([PY, "server.py", "--no-browser"], SERVER_DIR, "py", PORT_PY)
     if BIN == "python":      # harness self-check: the Python server against itself
         start([PY, "server.py", "--no-browser"], SERVER_DIR, "rs", PORT_RS)
     else:
         start([str(Path(BIN).resolve())], Q, "rs", PORT_RS)
     time.sleep(1.5)   # the Python server's first "is TMDB reachable" check
+    for port in (PORT_PY, PORT_RS):
+        made = get(port, "/api/profiles", {"action": "create", "name": "Tester"})[1]
+        PIDS[port] = [p_["id"] for p_ in made.get("profiles", []) if p_.get("name") == "Tester"][0]
     passed = failed = 0
     for path in CASES:
+        if path == "IMAGES":
+            out = image_checks()
+            passed, failed = passed + (not out), failed + bool(out)
+            print("  FAIL /img" if out else "  PASS /img  (picture, repeat, If-None-Match, 404, other hosts refused)")
+            for line in out:
+                print("       " + line[:400])
+            continue
+        if isinstance(path, tuple):       # a POST: sent once to each server
+            path, body = path
+            (rs_st, rs), (py_st, py) = get(PORT_RS, path, body), get(PORT_PY, path, body)
+            out = [f"status: rust {rs_st} / python {py_st}"] if rs_st != py_st else []
+            SKIP.clear()
+            SKIP.update({"error"} if rs_st == py_st == 400 and "settings" in path else set())   # Python's own wording for a bad number
+            diff("", strip(rs), strip(py), out)
+            label = f"POST {path} {json.dumps(body)[:70]}"
+            if out:
+                failed += 1
+                print(f"  FAIL {label}  ({len(out)} differences)")
+                for line in out[:14]:
+                    print("       " + line[:400])
+            else:
+                passed += 1
+                print(f"  PASS {label}  (status {py_st})")
+            continue
         if path == "WARM-HERO":
             # the hero list is built from the details of this week's trending titles and the Python server gives a
             # cold build only 4 seconds: have every candidate's details cached on both servers first
@@ -225,7 +342,7 @@ def main():
             print(f"  (warmed the details of {len(want)} trending titles on both servers)")
             continue
         SKIP.clear()
-        SKIP.update(ART_KEYS | (HERO_SNAPSHOT if "/hero" in path else set()))
+        SKIP.update(ART_KEYS | (HERO_SNAPSHOT if "/hero" in path else set()) | ({"refreshedAt", "building"} if "/recs/profile" in path else set()))
         (rs_st, rs), (py_st, py) = settled(path)
         out = []
         if rs_st != py_st:
@@ -237,6 +354,8 @@ def main():
             print(f"  FAIL {path}  ({len(out)} differences)")
             for line in out[:14]:
                 print("       " + line[:400])
+            for line in [x for x in out if x.split(":")[0].endswith(".id") or " items " in x][:8]:
+                print("       ids: " + line[:400])
         else:
             passed += 1
             print(f"  PASS {path}  (status {py_st}, {size} bytes equal)")
