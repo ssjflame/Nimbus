@@ -1023,7 +1023,14 @@ fn run(data: &Path, pid: &str, op: Op) -> Result<Value, String> {
     let now_ms = (now() * 1000.0) as i64;
     let _l = state::lock();
     let mut st = state::get_state(data, pid);
-    let mut meta = ensure_meta(&if mf.exists() { read_json(&mf) } else { Value::Null });
+    // the parsed sidecar is kept between requests (20k keys take longer to parse than to answer an idle pull);
+    // it is used only if the file is exactly what we last wrote or read
+    let msig = file_sig(&mf);
+    let kept = meta_cache().lock().unwrap_or_else(|e| e.into_inner()).remove(&mf);
+    let mut meta = match kept {
+        Some((sig, m)) if !msig.is_empty() && sig == msig => m,
+        _ => ensure_meta(&if mf.exists() { read_json(&mf) } else { Value::Null }),
+    };
     let before = (meta.seq, meta.floor, meta.ids.len());
     let was = meta.sig.clone();
     let settled = was.is_some() && was.as_deref() == Some(file_sig(&f).as_str());
@@ -1043,7 +1050,16 @@ fn run(data: &Path, pid: &str, op: Op) -> Result<Value, String> {
             let _ = std::fs::rename(&tmp, &mf);
         }
     }
+    let sig = file_sig(&mf);
+    if !sig.is_empty() {
+        meta_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(mf, (sig, meta));
+    }
     Ok(out)
+}
+
+fn meta_cache() -> &'static std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, (String, Meta)>> {
+    static C: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, (String, Meta)>>> = std::sync::OnceLock::new();
+    C.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
 pub fn sync_pull(data: &Path, pid: &str, since: &str, limit: i64) -> Result<Value, String> {
