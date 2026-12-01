@@ -164,6 +164,8 @@ class Run:
         if isinstance(x, list):
             return [self.norm(i, key) for i in x]
         if isinstance(x, str):
+            if key == "uuid" and len(x) == 32 and all(ch in "0123456789abcdef" for ch in x):
+                return "<uuid>"      # made at random by each server
             return self.ids.get(x, x)
         if isinstance(x, (int, float)) and not isinstance(x, bool) and x > 1e9:
             return "<time>"

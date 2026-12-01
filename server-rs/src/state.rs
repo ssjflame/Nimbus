@@ -34,6 +34,30 @@ pub fn save_profiles(data: &Path, profiles: &[Value]) {
     let _ = write_json(&data.join("profiles.json"), &json!({ "profiles": profiles }));
 }
 
+/// Every profile gets a stable uuid once (32 hex digits; server/handoff.py ensure_uuids). Returns the profile list.
+pub fn ensure_uuids(data: &Path) -> Vec<Value> {
+    fn has(p: &Value) -> bool {
+        p.get("uuid").and_then(|v| v.as_str()).map(|u| u.len() == 32 && u.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))).unwrap_or(false)
+    }
+    let ps = load_profiles(data);
+    if ps.iter().all(has) {
+        return ps;
+    }
+    let _l = lock();
+    let mut ps = load_profiles(data);
+    let mut changed = false;
+    for p in ps.iter_mut() {
+        if !has(p) && p.is_object() {
+            p["uuid"] = json!(crate::util::token_hex(16));
+            changed = true;
+        }
+    }
+    if changed {
+        save_profiles(data, &ps);
+    }
+    ps
+}
+
 pub fn state_file(data: &Path, pid: &str) -> Option<PathBuf> {
     let ok = pid.len() >= 2 && pid.len() <= 13 && pid.starts_with('p') && pid[1..].chars().all(|c| c.is_ascii_digit());
     if ok {
@@ -574,7 +598,7 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
     let (owner, p) = (c.owner.clone(), c.p.clone());
     if c.get() {
         if path == "/api/profiles" {
-            let profiles: Vec<Value> = load_profiles(&app.data).into_iter().filter(|p| owner.is_none() || p.get("owner").and_then(|v| v.as_str()) == owner.as_deref()).collect();
+            let profiles: Vec<Value> = ensure_uuids(&app.data).into_iter().filter(|p| owner.is_none() || p.get("owner").and_then(|v| v.as_str()) == owner.as_deref()).collect();
             return Ok(Resp::json(&json!({ "profiles": profiles }), 200));
         }
         if path == "/api/state" {
@@ -590,7 +614,13 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
             if body.get("action").and_then(|v| v.as_str()) == Some("delete") && owner.is_none() && !can_manage {
                 return Ok(Resp::error(403, &format!("Profiles can only be deleted on the computer running {}", crate::BRAND)));
             }
-            return Ok(Resp::json(&profile_action(&app.data, &body, owner.as_deref())?, 200));
+            let mut res = profile_action(&app.data, &body, owner.as_deref())?;
+            if c.a.active && c.a.user.is_some() && res.is_object() {
+                // with accounts the answer lists the profiles with their uuids (server/handoff.py after_profile_action)
+                let ps: Vec<Value> = ensure_uuids(&app.data).into_iter().filter(|p| owner.is_none() || p.get("owner").and_then(|v| v.as_str()) == owner.as_deref()).collect();
+                res["profiles"] = json!(ps);
+            }
+            return Ok(Resp::json(&res, 200));
         }
         if path == "/api/state" {
             return Ok(Resp::json(&patch_state(&app.data, &p, &crate::body_json(req, 2_000_000)?)?, 200));
