@@ -36,6 +36,10 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         case "playback":
             // The page's own player (#player <video>) started/stopped — trailers and previews never send this.
             PlaybackSleepGuard.shared.set(.web, playing: (msg["playing"] as? Bool) ?? false)
+        case "theme":
+            // theme.js: the active colour scheme → native player, panels, window background
+            ThemeStore.shared.update(from: msg)
+            webView?.underPageBackgroundColor = Theme.nsBackground
         case "logoStyle":
             DockIcon.apply(msg["style"] as? String)
         case "log":
@@ -108,6 +112,7 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         PlaybackSleepGuard.shared.set(.web, playing: false)   // a freshly loaded page isn't playing anything yet
         pushSettings()
+        evaluate("window.NimbusTheme && window.NimbusTheme.postNative && window.NimbusTheme.postNative();")
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

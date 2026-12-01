@@ -1,17 +1,72 @@
 import SwiftUI
 import AppKit
+import Combine
 
-/// Colours from Nimbus's static/style.css so the native screens match the web UI.
+/// The active Nimbus colour scheme, mirrored from the web UI (theme.js posts `{action:"theme", …}` over the bridge
+/// on launch and whenever you change scheme). Persisted so the next launch starts in your colours before the page
+/// has loaded. Views that should restyle live observe `ThemeStore.shared`.
+final class ThemeStore: ObservableObject {
+    static let shared = ThemeStore()
+
+    struct Palette: Codable, Equatable {
+        var accent = "#5ab8ff", accent2 = "#9d9ef8", bg = "#141414", bgElev = "#1b1f27", surface = "#1b232a"
+        var surface2 = "#232c34", text = "#ffffff", textDim = "#b3b3b3", onAccent = "#000000"
+    }
+
+    @Published private(set) var palette: Palette
+    private static let key = "nimbus.theme.palette.v1"
+
+    private init() {
+        if let data = UserDefaults.standard.data(forKey: Self.key),
+           let p = try? JSONDecoder().decode(Palette.self, from: data) {
+            palette = p
+        } else {
+            palette = Palette()
+        }
+    }
+
+    /// Message from the page. Unknown or malformed colours keep their previous value.
+    func update(from msg: [String: Any]) {
+        var p = palette
+        func take(_ k: String, _ kp: WritableKeyPath<Palette, String>) {
+            if let s = msg[k] as? String, Color.parseHex(s) != nil { p[keyPath: kp] = s }
+        }
+        take("accent", \.accent); take("accent2", \.accent2); take("bg", \.bg); take("bgElev", \.bgElev)
+        take("surface", \.surface); take("surface2", \.surface2); take("text", \.text); take("textDim", \.textDim)
+        take("onAccent", \.onAccent)
+        guard p != palette else { return }
+        palette = p
+        if let data = try? JSONEncoder().encode(p) { UserDefaults.standard.set(data, forKey: Self.key) }
+        NotificationCenter.default.post(name: .nimbusThemeChanged, object: nil)
+    }
+
+    func color(_ hex: String, _ fallback: UInt32) -> Color { Color(hex: Color.parseHex(hex) ?? fallback) }
+    func nsColor(_ hex: String, _ fallback: UInt32) -> NSColor {
+        let v = Color.parseHex(hex) ?? fallback
+        return NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255,
+                       blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+    }
+}
+
+extension Notification.Name {
+    static let nimbusThemeChanged = Notification.Name("NimbusThemeChanged")
+}
+
+/// Colours for the native screens. They follow the active web theme (see ThemeStore); defaults match style.css.
 enum Theme {
-    static let background = Color(hex: 0x141414)      // --bg
-    static let panel = Color(hex: 0x1B1F27)           // --tint-ish
-    static let accent = Color(hex: 0x5AB8FF)          // --accent
-    static let accent2 = Color(hex: 0x8F8CFF)         // --accent-2
-    static let text = Color.white
-    static let muted = Color(hex: 0xB3B3B3)           // --muted
-    static let skyGradient = LinearGradient(colors: [accent, accent2], startPoint: .leading, endPoint: .trailing)
+    private static var p: ThemeStore.Palette { ThemeStore.shared.palette }
+    static var background: Color { ThemeStore.shared.color(p.bg, 0x141414) }      // --bg
+    static var panel: Color { ThemeStore.shared.color(p.surface, 0x1B1F27) }      // --surface
+    static var panel2: Color { ThemeStore.shared.color(p.surface2, 0x232C34) }    // --surface-2
+    static var elevated: Color { ThemeStore.shared.color(p.bgElev, 0x1B1F27) }    // --bg-elev
+    static var accent: Color { ThemeStore.shared.color(p.accent, 0x5AB8FF) }      // --accent
+    static var accent2: Color { ThemeStore.shared.color(p.accent2, 0x8F8CFF) }    // --accent-2
+    static var onAccent: Color { ThemeStore.shared.color(p.onAccent, 0x000000) }  // --on-accent
+    static var text: Color { ThemeStore.shared.color(p.text, 0xFFFFFF) }
+    static var muted: Color { ThemeStore.shared.color(p.textDim, 0xB3B3B3) }      // --text-dim
+    static var skyGradient: LinearGradient { LinearGradient(colors: [accent, accent2], startPoint: .leading, endPoint: .trailing) }
 
-    static let nsBackground = NSColor(srgbRed: 0x14 / 255.0, green: 0x14 / 255.0, blue: 0x14 / 255.0, alpha: 1)
+    static var nsBackground: NSColor { ThemeStore.shared.nsColor(p.bg, 0x141414) }
 }
 
 extension Color {
@@ -21,6 +76,13 @@ extension Color {
                   green: Double((hex >> 8) & 0xFF) / 255,
                   blue: Double(hex & 0xFF) / 255,
                   opacity: opacity)
+    }
+
+    /// "#rrggbb" / "rrggbb" → 0xRRGGBB
+    static func parseHex(_ s: String) -> UInt32? {
+        let h = s.trimmingCharacters(in: CharacterSet(charactersIn: "# \n"))
+        guard h.count == 6, let v = UInt32(h, radix: 16) else { return nil }
+        return v
     }
 }
 

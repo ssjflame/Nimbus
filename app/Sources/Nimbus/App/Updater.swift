@@ -293,6 +293,7 @@ struct UpdateError: Error {
 /// The update sheet, styled like the rest of Nimbus.
 struct UpdateView: View {
     @EnvironmentObject private var updater: Updater
+    @ObservedObject private var theme = ThemeStore.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {

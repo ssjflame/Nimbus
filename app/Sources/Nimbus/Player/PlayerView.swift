@@ -4,6 +4,7 @@ import AppKit
 /// Netflix-style controls over the mpv video, in Nimbus's colours.
 struct PlayerView: View {
     @ObservedObject var model: PlayerModel
+    @ObservedObject private var theme = ThemeStore.shared
 
     var body: some View {
         ZStack {
@@ -24,7 +25,7 @@ struct PlayerView: View {
                 VStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.large)
-                        .tint(.white)
+                        .tint(Theme.accent)
                     if let pct = model.cachePercent {
                         Text("Buffering \(pct)%")
                             .font(.system(size: 13, weight: .semibold).monospacedDigit())
@@ -264,6 +265,7 @@ private struct Scrubber: View {
     let cached: Double
     var onScrub: ((Double) -> Void)? = nil
     let onSeek: (Double) -> Void
+    @ObservedObject private var theme = ThemeStore.shared
 
     @State private var dragFraction: Double?
     @State private var hoverFraction: Double?
@@ -320,6 +322,7 @@ private struct Scrubber: View {
 
 private struct VolumeControl: View {
     @ObservedObject var model: PlayerModel
+    @ObservedObject private var theme = ThemeStore.shared
     @State private var hovering = false
 
     var body: some View {
@@ -365,6 +368,7 @@ private struct VolumeControl: View {
 ///  └──────────────────────────────────────┘
 private struct TrackMenu: View {
     @ObservedObject var model: PlayerModel
+    @ObservedObject private var theme = ThemeStore.shared
     @State private var tab: Tab = .subtitles
     @State private var showOtherSubs = false
     @State private var showOtherAudio = false
@@ -393,7 +397,7 @@ private struct TrackMenu: View {
         .background(
             ZStack {
                 RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(hex: 0x141414, opacity: 0.72))
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.elevated.opacity(0.78))
             }
         )
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -759,11 +763,11 @@ private struct PillSegment<T: Hashable>: View {
                 } label: {
                     Text(label)
                         .font(.system(size: 12, weight: value == selection ? .semibold : .medium))
-                        .foregroundStyle(value == selection ? Color.black : Color.white.opacity(0.7))
+                        .foregroundStyle(value == selection ? Theme.onAccent : Color.white.opacity(0.7))
                         .padding(.horizontal, 12).padding(.vertical, 5)
                         .background {
                             if value == selection {
-                                Capsule().fill(Color.white).matchedGeometryEffect(id: "pill", in: ns)
+                                Capsule().fill(accent).matchedGeometryEffect(id: "pill", in: ns)
                             }
                         }
                         .contentShape(Capsule())
@@ -816,7 +820,7 @@ private struct PanelRow: View {
             .frame(maxWidth: .infinity, minHeight: TrackMenu.rowHeight, maxHeight: TrackMenu.rowHeight, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.white.opacity(highlighted ? 0.12 : hover ? 0.07 : 0))
+                    .fill(highlighted ? accent.opacity(0.2) : Color.white.opacity(hover ? 0.07 : 0))
             )
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
@@ -852,6 +856,7 @@ private struct NextEpisodeCard: View {
     let secondsLeft: Double
     let play: () -> Void
     let watchCredits: () -> Void
+    @ObservedObject private var theme = ThemeStore.shared
 
     var body: some View {
         HStack(spacing: 16) {
@@ -900,7 +905,7 @@ private struct NextEpisodeCard: View {
         }
         .padding(14)
         .foregroundStyle(.white)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color(hex: 0x181818).opacity(0.94)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.elevated.opacity(0.94)))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08)))
         .shadow(color: .black.opacity(0.5), radius: 20, y: 8)
     }
@@ -934,6 +939,7 @@ private struct LoadingOverlay: View {
     let title: String
     let subtitle: String
     let stage: String
+    @ObservedObject private var theme = ThemeStore.shared
     var body: some View {
         ZStack {
             Color.black
@@ -953,7 +959,7 @@ private struct LoadingOverlay: View {
                 if !subtitle.isEmpty {
                     Text(subtitle).font(.system(size: 15, weight: .medium)).foregroundStyle(.white.opacity(0.75))
                 }
-                ProgressView().controlSize(.large).tint(.white).padding(.top, 8)
+                ProgressView().controlSize(.large).tint(Theme.accent).padding(.top, 8)
                 Text(stage).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
             }
             .foregroundStyle(.white)

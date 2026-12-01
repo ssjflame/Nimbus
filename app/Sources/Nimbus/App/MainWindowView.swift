@@ -3,6 +3,7 @@ import AppKit
 
 struct MainWindowView: View {
     @EnvironmentObject private var model: AppModel
+    @ObservedObject private var theme = ThemeStore.shared
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
 
@@ -134,6 +135,16 @@ struct TitleBarStrip: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 
     final class DragView: NSView {
+        private var themeObserver: NSObjectProtocol?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if themeObserver == nil {
+                themeObserver = NotificationCenter.default.addObserver(forName: .nimbusThemeChanged, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.needsDisplay = true }
+                }
+            }
+        }
+        deinit { if let o = themeObserver { NotificationCenter.default.removeObserver(o) } }
         override var mouseDownCanMoveWindow: Bool { true }
         override var isOpaque: Bool { true }
         override func draw(_ dirtyRect: NSRect) {
@@ -162,9 +173,16 @@ struct WindowConfigurator: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 
     final class Probe: NSView {
+        private var themeObserver: NSObjectProtocol?
+        deinit { if let o = themeObserver { NotificationCenter.default.removeObserver(o) } }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else { return }
+            if themeObserver == nil {
+                themeObserver = NotificationCenter.default.addObserver(forName: .nimbusThemeChanged, object: nil, queue: .main) { [weak window] _ in
+                    MainActor.assumeIsolated { window?.backgroundColor = Theme.nsBackground }
+                }
+            }
             window.collectionBehavior.insert(.fullScreenPrimary)
             window.collectionBehavior.remove(.fullScreenAuxiliary)
             window.styleMask.insert(.resizable)
