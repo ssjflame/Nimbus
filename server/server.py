@@ -236,9 +236,18 @@ def read_json(path):
 
 
 def write_json(path, data):
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), "utf-8")
-    tmp.replace(path)
+    # a temp name of its own per writer: two threads saving the same file (two players probing one video) used to
+    # share "<name>.tmp", and the second replace() failed with "No such file or directory"
+    tmp = path.with_name("%s.tmp%d-%d" % (path.name, os.getpid(), threading.get_ident()))
+    try:
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), "utf-8")
+        tmp.replace(path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 # ---------------------------------------------------------------- library folders ("roots")

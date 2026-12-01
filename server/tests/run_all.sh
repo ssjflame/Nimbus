@@ -16,6 +16,7 @@ run "$PY" test_vpn_unit.py
 run "$PY" test_remote.py
 run "$PY" test_remote2_http.py
 run "$PY" test_libdelete.py
+run "$PY" test_write_json_race.py
 C=../../server-rs/compat
 if [ -d "$C" ]; then   # HTTP suites shared with the Rust port; without NIMBUS_SERVER_BIN they drive this Python server
   for t in acct_tests.py sync_http.py sec_tests.py req_test.py parental_http.py av_test.py ${WITH_FFMPEG:+stream_test.py}; do
