@@ -14,7 +14,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         Task { @MainActor in
-            DockIcon.apply()
             EscapeGuard.install()
             AppModel.shared.start()
             Updater.shared.checkOnLaunch()

@@ -5,9 +5,7 @@
    This file loads in <head> (before style.css paints) and applies the last-used theme from localStorage at once,
    so there is no flash of the default colours. app.js later calls NimbusTheme.load(STATE.prefs.theme) when a
    profile is chosen; changes are saved per profile in STATE.prefs.theme (and so are part of backups).
-   Logo style (theme.logo = "standard" | "window"; unset = Window inside the macOS app, Standard in a browser):
-   the Standard wordmark's sky gradient is hue-rotated towards the accent (--logo-filter), so it always sits in
-   the scheme; the Window wordmark is a picture of the sky, so it keeps its real colours (only Mono greys it). */
+   The wordmark's sky gradient is hue-rotated towards the accent (--logo-filter), so it always sits in the scheme. */
 (function () {
   "use strict";
   const LS_KEY = "nimbus.theme.v1";
@@ -142,7 +140,6 @@
         "--focus": hex(accentSoft), "--progress": hex(accent), "--chip-on": hex(accent), "--badge-bg": hex(surface2),
         "--amb-fallback": hex(ambient), "--amb-strength": String(t.home === "plain" ? 0 : t.glow),
         "--logo-filter": mono ? "saturate(0) brightness(1.15)" : `hue-rotate(${logoRot.toFixed(0)}deg)`,
-        "--logo-filter-window": mono ? "saturate(0) brightness(1.15)" : "none",
       },
       native: { accent: hex(accent), accent2: hex(accent2), bg: hex(bg), bgElev: hex(bgElev), surface: hex(surface), surface2: hex(surface2),
                 text: hex(text), textDim: hex(textDim), onAccent: hex(onAccent) },
@@ -158,14 +155,10 @@
     if (!hexToRgb(t.base)) { const p = PRESETS.find((x) => x.id === t.preset); t.base = p ? p.base : DEFAULT.base; }
     if (!["banner", "theme", "plain"].includes(t.home)) t.home = "banner";
     t.tint = clamp(+t.tint || 0, 0, 1);
-    if (t.logo !== "standard" && t.logo !== "window") delete t.logo;
+    delete t.logo;   // retired "Logo style" setting (old saved themes may still carry it)
     t.glow = clamp(t.glow === undefined || t.glow === null || isNaN(+t.glow) ? 1 : +t.glow, 0, 1.5);
     return t;
   }
-
-  /* ---------------------------------------------------------------- logo style */
-  const inMacApp = () => { try { return !!window.webkit.messageHandlers.nimbus; } catch (e) { return false; } };
-  const logoStyle = () => current.logo || (inMacApp() ? "window" : "standard");
 
   /* ---------------------------------------------------------------- apply / persist */
   let current = normalise(null), currentGen = null;
@@ -176,7 +169,6 @@
     for (const [k, v] of Object.entries(currentGen.vars)) root.style.setProperty(k, v);
     root.dataset.theme = current.preset || "custom";
     root.dataset.home = current.home;
-    root.dataset.logo = logoStyle();
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", currentGen.vars["--bg"]);
     try { localStorage.setItem(LS_KEY, JSON.stringify(current)); } catch (e) { /* storage can be unavailable */ }
@@ -239,11 +231,6 @@
         <div class="th-pv-side"><span class="th-pv-title">Preview</span><span class="th-pv-sub">Buttons, chips and progress use your colour</span>
           <div class="th-pv-btns"><span class="th-pv-btn">▶ Play</span><span class="th-pv-chip on">Series</span><span class="th-pv-chip">Films</span></div></div>
       </div>
-      <div class="th-field th-logo"><span class="th-label">Logo style</span>
-        <div class="th-seg" role="radiogroup" aria-label="Logo style">
-          <button type="button" data-logo="standard" class="${logoStyle() === "standard" ? "on" : ""}">Standard</button>
-          <button type="button" data-logo="window" class="${logoStyle() === "window" ? "on" : ""}">Window</button>
-        </div></div>
       <details class="th-adv disc"${t.overrides && Object.keys(t.overrides).length ? " open" : ""}>
         <summary><span class="disc-chev" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 5.5l6.5 6.5L9 18.5"/></svg></span>Advanced</summary>
         <div class="th-adv-body">
@@ -267,7 +254,6 @@
       const hx = wrap.querySelector(".th-hexin"); if (document.activeElement !== hx) hx.value = (current.base || "").replace(/^#/, "");
       const nat = wrap.querySelector(".th-native"); if (document.activeElement !== nat) nat.value = rgbToHex(hexToRgb(current.base) || [90, 184, 255]);
       wrap.querySelectorAll("[data-home]").forEach((b) => b.classList.toggle("on", b.dataset.home === current.home));
-      wrap.querySelectorAll("[data-logo]").forEach((b) => b.classList.toggle("on", b.dataset.logo === logoStyle()));
       wrap.querySelector(".th-tint").classList.toggle("hidden", current.home !== "banner");
       wrap.querySelector(".th-glowf").classList.toggle("hidden", current.home === "plain");
       // keep the sliders in step with the saved theme (Reset to default used to leave them where they were)
@@ -295,10 +281,9 @@
     wrap.querySelectorAll("[data-ov]").forEach((inp) => inp.addEventListener("input", () => set({ overrides: { [inp.dataset.ov]: inp.value } })));
     wrap.querySelectorAll("[data-reset]").forEach((b) => b.onclick = () => set({ overrides: { [b.dataset.reset]: null } }));
     wrap.querySelectorAll("[data-home]").forEach((b) => b.onclick = () => set({ home: b.dataset.home }));
-    wrap.querySelectorAll("[data-logo]").forEach((b) => b.onclick = () => set({ logo: b.dataset.logo }));
     wrap.querySelectorAll("[data-range]").forEach((r) => r.addEventListener("input", () => set({ [r.dataset.range]: +r.value / 100 })));
     wrap.querySelector(".th-reset").onclick = () => {
-      save(Object.assign({}, DEFAULT, { overrides: {}, logo: current.logo }));   // preset, base colour, overrides, home mode, tint and glow (logo style is kept)
+      save(Object.assign({}, DEFAULT, { overrides: {} }));   // preset, base colour, overrides, home mode, tint and glow
       refresh();
       if (typeof window.reapplyAmbient === "function") window.reapplyAmbient();
     };
@@ -336,7 +321,6 @@
     PRESETS, DEFAULT, generate, apply, save, load, ambient, mountSettings, openPanel,
     onChange: (fn) => listeners.push(fn),
     get current() { return current; },
-    get logoStyle() { return logoStyle(); },
     get tokens() { return currentGen ? Object.assign({}, currentGen.vars) : null; },
     get contrast() { return currentGen ? currentGen.contrast : null; },
     // the accent as #rrggbb (for the native player's checkmarks/progress); honours an accent override

@@ -5,32 +5,17 @@ const BRAND = "Nimbus";
 const APP_VERSION = 10;   // must match APP_VERSION in server.py
 const WORDMARK = BRAND.toUpperCase();   // text fallback for the name
 /* Brand artwork lives in ONE place: swap these files (or paths) to change the logo everywhere —
-   nav, profile screen, intro and the browser-tab icons. Two styles: "standard" (sky-gradient letters) and
-   "window" (letters you look through at a sky with clouds). The style is a per-profile Appearance setting
-   (STATE.prefs.theme.logo, read via NimbusTheme) and is applied live by applyBrand() below. */
-const BRAND_STYLES = {
-  standard: { wordmark: "/nimbus-wordmark.svg", icon: "/nimbus-icon.svg", favicon32: "/favicon-32.png", touchIcon: "/favicon-180.png" },
-  window: { wordmark: "/nimbus-wordmark-window.svg", icon: "/nimbus-icon-window.svg", favicon32: "/favicon-window-32.png", touchIcon: "/favicon-window-180.png" },
-};
-const logoStyle = () => (window.NimbusTheme && NimbusTheme.logoStyle === "window" ? "window" : "standard");
-const brandAssets = () => BRAND_STYLES[logoStyle()];
-const BRAND_ASSETS = BRAND_STYLES.standard;   // kept for anything that wants the default set
-const wordmarkImg = () => `<img class="wordmark" src="${brandAssets().wordmark}" alt="${BRAND}" draggable="false">`;
+   nav, profile screen, intro and the browser-tab icons. */
+const BRAND_ASSETS = { wordmark: "/nimbus-wordmark.svg", icon: "/nimbus-icon.svg", favicon32: "/favicon-32.png", touchIcon: "/favicon-180.png" };
+const wordmarkImg = () => `<img class="wordmark" src="${BRAND_ASSETS.wordmark}" alt="${BRAND}" draggable="false">`;
 function applyBrand() {
-  const a = brandAssets();
+  const a = BRAND_ASSETS;
   const set = (sel, href) => { const l = document.querySelector(sel); if (l && href && l.getAttribute("href") !== href) l.href = href; };
   set('link[rel="icon"][type="image/svg+xml"]', a.icon);
   set('link[rel="icon"][type="image/png"]', a.favicon32);
   set('link[rel="apple-touch-icon"]', a.touchIcon);
-  document.querySelectorAll("img.wordmark").forEach((img) => { if (img.getAttribute("src") !== a.wordmark) img.src = a.wordmark; });
-  document.documentElement.dataset.logo = logoStyle();
-  // macOS app: the Dock icon follows the same choice (no-op in a browser)
-  if (applyBrand.sent !== logoStyle()) {
-    try { window.webkit.messageHandlers.nimbus.postMessage({ action: "logoStyle", style: logoStyle() }); applyBrand.sent = logoStyle(); } catch {}
-  }
 }
 applyBrand();
-try { NimbusTheme.onChange(() => applyBrand()); } catch {}
 const SHOW_INTRO = true;          // opening logo animation (once per browser session)
 /* ===================================================================== */
 

@@ -41,7 +41,7 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             ThemeStore.shared.update(from: msg)
             webView?.underPageBackgroundColor = Theme.nsBackground
         case "logoStyle":
-            DockIcon.apply(msg["style"] as? String)
+            break   // retired (logo has one style now); older pages may still send it
         case "log":
             NSLog("Nimbus page: %@", String(describing: msg["message"] ?? ""))
         default:
