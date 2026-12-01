@@ -629,12 +629,12 @@
     const ms = Date.now() - (t > 1e11 ? t : t * 1000), m = Math.round(ms / 60000);
     return m < 2 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
   };
-  const roleName = { owner: "Owner", coowner: "Co-owner", admin: "Admin", member: "Member" };
+  const roleName = { owner: "Owner", coowner: "Admin", admin: "Admin", member: "Member" };   // three roles; "coowner" is the old name of admin
   const VIA_NAME = { local: "this computer", lan: "home network", tailscale: "Tailscale", internet: "internet" };   // how a device last connected
-  const RANK = { owner: 4, coowner: 3, admin: 2, member: 1 };
+  const RANK = { owner: 4, coowner: 3, admin: 3, member: 1 };
   const rank = (r) => RANK[r] || 0;
-  const ROLE_HINT = { coowner: "Everything you can do, except change you", admin: "Can add films and shows to the server", member: "Watches, downloads for offline and requests titles" };
-  const rolesBelow = (r) => ["coowner", "admin", "member"].filter((x) => rank(x) < rank(r));
+  const ROLE_HINT = { coowner: "Everything you can do, except change you", admin: "Everything you can do, except change you or other admins", member: "Watches, downloads for offline and requests titles" };
+  const rolesBelow = (r) => ["admin", "member"].filter((x) => rank(x) < rank(r));
   const permsOf = (p) => (p && (p.perms || p.permissions)) || null;
   const perm = (p, k) => (permsOf(p) && typeof permsOf(p)[k] === "boolean" ? permsOf(p)[k]
     : k === "canAddToServer" ? rank(p && p.role) >= 2 : rank(p && p.role) >= 3);
