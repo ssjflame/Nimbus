@@ -37,9 +37,12 @@ tools() {
     echo "android sdk: $([ -d "$ANDROID_HOME/platforms" ] && ls "$ANDROID_HOME/platforms" | tr '\n' ' ' || echo MISSING)"
     echo "java: $([ -n "$JAVA_HOME" ] && "$JAVA_HOME/bin/java" -version 2>&1 | head -1 || echo MISSING) ($JAVA_HOME)"
     echo "adb devices: $(adb devices 2>/dev/null | sed 1d | tr '\n' ' ')"
+    echo "disk: $(df -h "$ROOT" | awk 'NR==2 {print $4 " free of " $2}')"
+    echo "server-rs build folder: $(du -sh "$ROOT/server-rs/target" 2>/dev/null | awk '{print $1}')"
     echo "head: $(git rev-parse --short HEAD)"; } > "$LOGS/tools.txt"
 }
 build_android() {
+  if low_disk "android"; then return; fi
   status "android: building $(git rev-parse --short HEAD)"
   [ -d "$ANDROID_HOME" ] && printf 'sdk.dir=%s\n' "$ANDROID_HOME" > android/local.properties
   ( cd android && { [ -x ./gradlew ] && ./gradlew --console=plain assembleDebug || gradle --console=plain assembleDebug; } ) > "$LOGS/android.log" 2>&1
@@ -58,11 +61,22 @@ build_android() {
   fi
   status "android: exit $ARC"
 }
+free_gb() { df -g "$ROOT" 2>/dev/null | awk 'NR==2 {print $4}'; }
+target_gb() { du -sg "$ROOT/server-rs/target" 2>/dev/null | awk '{print $1}'; }
+low_disk() {
+  f=$(free_gb); f=${f:-99}
+  if [ "$f" -lt 5 ]; then status "SKIPPED $1: only ${f} GB free on this disk (need 5 GB). Free some space; builds resume on their own."; return 0; fi
+  return 1
+}
 build_rust() {
+  t=$(target_gb); t=${t:-0}
+  if [ "$t" -ge 3 ]; then status "server-rs: build folder is ${t} GB, clearing it"; rm -rf "$ROOT/server-rs/target"; fi
+  if low_disk "server-rs"; then echo "exit=skipped-low-disk head=$(git rev-parse --short HEAD) at=$(date '+%H:%M:%S')" > "$LOGS/rust.result"; return; fi
   status "server-rs: building $(git rev-parse --short HEAD)"
+  # the server only (the default member); the p2p client library is built in CI
   ( cd server-rs && cargo build --message-format=short 2>&1 && cargo test 2>&1 ) > "$LOGS/rust.log"
   rc=$?; echo "exit=$rc head=$(git rev-parse --short HEAD) at=$(date '+%H:%M:%S')" > "$LOGS/rust.result"
-  status "server-rs: exit $rc"
+  status "server-rs: exit $rc (build folder $(target_gb) GB, $(free_gb) GB free)"
 }
 tools; status "build loop started"; LAST=""; FIRST=1; SIG="$(toolsig)"; ARC=1; SELF=$(cksum < "$0")
 while true; do
