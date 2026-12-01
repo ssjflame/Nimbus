@@ -106,7 +106,14 @@ data class QualityOption(val id: String, val label: String, val detail: String, 
 
 /** What /api/stream/start answered: `direct` = the file itself, otherwise an HLS playlist the server converts on the fly. */
 data class StreamStart(val url: String, val direct: Boolean, val session: String?, val quality: String, val label: String, val duration: Double?,
-                       val adaptive: Boolean = false, val renditions: List<Rendition> = emptyList())
+                       val adaptive: Boolean = false, val renditions: List<Rendition> = emptyList(),
+                       /** Auto at home playing the file untouched (sent `direct:true`): move to the ladder if it stalls. */
+                       val auto: Boolean = false,
+                       /** Converted streams only: the file's sound tracks and picture subtitles (PGS / VobSub), changed by starting again. */
+                       val audioTracks: List<ServerTrack> = emptyList(), val pictureSubs: List<ServerTrack> = emptyList())
+
+/** A sound track or picture subtitle the server can put into a converted stream (`index` = its position in the file). */
+data class ServerTrack(val index: Int, val label: String, val selected: Boolean)
 
 /** One step of the server's Auto ladder (all cut at the same keyframes, so the player can move between them mid-film). */
 data class Rendition(val id: String, val label: String, val height: Int, val kbps: Int)

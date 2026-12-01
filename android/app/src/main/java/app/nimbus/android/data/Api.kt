@@ -253,17 +253,24 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
     }
 
     /** `client`: a stable id for this player, so switching quality replaces the old stream instead of adding one. */
-    suspend fun streamStart(videoPath: String, quality: String, startSeconds: Double, client: String, kbps: Int? = null): StreamStart {
+    suspend fun streamStart(videoPath: String, quality: String, startSeconds: Double, client: String, kbps: Int? = null,
+                            direct: Boolean? = null, audio: Int? = null, burn: Int? = null): StreamStart {
         val o = post("/api/stream/start", buildJsonObject {
             put("video", videoPath); put("quality", quality); put("start", startSeconds); put("client", client)
             if (kbps != null) put("kbps", kbps)
+            if (direct != null) put("direct", direct)       // true: this phone can play the file itself (Auto at home may then send it untouched)
+            if (audio != null) put("audio", audio)
+            if (burn != null) put("subs", buildJsonObject { put("burn", burn) })
         })
+        fun tracks(k: String) = o[k].arr().mapNotNull { t -> val to = t.obj() ?: return@mapNotNull null
+            ServerTrack(to["index"].int() ?: return@mapNotNull null, to.s("label") ?: "", to["selected"].bool()) }
         return StreamStart(
             url = abs(o.s("url")) ?: throw ApiException(500, "The server didn't say where the stream is"),
             direct = o["direct"].bool(), session = o.s("session"), quality = o.s("quality") ?: quality, label = o.s("label") ?: quality, duration = o["duration"].dbl(),
             adaptive = o["adaptive"].bool(),
             renditions = o["renditions"].arr().mapNotNull { r -> val ro = r.obj() ?: return@mapNotNull null
                 Rendition(ro.s("id") ?: return@mapNotNull null, ro.s("label") ?: "", ro["height"].int() ?: 0, ro["kbps"].int() ?: 0) },
+            auto = o["auto"].bool(), audioTracks = tracks("audioTracks"), pictureSubs = tracks("pictureSubtitles"),
         )
     }
     suspend fun streamStop(session: String) { try { post("/api/stream/stop", buildJsonObject { put("session", session) }) } catch (_: Exception) {} }
