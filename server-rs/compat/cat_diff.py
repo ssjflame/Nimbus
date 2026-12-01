@@ -5,7 +5,7 @@
 One fake TMDB (mock/mock.py), two servers with their own empty data folders. Every request is sent to both.
 Ratings and tags arrive in the background after a title is first listed, so each request is repeated until both
 servers say nothing is pending, then the settled answers are compared key by key.
-Not compared: card artwork fields (the Rust server has not ported artwork yet) and the pending counters."""
+Not compared: the pending counters. Artwork is compared once both servers have finished looking it up."""
 import json, os, shutil, signal, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
@@ -17,8 +17,7 @@ PY = os.environ.get("QA_PY", sys.executable)
 BASE = int(os.environ.get("CATDIFF_PORT", "8831"))
 PORT_PY, PORT_RS, PORT_MOCK = BASE, BASE + 1, BASE + 2
 PROCS = []
-ART_KEYS = {"artCached", "backdropClean", "cardImage", "cardImageHd", "cardImageKind", "cardLogo", "cardNeedsTitle", "cardTier",
-            "cardPinned", "logo", "artPending", "ratingPending"}
+ART_KEYS = {"artPending", "ratingPending"}   # counters of background work, never compared
 
 
 def wait(url, t=40):
@@ -59,9 +58,16 @@ def get(port, path):
             return e.code, body[:200].decode("utf-8", "replace")
 
 
+# a hero list is built once and kept for 30 minutes: its items carry whatever card art happened to be cached at
+# that moment, so those fields are a matter of timing on either server
+HERO_SNAPSHOT = {"artCached", "backdropClean", "cardImage", "cardImageHd", "cardImageKind", "cardLogo", "cardNeedsTitle",
+                 "cardTier", "cardPinned", "tagsPending"}
+SKIP = set(ART_KEYS)
+
+
 def strip(v):
     if isinstance(v, dict):
-        return {k: strip(x) for k, x in v.items() if k not in ART_KEYS}
+        return {k: strip(x) for k, x in v.items() if k not in SKIP}
     if isinstance(v, list):
         return [strip(x) for x in v]
     return v
@@ -94,7 +100,7 @@ def diff(path, a, b, out):
 
 
 def pending(j):
-    return (j.get("ratingPending") or 0) if isinstance(j, dict) else 0
+    return ((j.get("ratingPending") or 0) + (j.get("artPending") or 0) + len(j.get("pending") or [])) if isinstance(j, dict) else 0
 
 
 def settled(path):
@@ -103,7 +109,7 @@ def settled(path):
     for attempt in range(40):
         rs, py = get(PORT_RS, path), get(PORT_PY, path)
         busy = pending(rs[1]) or pending(py[1])
-        if not busy and "/api/catalog/" in path and "person" not in path and "season" not in path:
+        if not busy:
             # the counters are global: make sure nothing else is still loading either
             busy = pending(get(PORT_RS, "/api/catalog/search?q=zzz")[1]) or pending(get(PORT_PY, "/api/catalog/search?q=zzz")[1])
         if not busy and last is not None and last == (strip(rs[1]), strip(py[1])):
@@ -137,6 +143,24 @@ CASES = [
     "/api/catalog/person?id=31",
     "/api/catalog/person?id=404404",
     "/api/catalog/person?id=abc",
+    "/api/catalog/details?type=movie&id=603",
+    "/api/catalog/details?type=show&id=1399",
+    "/api/catalog/details?type=movie&id=5",
+    "/api/catalog/details?type=movie&id=12",
+    "/api/catalog/details?type=show&id=404404",
+    "/api/catalog/details?id=77",
+    "/api/catalog/details?type=movie&id=abc",
+    "/api/catalog/details?type=movie",
+    "/api/art?ids=movie:603,tv:1399,show:1399,x:1,movie:11,movie:16&lib=zzz",
+    "/api/art?ids=movie:21,show:22,movie:23&early=1",
+    "/api/art?ids=",
+    "/api/catalog/art?ids=movie:603,show:9",
+    "WARM-HERO",
+    "/api/catalog/hero?page=home",
+    "/api/catalog/hero?page=movies",
+    "/api/catalog/hero?page=shows",
+    "/api/catalog/rows?page=home",
+    "/api/catalog/search?q=inception",
     "/api/ratings?ids=movie:603,tv:1399,show:1399,movie:5,bad:1,movie:x",
     "/api/ratings?ids=",
 ]
@@ -160,6 +184,22 @@ def main():
     time.sleep(1.5)   # the Python server's first "is TMDB reachable" check
     passed = failed = 0
     for path in CASES:
+        if path == "WARM-HERO":
+            # the hero list is built from the details of this week's trending titles and the Python server gives a
+            # cold build only 4 seconds: have every candidate's details cached on both servers first
+            import concurrent.futures
+            want = []
+            for key in ("trending-all", "trending-movie", "trending-tv"):
+                for pg in (1, 2):
+                    for x in (get(PORT_PY, f"/api/catalog/row?key={key}&page={pg}")[1] or {}).get("results", []):
+                        want.append(f"/api/catalog/details?type={x['type']}&id={x['tmdbId']}")
+            want = list(dict.fromkeys(want))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+                list(ex.map(lambda p_: (get(PORT_PY, p_), get(PORT_RS, p_)), want))
+            print(f"  (warmed the details of {len(want)} trending titles on both servers)")
+            continue
+        SKIP.clear()
+        SKIP.update(ART_KEYS | (HERO_SNAPSHOT if "/hero" in path else set()))
         (rs_st, rs), (py_st, py) = settled(path)
         out = []
         if rs_st != py_st:

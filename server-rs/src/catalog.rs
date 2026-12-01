@@ -1,7 +1,7 @@
 //! The TMDB catalogue, ported from server/server.py: list items (norm), ratings + hover-card tags (meta.json, shared
 //! with the Python server), page rows, row paging, search, seasons, people and /api/ratings.
-//! Card artwork, details, hero, filters and recommendations live in their own modules as they are ported
-//! (see COMPAT.md). Dates use UTC where the Python server uses the computer's local time.
+//! Card artwork is in catalog/art.rs, the details window and the hero list in catalog/details.rs. Filters and
+//! recommendations are ported separately (see COMPAT.md). Dates use UTC where the Python server uses the computer's local time.
 use crate::http::{Req, Resp};
 use crate::tmdb::{Tmdb, TmdbError};
 use crate::util::{now, parse_qs, read_json, truthy, write_json};
@@ -10,6 +10,9 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+mod art;
+mod details;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CErr {
@@ -469,6 +472,14 @@ pub struct Catalog {
     genres: Mutex<HashMap<i64, String>>,
     meta: Mutex<MetaStore>,
     mwarm: Mutex<Warm>,
+    /// image brightness measured by the Python server (data/lum.json), read-only here
+    lum: Mutex<Option<Map<String, Value>>>,
+    art_mem: Mutex<HashMap<String, Map<String, Value>>>,
+    art_choice: Mutex<Option<Map<String, Value>>>,
+    awarm: Mutex<art::ArtWarm>,
+    fanart_agent: ureq::Agent,
+    /// page -> (built at, items)
+    hero: Mutex<HashMap<String, (f64, Vec<Value>)>>,
 }
 
 impl Catalog {
@@ -483,6 +494,12 @@ impl Catalog {
             genres: Mutex::new(HashMap::new()),
             meta: Mutex::new(MetaStore { map: None, dirty: 0, last_save: 0.0 }),
             mwarm: Mutex::new(Warm::default()),
+            lum: Mutex::new(None),
+            art_mem: Mutex::new(HashMap::new()),
+            art_choice: Mutex::new(None),
+            awarm: Mutex::new(art::ArtWarm::default()),
+            fanart_agent: ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(4)).build(),
+            hero: Mutex::new(HashMap::new()),
         })
     }
 
@@ -785,13 +802,6 @@ impl Catalog {
         (if date.is_empty() { Value::Null } else { json!(date) }, released)
     }
 
-    /// Card fields from the art cache. Artwork is not ported yet: every card says "not looked up" (artCached false).
-    fn card_from_cache(&self, _kind: &str, _tid: i64) -> Map<String, Value> {
-        let mut m = Map::new();
-        m.insert("artCached".into(), json!(false));
-        m
-    }
-
     pub fn norm(&self, item: &Value, kind: Option<&str>) -> Option<Value> {
         let kind = match kind {
             Some(k) => k.to_string(),
@@ -863,6 +873,8 @@ impl Catalog {
         out.truncate(limit);
         let need: Vec<(String, i64)> = out.iter().filter(|x| x.get("tags").is_none()).filter_map(|x| gi(x, "tmdbId").map(|i| (gs(x, "type").to_string(), i))).collect();
         self.warm_meta(&need, false);
+        let art: Vec<(String, i64)> = out.iter().filter(|x| x.get("artCached") == Some(&json!(false))).filter_map(|x| gi(x, "tmdbId").map(|i| (gs(x, "type").to_string(), i))).collect();
+        self.warm_art(&art, false);
         out
     }
 
@@ -1288,6 +1300,8 @@ impl Catalog {
         let known: Vec<Value> = ranked.iter().filter(|x| x.get("released") != Some(&json!(false)) && (truthy(x.get("poster")) || truthy(x.get("backdrop")))).take(8).cloned().collect();
         let need: Vec<(String, i64)> = known.iter().filter(|x| x.get("ageRating").is_none()).filter_map(|x| gi(x, "tmdbId").map(|i| (gs(x, "type").to_string(), i))).collect();
         self.warm_meta(&need, false);
+        let art: Vec<(String, i64)> = ranked.iter().take(40).filter(|x| x.get("artCached") == Some(&json!(false))).filter_map(|x| gi(x, "tmdbId").map(|i| (gs(x, "type").to_string(), i))).collect();
+        self.warm_art(&art, true);
         let profiles = garr(d.get("images").unwrap_or(&Value::Null), "profiles");
         let photo_path: Value = if truthy(d.get("profile_path")) { d["profile_path"].clone() } else { profiles.first().map(|p| getn(p, "file_path")).unwrap_or(Value::Null) };
         let ext = d.get("external_ids").cloned().unwrap_or(Value::Null);
@@ -1307,7 +1321,7 @@ impl Catalog {
         Ok(json!({"id": pid, "name": getd(&d, "name", json!("")), "photo": self.img(Some(&photo_path), "w342"), "photoHd": self.img(Some(&photo_path), "h632"),
                   "knownFor": get_or(&d, "known_for_department", json!("")), "birthday": getn(&d, "birthday"), "deathday": getn(&d, "deathday"),
                   "placeOfBirth": getn(&d, "place_of_birth"), "age": age, "bio": get_or(&d, "biography", json!("")), "alsoKnownAs": aka, "links": links,
-                  "credits": credits, "knownForCredits": known, "artPending": 0}))
+                  "credits": credits, "knownForCredits": known, "artPending": self.art_pending()}))
     }
 
     pub fn perf(&self) -> Value {
@@ -1365,10 +1379,24 @@ pub fn route(cat: &Arc<Catalog>, req: &Req, library: &dyn Fn() -> Value, host_ad
         let ids: Vec<String> = q("ids").split(',').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect();
         return Some(Resp::json(&cat.batch_ratings(&ids), 200));
     }
+    if path == "/api/art" {
+        let all = parse_qs(&req.query, false);
+        let mut ids: Vec<String> = q("ids").split(',').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect();
+        for l in all.get("lib").cloned().unwrap_or_default() {
+            if !l.is_empty() {
+                ids.push(format!("lib:{}", l)); // library ids may contain commas: ?lib=<id>&lib=<id>
+            }
+        }
+        if q("early") == "1" {
+            let (art, pend) = cat.batch_art(&ids, 6.0, Some(0.9));
+            return Some(Resp::json(&json!({"art": art, "pending": pend}), 200));
+        }
+        return Some(Resp::json(&cat.batch_art(&ids, 6.0, None).0, 200));
+    }
     let what = path.strip_prefix("/api/catalog/")?;
     let pending = |mut v: Value| -> Value {
         v["ratingPending"] = json!(cat.meta_pending());
-        v["artPending"] = json!(0);
+        v["artPending"] = json!(cat.art_pending());
         v
     };
     let or = |k: &str, d: &str| -> String { qs.get(k).cloned().unwrap_or_else(|| d.to_string()) };
@@ -1383,6 +1411,20 @@ pub fn route(cat: &Arc<Catalog>, req: &Req, library: &dyn Fn() -> Value, host_ad
             cat.catalog_season(&q("id"), &or("s", "1"))
         }
         "person" => cat.catalog_person(&q("id"), &library()),
+        "details" => {
+            if !qs.contains_key("id") {
+                return Some(Resp::error(500, "'id'"));
+            }
+            match cat.catalog_details(&or("type", "movie"), &q("id")) {
+                Err(CErr::NotFound) => return Some(Resp::error(500, "HTTP Error 404: Not Found")),
+                other => other,
+            }
+        }
+        "hero" => cat.hero_candidates(&or("page", "home"), 20).map(|items| json!({ "items": items })),
+        "art" => {
+            let ids: Vec<String> = q("ids").split(',').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect();
+            Ok(json!({"art": cat.batch_art(&ids, 6.0, None).0}))
+        }
         _ => return None,
     };
     Some(match res {
