@@ -34,6 +34,9 @@ ureq = { version = "2", default-features = false, features = ["tls"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # gzip for big JSON answers to clients on other devices (already in the tree through zip)
 flate2 = "1"
+# allocator: glibc malloc keeps one arena per busy thread and rarely hands memory back, which made the server
+# use more RAM than the Python one under concurrent requests; mimalloc returns freed pages
+mimalloc = { version = "0.1", default-features = false }
 # remote access (remote.rs): the HTTPS listener and its self-signed certificate
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
