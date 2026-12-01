@@ -62,22 +62,22 @@
 
   /* ---------------------------------------------------------------- presets */
   const PRESETS = [
-    { id: "nimbus", name: "Nimbus", base: "#5ab8ff" },
-    { id: "midnight", name: "Midnight", base: "#6b7cff" },
-    { id: "ocean", name: "Ocean", base: "#2f8fff" },
-    { id: "teal", name: "Teal", base: "#2ec4b6" },
-    { id: "mint", name: "Mint", base: "#5fe3a1" },
-    { id: "forest", name: "Forest", base: "#4caf50" },
-    { id: "gold", name: "Gold", base: "#f5c542" },
-    { id: "sunset", name: "Sunset", base: "#ff8a4c" },
-    { id: "ember", name: "Ember", base: "#ff5a36" },
-    { id: "crimson", name: "Crimson", base: "#e50914" },
-    { id: "rose", name: "Rose", base: "#ff4f7b" },
-    { id: "sakura", name: "Sakura", base: "#ffa7c4" },
-    { id: "plum", name: "Plum", base: "#b05cff" },
-    { id: "lavender", name: "Lavender", base: "#b9a6ff" },
-    { id: "slate", name: "Slate", base: "#8aa4c8" },
-    { id: "mono", name: "Mono", base: "#bdbdbd" },
+    { id: "nimbus", name: "Nimbus", base: "#5ab8ff", base2: "#8f8cff" },
+    { id: "midnight", name: "Midnight", base: "#6b7cff", base2: "#b06bff" },
+    { id: "ocean", name: "Ocean", base: "#2f8fff", base2: "#33d6ff" },
+    { id: "teal", name: "Teal", base: "#2ec4b6", base2: "#3fa8ff" },
+    { id: "mint", name: "Mint", base: "#5fe3a1", base2: "#2ec4b6" },
+    { id: "forest", name: "Forest", base: "#4caf50", base2: "#a5d64c" },
+    { id: "gold", name: "Gold", base: "#f5c542", base2: "#ff9f43" },
+    { id: "sunset", name: "Sunset", base: "#ff8a4c", base2: "#ff5e8a" },
+    { id: "ember", name: "Ember", base: "#ff5a36", base2: "#ffb347" },
+    { id: "crimson", name: "Crimson", base: "#e50914", base2: "#ff4f7b" },
+    { id: "rose", name: "Rose", base: "#ff4f7b", base2: "#ff8a5c" },
+    { id: "sakura", name: "Sakura", base: "#ffa7c4", base2: "#c9a6ff" },
+    { id: "plum", name: "Plum", base: "#b05cff", base2: "#ff6bd6" },
+    { id: "lavender", name: "Lavender", base: "#b9a6ff", base2: "#8fb8ff" },
+    { id: "slate", name: "Slate", base: "#8aa4c8", base2: "#a6b8d8" },
+    { id: "mono", name: "Mono", base: "#bdbdbd", base2: "#ffffff" },
   ];
   const DEFAULT = { preset: "nimbus", base: "#5ab8ff", overrides: {}, home: "banner", tint: 0, glow: 1 };
   const NIMBUS_HUE = rgbToOklch(hexToRgb("#5ab8ff"))[2];
@@ -91,7 +91,7 @@
     // backgrounds: very low chroma tint of the hue (or of the advanced "background tint" colour)
     const bgSrc = hexToRgb(t.overrides.bg);
     const [, Cb, Hb] = bgSrc ? rgbToOklch(bgSrc) : [0, C0, H0];
-    const tintC = mono && !bgSrc ? 0 : bgSrc ? clamp(Cb * 0.5, 0, 0.05) : clamp(C0 * 0.09, 0.004, 0.016);
+    const tintC = mono && !bgSrc ? 0 : bgSrc ? clamp(Cb * 0.5, 0, 0.05) : clamp(C0 * 0.11, 0.006, 0.022);
     const H = bgSrc ? Hb : H0;
     const surf = (L, k = 1) => oklch(L, tintC * k, H);
     const bg = surf(0.183), bgDeep = surf(0.165), bgElev = surf(0.207, 1.1);
@@ -103,8 +103,11 @@
     const text = tOv || [255, 255, 255];
     const tl = tOv ? rgbToOklch(tOv) : [1, 0, H];
     const textSoft = oklch(Math.min(tl[0], 1) * 0.92, tOv ? tl[1] : textC, tOv ? tl[2] : H);
-    const textDim = oklch(Math.min(tl[0], 1) * 0.77, tOv ? tl[1] * 0.8 : textC * 1.4, tOv ? tl[2] : H);
-    const textFaint = oklch(Math.min(tl[0], 1) * 0.64, tOv ? tl[1] * 0.6 : textC * 1.8, tOv ? tl[2] : H);
+    let textDim = oklch(Math.min(tl[0], 1) * 0.77, tOv ? tl[1] * 0.8 : textC * 1.4, tOv ? tl[2] : H);
+    let textFaint = oklch(Math.min(tl[0], 1) * 0.64, tOv ? tl[1] * 0.6 : textC * 1.8, tOv ? tl[2] : H);
+    // secondary text must stay readable on the darkest surface it sits on (dim ≥ 4.5:1, faint ≥ 3.2:1)
+    const lift = (rgb, min) => { let [L, C, Hh] = rgbToOklch(rgb); let out = rgb; for (let i = 0; i < 25 && contrast(out, surface) < min; i++) { L = Math.min(1, L + 0.015); out = oklch(L, C, Hh); } return out; };
+    textDim = lift(textDim, 4.5); textFaint = lift(textFaint, 3.2);
     // accent: keep the hue + chroma, lift lightness until it reads on the background (WCAG AA 4.5:1)
     const aSrc = hexToRgb(t.overrides.accent) || baseRgb;
     let [La, Ca, Ha] = rgbToOklch(aSrc);
@@ -113,7 +116,14 @@
     La = clamp(La, 0.62, 0.9);
     let accent = oklch(La, Ca, Ha);
     for (let i = 0; i < 20 && contrast(accent, bg) < 4.5; i++) { La = Math.min(0.97, La + 0.02); accent = oklch(La, Ca, Ha); }
-    const accent2 = oklch(clamp(La - 0.02, 0.6, 0.92), Ca * 0.9, (Ha + 38) % 360);
+    // second accent: each preset has a hand-picked partner hue (gradients, progress, chips); custom colours rotate +38°.
+    // Matched to the accent's lightness so gradients don't dip, then lifted until it reads on the background (3:1).
+    const preset = PRESETS.find((x) => x.id === t.preset);
+    const p2 = !t.overrides.accent && preset && preset.base2 && preset.base.toLowerCase() === String(t.base).toLowerCase() ? hexToRgb(preset.base2) : null;
+    let L2 = clamp(La - 0.02, 0.6, 0.92), C2 = Ca * 0.9, H2 = (Ha + 38) % 360;
+    if (p2) { const [l2, c2, h2] = rgbToOklch(p2); L2 = clamp(Math.max(L2, l2 * 0.96), 0.6, 0.92); C2 = mono ? 0 : Math.min(c2, 0.2); H2 = h2; }
+    let accent2 = oklch(L2, C2, H2);
+    for (let i = 0; i < 20 && contrast(accent2, bg) < 3; i++) { L2 = Math.min(0.97, L2 + 0.02); accent2 = oklch(L2, C2, H2); }
     const accentSoft = oklch(Math.max(0.86, La), Ca * 0.45, Ha);
     const accentDeep = oklch(clamp(La - 0.14, 0.45, 0.8), Ca, (Ha + 20) % 360);
     // text that sits ON the accent (buttons): black or white, whichever contrasts more
@@ -123,19 +133,21 @@
     const hex = rgbToHex, trip = (c) => c.map((v) => Math.round(v)).join(",");
     return {
       vars: {
-        "--bg": hex(bg), "--bg-rgb": trip(bg), "--bg-deep": hex(bgDeep), "--bg-elev": hex(bgElev), "--bg-elev-rgb": trip(bgElev),
-        "--surface": hex(surface), "--surface-rgb": trip(surface), "--surface-2": hex(surface2), "--border": hex(border),
+        "--bg": hex(bg), "--bg-rgb": trip(bg), "--bg-deep": hex(bgDeep), "--bg-deep-rgb": trip(bgDeep), "--bg-elev": hex(bgElev), "--bg-elev-rgb": trip(bgElev),
+        "--surface": hex(surface), "--surface-rgb": trip(surface), "--surface-2": hex(surface2), "--surface-2-rgb": trip(surface2), "--border": hex(border),
         "--text": hex(text), "--text-rgb": trip(text), "--text-soft": hex(textSoft), "--text-dim": hex(textDim), "--text-faint": hex(textFaint),
         "--muted": hex(textDim),
         "--accent": hex(accent), "--accent-rgb": trip(accent), "--accent-2": hex(accent2), "--accent-2-rgb": trip(accent2),
-        "--accent-soft": hex(accentSoft), "--accent-deep": hex(accentDeep), "--on-accent": hex(onAccent),
+        "--accent-grad": `linear-gradient(135deg, ${hex(accent)} 0%, ${hex(accent2)} 100%)`, "--accent-soft": hex(accentSoft), "--accent-deep": hex(accentDeep), "--on-accent": hex(onAccent),
         "--focus": hex(accentSoft), "--progress": hex(accent), "--chip-on": hex(accent), "--badge-bg": hex(surface2),
         "--amb-fallback": hex(ambient), "--amb-strength": String(t.home === "plain" ? 0 : t.glow),
         "--logo-filter": mono ? "saturate(0) brightness(1.15)" : `hue-rotate(${logoRot.toFixed(0)}deg)`,
         "--logo-filter-window": mono ? "saturate(0) brightness(1.15)" : "none",
       },
+      native: { accent: hex(accent), accent2: hex(accent2), bg: hex(bg), bgElev: hex(bgElev), surface: hex(surface), surface2: hex(surface2),
+                text: hex(text), textDim: hex(textDim), onAccent: hex(onAccent) },
       ambientRgb: ambient, accentRgb: accent, hue: H0, mono,
-      contrast: { accentOnBg: +contrast(accent, bg).toFixed(2), textDimOnBg: +contrast(textDim, bg).toFixed(2), textFaintOnBg: +contrast(textFaint, bg).toFixed(2) },
+      contrast: { accentOnBg: +contrast(accent, bg).toFixed(2), textDimOnBg: +contrast(textDim, bg).toFixed(2), textFaintOnBg: +contrast(textFaint, bg).toFixed(2), accent2OnBg: +contrast(accent2, bg).toFixed(2), textDimOnSurface: +contrast(textDim, surface).toFixed(2), textFaintOnSurface: +contrast(textFaint, surface).toFixed(2) },
     };
   }
 
@@ -336,6 +348,23 @@
     _maths: { hexToRgb, rgbToHex, rgbToOklch, oklch, contrast },
   };
 
+  // macOS app: hand the palette to the native side (player controls, panels, updater, window background) so it
+  // follows the scheme too. Sent on every change (deduplicated) and once the page has loaded.
+  let lastNative = "";
+  function postNative() {
+    try {
+      const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nimbus;
+      if (!h || !currentGen) return;
+      const payload = Object.assign({ action: "theme" }, currentGen.native);
+      const key = JSON.stringify(payload);
+      if (key === lastNative) return;
+      lastNative = key; h.postMessage(payload);
+    } catch (e) { /* not in the app */ }
+  }
+  listeners.push(postNative);
+  window.NimbusTheme.postNative = () => { lastNative = ""; postNative(); };
+
   // apply before first paint
   apply(readCache() || DEFAULT);
+  postNative();
 })();
