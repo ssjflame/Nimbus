@@ -21,6 +21,10 @@ window.NimbusRemote = (() => {
       <div class="rem-modes" role="radiogroup" aria-label="Remote access">${MODES.map(([v, l]) =>
         `<button type="button" class="rem-mode" role="radio" data-mode="${v}">${l}</button>`).join("")}</div>
       <p class="set-sub rem-mode-sub"></p>
+      <div class="rem-p2p" hidden>
+        <label class="rem-check"><input type="checkbox" data-p2p> <span><b>Works anywhere</b> — paired phones and computers reach this server on mobile data or any Wi-Fi, with nothing to set up</span></label>
+        <div class="rem-p2p-info"></div>
+      </div>
       <label class="rem-check"><input type="checkbox" data-lan> <span>Also allow devices on my home Wi-Fi</span></label>
       <label class="rem-check rem-auto-check" hidden><input type="checkbox" data-automap> <span>Set up my router automatically</span></label>
       <form class="fa-form rem-pf" autocomplete="off" hidden>
@@ -56,7 +60,7 @@ window.NimbusRemote = (() => {
       if (j.mode === "portforward" && j.autoMap !== false && a.state === "off" && card.isConnected) poll = setTimeout(() => api("status").then(paint).catch(() => {}), 1500);
       if (document.activeElement !== pf.elements.publicHost) pf.elements.publicHost.value = j.publicHost || "";
       if (document.activeElement !== pf.elements.port) pf.elements.port.value = j.port;
-      chip.innerHTML = j.mode === "off" && !j.lan ? `<span class="chip-na">off</span>` : `<span class="chip-ok">● on</span>`;
+      chip.innerHTML = j.mode === "off" && !j.lan && !(j.p2p && j.p2p.enabled) ? `<span class="chip-na">off</span>` : `<span class="chip-ok">● on</span>`;
       const rows = [];
       (j.errors || []).forEach((e) => rows.push(`<p class="rem-warn">${esc(e)}</p>`));
       if (j.mode === "tailscale" && !j.tailscale.ip) rows.push(`<p class="rem-warn">${j.tailscale.installed
@@ -96,6 +100,34 @@ window.NimbusRemote = (() => {
         try { paint(await api("cert", { regenerate: true })); say("New certificate made."); } catch (e) { say(e.message, true); }
       };
     }
+    // zero-setup remote access (iroh): its own endpoint, so the card shows it for either server core
+    const p2pBox = q(".rem-p2p"), p2pOn = q("[data-p2p]"), p2pInfo = q(".rem-p2p-info");
+    let p2pPoll = null;
+    async function p2pApi(body) {
+      const r = await fetch("/api/p2p/" + (body ? "settings" : "status"), body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : { cache: "no-store" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || "Couldn't reach Nimbus");
+      return j;
+    }
+    function paintP2p(p) {
+      p2pBox.hidden = false;
+      p2pOn.checked = !!p.enabled;
+      const rows = [];
+      if (p.enabled && p.running) {
+        const n = (p.clients || []).length;
+        rows.push(`<p class="rem-ok"><b>On ✓</b> <span>Devices you pair (or that are already paired) connect from anywhere by themselves: first over your home network, otherwise directly through the internet, and through an encrypted Nimbus relay when nothing else gets through.</span></p>`);
+        if (n) rows.push(`<div class="rem-urls"><b>Connected from outside right now</b>${p.clients.map((c) =>
+          `<span><code>${esc(String(c.id).slice(0, 10))}…</code> <em>${c.path === "direct" ? "direct" : c.path === "relay" ? "via a Nimbus relay" : "connecting"}${c.rttMs != null ? " · " + c.rttMs + " ms" : ""}</em></span>`).join("")}</div>`);
+        if (p.restartNeeded) rows.push(`<p class="set-sub">Restart Nimbus for the change to take effect.</p>`);
+      } else if (p.enabled && p.error) rows.push(`<p class="rem-warn">${esc(p.error)}</p>`);
+      else if (p.enabled) rows.push(`<p class="set-sub rem-working">Starting…</p>`);
+      else rows.push(`<p class="set-sub">Off: away from home, devices need Tailscale or port forwarding below.</p>`);
+      p2pInfo.innerHTML = rows.join("");
+      if (p.running || p.enabled) chip.innerHTML = `<span class="chip-ok">● on</span>`;
+      clearTimeout(p2pPoll);
+      if (card.isConnected) p2pPoll = setTimeout(() => p2pApi().then(paintP2p).catch(() => {}), p.enabled && !p.running ? 2000 : 10000);
+    }
+    p2pOn.onchange = async () => { try { paintP2p(await p2pApi({ enabled: p2pOn.checked })); say("Saved."); } catch (e) { say(e.message, true); } };
     const save = async (body, done) => { try { paint(await api("settings", body)); say(done || "Saved."); } catch (e) { say(e.message, true); api("status").then(paint).catch(() => {}); } };
     card.querySelectorAll(".rem-mode").forEach((b) => { b.onclick = () => save({ mode: b.dataset.mode }); });
     lan.onchange = () => save({ lan: lan.checked });
@@ -112,6 +144,7 @@ window.NimbusRemote = (() => {
       try { const r = await api("publicip", {}); if (!pf.elements.publicHost.value) pf.elements.publicHost.value = r.ip; paint(await api("status")); say("Found " + r.ip + ". Press Save to use it."); } catch (e) { say(e.message, true); }
     };
     api("status").then(paint).catch((e) => say(e.message, true));
+    p2pApi().then(paintP2p).catch(() => {});      // a server without it: the block stays hidden
   }
   return { mountSettings, onHost };
 })();

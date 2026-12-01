@@ -25,3 +25,7 @@
 .rem-warn .small-btn { margin-left: 8px; }
 .rem-working::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -1px; border-radius: 50%; border: 2px solid rgba(var(--accent-rgb), .3); border-top-color: var(--accent); animation: rem-spin .8s linear infinite; }
 @keyframes rem-spin { to { transform: rotate(360deg); } }
+.rem-p2p { margin: 4px 0 14px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.04); }
+.rem-p2p .rem-check { align-items: flex-start; margin: 0 0 6px; }
+.rem-p2p .rem-check input { margin-top: 2px; flex: none; }
+.rem-p2p-info p { margin: 4px 0 0; }
