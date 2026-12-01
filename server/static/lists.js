@@ -281,7 +281,7 @@
         body.append(row);
       });
       const liked = Object.keys(STATE.likes || {}).filter((k) => STATE.likes[k]).map(getAny).filter(Boolean);
-      const lr = liked.length ? rowEl("Liked 👍", liked, { key: "liked", mark: true }) : null;
+      const lr = liked.length ? rowEl("Rated 8+", liked, { key: "liked", mark: true }) : null;
       if (lr) body.append(lr);
     };
     wrap._fill = fill;

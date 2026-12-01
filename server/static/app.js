@@ -2450,12 +2450,34 @@ function availableRows(body, page, kind, mode, alive) {
   if (!ONLINE) { genreRows(avail, body); return; }
   const sk = skeletonRows(3);
   body.append(sk);
+  const wrap = h(`<div class="av-rows"></div>`);
+  const draw = (rows) => {
+    wrap.replaceChildren(...rows.map((r) => rowEl(r.title, [...r.own, ...r.fill], { key: "av-" + r.key, mark: true, loop: true })).filter(Boolean));
+  };
   availableRowsData(page, mode).then((rows) => {
     if (!alive()) return;
     sk.remove();
     if (!rows.length) { genreRows(avail, body); return; }
-    rows.forEach((r) => add(rowEl(r.title, [...r.own, ...r.fill], { key: "av-" + r.key, mark: true, loop: true })));
+    body.append(wrap); draw(rows);
     if (mode === "rec") body.append(tmdbFooter());
+    // a new rating, "Not interested" or a Recommendations setting rebuilds these rows in place (scroll position kept)
+    let t = null, sig = avSig();
+    const again = () => {
+      if (!alive() || !wrap.isConnected) return stop();
+      clearTimeout(t);
+      t = setTimeout(() => {
+        if (!alive() || !wrap.isConnected) return stop();
+        if (avSig() === sig) return;
+        sig = avSig();
+        const y = scrollY;
+        availableRowsData(page, mode).then((r2) => { if (alive() && wrap.isConnected && r2.length) { draw(r2); scrollTo(0, y); } }).catch(() => {});
+      }, 900);
+    };
+    const EVS = ["nimbus:rated", "nimbus:ratings", "nimbus:recs", "nimbus:recs-changed"];
+    const stop = () => { clearTimeout(t); EVS.forEach((ev) => { removeEventListener(ev, again); document.removeEventListener(ev, again); }); document.removeEventListener("click", onClick, true); };
+    const onClick = (e) => { if (e.target.closest?.('[data-a="notint"]')) again(); };
+    EVS.forEach((ev) => { addEventListener(ev, again); document.addEventListener(ev, again); });
+    document.addEventListener("click", onClick, true);
   }).catch(() => { if (!alive()) return; sk.remove(); genreRows(avail, body); });
 }
 function renderGrid(app, title, items, emptyMsg) {
@@ -2507,13 +2529,13 @@ function suggestionsRow(body, title) {
 }
 function renderMyList(app) {
   if (window.NimbusLists) return window.NimbusLists.renderPage(app);   // named lists with drag-to-reorder (lists.js)
-  const wrap = h(`<div class="rows page-top fade-in"><h1 class="page-title">My List</h1><p class="page-sub">Everything you've saved with ＋ or given a 👍.</p></div>`);
+  const wrap = h(`<div class="rows page-top fade-in"><h1 class="page-title">My List</h1><p class="page-sub">Everything you've saved with ＋ or rated 8 or higher.</p></div>`);
   const f = getFilter("mylist");
   const body = h(`<div class="page-body"></div>`);
   const fill = () => {
     body.innerHTML = "";
     if (!listIds().length) {
-      body.append(h(`<div class="empty-filter"><p>Nothing here yet — tap ＋ or 👍 on anything you want to keep.</p></div>`));
+      body.append(h(`<div class="empty-filter"><p>Nothing here yet — tap ＋ on anything you want to keep, or rate it 8 or higher.</p></div>`));
       return suggestionsRow(body, "Popular right now");
     }
     filteredGrid(body, f, { source: "list" });
