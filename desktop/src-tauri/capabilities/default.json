@@ -1,6 +1,11 @@
 {
   "identifier": "default",
   "description": "The bundled start page (shown when no server is running on this computer)",
-  "windows": ["main"],
-  "permissions": ["core:default"]
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-bridge"
+  ]
 }
