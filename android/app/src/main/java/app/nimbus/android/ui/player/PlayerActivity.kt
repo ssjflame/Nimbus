@@ -61,13 +61,17 @@ class PlayerActivity : ComponentActivity() {
 
         immersive()
 
-        // phones play in landscape; tablets and unfolded foldables may also be held upright
-        if (resources.configuration.smallestScreenWidthDp >= 600) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        // follows the phone's auto-rotate: held upright the picture moves to the top third. With auto-rotate off phones open in
+        // landscape (either way round); tablets and unfolded foldables may always be held upright.
+        val autoRotate = try { android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.ACCELEROMETER_ROTATION, 0) == 1 } catch (e: Exception) { false }
+        requestedOrientation = if (autoRotate || resources.configuration.smallestScreenWidthDp >= 600) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+            else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
         engine = ExoEngine(this, api.client)
         val root = FrameLayout(this).apply { setBackgroundColor(0xFF000000.toInt()) }
         videoView = engine.createView(this)
         root.addView(videoView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
+        root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, orr, ob -> if (r - l != orr - ol || b - t != ob - ot) root.post { layoutVideo(r - l, b - t) } }
 
         engine.onEnded = { ended = true; saveProgress(); if (!(app.session.current.flag("autoNext", true) && playNext())) finish() }
         engine.onError = { msg ->
@@ -143,15 +147,39 @@ class PlayerActivity : ComponentActivity() {
                 WindowInfoTracker.getOrCreate(this@PlayerActivity).windowLayoutInfo(this@PlayerActivity).collect { info ->
                     val fold = info.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull()
                     val tabletop = fold != null && fold.state == FoldingFeature.State.HALF_OPENED && fold.orientation == FoldingFeature.Orientation.HORIZONTAL
-                    val lp = videoView.layoutParams as FrameLayout.LayoutParams
-                    lp.height = if (tabletop) fold!!.bounds.top else ViewGroup.LayoutParams.MATCH_PARENT
-                    lp.gravity = Gravity.TOP
-                    videoView.layoutParams = lp
-                    ui.tabletopTop = if (tabletop) fold!!.bounds.top else 0
+                    tabletopFold = if (tabletop) fold!!.bounds.top else 0
+                    val host = videoView.parent as? View
+                    layoutVideo(host?.width ?: 0, host?.height ?: 0)
                 }
             }
         }
     }
+
+    private var tabletopFold = 0
+
+    /**
+     * Where the picture goes: half-folded (tabletop) on the top half above the hinge; a phone held upright (window clearly
+     * taller than wide) 16:9 centred in the top third, with the controls under it; otherwise the whole window.
+     */
+    private fun layoutVideo(w: Int, h: Int) {
+        val lp = videoView.layoutParams as? FrameLayout.LayoutParams ?: return
+        lp.gravity = Gravity.TOP
+        var top = 0; var bottom = 0
+        when {
+            tabletopFold > 0 -> { lp.height = tabletopFold; lp.topMargin = 0 }
+            w > 0 && h > w * 13 / 10 && !isInPictureInPictureModeCompat() -> {
+                val vh = w * 9 / 16
+                top = ((h / 3 - vh) / 2).coerceAtLeast(0); bottom = top + vh
+                lp.height = vh; lp.topMargin = top
+            }
+            else -> { lp.height = ViewGroup.LayoutParams.MATCH_PARENT; lp.topMargin = 0 }
+        }
+        videoView.layoutParams = lp
+        ui.tabletopTop = tabletopFold
+        ui.videoTop = top; ui.videoBottom = bottom
+    }
+
+    private fun isInPictureInPictureModeCompat(): Boolean = android.os.Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode
 
     /**
      * The player owns the whole screen: no status bar, no navigation bar (a swipe from the edge shows them for a moment),
@@ -217,6 +245,7 @@ class PlayerActivity : ComponentActivity() {
         val app = application as NimbusApp
         val pos = engine.positionMs / 1000.0
         ui.position = pos
+        ui.buffered = engine.bufferedMs / 1000.0
         ui.duration = (engine.durationMs / 1000.0).takeIf { it > 0 } ?: knownDuration
         ui.playing = engine.isPlaying; ui.buffering = engine.isBuffering || ui.switching; ui.hasNext = queue.isNotEmpty()
         val i = intro; val c = credits
