@@ -58,6 +58,7 @@ import libdelete  # noqa: E402
 import transcode  # noqa: E402
 import titlerequests  # noqa: E402  ("Request" a title the server doesn't have yet)
 import linked  # noqa: E402
+import guard  # noqa: E402  (rate limits and body caps for signed-in guests)
 
 BRAND = "Nimbus"  # <- rename the site here (and BRAND at the top of static/app.js)
 APP_VERSION = 12  # bump with static/app.js APP_VERSION so the page can spot an outdated server
@@ -1712,7 +1713,7 @@ def genre_map():
         def one(kind):
             try:
                 return tmdb_cached(f"/genre/{kind}/list", ttl=14 * 86400).get("genres", [])
-            except Offline:
+            except (Offline, NoKey):   # no TMDB key yet: the library still filters on what it knows itself
                 return []
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
             for gs in ex.map(one, ("movie", "tv")):
@@ -7916,6 +7917,7 @@ def _acct_check_pw(uid, pw):
 
 
 nimbus_parental.init(DATA)
+guard.init(accounts)   # floods and oversized bodies from signed-in guests (guard.py)
 nimbus_limits.init(DATA, accounts=accounts, parental=nimbus_parental, activity=nimbus_activity, load_profiles=load_profiles,
                    handoff=nimbus_handoff)
 nimbus_activity.init(DATA)
@@ -7980,6 +7982,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # (Only those answers: the page itself keeps the default policy, which YouTube trailer embeds need.)
         if _TOKEN_IN_URL.search(getattr(self, "path", "") or ""):
             self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")   # a file is only ever what its Content-Type says
         super().end_headers()
 
     # ---- remote access (remote.py): header deadline for non-local peers, then who may come in from where
@@ -8562,6 +8565,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json({"offline": True, "error": "offline", "rows": [], "results": [], "ids": [], "art": {}})
                 try:
                     what = path[len("/api/catalog/"):]
+                    if what in ("details", "season") and not qs.get("id"):
+                        return self.send_error_json(400, "Which title?")
                     if what == "rows":
                         rows_ = catalog_rows(qs.get("page", "home"))
                         return self.send_json({"rows": rows_, "ratingPending": meta_pending(), "artPending": art_pending()})
@@ -8980,6 +8985,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_error_json(403, "Only the host can change intro and credits times")
                 return self.send_json(set_markers(self.read_body_json()))
             if path == "/api/subs/autosync":  # line a subtitle up with the speech (saved like a manual timing fix)
+                if not self.can_manage() and not guard.take_job(self, "autosync", 6):
+                    return self.send_error_json(429, "Too many subtitle fixes at once. Try again in a minute.")
                 return self.send_json(subs_autosync(self.read_body_json()))
             if path == "/api/subs/offset":  # timing fix for a subtitle file (shared by everyone)
                 body = self.read_body_json()
@@ -8996,6 +9003,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not math.isfinite(off):
                     raise ValueError("Bad offset")
                 off = max(-600.0, min(600.0, round(off, 2)))
+                if not self.can_manage():   # the saved timing is shared by everyone: a guest's nudge stays on their player
+                    return self.send_json({"ok": True, "offset": off, "saved": False})
                 with STATE_LOCK:
                     offs = sub_offsets()
                     if off:

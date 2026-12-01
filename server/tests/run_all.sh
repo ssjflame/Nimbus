@@ -19,6 +19,7 @@ run "$PY" test_p2p_gateway.py
 run "$PY" test_libdelete.py
 run "$PY" test_write_json_race.py
 run "$PY" test_intros_unit.py
+run "$PY" test_redteam.py   # hostile member: IDOR, escalation, traversal, floods, 10,000 random requests
 C=../../server-rs/compat
 if [ -d "$C" ]; then   # HTTP suites shared with the Rust port; without NIMBUS_SERVER_BIN they drive this Python server
   for t in acct_tests.py sync_http.py sec_tests.py req_test.py parental_http.py av_test.py ${WITH_FFMPEG:+stream_test.py}; do

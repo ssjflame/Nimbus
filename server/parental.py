@@ -1066,6 +1066,10 @@ def route(h, url, path):
             kind = body.get("kind")
             if kind not in ("download", "watch", "add"):
                 raise ValueError("kind is download, watch or add")
+            if kind == "add":   # "added to the server" is only true of someone who can add to it
+                may = _dep("legacy_manage")
+                if _user(h) is not None and may and not may(h):
+                    raise PermissionError("Only people who can add to the server log that")
             e = note(h, kind, tid=body.get("id"), title=body.get("title"), detail=body.get("detail"),
                      profile=body.get("profile") if _profile(body.get("profile")) else None)
             h.send_json({"ok": True, "logged": bool(e)})
