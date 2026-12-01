@@ -319,7 +319,8 @@ window.NimbusLinked = (() => {
     const first = root.querySelector("section.set-card");
     if (first) first.after(card); else root.append(card);
   }
-  document.addEventListener("nimbus:account-rendered", (e) => mountAccount(e.detail && e.detail.root));
+  // (the account screen announces itself just before it is put on the page: wait a tick, or the card is skipped)
+  document.addEventListener("nimbus:account-rendered", (e) => { const root = e.detail && e.detail.root; setTimeout(() => mountAccount(root), 0); });
 
   return { mountSettings, menuItem, decorateModal, handle, chooseTarget, mountAccount, playVersion, versionsOf };
 })();

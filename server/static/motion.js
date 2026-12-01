@@ -95,10 +95,12 @@ window.NimbusMotion = (() => {
       .filter((o) => !o.closest(CORNER) && !o.closest("#player, .hero, .track")).map((o) => o.getBoundingClientRect()).filter((r) => r.width && r.bottom > 0 && r.top < innerHeight);
     for (const n of notes) {
       const { width: w, height: hh } = n.getBoundingClientRect(), m = 22, navH = (document.getElementById("nav")?.offsetHeight || 64) + 12;
-      const spots = [["", innerWidth - m - w, innerHeight - m - hh], ["m-up", innerWidth - m - w, navH], ["m-left", m, innerHeight - m - hh]];
-      const clear = ([, x, y]) => !obstacles.some((r) => r.left < x + w + 8 && r.right > x - 8 && r.top < y + hh + 8 && r.bottom > y - 8);
-      const pick = (spots.find(clear) || spots[0])[0];
-      n.classList.toggle("m-up", pick === "m-up"); n.classList.toggle("m-left", pick === "m-left");
+      const spots = [["", innerWidth - m - w, innerHeight - m - hh], ["m-up", innerWidth - m - w, navH], ["m-left", m, innerHeight - m - hh], ["m-up m-left", m, navH]];
+      // how much of each corner is taken (0 = clear): the first clear corner wins, else the least covered one
+      const taken = ([, x, y]) => obstacles.reduce((sum, r) => sum + Math.max(0, Math.min(r.right + 8, x + w) - Math.max(r.left - 8, x)) * Math.max(0, Math.min(r.bottom + 8, y + hh) - Math.max(r.top - 8, y)), 0);
+      const scored = spots.map((sp) => [taken(sp), sp[0]]);
+      const pick = (scored.find(([t]) => t === 0) || scored.slice().sort((a, b) => a[0] - b[0])[0])[1];
+      n.classList.toggle("m-up", pick.includes("m-up")); n.classList.toggle("m-left", pick.includes("m-left"));
     }
   }
   let cq = 0;
