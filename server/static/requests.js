@@ -110,7 +110,7 @@
   }
   document.addEventListener("click", (e) => {
     const b = e.target.closest && e.target.closest("[data-rq]");
-    if (!b || b.closest(".rq-sheet") || b.classList.contains("rq-banner")) return;
+    if (!b || b.closest(".rq-sheet") || b.classList.contains("rq-banner") || typeof getAny !== "function") return;
     const t = getAny(b.dataset.rq);
     if (!t) return;
     e.preventDefault(); e.stopPropagation();
@@ -364,7 +364,9 @@
   }
 
   /* ---------------------------------------------------------------- keep fresh */
+  const ready = () => typeof $ === "function" && typeof h === "function" && typeof getAny === "function";   // app.js loads after this file
   setInterval(() => {
+    if (!ready()) return;
     const pid = typeof PROFILE !== "undefined" && PROFILE ? PROFILE.id : null;
     if (pid !== ST.profile) {
       ST.profile = pid;
@@ -373,8 +375,8 @@
       if (pid) refresh();
     }
   }, 700);
-  setInterval(() => { if (!document.hidden && ST.profile) refresh(); }, 60000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && ST.profile) refresh(); });
+  setInterval(() => { if (!document.hidden && ST.profile && ready()) refresh(); }, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && ST.profile && ready()) refresh(); });
 
   window.NimbusRequests = { modalBtn, pvBtn, banner, renderPage, refresh, openSheet, state: ST };
 })();
