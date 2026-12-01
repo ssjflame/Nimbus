@@ -119,7 +119,7 @@ const MEM_MAX: usize = 4000;
 impl Tmdb {
     pub fn new(data: PathBuf, config: PathBuf) -> Arc<Tmdb> {
         let env = |k: &str, d: &str| std::env::var(k).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| d.to_string());
-        Arc::new(Tmdb {
+        let t = Arc::new(Tmdb {
             data,
             config,
             base: env("TMDB_BASE", "https://api.themoviedb.org/3"),
@@ -128,7 +128,67 @@ impl Tmdb {
             mem: Mutex::new(HashMap::new()),
             refreshing: Mutex::new(HashSet::new()),
             timing: Mutex::new((0, 0.0, VecDeque::new())),
-        })
+        });
+        // keep the disk cache bounded: a few minutes after start, then four times a day
+        let weak = Arc::downgrade(&t);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(240));
+            while let Some(t) = weak.upgrade() {
+                let _ = t.prune();
+                drop(t);
+                std::thread::sleep(Duration::from_secs(6 * 3600));
+            }
+        });
+        t
+    }
+
+    /// Drop cache entries not refreshed for 4 months, then the oldest until the cache fits (config "tmdb_cache_mb",
+    /// 300 by default, at least 20). Returns (files kept, bytes kept, files removed).
+    pub fn prune(&self) -> (usize, u64, usize) {
+        let cfg = read_json(&self.config);
+        let mb = cfg.get("tmdb_cache_mb").and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))).unwrap_or(300).max(20) as u64;
+        self.prune_to(mb * 1024 * 1024, 120.0 * 86400.0)
+    }
+
+    pub fn prune_to(&self, max_bytes: u64, max_age: f64) -> (usize, u64, usize) {
+        let rd = match std::fs::read_dir(self.data.join("tmdb_cache")) {
+            Ok(r) => r,
+            Err(_) => return (0, 0, 0),
+        };
+        let t = now();
+        let mut ents: Vec<(f64, u64, PathBuf, String)> = vec![];
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let md = match e.metadata() {
+                Ok(m) if m.is_file() => m,
+                _ => continue,
+            };
+            let mt = md.modified().ok().and_then(|m| m.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs_f64()).unwrap_or(t);
+            if name.contains(".tmp") {
+                if t - mt > 3600.0 {
+                    let _ = std::fs::remove_file(e.path()); // a write that never finished
+                }
+                continue;
+            }
+            if let Some(h) = name.strip_suffix(".json") {
+                ents.push((mt, md.len(), e.path(), h.to_string()));
+            }
+        }
+        ents.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.2.cmp(&b.2)));
+        let mut total: u64 = ents.iter().map(|x| x.1).sum();
+        let mut removed = 0usize;
+        for (mt, size, path, h) in ents.iter() {
+            if total <= max_bytes && t - *mt < max_age {
+                break;
+            }
+            if std::fs::remove_file(path).is_err() {
+                continue;
+            }
+            self.mem.lock().unwrap_or_else(|e| e.into_inner()).remove(h);
+            total = total.saturating_sub(*size);
+            removed += 1;
+        }
+        (ents.len() - removed, total, removed)
     }
 
     fn cache_file(&self, h: &str) -> PathBuf {
@@ -330,6 +390,26 @@ mod tests {
         assert!(t.has("/movie/603", &[]));
         assert_eq!(t.cached("/movie/603", &[], 3600.0).unwrap()["title"], "The Matrix");
         assert_eq!(t.cached("/movie/604", &[], 3600.0), Err(TmdbError::NoKey));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prune_drops_old_then_oldest() {
+        let dir = std::env::temp_dir().join(format!("nimbus-tmdbprune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let c = dir.join("tmdb_cache");
+        std::fs::create_dir_all(&c).unwrap();
+        let t0 = std::time::SystemTime::now();
+        for (name, age_days) in [("a.json", 200u64), ("b.json", 2), ("c.json", 1), ("d.json", 0), ("x.json.tmp", 1), ("keep.txt", 300)] {
+            std::fs::write(c.join(name), vec![b'x'; 100]).unwrap();
+            let f = std::fs::File::options().write(true).open(c.join(name)).unwrap();
+            f.set_modified(t0 - Duration::from_secs(age_days * 86400 + 5)).unwrap();
+        }
+        let t = Tmdb::new(dir.clone(), dir.join("config.json"));
+        assert_eq!(t.prune_to(250, 120.0 * 86400.0), (2, 200, 2)); // "a" is too old, "b" is the oldest of what's left
+        assert!(!c.join("a.json").exists() && !c.join("b.json").exists() && c.join("c.json").exists() && c.join("d.json").exists());
+        assert!(!c.join("x.json.tmp").exists() && c.join("keep.txt").exists());
+        assert_eq!(t.prune_to(250, 120.0 * 86400.0), (2, 200, 0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
