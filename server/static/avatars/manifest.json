@@ -1,780 +1,1590 @@
 {
  "categories": [
   {
-   "id": "people",
-   "name": "People"
+   "id": "warm",
+   "name": "Warm"
   },
   {
-   "id": "animals",
-   "name": "Animals"
+   "id": "cool",
+   "name": "Cool"
   },
   {
-   "id": "creatures",
-   "name": "Creatures"
+   "id": "pink",
+   "name": "Pink & purple"
   },
   {
-   "id": "things",
-   "name": "Food & things"
-  },
-  {
-   "id": "hobbies",
-   "name": "Hobbies"
-  },
-  {
-   "id": "abstract",
-   "name": "Abstract"
+   "id": "green",
+   "name": "Green"
   }
  ],
  "avatars": [
   {
-   "id": "person-01",
-   "cat": "people",
-   "label": "Short black hair"
+   "id": "c0-f0",
+   "cat": "warm",
+   "label": "Smile, Sunrise",
+   "color": 0,
+   "face": 0
   },
   {
-   "id": "person-02",
-   "cat": "people",
-   "label": "Afro"
+   "id": "c1-f0",
+   "cat": "cool",
+   "label": "Smile, Ocean",
+   "color": 1,
+   "face": 0
   },
   {
-   "id": "person-03",
-   "cat": "people",
-   "label": "Hijab, violet"
+   "id": "c2-f0",
+   "cat": "pink",
+   "label": "Smile, Lilac",
+   "color": 2,
+   "face": 0
   },
   {
-   "id": "person-04",
-   "cat": "people",
-   "label": "Long ginger hair"
+   "id": "c3-f0",
+   "cat": "green",
+   "label": "Smile, Mint",
+   "color": 3,
+   "face": 0
   },
   {
-   "id": "person-05",
-   "cat": "people",
-   "label": "Turban and beard"
+   "id": "c4-f0",
+   "cat": "warm",
+   "label": "Smile, Gold",
+   "color": 4,
+   "face": 0
   },
   {
-   "id": "person-06",
-   "cat": "people",
-   "label": "Curly brown hair"
+   "id": "c5-f0",
+   "cat": "warm",
+   "label": "Smile, Flame",
+   "color": 5,
+   "face": 0
   },
   {
-   "id": "person-07",
-   "cat": "people",
-   "label": "Grey bun, glasses"
+   "id": "c6-f0",
+   "cat": "cool",
+   "label": "Smile, Sky",
+   "color": 6,
+   "face": 0
   },
   {
-   "id": "person-08",
-   "cat": "people",
-   "label": "Bald with beard"
+   "id": "c7-f0",
+   "cat": "pink",
+   "label": "Smile, Neon",
+   "color": 7,
+   "face": 0
   },
   {
-   "id": "person-09",
-   "cat": "people",
-   "label": "Blonde bob"
+   "id": "c8-f0",
+   "cat": "pink",
+   "label": "Smile, Candy",
+   "color": 8,
+   "face": 0
   },
   {
-   "id": "person-10",
-   "cat": "people",
-   "label": "Cap"
+   "id": "c9-f0",
+   "cat": "green",
+   "label": "Smile, Lagoon",
+   "color": 9,
+   "face": 0
   },
   {
-   "id": "person-11",
-   "cat": "people",
-   "label": "Space buns"
+   "id": "c10-f0",
+   "cat": "warm",
+   "label": "Smile, Peach",
+   "color": 10,
+   "face": 0
   },
   {
-   "id": "person-12",
-   "cat": "people",
-   "label": "Side part, moustache"
+   "id": "c11-f0",
+   "cat": "cool",
+   "label": "Smile, Indigo",
+   "color": 11,
+   "face": 0
   },
   {
-   "id": "person-13",
-   "cat": "people",
-   "label": "Headwrap"
+   "id": "c12-f0",
+   "cat": "pink",
+   "label": "Smile, Berry",
+   "color": 12,
+   "face": 0
   },
   {
-   "id": "person-14",
-   "cat": "people",
-   "label": "Beanie"
+   "id": "c13-f0",
+   "cat": "green",
+   "label": "Smile, Lime",
+   "color": 13,
+   "face": 0
   },
   {
-   "id": "person-15",
-   "cat": "people",
-   "label": "Ponytail"
+   "id": "c14-f0",
+   "cat": "cool",
+   "label": "Smile, Midnight",
+   "color": 14,
+   "face": 0
   },
   {
-   "id": "person-16",
-   "cat": "people",
-   "label": "Sunglasses"
+   "id": "c15-f0",
+   "cat": "green",
+   "label": "Smile, Teal",
+   "color": 15,
+   "face": 0
   },
   {
-   "id": "person-17",
-   "cat": "people",
-   "label": "Hijab, coral"
+   "id": "c0-f1",
+   "cat": "warm",
+   "label": "Surprised, Sunrise",
+   "color": 0,
+   "face": 1
   },
   {
-   "id": "person-18",
-   "cat": "people",
-   "label": "White hair, beard"
+   "id": "c1-f1",
+   "cat": "cool",
+   "label": "Surprised, Ocean",
+   "color": 1,
+   "face": 1
   },
   {
-   "id": "person-19",
-   "cat": "people",
-   "label": "Mohawk"
+   "id": "c2-f1",
+   "cat": "pink",
+   "label": "Surprised, Lilac",
+   "color": 2,
+   "face": 1
   },
   {
-   "id": "person-20",
-   "cat": "people",
-   "label": "Pigtails"
+   "id": "c3-f1",
+   "cat": "green",
+   "label": "Surprised, Mint",
+   "color": 3,
+   "face": 1
   },
   {
-   "id": "person-21",
-   "cat": "people",
-   "label": "Buzz cut"
+   "id": "c4-f1",
+   "cat": "warm",
+   "label": "Surprised, Gold",
+   "color": 4,
+   "face": 1
   },
   {
-   "id": "person-22",
-   "cat": "people",
-   "label": "Long black hair"
+   "id": "c5-f1",
+   "cat": "warm",
+   "label": "Surprised, Flame",
+   "color": 5,
+   "face": 1
   },
   {
-   "id": "person-23",
-   "cat": "people",
-   "label": "Ginger beard"
+   "id": "c6-f1",
+   "cat": "cool",
+   "label": "Surprised, Sky",
+   "color": 6,
+   "face": 1
   },
   {
-   "id": "person-24",
-   "cat": "people",
-   "label": "Purple fringe"
+   "id": "c7-f1",
+   "cat": "pink",
+   "label": "Surprised, Neon",
+   "color": 7,
+   "face": 1
   },
   {
-   "id": "person-25",
-   "cat": "people",
-   "label": "Headphones"
+   "id": "c8-f1",
+   "cat": "pink",
+   "label": "Surprised, Candy",
+   "color": 8,
+   "face": 1
   },
   {
-   "id": "person-26",
-   "cat": "people",
-   "label": "Grey hair, glasses"
+   "id": "c9-f1",
+   "cat": "green",
+   "label": "Surprised, Lagoon",
+   "color": 9,
+   "face": 1
   },
   {
-   "id": "person-27",
-   "cat": "people",
-   "label": "Blue bob"
+   "id": "c10-f1",
+   "cat": "warm",
+   "label": "Surprised, Peach",
+   "color": 10,
+   "face": 1
   },
   {
-   "id": "person-28",
-   "cat": "people",
-   "label": "Turban, orange"
+   "id": "c11-f1",
+   "cat": "cool",
+   "label": "Surprised, Indigo",
+   "color": 11,
+   "face": 1
   },
   {
-   "id": "person-29",
-   "cat": "people",
-   "label": "Curly blonde"
+   "id": "c12-f1",
+   "cat": "pink",
+   "label": "Surprised, Berry",
+   "color": 12,
+   "face": 1
   },
   {
-   "id": "person-30",
-   "cat": "people",
-   "label": "Afro, glasses"
+   "id": "c13-f1",
+   "cat": "green",
+   "label": "Surprised, Lime",
+   "color": 13,
+   "face": 1
   },
   {
-   "id": "person-31",
-   "cat": "people",
-   "label": "Hijab, teal"
+   "id": "c14-f1",
+   "cat": "cool",
+   "label": "Surprised, Midnight",
+   "color": 14,
+   "face": 1
   },
   {
-   "id": "person-32",
-   "cat": "people",
-   "label": "Beanie, beard"
+   "id": "c15-f1",
+   "cat": "green",
+   "label": "Surprised, Teal",
+   "color": 15,
+   "face": 1
   },
   {
-   "id": "person-33",
-   "cat": "people",
-   "label": "Chestnut bun"
+   "id": "c0-f2",
+   "cat": "warm",
+   "label": "Happy, Sunrise",
+   "color": 0,
+   "face": 2
   },
   {
-   "id": "person-34",
-   "cat": "people",
-   "label": "Cap, backwards vibe"
+   "id": "c1-f2",
+   "cat": "cool",
+   "label": "Happy, Ocean",
+   "color": 1,
+   "face": 2
   },
   {
-   "id": "person-35",
-   "cat": "people",
-   "label": "Long pink hair"
+   "id": "c2-f2",
+   "cat": "pink",
+   "label": "Happy, Lilac",
+   "color": 2,
+   "face": 2
   },
   {
-   "id": "person-36",
-   "cat": "people",
-   "label": "Bald, glasses"
+   "id": "c3-f2",
+   "cat": "green",
+   "label": "Happy, Mint",
+   "color": 3,
+   "face": 2
   },
   {
-   "id": "person-37",
-   "cat": "people",
-   "label": "Headwrap, pink"
+   "id": "c4-f2",
+   "cat": "warm",
+   "label": "Happy, Gold",
+   "color": 4,
+   "face": 2
   },
   {
-   "id": "person-38",
-   "cat": "people",
-   "label": "Fringe, freckles"
+   "id": "c5-f2",
+   "cat": "warm",
+   "label": "Happy, Flame",
+   "color": 5,
+   "face": 2
   },
   {
-   "id": "person-39",
-   "cat": "people",
-   "label": "Goatee"
+   "id": "c6-f2",
+   "cat": "cool",
+   "label": "Happy, Sky",
+   "color": 6,
+   "face": 2
   },
   {
-   "id": "person-40",
-   "cat": "people",
-   "label": "White ponytail"
+   "id": "c7-f2",
+   "cat": "pink",
+   "label": "Happy, Neon",
+   "color": 7,
+   "face": 2
   },
   {
-   "id": "cat",
-   "cat": "animals",
-   "label": "Cat"
+   "id": "c8-f2",
+   "cat": "pink",
+   "label": "Happy, Candy",
+   "color": 8,
+   "face": 2
   },
   {
-   "id": "cat-black",
-   "cat": "animals",
-   "label": "Black cat"
+   "id": "c9-f2",
+   "cat": "green",
+   "label": "Happy, Lagoon",
+   "color": 9,
+   "face": 2
   },
   {
-   "id": "dog",
-   "cat": "animals",
-   "label": "Dog"
+   "id": "c10-f2",
+   "cat": "warm",
+   "label": "Happy, Peach",
+   "color": 10,
+   "face": 2
   },
   {
-   "id": "fox",
-   "cat": "animals",
-   "label": "Fox"
+   "id": "c11-f2",
+   "cat": "cool",
+   "label": "Happy, Indigo",
+   "color": 11,
+   "face": 2
   },
   {
-   "id": "panda",
-   "cat": "animals",
-   "label": "Panda"
+   "id": "c12-f2",
+   "cat": "pink",
+   "label": "Happy, Berry",
+   "color": 12,
+   "face": 2
   },
   {
-   "id": "owl",
-   "cat": "animals",
-   "label": "Owl"
+   "id": "c13-f2",
+   "cat": "green",
+   "label": "Happy, Lime",
+   "color": 13,
+   "face": 2
   },
   {
-   "id": "frog",
-   "cat": "animals",
-   "label": "Frog"
+   "id": "c14-f2",
+   "cat": "cool",
+   "label": "Happy, Midnight",
+   "color": 14,
+   "face": 2
   },
   {
-   "id": "capybara",
-   "cat": "animals",
-   "label": "Capybara"
+   "id": "c15-f2",
+   "cat": "green",
+   "label": "Happy, Teal",
+   "color": 15,
+   "face": 2
   },
   {
-   "id": "bear",
-   "cat": "animals",
-   "label": "Bear"
+   "id": "c0-f3",
+   "cat": "warm",
+   "label": "Wink, Sunrise",
+   "color": 0,
+   "face": 3
   },
   {
-   "id": "polar-bear",
-   "cat": "animals",
-   "label": "Polar bear"
+   "id": "c1-f3",
+   "cat": "cool",
+   "label": "Wink, Ocean",
+   "color": 1,
+   "face": 3
   },
   {
-   "id": "rabbit",
-   "cat": "animals",
-   "label": "Rabbit"
+   "id": "c2-f3",
+   "cat": "pink",
+   "label": "Wink, Lilac",
+   "color": 2,
+   "face": 3
   },
   {
-   "id": "koala",
-   "cat": "animals",
-   "label": "Koala"
+   "id": "c3-f3",
+   "cat": "green",
+   "label": "Wink, Mint",
+   "color": 3,
+   "face": 3
   },
   {
-   "id": "penguin",
-   "cat": "animals",
-   "label": "Penguin"
+   "id": "c4-f3",
+   "cat": "warm",
+   "label": "Wink, Gold",
+   "color": 4,
+   "face": 3
   },
   {
-   "id": "lion",
-   "cat": "animals",
-   "label": "Lion"
+   "id": "c5-f3",
+   "cat": "warm",
+   "label": "Wink, Flame",
+   "color": 5,
+   "face": 3
   },
   {
-   "id": "tiger",
-   "cat": "animals",
-   "label": "Tiger"
+   "id": "c6-f3",
+   "cat": "cool",
+   "label": "Wink, Sky",
+   "color": 6,
+   "face": 3
   },
   {
-   "id": "monkey",
-   "cat": "animals",
-   "label": "Monkey"
+   "id": "c7-f3",
+   "cat": "pink",
+   "label": "Wink, Neon",
+   "color": 7,
+   "face": 3
   },
   {
-   "id": "pig",
-   "cat": "animals",
-   "label": "Pig"
+   "id": "c8-f3",
+   "cat": "pink",
+   "label": "Wink, Candy",
+   "color": 8,
+   "face": 3
   },
   {
-   "id": "cow",
-   "cat": "animals",
-   "label": "Cow"
+   "id": "c9-f3",
+   "cat": "green",
+   "label": "Wink, Lagoon",
+   "color": 9,
+   "face": 3
   },
   {
-   "id": "mouse",
-   "cat": "animals",
-   "label": "Mouse"
+   "id": "c10-f3",
+   "cat": "warm",
+   "label": "Wink, Peach",
+   "color": 10,
+   "face": 3
   },
   {
-   "id": "chick",
-   "cat": "animals",
-   "label": "Chick"
+   "id": "c11-f3",
+   "cat": "cool",
+   "label": "Wink, Indigo",
+   "color": 11,
+   "face": 3
   },
   {
-   "id": "elephant",
-   "cat": "animals",
-   "label": "Elephant"
+   "id": "c12-f3",
+   "cat": "pink",
+   "label": "Wink, Berry",
+   "color": 12,
+   "face": 3
   },
   {
-   "id": "raccoon",
-   "cat": "animals",
-   "label": "Raccoon"
+   "id": "c13-f3",
+   "cat": "green",
+   "label": "Wink, Lime",
+   "color": 13,
+   "face": 3
   },
   {
-   "id": "sloth",
-   "cat": "animals",
-   "label": "Sloth"
+   "id": "c14-f3",
+   "cat": "cool",
+   "label": "Wink, Midnight",
+   "color": 14,
+   "face": 3
   },
   {
-   "id": "octopus",
-   "cat": "animals",
-   "label": "Octopus"
+   "id": "c15-f3",
+   "cat": "green",
+   "label": "Wink, Teal",
+   "color": 15,
+   "face": 3
   },
   {
-   "id": "bee",
-   "cat": "animals",
-   "label": "Bee"
+   "id": "c0-f4",
+   "cat": "warm",
+   "label": "Cool, Sunrise",
+   "color": 0,
+   "face": 4
   },
   {
-   "id": "deer",
-   "cat": "animals",
-   "label": "Deer"
+   "id": "c1-f4",
+   "cat": "cool",
+   "label": "Cool, Ocean",
+   "color": 1,
+   "face": 4
   },
   {
-   "id": "whale",
-   "cat": "animals",
-   "label": "Whale"
+   "id": "c2-f4",
+   "cat": "pink",
+   "label": "Cool, Lilac",
+   "color": 2,
+   "face": 4
   },
   {
-   "id": "hedgehog",
-   "cat": "animals",
-   "label": "Hedgehog"
+   "id": "c3-f4",
+   "cat": "green",
+   "label": "Cool, Mint",
+   "color": 3,
+   "face": 4
   },
   {
-   "id": "robot-blue",
-   "cat": "creatures",
-   "label": "Robot"
+   "id": "c4-f4",
+   "cat": "warm",
+   "label": "Cool, Gold",
+   "color": 4,
+   "face": 4
   },
   {
-   "id": "robot-mint",
-   "cat": "creatures",
-   "label": "Robot, mint"
+   "id": "c5-f4",
+   "cat": "warm",
+   "label": "Cool, Flame",
+   "color": 5,
+   "face": 4
   },
   {
-   "id": "robot-red",
-   "cat": "creatures",
-   "label": "Robot, red"
+   "id": "c6-f4",
+   "cat": "cool",
+   "label": "Cool, Sky",
+   "color": 6,
+   "face": 4
   },
   {
-   "id": "alien-green",
-   "cat": "creatures",
-   "label": "Alien"
+   "id": "c7-f4",
+   "cat": "pink",
+   "label": "Cool, Neon",
+   "color": 7,
+   "face": 4
   },
   {
-   "id": "alien-pink",
-   "cat": "creatures",
-   "label": "Alien, pink"
+   "id": "c8-f4",
+   "cat": "pink",
+   "label": "Cool, Candy",
+   "color": 8,
+   "face": 4
   },
   {
-   "id": "ghost",
-   "cat": "creatures",
-   "label": "Ghost"
+   "id": "c9-f4",
+   "cat": "green",
+   "label": "Cool, Lagoon",
+   "color": 9,
+   "face": 4
   },
   {
-   "id": "ghost-mint",
-   "cat": "creatures",
-   "label": "Ghost, mint"
+   "id": "c10-f4",
+   "cat": "warm",
+   "label": "Cool, Peach",
+   "color": 10,
+   "face": 4
   },
   {
-   "id": "ghost-night",
-   "cat": "creatures",
-   "label": "Ghost at night"
+   "id": "c11-f4",
+   "cat": "cool",
+   "label": "Cool, Indigo",
+   "color": 11,
+   "face": 4
   },
   {
-   "id": "monster-teal",
-   "cat": "creatures",
-   "label": "One-eyed monster"
+   "id": "c12-f4",
+   "cat": "pink",
+   "label": "Cool, Berry",
+   "color": 12,
+   "face": 4
   },
   {
-   "id": "monster-purple",
-   "cat": "creatures",
-   "label": "One-eyed monster, purple"
+   "id": "c13-f4",
+   "cat": "green",
+   "label": "Cool, Lime",
+   "color": 13,
+   "face": 4
   },
   {
-   "id": "monster-orange",
-   "cat": "creatures",
-   "label": "One-eyed monster, orange"
+   "id": "c14-f4",
+   "cat": "cool",
+   "label": "Cool, Midnight",
+   "color": 14,
+   "face": 4
   },
   {
-   "id": "slime",
-   "cat": "creatures",
-   "label": "Slime"
+   "id": "c15-f4",
+   "cat": "green",
+   "label": "Cool, Teal",
+   "color": 15,
+   "face": 4
   },
   {
-   "id": "dino",
-   "cat": "creatures",
-   "label": "Dinosaur"
+   "id": "c0-f5",
+   "cat": "warm",
+   "label": "Blush, Sunrise",
+   "color": 0,
+   "face": 5
   },
   {
-   "id": "yeti",
-   "cat": "creatures",
-   "label": "Yeti"
+   "id": "c1-f5",
+   "cat": "cool",
+   "label": "Blush, Ocean",
+   "color": 1,
+   "face": 5
   },
   {
-   "id": "astronaut",
-   "cat": "creatures",
-   "label": "Astronaut"
+   "id": "c2-f5",
+   "cat": "pink",
+   "label": "Blush, Lilac",
+   "color": 2,
+   "face": 5
   },
   {
-   "id": "ninja",
-   "cat": "creatures",
-   "label": "Ninja"
+   "id": "c3-f5",
+   "cat": "green",
+   "label": "Blush, Mint",
+   "color": 3,
+   "face": 5
   },
   {
-   "id": "pumpkin",
-   "cat": "creatures",
-   "label": "Pumpkin"
+   "id": "c4-f5",
+   "cat": "warm",
+   "label": "Blush, Gold",
+   "color": 4,
+   "face": 5
   },
   {
-   "id": "wizard",
-   "cat": "creatures",
-   "label": "Wizard"
+   "id": "c5-f5",
+   "cat": "warm",
+   "label": "Blush, Flame",
+   "color": 5,
+   "face": 5
   },
   {
-   "id": "cloud",
-   "cat": "things",
-   "label": "Nimbus cloud"
+   "id": "c6-f5",
+   "cat": "cool",
+   "label": "Blush, Sky",
+   "color": 6,
+   "face": 5
   },
   {
-   "id": "cloud-storm",
-   "cat": "things",
-   "label": "Storm cloud"
+   "id": "c7-f5",
+   "cat": "pink",
+   "label": "Blush, Neon",
+   "color": 7,
+   "face": 5
   },
   {
-   "id": "popcorn",
-   "cat": "things",
-   "label": "Popcorn"
+   "id": "c8-f5",
+   "cat": "pink",
+   "label": "Blush, Candy",
+   "color": 8,
+   "face": 5
   },
   {
-   "id": "pizza",
-   "cat": "things",
-   "label": "Pizza"
+   "id": "c9-f5",
+   "cat": "green",
+   "label": "Blush, Lagoon",
+   "color": 9,
+   "face": 5
   },
   {
-   "id": "cactus",
-   "cat": "things",
-   "label": "Cactus"
+   "id": "c10-f5",
+   "cat": "warm",
+   "label": "Blush, Peach",
+   "color": 10,
+   "face": 5
   },
   {
-   "id": "planet",
-   "cat": "things",
-   "label": "Planet"
+   "id": "c11-f5",
+   "cat": "cool",
+   "label": "Blush, Indigo",
+   "color": 11,
+   "face": 5
   },
   {
-   "id": "rocket",
-   "cat": "things",
-   "label": "Rocket"
+   "id": "c12-f5",
+   "cat": "pink",
+   "label": "Blush, Berry",
+   "color": 12,
+   "face": 5
   },
   {
-   "id": "donut",
-   "cat": "things",
-   "label": "Donut"
+   "id": "c13-f5",
+   "cat": "green",
+   "label": "Blush, Lime",
+   "color": 13,
+   "face": 5
   },
   {
-   "id": "ice-cream",
-   "cat": "things",
-   "label": "Ice cream"
+   "id": "c14-f5",
+   "cat": "cool",
+   "label": "Blush, Midnight",
+   "color": 14,
+   "face": 5
   },
   {
-   "id": "mushroom",
-   "cat": "things",
-   "label": "Mushroom"
+   "id": "c15-f5",
+   "cat": "green",
+   "label": "Blush, Teal",
+   "color": 15,
+   "face": 5
   },
   {
-   "id": "star",
-   "cat": "things",
-   "label": "Star"
+   "id": "c0-f6",
+   "cat": "warm",
+   "label": "Grin, Sunrise",
+   "color": 0,
+   "face": 6
   },
   {
-   "id": "moon",
-   "cat": "things",
-   "label": "Moon"
+   "id": "c1-f6",
+   "cat": "cool",
+   "label": "Grin, Ocean",
+   "color": 1,
+   "face": 6
   },
   {
-   "id": "sun",
-   "cat": "things",
-   "label": "Sun"
+   "id": "c2-f6",
+   "cat": "pink",
+   "label": "Grin, Lilac",
+   "color": 2,
+   "face": 6
   },
   {
-   "id": "cupcake",
-   "cat": "things",
-   "label": "Cupcake"
+   "id": "c3-f6",
+   "cat": "green",
+   "label": "Grin, Mint",
+   "color": 3,
+   "face": 6
   },
   {
-   "id": "avocado",
-   "cat": "things",
-   "label": "Avocado"
+   "id": "c4-f6",
+   "cat": "warm",
+   "label": "Grin, Gold",
+   "color": 4,
+   "face": 6
   },
   {
-   "id": "watermelon",
-   "cat": "things",
-   "label": "Watermelon"
+   "id": "c5-f6",
+   "cat": "warm",
+   "label": "Grin, Flame",
+   "color": 5,
+   "face": 6
   },
   {
-   "id": "coffee",
-   "cat": "things",
-   "label": "Coffee cup"
+   "id": "c6-f6",
+   "cat": "cool",
+   "label": "Grin, Sky",
+   "color": 6,
+   "face": 6
   },
   {
-   "id": "flower",
-   "cat": "things",
-   "label": "Flower"
+   "id": "c7-f6",
+   "cat": "pink",
+   "label": "Grin, Neon",
+   "color": 7,
+   "face": 6
   },
   {
-   "id": "lightning",
-   "cat": "things",
-   "label": "Lightning"
+   "id": "c8-f6",
+   "cat": "pink",
+   "label": "Grin, Candy",
+   "color": 8,
+   "face": 6
   },
   {
-   "id": "heart",
-   "cat": "things",
-   "label": "Heart"
+   "id": "c9-f6",
+   "cat": "green",
+   "label": "Grin, Lagoon",
+   "color": 9,
+   "face": 6
   },
   {
-   "id": "rainbow",
-   "cat": "things",
-   "label": "Rainbow"
+   "id": "c10-f6",
+   "cat": "warm",
+   "label": "Grin, Peach",
+   "color": 10,
+   "face": 6
   },
   {
-   "id": "mountain",
-   "cat": "things",
-   "label": "Mountain"
+   "id": "c11-f6",
+   "cat": "cool",
+   "label": "Grin, Indigo",
+   "color": 11,
+   "face": 6
   },
   {
-   "id": "cherry",
-   "cat": "things",
-   "label": "Cherries"
+   "id": "c12-f6",
+   "cat": "pink",
+   "label": "Grin, Berry",
+   "color": 12,
+   "face": 6
   },
   {
-   "id": "burger",
-   "cat": "things",
-   "label": "Burger"
+   "id": "c13-f6",
+   "cat": "green",
+   "label": "Grin, Lime",
+   "color": 13,
+   "face": 6
   },
   {
-   "id": "leaf",
-   "cat": "things",
-   "label": "Leaf"
+   "id": "c14-f6",
+   "cat": "cool",
+   "label": "Grin, Midnight",
+   "color": 14,
+   "face": 6
   },
   {
-   "id": "balloon",
-   "cat": "things",
-   "label": "Balloon"
+   "id": "c15-f6",
+   "cat": "green",
+   "label": "Grin, Teal",
+   "color": 15,
+   "face": 6
   },
   {
-   "id": "football",
-   "cat": "hobbies",
-   "label": "Football"
+   "id": "c0-f7",
+   "cat": "warm",
+   "label": "Calm, Sunrise",
+   "color": 0,
+   "face": 7
   },
   {
-   "id": "basketball",
-   "cat": "hobbies",
-   "label": "Basketball"
+   "id": "c1-f7",
+   "cat": "cool",
+   "label": "Calm, Ocean",
+   "color": 1,
+   "face": 7
   },
   {
-   "id": "tennis",
-   "cat": "hobbies",
-   "label": "Tennis ball"
+   "id": "c2-f7",
+   "cat": "pink",
+   "label": "Calm, Lilac",
+   "color": 2,
+   "face": 7
   },
   {
-   "id": "gamepad",
-   "cat": "hobbies",
-   "label": "Gamepad"
+   "id": "c3-f7",
+   "cat": "green",
+   "label": "Calm, Mint",
+   "color": 3,
+   "face": 7
   },
   {
-   "id": "headphones",
-   "cat": "hobbies",
-   "label": "Headphones"
+   "id": "c4-f7",
+   "cat": "warm",
+   "label": "Calm, Gold",
+   "color": 4,
+   "face": 7
   },
   {
-   "id": "music",
-   "cat": "hobbies",
-   "label": "Music note"
+   "id": "c5-f7",
+   "cat": "warm",
+   "label": "Calm, Flame",
+   "color": 5,
+   "face": 7
   },
   {
-   "id": "clapper",
-   "cat": "hobbies",
-   "label": "Clapperboard"
+   "id": "c6-f7",
+   "cat": "cool",
+   "label": "Calm, Sky",
+   "color": 6,
+   "face": 7
   },
   {
-   "id": "film-reel",
-   "cat": "hobbies",
-   "label": "Film reel"
+   "id": "c7-f7",
+   "cat": "pink",
+   "label": "Calm, Neon",
+   "color": 7,
+   "face": 7
   },
   {
-   "id": "dice",
-   "cat": "hobbies",
-   "label": "Dice"
+   "id": "c8-f7",
+   "cat": "pink",
+   "label": "Calm, Candy",
+   "color": 8,
+   "face": 7
   },
   {
-   "id": "vinyl",
-   "cat": "hobbies",
-   "label": "Vinyl record"
+   "id": "c9-f7",
+   "cat": "green",
+   "label": "Calm, Lagoon",
+   "color": 9,
+   "face": 7
   },
   {
-   "id": "camera",
-   "cat": "hobbies",
-   "label": "Camera"
+   "id": "c10-f7",
+   "cat": "warm",
+   "label": "Calm, Peach",
+   "color": 10,
+   "face": 7
   },
   {
-   "id": "palette",
-   "cat": "hobbies",
-   "label": "Paint palette"
+   "id": "c11-f7",
+   "cat": "cool",
+   "label": "Calm, Indigo",
+   "color": 11,
+   "face": 7
   },
   {
-   "id": "book",
-   "cat": "hobbies",
-   "label": "Book"
+   "id": "c12-f7",
+   "cat": "pink",
+   "label": "Calm, Berry",
+   "color": 12,
+   "face": 7
   },
   {
-   "id": "trophy",
-   "cat": "hobbies",
-   "label": "Trophy"
+   "id": "c13-f7",
+   "cat": "green",
+   "label": "Calm, Lime",
+   "color": 13,
+   "face": 7
   },
   {
-   "id": "skateboard",
-   "cat": "hobbies",
-   "label": "Skateboard"
+   "id": "c14-f7",
+   "cat": "cool",
+   "label": "Calm, Midnight",
+   "color": 14,
+   "face": 7
   },
   {
-   "id": "ticket",
-   "cat": "hobbies",
-   "label": "Cinema ticket"
+   "id": "c15-f7",
+   "cat": "green",
+   "label": "Calm, Teal",
+   "color": 15,
+   "face": 7
   },
   {
-   "id": "glasses-3d",
-   "cat": "hobbies",
-   "label": "3D glasses"
+   "id": "c0-f8",
+   "cat": "warm",
+   "label": "Laughing, Sunrise",
+   "color": 0,
+   "face": 8
   },
   {
-   "id": "controller-joystick",
-   "cat": "hobbies",
-   "label": "Arcade stick"
+   "id": "c1-f8",
+   "cat": "cool",
+   "label": "Laughing, Ocean",
+   "color": 1,
+   "face": 8
   },
   {
-   "id": "chess",
-   "cat": "hobbies",
-   "label": "Chess knight"
+   "id": "c2-f8",
+   "cat": "pink",
+   "label": "Laughing, Lilac",
+   "color": 2,
+   "face": 8
   },
   {
-   "id": "guitar",
-   "cat": "hobbies",
-   "label": "Guitar"
+   "id": "c3-f8",
+   "cat": "green",
+   "label": "Laughing, Mint",
+   "color": 3,
+   "face": 8
   },
   {
-   "id": "abs-sunset",
-   "cat": "abstract",
-   "label": "Sunset"
+   "id": "c4-f8",
+   "cat": "warm",
+   "label": "Laughing, Gold",
+   "color": 4,
+   "face": 8
   },
   {
-   "id": "abs-ocean",
-   "cat": "abstract",
-   "label": "Ocean waves"
+   "id": "c5-f8",
+   "cat": "warm",
+   "label": "Laughing, Flame",
+   "color": 5,
+   "face": 8
   },
   {
-   "id": "abs-rings",
-   "cat": "abstract",
-   "label": "Rings"
+   "id": "c6-f8",
+   "cat": "cool",
+   "label": "Laughing, Sky",
+   "color": 6,
+   "face": 8
   },
   {
-   "id": "abs-stripes",
-   "cat": "abstract",
-   "label": "Stripes"
+   "id": "c7-f8",
+   "cat": "pink",
+   "label": "Laughing, Neon",
+   "color": 7,
+   "face": 8
   },
   {
-   "id": "abs-dots",
-   "cat": "abstract",
-   "label": "Dots"
+   "id": "c8-f8",
+   "cat": "pink",
+   "label": "Laughing, Candy",
+   "color": 8,
+   "face": 8
   },
   {
-   "id": "abs-blobs",
-   "cat": "abstract",
-   "label": "Blobs"
+   "id": "c9-f8",
+   "cat": "green",
+   "label": "Laughing, Lagoon",
+   "color": 9,
+   "face": 8
   },
   {
-   "id": "abs-peaks",
-   "cat": "abstract",
-   "label": "Peaks"
+   "id": "c10-f8",
+   "cat": "warm",
+   "label": "Laughing, Peach",
+   "color": 10,
+   "face": 8
   },
   {
-   "id": "abs-checker",
-   "cat": "abstract",
-   "label": "Checker"
+   "id": "c11-f8",
+   "cat": "cool",
+   "label": "Laughing, Indigo",
+   "color": 11,
+   "face": 8
   },
   {
-   "id": "abs-aurora",
-   "cat": "abstract",
-   "label": "Aurora"
+   "id": "c12-f8",
+   "cat": "pink",
+   "label": "Laughing, Berry",
+   "color": 12,
+   "face": 8
   },
   {
-   "id": "abs-pie",
-   "cat": "abstract",
-   "label": "Quarters"
+   "id": "c13-f8",
+   "cat": "green",
+   "label": "Laughing, Lime",
+   "color": 13,
+   "face": 8
   },
   {
-   "id": "abs-zigzag",
-   "cat": "abstract",
-   "label": "Zigzag"
+   "id": "c14-f8",
+   "cat": "cool",
+   "label": "Laughing, Midnight",
+   "color": 14,
+   "face": 8
   },
   {
-   "id": "abs-petals",
-   "cat": "abstract",
-   "label": "Petals"
+   "id": "c15-f8",
+   "cat": "green",
+   "label": "Laughing, Teal",
+   "color": 15,
+   "face": 8
   },
   {
-   "id": "abs-sliced",
-   "cat": "abstract",
-   "label": "Slices"
+   "id": "c0-f9",
+   "cat": "warm",
+   "label": "Smirk, Sunrise",
+   "color": 0,
+   "face": 9
   },
   {
-   "id": "abs-bubbles",
-   "cat": "abstract",
-   "label": "Bubbles"
+   "id": "c1-f9",
+   "cat": "cool",
+   "label": "Smirk, Ocean",
+   "color": 1,
+   "face": 9
   },
   {
-   "id": "abs-nimbus",
-   "cat": "abstract",
-   "label": "Nimbus sky"
+   "id": "c2-f9",
+   "cat": "pink",
+   "label": "Smirk, Lilac",
+   "color": 2,
+   "face": 9
   },
   {
-   "id": "abs-pixel",
-   "cat": "abstract",
-   "label": "Pixels"
+   "id": "c3-f9",
+   "cat": "green",
+   "label": "Smirk, Mint",
+   "color": 3,
+   "face": 9
   },
   {
-   "id": "abs-moonrise",
-   "cat": "abstract",
-   "label": "Moonrise"
+   "id": "c4-f9",
+   "cat": "warm",
+   "label": "Smirk, Gold",
+   "color": 4,
+   "face": 9
   },
   {
-   "id": "abs-candy",
-   "cat": "abstract",
-   "label": "Candy"
+   "id": "c5-f9",
+   "cat": "warm",
+   "label": "Smirk, Flame",
+   "color": 5,
+   "face": 9
+  },
+  {
+   "id": "c6-f9",
+   "cat": "cool",
+   "label": "Smirk, Sky",
+   "color": 6,
+   "face": 9
+  },
+  {
+   "id": "c7-f9",
+   "cat": "pink",
+   "label": "Smirk, Neon",
+   "color": 7,
+   "face": 9
+  },
+  {
+   "id": "c8-f9",
+   "cat": "pink",
+   "label": "Smirk, Candy",
+   "color": 8,
+   "face": 9
+  },
+  {
+   "id": "c9-f9",
+   "cat": "green",
+   "label": "Smirk, Lagoon",
+   "color": 9,
+   "face": 9
+  },
+  {
+   "id": "c10-f9",
+   "cat": "warm",
+   "label": "Smirk, Peach",
+   "color": 10,
+   "face": 9
+  },
+  {
+   "id": "c11-f9",
+   "cat": "cool",
+   "label": "Smirk, Indigo",
+   "color": 11,
+   "face": 9
+  },
+  {
+   "id": "c12-f9",
+   "cat": "pink",
+   "label": "Smirk, Berry",
+   "color": 12,
+   "face": 9
+  },
+  {
+   "id": "c13-f9",
+   "cat": "green",
+   "label": "Smirk, Lime",
+   "color": 13,
+   "face": 9
+  },
+  {
+   "id": "c14-f9",
+   "cat": "cool",
+   "label": "Smirk, Midnight",
+   "color": 14,
+   "face": 9
+  },
+  {
+   "id": "c15-f9",
+   "cat": "green",
+   "label": "Smirk, Teal",
+   "color": 15,
+   "face": 9
+  },
+  {
+   "id": "c0-f10",
+   "cat": "warm",
+   "label": "Cheeky, Sunrise",
+   "color": 0,
+   "face": 10
+  },
+  {
+   "id": "c1-f10",
+   "cat": "cool",
+   "label": "Cheeky, Ocean",
+   "color": 1,
+   "face": 10
+  },
+  {
+   "id": "c2-f10",
+   "cat": "pink",
+   "label": "Cheeky, Lilac",
+   "color": 2,
+   "face": 10
+  },
+  {
+   "id": "c3-f10",
+   "cat": "green",
+   "label": "Cheeky, Mint",
+   "color": 3,
+   "face": 10
+  },
+  {
+   "id": "c4-f10",
+   "cat": "warm",
+   "label": "Cheeky, Gold",
+   "color": 4,
+   "face": 10
+  },
+  {
+   "id": "c5-f10",
+   "cat": "warm",
+   "label": "Cheeky, Flame",
+   "color": 5,
+   "face": 10
+  },
+  {
+   "id": "c6-f10",
+   "cat": "cool",
+   "label": "Cheeky, Sky",
+   "color": 6,
+   "face": 10
+  },
+  {
+   "id": "c7-f10",
+   "cat": "pink",
+   "label": "Cheeky, Neon",
+   "color": 7,
+   "face": 10
+  },
+  {
+   "id": "c8-f10",
+   "cat": "pink",
+   "label": "Cheeky, Candy",
+   "color": 8,
+   "face": 10
+  },
+  {
+   "id": "c9-f10",
+   "cat": "green",
+   "label": "Cheeky, Lagoon",
+   "color": 9,
+   "face": 10
+  },
+  {
+   "id": "c10-f10",
+   "cat": "warm",
+   "label": "Cheeky, Peach",
+   "color": 10,
+   "face": 10
+  },
+  {
+   "id": "c11-f10",
+   "cat": "cool",
+   "label": "Cheeky, Indigo",
+   "color": 11,
+   "face": 10
+  },
+  {
+   "id": "c12-f10",
+   "cat": "pink",
+   "label": "Cheeky, Berry",
+   "color": 12,
+   "face": 10
+  },
+  {
+   "id": "c13-f10",
+   "cat": "green",
+   "label": "Cheeky, Lime",
+   "color": 13,
+   "face": 10
+  },
+  {
+   "id": "c14-f10",
+   "cat": "cool",
+   "label": "Cheeky, Midnight",
+   "color": 14,
+   "face": 10
+  },
+  {
+   "id": "c15-f10",
+   "cat": "green",
+   "label": "Cheeky, Teal",
+   "color": 15,
+   "face": 10
+  },
+  {
+   "id": "c0-f11",
+   "cat": "warm",
+   "label": "Kitty, Sunrise",
+   "color": 0,
+   "face": 11
+  },
+  {
+   "id": "c1-f11",
+   "cat": "cool",
+   "label": "Kitty, Ocean",
+   "color": 1,
+   "face": 11
+  },
+  {
+   "id": "c2-f11",
+   "cat": "pink",
+   "label": "Kitty, Lilac",
+   "color": 2,
+   "face": 11
+  },
+  {
+   "id": "c3-f11",
+   "cat": "green",
+   "label": "Kitty, Mint",
+   "color": 3,
+   "face": 11
+  },
+  {
+   "id": "c4-f11",
+   "cat": "warm",
+   "label": "Kitty, Gold",
+   "color": 4,
+   "face": 11
+  },
+  {
+   "id": "c5-f11",
+   "cat": "warm",
+   "label": "Kitty, Flame",
+   "color": 5,
+   "face": 11
+  },
+  {
+   "id": "c6-f11",
+   "cat": "cool",
+   "label": "Kitty, Sky",
+   "color": 6,
+   "face": 11
+  },
+  {
+   "id": "c7-f11",
+   "cat": "pink",
+   "label": "Kitty, Neon",
+   "color": 7,
+   "face": 11
+  },
+  {
+   "id": "c8-f11",
+   "cat": "pink",
+   "label": "Kitty, Candy",
+   "color": 8,
+   "face": 11
+  },
+  {
+   "id": "c9-f11",
+   "cat": "green",
+   "label": "Kitty, Lagoon",
+   "color": 9,
+   "face": 11
+  },
+  {
+   "id": "c10-f11",
+   "cat": "warm",
+   "label": "Kitty, Peach",
+   "color": 10,
+   "face": 11
+  },
+  {
+   "id": "c11-f11",
+   "cat": "cool",
+   "label": "Kitty, Indigo",
+   "color": 11,
+   "face": 11
+  },
+  {
+   "id": "c12-f11",
+   "cat": "pink",
+   "label": "Kitty, Berry",
+   "color": 12,
+   "face": 11
+  },
+  {
+   "id": "c13-f11",
+   "cat": "green",
+   "label": "Kitty, Lime",
+   "color": 13,
+   "face": 11
+  },
+  {
+   "id": "c14-f11",
+   "cat": "cool",
+   "label": "Kitty, Midnight",
+   "color": 14,
+   "face": 11
+  },
+  {
+   "id": "c15-f11",
+   "cat": "green",
+   "label": "Kitty, Teal",
+   "color": 15,
+   "face": 11
+  },
+  {
+   "id": "c0-f12",
+   "cat": "warm",
+   "label": "Glasses, Sunrise",
+   "color": 0,
+   "face": 12
+  },
+  {
+   "id": "c1-f12",
+   "cat": "cool",
+   "label": "Glasses, Ocean",
+   "color": 1,
+   "face": 12
+  },
+  {
+   "id": "c2-f12",
+   "cat": "pink",
+   "label": "Glasses, Lilac",
+   "color": 2,
+   "face": 12
+  },
+  {
+   "id": "c3-f12",
+   "cat": "green",
+   "label": "Glasses, Mint",
+   "color": 3,
+   "face": 12
+  },
+  {
+   "id": "c4-f12",
+   "cat": "warm",
+   "label": "Glasses, Gold",
+   "color": 4,
+   "face": 12
+  },
+  {
+   "id": "c5-f12",
+   "cat": "warm",
+   "label": "Glasses, Flame",
+   "color": 5,
+   "face": 12
+  },
+  {
+   "id": "c6-f12",
+   "cat": "cool",
+   "label": "Glasses, Sky",
+   "color": 6,
+   "face": 12
+  },
+  {
+   "id": "c7-f12",
+   "cat": "pink",
+   "label": "Glasses, Neon",
+   "color": 7,
+   "face": 12
+  },
+  {
+   "id": "c8-f12",
+   "cat": "pink",
+   "label": "Glasses, Candy",
+   "color": 8,
+   "face": 12
+  },
+  {
+   "id": "c9-f12",
+   "cat": "green",
+   "label": "Glasses, Lagoon",
+   "color": 9,
+   "face": 12
+  },
+  {
+   "id": "c10-f12",
+   "cat": "warm",
+   "label": "Glasses, Peach",
+   "color": 10,
+   "face": 12
+  },
+  {
+   "id": "c11-f12",
+   "cat": "cool",
+   "label": "Glasses, Indigo",
+   "color": 11,
+   "face": 12
+  },
+  {
+   "id": "c12-f12",
+   "cat": "pink",
+   "label": "Glasses, Berry",
+   "color": 12,
+   "face": 12
+  },
+  {
+   "id": "c13-f12",
+   "cat": "green",
+   "label": "Glasses, Lime",
+   "color": 13,
+   "face": 12
+  },
+  {
+   "id": "c14-f12",
+   "cat": "cool",
+   "label": "Glasses, Midnight",
+   "color": 14,
+   "face": 12
+  },
+  {
+   "id": "c15-f12",
+   "cat": "green",
+   "label": "Glasses, Teal",
+   "color": 15,
+   "face": 12
+  },
+  {
+   "id": "c0-f13",
+   "cat": "warm",
+   "label": "Starry, Sunrise",
+   "color": 0,
+   "face": 13
+  },
+  {
+   "id": "c1-f13",
+   "cat": "cool",
+   "label": "Starry, Ocean",
+   "color": 1,
+   "face": 13
+  },
+  {
+   "id": "c2-f13",
+   "cat": "pink",
+   "label": "Starry, Lilac",
+   "color": 2,
+   "face": 13
+  },
+  {
+   "id": "c3-f13",
+   "cat": "green",
+   "label": "Starry, Mint",
+   "color": 3,
+   "face": 13
+  },
+  {
+   "id": "c4-f13",
+   "cat": "warm",
+   "label": "Starry, Gold",
+   "color": 4,
+   "face": 13
+  },
+  {
+   "id": "c5-f13",
+   "cat": "warm",
+   "label": "Starry, Flame",
+   "color": 5,
+   "face": 13
+  },
+  {
+   "id": "c6-f13",
+   "cat": "cool",
+   "label": "Starry, Sky",
+   "color": 6,
+   "face": 13
+  },
+  {
+   "id": "c7-f13",
+   "cat": "pink",
+   "label": "Starry, Neon",
+   "color": 7,
+   "face": 13
+  },
+  {
+   "id": "c8-f13",
+   "cat": "pink",
+   "label": "Starry, Candy",
+   "color": 8,
+   "face": 13
+  },
+  {
+   "id": "c9-f13",
+   "cat": "green",
+   "label": "Starry, Lagoon",
+   "color": 9,
+   "face": 13
+  },
+  {
+   "id": "c10-f13",
+   "cat": "warm",
+   "label": "Starry, Peach",
+   "color": 10,
+   "face": 13
+  },
+  {
+   "id": "c11-f13",
+   "cat": "cool",
+   "label": "Starry, Indigo",
+   "color": 11,
+   "face": 13
+  },
+  {
+   "id": "c12-f13",
+   "cat": "pink",
+   "label": "Starry, Berry",
+   "color": 12,
+   "face": 13
+  },
+  {
+   "id": "c13-f13",
+   "cat": "green",
+   "label": "Starry, Lime",
+   "color": 13,
+   "face": 13
+  },
+  {
+   "id": "c14-f13",
+   "cat": "cool",
+   "label": "Starry, Midnight",
+   "color": 14,
+   "face": 13
+  },
+  {
+   "id": "c15-f13",
+   "cat": "green",
+   "label": "Starry, Teal",
+   "color": 15,
+   "face": 13
   }
  ]
 }

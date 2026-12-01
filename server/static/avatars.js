@@ -1,6 +1,6 @@
 /* Nimbus avatars: the built-in library (see /avatars/gen.py), custom photos, and the picker.
    NimbusAvatars.html(profile)            -> markup for a profile's avatar ("" = draw the classic tile)
-   NimbusAvatars.pick(profile)            -> Promise<{avatar}|{color,face,avatar:""}|{upload:dataURL}|null>
+   NimbusAvatars.pick(profile)            -> Promise<{avatar,color,face}|{upload:dataURL}|null>
    NimbusAvatars.upload(profileId, data)  -> Promise<{profiles}>   (data = data: URL of a square JPEG/PNG/WebP)
    NimbusAvatars.remove(profileId)        -> Promise<{profiles}> */
 (function () {
@@ -98,7 +98,7 @@
       ov.className = "avp-ov";
       ov.innerHTML = `<div class="avp" role="dialog" aria-modal="true" aria-label="Choose an avatar">
         <div class="avp-head"><h2>Choose an avatar</h2>
-          <input class="avp-search" type="search" placeholder="Search — cat, robot, pizza…" aria-label="Search avatars">
+          <input class="avp-search" type="search" placeholder="Search — smile, wink, ocean…" aria-label="Search avatars">
           <button type="button" class="pill-btn avp-up">Upload photo</button>
           <button type="button" class="avp-x" aria-label="Close">✕</button></div>
         <div class="avp-tabs" role="tablist"></div>
@@ -120,23 +120,15 @@
       };
       document.addEventListener("keydown", onKey, true);
       const cur = String(profile.avatar || "");
-      const classic = () => {
-        const out = [];
-        if (typeof avatarSVG !== "function") return out;
-        for (let f = 0; f < 6; f++) for (let c = 0; c < 8; c++) out.push({ classic: true, color: c, face: f, label: "Classic face " + (f + 1) });
-        return out;
-      };
       const render = () => {
         const q = search.value.trim().toLowerCase();
-        tabs.innerHTML = [{ id: "all", name: "All" }, ...m.categories, { id: "classic", name: "Classic" }]
+        tabs.innerHTML = [{ id: "all", name: "All" }, ...m.categories]
           .map((c) => `<button type="button" role="tab" class="avp-tab ${c.id === cat ? "on" : ""}" aria-selected="${c.id === cat}" data-cat="${esc(c.id)}">${esc(c.name)}</button>`).join("");
-        let items = [];
-        if (cat === "classic") items = classic();
-        else items = m.avatars.filter((a) => cat === "all" || a.cat === cat);
-        if (q) items = m.avatars.filter((a) => a.label.toLowerCase().includes(q) || a.id.includes(q) || a.cat.includes(q));   // search looks through everything
-        grid.innerHTML = items.length ? items.map((a) => a.classic
-          ? `<button type="button" class="avp-item ${!cur && !profile._upload && profile.color === a.color && profile.face === a.face ? "on" : ""}" data-color="${a.color}" data-face="${a.face}" title="${esc(a.label)}">${avatarSVG(a)}</button>`
-          : `<button type="button" class="avp-item ${cur === "lib:" + a.id ? "on" : ""}" data-id="${esc(a.id)}" title="${esc(a.label)}"><img loading="lazy" src="/avatars/${esc(a.id)}.svg" alt="${esc(a.label)}"></button>`).join("")
+        let items = m.avatars.filter((a) => cat === "all" || a.cat === cat);
+        if (q) items = m.avatars.filter((a) => a.label.toLowerCase().includes(q));   // search looks through everything
+        const isOn = (a) => cur ? cur === "lib:" + a.id : !profile._upload && profile.color === a.color && profile.face === a.face;
+        grid.innerHTML = items.length ? items.map((a) =>
+          `<button type="button" class="avp-item ${isOn(a) ? "on" : ""}" data-id="${esc(a.id)}" title="${esc(a.label)}"><img loading="lazy" src="/avatars/${esc(a.id)}.svg" alt="${esc(a.label)}"></button>`).join("")
           : `<p class="avp-empty">Nothing matches “${esc(q)}”. Try another word, or upload your own photo.</p>`;
       };
       const showGrid = () => { body.innerHTML = ""; body.append(grid); tabs.hidden = false; search.disabled = false; };
@@ -145,7 +137,12 @@
         const t = e.target.closest(".avp-tab");
         if (t) { cat = t.dataset.cat; search.value = ""; render(); body.scrollTop = 0; return; }
         const it = e.target.closest(".avp-item");
-        if (it) return close(it.dataset.id ? { avatar: "lib:" + it.dataset.id } : { avatar: "", color: +it.dataset.color, face: +it.dataset.face });
+        if (it) {
+          const a = m.avatars.find((x) => x.id === it.dataset.id) || {};
+          // the app's original 8 colours x 6 faces stay plain colour/face numbers, so every client draws them the same
+          if (a.color < 8 && a.face < 6) return close({ avatar: "", color: a.color, face: a.face });
+          return close({ avatar: "lib:" + it.dataset.id, color: a.color % 8 || 0, face: a.face % 6 || 0 });
+        }
         if (e.target.closest(".avp-up")) file.click();
       });
       search.oninput = render;
