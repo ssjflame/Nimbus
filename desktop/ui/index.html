@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nimbus</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body { background: radial-gradient(1200px 700px at 50% -10%, #1a2440 0%, #0b0d12 60%); color: #f4f6fb; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; display: grid; place-items: center; }
+  main { width: min(440px, 92vw); text-align: center; animation: rise .5s ease-out both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { main { animation: none; } }
+  h1 { font-size: 54px; letter-spacing: -1.5px; margin: 0 0 6px; font-weight: 800; background: linear-gradient(100deg, #6fd3ff, #6a8dff 55%, #9a7bff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  p { margin: 0 0 22px; color: #b9c0d0; }
+  form { display: grid; gap: 12px; }
+  input { height: 50px; border-radius: 12px; border: 1px solid #2a3142; background: #131722; color: inherit; padding: 0 16px; font: inherit; outline: none; }
+  input:focus { border-color: #6a8dff; box-shadow: 0 0 0 3px rgba(106, 141, 255, .25); }
+  button { height: 50px; border-radius: 12px; border: 0; font: 600 16px system-ui, sans-serif; cursor: pointer; background: #f4f6fb; color: #0b0d12; transition: transform .12s ease; }
+  button:active { transform: scale(.98); }
+  button.ghost { background: none; color: #b9c0d0; border: 1px solid #2a3142; }
+  #msg { min-height: 24px; color: #ff9c9c; margin-top: 14px; font-size: 14px; }
+  small { display: block; margin-top: 26px; color: #7f879a; }
+</style>
+</head>
+<body>
+<main>
+  <h1>nimbus</h1>
+  <p id="lead">Nimbus couldn't start its own library on this computer. You can still watch from another Nimbus device.</p>
+  <form id="f">
+    <input id="addr" placeholder="Address of your Nimbus device, e.g. 192.168.1.20:8080" autocomplete="off" spellcheck="false" autofocus>
+    <button type="submit">Connect to a device</button>
+    <button type="button" class="ghost" id="retry">Try starting Nimbus here again</button>
+  </form>
+  <div id="msg" role="alert"></div>
+  <small>Tip: on the other device open Settings → Account → Add a device, and paste the link it shows here.</small>
+</main>
+<script>
+  const post = (m) => (window.__TAURI_INTERNALS__ || window.__TAURI__.core).invoke("bridge", { msg: m });
+  const msg = document.getElementById("msg");
+  document.getElementById("f").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const v = document.getElementById("addr").value.trim();
+    if (!v) return;
+    msg.textContent = "";
+    try {
+      const r = await post(v.startsWith("nimbus://") ? { action: "pairLink", link: v } : { action: "connectServer", url: v, hash: "#/signin" });
+      if (r && r.ok === false) msg.textContent = r.error || "Couldn't reach that device. Check the address and that both are on the same network.";
+    } catch (err) { msg.textContent = String(err); }
+  });
+  document.getElementById("retry").addEventListener("click", async () => {
+    msg.textContent = "";
+    try { const r = await post({ action: "switchServer" }); if (r && r.ok === false) msg.textContent = r.error || "Still couldn't start. The log is in the Nimbus data folder (logs/desktop.log)."; }
+    catch (err) { msg.textContent = String(err); }
+  });
+</script>
+</body>
+</html>
