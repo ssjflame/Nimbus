@@ -292,7 +292,10 @@ window.NimbusProwlarr = (() => {
   }
   async function download(btn) {
     if (btn.disabled || btn.classList.contains("busy")) return;
-    const sent = () => (typeof toast === "function" ? toast("Sent to your torrent app") : null);
+    const sent = () => {
+      window.NimbusParental?.note("add", null, btn.closest(".prow-links")?.parentElement?.querySelector(".prow-name")?.textContent || "Prowlarr download");
+      return typeof toast === "function" ? toast("Sent to your torrent app") : null;
+    };
     if (btn.dataset.magnet) { openMagnet(btn.dataset.magnet); sent(); return; }
     btn.classList.add("busy"); btn.setAttribute("aria-busy", "true");
     try {

@@ -523,6 +523,7 @@ def wire(**deps):
     _deps.clear()
     _deps.update(deps)
     _titles_cache.update(at=0.0, val=None)
+    _prof_cache.update(sig=None, val=[])
 
 
 def _dep(name):
@@ -552,12 +553,31 @@ def device_key(h):
     return "lan:" + str(h.client_address[0]) + ":" + re.sub(r"[^A-Za-z0-9.\-\[\]:]", "", h.headers.get("Host", ""))[:80]
 
 
+_prof_cache = {"sig": None, "val": []}
+
+
 def _profiles():
+    """All profiles. Re-read only when profiles.json changes (this runs on every request)."""
     load = _dep("load_profiles")
-    try:
-        return load() if load else []
-    except Exception:
+    if not load:
         return []
+    pf = _dep("profiles_file")
+    sig = None
+    if pf is not None:
+        try:
+            st = os.stat(str(pf))
+            sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            sig = ("missing",)
+        if sig == _prof_cache["sig"]:
+            return _prof_cache["val"]
+    try:
+        val = load() or []
+    except Exception:
+        val = []
+    if sig is not None:
+        _prof_cache.update(sig=sig, val=val)
+    return val
 
 
 def _profile(pid):
@@ -624,7 +644,14 @@ def layers(h, url=None):
 
 
 def _cert_of(kind, tmdb, item=None):
-    """(certificate or None, known?) from the ratings cache, else from what the card itself carries."""
+    """(certificate or None, known?) from the ratings cache and from what the card itself carries - the stricter
+    of the two when they disagree, so nothing is ever shown with a badge above the limit."""
+    own = None
+    if isinstance(item, dict):
+        ar = item.get("ageRating")
+        if isinstance(ar, dict) and level(ar.get("cert")) is not None:
+            own = ar["cert"]
+    cached, have = None, False
     mc = _dep("meta_cached")
     if tmdb and mc:
         try:
@@ -632,18 +659,16 @@ def _cert_of(kind, tmdb, item=None):
         except Exception:
             m = None
         if m:
-            ar = m.get("ageRating") or {}
-            if ar.get("cert"):
-                return ar.get("cert"), True
-            if not (isinstance(item, dict) and isinstance(item.get("ageRating"), dict) and item["ageRating"].get("cert")):
-                return None, True
-    if isinstance(item, dict):
-        ar = item.get("ageRating")
-        if isinstance(ar, dict) and ar.get("cert"):
-            return ar["cert"], True
-    if tmdb:
-        return None, False      # matched on TMDB but not looked up yet
-    return None, True           # an unmatched home video: genuinely unrated
+            have = True
+            c = (m.get("ageRating") or {}).get("cert")
+            cached = c if level(c) is not None else None
+    if own is not None and cached is not None:
+        return (own if level(own) >= level(cached) else cached), True
+    if own is not None or cached is not None:
+        return (own if own is not None else cached), True
+    if have or not tmdb:
+        return None, True       # looked up and unrated, or an unmatched home video: genuinely unrated
+    return None, False          # matched on TMDB but not looked up yet
 
 
 def _lookup(pairs):

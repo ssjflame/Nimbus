@@ -7827,7 +7827,7 @@ nimbus_activity.init(DATA)
 nimbus_parental.wire(
     meta_cached=lambda kind, tid: meta_cached(kind, tid), fetch_meta=lambda kind, tid: fetch_meta(kind, tid),
     titles=lambda: scan_library()["titles"], lib_cert=lambda t: (library_meta(t).get("ageRating") or {}).get("cert"),
-    load_profiles=load_profiles, legacy_manage=lambda h: h.can_manage(), user_by_id=_acct_user,
+    load_profiles=load_profiles, profiles_file=PROFILES_FILE, legacy_manage=lambda h: h.can_manage(), user_by_id=_acct_user,
     users=lambda: [{"id": u["id"], "name": u["name"], "role": u["role"]} for u in accounts.list_users()], verify_password=_acct_check_pw,
     activity=nimbus_activity, online=lambda: net_online() and bool(clean_key(load_config().get("tmdb_api_key", ""))))
 

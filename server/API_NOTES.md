@@ -893,3 +893,27 @@ A profile's `avatar` is `""` (classic colour + face tile), `"lib:<id>"` (built-i
 - `POST /api/profiles/<id>/avatar` `{data: "<base64 or data: URL>"}` → `{profile, profiles}`. PNG, JPEG or WebP, ≤ 2 MB, 32–4096 px a side, roughly square (clients crop to a 512 px square first). Checked by magic bytes and header-parsed size; anything else is a 400 (413 when the body is far too big). `{remove: true}` or `DELETE` on the same path clears it.
 - `GET /api/avatars/u/<sha>.<ext>` serves an uploaded picture (`nosniff`, long cache; the name is a content hash). It sits behind the normal sign-in gate.
 - Only the account that owns the profile may change its picture; unused uploads are deleted from `DATA/avatars`.
+
+## Parental controls + activity (parental.py, activity.py)
+Limits are enforced on the server for every answer that carries titles (a JSON scrubber in `send_json`) and for every
+endpoint that addresses one title by id or file (`details`, `season`, `play`, `stream`, `/media/`, `/subs/`, `thumb`,
+`mediainfo`, `markers`, `bars`, `subtrack`, `subs/list`, `shows/missing`, Prowlarr finder) → `403 {"error", "restricted": true}`.
+Two layers, both must allow a title: the ACCOUNT's rules (set by an owner / co-owner on anyone ranked below them) and the
+PROFILE's rules (set by the account holder; a profile's Kids switch = Kids mode). Order inside a layer:
+block list > allow list > rating limit > unrated rule. Kids mode without a limit = PG and hides unrated titles.
+A certificate that hasn't been looked up yet is fetched on the spot (bounded); if it still isn't known the title stays hidden.
+
+Which profile: the device's lock (below), else the `X-Nimbus-Profile` header, else `?p=`.
+- `GET  /api/parental/me` → `{restricted, limit, hidesUnrated, profile, locked, lockedHasPin, account, canControl, ladder, profiles:[{id,name,kids,rules}]}`
+- `GET  /api/parental[?user=<id>]` → `{user:{id,name,role,rules}|null, profiles:[…], canEditAccount}` (yourself, or someone you rank above)
+- `POST /api/parental/user {user, maxRating: "U"|"PG"|"12"|"15"|"18"|null, kids, hideUnrated, allow:[{key,title,year}], block:[…]}` (owner / co-owner, lower ranks only)
+- `POST /api/parental/profile {profile, …same fields…, pin: "4-8 digits", clearPin, currentPin | password}` — a PIN-protected
+  profile needs `currentPin` (or the account password); a controller of that account needs neither.
+- `POST /api/parental/enter {profile, pin?}` → `{locked: id|null, hasPin, limit}` — entering a limited profile locks this device
+  (device token, or this computer) to it: other profiles' `?p=`, profile edits and control changes answer 403 `{locked}`.
+- `POST /api/parental/leave {pin}` → `{locked: null}`; 5 wrong PINs → 429 for 5 minutes. No PIN set = free to leave.
+- Title keys: `movie:<tmdb id>` / `show:<tmdb id>`, or `lib:<library id>` for unmatched files.
+- `GET  /api/activity?user=&profile=&kind=watch|download|add|request&since=&before=&limit=` → `{events:[{t,kind,user,userName,profile,id,title,detail}], users, profiles, profileNames}`
+  (owner / co-owner: themselves and lower ranks; without accounts: the host computer). Watches are logged from `/api/play` / `/api/stream`
+  (one line per person + video per 30 min). `POST /api/activity/log {kind: "download"|"watch"|"add", id, title, detail, profile}` for clients
+  (offline downloads, offline plays). Server code logs with `activity.log("request", user=…, tid=…, title=…)`.
