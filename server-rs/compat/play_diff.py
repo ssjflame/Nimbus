@@ -35,6 +35,9 @@ ff(*V, *A, "-f", "lavfi", "-i", "sine=f=220:d=8", "-i", srt, "-i", srt, "-map", 
    "-metadata:s:a:0", "language=jpn", "-metadata:s:a:1", "language=eng", "-disposition:a:0", "default", "-disposition:a:1", "0",
    "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=spa", m3 / "Two Tongues (2022).mkv")
 ff(*V, *A, "-c:v", "libvpx-vp9", "-b:v", "200k", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "libopus", sh / "Some.Show.S01E01.webm")
+m5 = lib / "movies" / "Long (2019)"; m5.mkdir(parents=True)     # long enough that a conversion is still running when we look
+ff("-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=900", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", m5 / "Long (2019).mp4")
+LONG = "movies/Long (2019)/Long (2019).mp4"
 servers = {}
 for name in ("py", "rs"):
     d = W / name; (d / "data").mkdir(parents=True); (d / "config.json").write_text("{}")
@@ -99,6 +102,70 @@ try:
     same("mediainfo unknown", "/api/mediainfo?id=movies/nope.mkv")
     same("mediainfo bad caps", "/api/mediainfo?id=" + q(vids[1]) + "&caps=%7Bnope", errors_loose=True)
     same("mediainfo caps not an object", "/api/mediainfo?id=" + q(vids[1]) + "&caps=5")
+    # ---- the old browser conversion: GET /api/stream pipes one ffmpeg's fragmented MP4
+    def raw(name, path, read=True):
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (servers[name][1], path))
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                return r.status, dict((k.lower(), v) for k, v in r.headers.items()), (r.read() if read else b"")
+        except urllib.error.HTTPError as e:
+            return e.code, {}, e.read()
+    def check(label, cond, extra=""):
+        global ok, bad
+        if cond: ok += 1; print("  PASS", label)
+        else: bad += 1; print("  FAIL", label, extra)
+    def probe_bytes(data):
+        f = W / "out.mp4"; f.write_bytes(data)
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,codec_type,channels:format=duration",
+                            "-of", "json", str(f)], capture_output=True, text=True)
+        try: j = json.loads(r.stdout)
+        except Exception: return None
+        return (sorted((x.get("codec_type"), x.get("codec_name"), x.get("channels")) for x in j.get("streams", [])),
+                round(float(j.get("format", {}).get("duration") or 0)))
+    S = "/api/stream?v="
+    cases = [("copy video + audio (mp4)", q(vids[0]) + "&vc=1&ac=1&sid=a1"),
+             ("copy from 3 s (lands on a keyframe)", q(vids[0]) + "&vc=1&ac=1&start=3&sid=a2"),
+             ("re-encode from 2.5 s", q(vids[1]) + "&start=2.5&sid=a3"),
+             ("second audio track, re-encoded", q(vids[2]) + "&vc=1&audio=1&sid=a4"),
+             ("audio index clamped", q(vids[2]) + "&vc=1&audio=9&sid=a5"),
+             ("start past the end is clamped", q(vids[0]) + "&vc=1&ac=1&start=999&sid=a6")]
+    for label, tail in cases:
+        a, b = raw("py", S + tail), raw("rs", S + tail)
+        check("stream %s: both 200" % label, a[0] == b[0] == 200, "py %s rs %s" % (a[0], b[0]))
+        ha = {k: a[1].get(k) for k in ("content-type", "cache-control", "x-stream-start", "access-control-expose-headers")}
+        hb = {k: b[1].get(k) for k in ha}
+        check("stream %s: same headers" % label, ha == hb, "py %s rs %s" % (ha, hb))
+        if "past the end" not in label:
+            pa, pb = probe_bytes(a[2]), probe_bytes(b[2])
+            check("stream %s: same tracks and length" % label, pa is not None and pa == pb, "py %s rs %s" % (pa, pb))
+            check("stream %s: no Content-Length (sent as it is made)" % label, "content-length" not in b[1])
+    for label, tail in (("unknown video", "movies/nope.mkv"), ("traversal", q("../../etc/passwd")), ("not a video", q("movies/Plain (2020)")),
+                        ("start=abc", q(vids[0]) + "&start=abc"), ("start=nan", q(vids[0]) + "&start=nan"), ("start=inf", q(vids[0]) + "&start=inf"),
+                        ("audio=1.5", q(vids[0]) + "&audio=1.5"), ("audio=x", q(vids[2]) + "&audio=x")):
+        a, b = raw("py", S + tail), raw("rs", S + tail)
+        check("stream %s: same refusal" % label, a[0] == b[0] and a[0] >= 400 and a[2] == b[2], "py %s %r rs %s %r" % (a[0], a[2][:80], b[0], b[2][:80]))
+    # a client that hangs up stops ffmpeg (nothing is left converting a film nobody watches)
+    import http.client
+    def ffmpegs():
+        out = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
+        return sum(1 for l in out.splitlines() if "ffmpeg" in l and "frag_keyframe" in l and "Long (2019)" in l)
+    c = http.client.HTTPConnection("127.0.0.1", servers["rs"][1], timeout=30)
+    c.request("GET", S + q(LONG) + "&sid=hang"); r = c.getresponse(); r.read(2000)
+    check("stream: ffmpeg runs while the client reads", ffmpegs() >= 1)
+    c.close()
+    gone = False
+    for _ in range(60):
+        if ffmpegs() == 0: gone = True; break
+        time.sleep(0.25)
+    check("stream: hanging up stops ffmpeg within 15 s", gone)
+    # the same sid replaces its own stream; a fifth viewer stops the oldest
+    conns = []
+    for i in range(5):
+        k = http.client.HTTPConnection("127.0.0.1", servers["rs"][1], timeout=30)
+        k.request("GET", S + q(LONG) + "&sid=v%d" % i); kr = k.getresponse(); kr.read(500); conns.append(k)
+    time.sleep(1.0)
+    check("stream: at most 4 conversions at once", ffmpegs() <= 4, "running: %d" % ffmpegs())
+    for k in conns: k.close()
 finally:
     for p, _ in servers.values():
         p.terminate()
