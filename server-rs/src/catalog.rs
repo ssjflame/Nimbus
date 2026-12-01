@@ -1392,6 +1392,11 @@ pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], workers: usize, f: &(dyn Fn
     out.into_inner().unwrap_or_else(|e| e.into_inner()).into_iter().flatten().collect()
 }
 
+/// An unexpected failure, worded like the Python server's (plain text + the technical line as "details").
+fn server_error(details: &str) -> Resp {
+    Resp::json(&json!({"error": "Something went wrong on the server. Try again; if it keeps happening, copy the details below.", "details": details}), 500)
+}
+
 fn all_digits(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
 }
@@ -1410,6 +1415,22 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
     let cat = &c.app.cat;
     if c.get() {
         match c.path {
+            "/api/library" => {
+                // answered by the library module; the titles' card art is fetched in the background meanwhile
+                static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let t = now() as u64;
+                if t.saturating_sub(LAST.swap(t, std::sync::atomic::Ordering::SeqCst)) < 20 {
+                    return None; // looked a moment ago
+                }
+                let lib = c.app.lib.scan();
+                let keys: Vec<(String, i64)> = garr(&lib, "titles")
+                    .iter()
+                    .filter_map(|t| gi(t, "tmdbId").filter(|i| *i != 0).map(|i| (if gs(t, "type") == "show" { "show".to_string() } else { "movie".to_string() }, i)))
+                    .filter(|(k, i)| cat.cached_art(k, *i, true).is_none())
+                    .collect();
+                cat.warm_art(&keys, true);
+                return None;
+            }
             "/img" => return Some(cat.img_serve(c.req)),
             "/api/recs" => {
                 // ratings-driven recommendations (per profile)
@@ -1438,6 +1459,10 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
                     Ok(pid) => Resp::json(&cat.recs_profile_summary(&pid, &c.app.lib.scan()), 200),
                     Err(e) => Resp::error(400, &e),
                 });
+            }
+            "/api/library/filter" => {
+                let qs: HashMap<String, String> = parse_qs(c.query, false).into_iter().filter_map(|(k, v)| v.into_iter().next().map(|x| (k, x))).collect();
+                return Some(Resp::json(&cat.library_filter(&qs, &c.app.lib.scan()), 200));
             }
             "/api/catalog/available-rows" => {
                 let cap = c.q("own");
@@ -1520,10 +1545,10 @@ pub fn route(cat: &Arc<Catalog>, req: &Req, library: &dyn Fn() -> Value, host_ad
             }
         }
         if q("early") == "1" {
-            let (art, pend) = cat.batch_art(&ids, 6.0, Some(0.9));
+            let (art, pend) = cat.batch_art(&ids, 6.0, Some(0.9), library);
             return Some(Resp::json(&json!({"art": art, "pending": pend}), 200));
         }
-        return Some(Resp::json(&cat.batch_art(&ids, 6.0, None).0, 200));
+        return Some(Resp::json(&cat.batch_art(&ids, 6.0, None, library).0, 200));
     }
     let what = path.strip_prefix("/api/catalog/")?;
     let pending = |mut v: Value| -> Value {
@@ -1538,17 +1563,17 @@ pub fn route(cat: &Arc<Catalog>, req: &Req, library: &dyn Fn() -> Value, host_ad
         "search" => cat.catalog_search(&q("q")).map(|r| pending(json!({ "results": r }))),
         "season" => {
             if !qs.contains_key("id") {
-                return Some(Resp::error(500, "'id'"));
+                return Some(server_error("KeyError: 'id'"));
             }
             cat.catalog_season(&q("id"), &or("s", "1"))
         }
         "person" => cat.catalog_person(&q("id"), &library()),
         "details" => {
             if !qs.contains_key("id") {
-                return Some(Resp::error(500, "'id'"));
+                return Some(server_error("KeyError: 'id'"));
             }
             match cat.catalog_details(&or("type", "movie"), &q("id")) {
-                Err(CErr::NotFound) => return Some(Resp::error(500, "HTTP Error 404: Not Found")),
+                Err(CErr::NotFound) => return Some(server_error("HTTPError: HTTP Error 404: Not Found")),
                 other => other,
             }
         }
@@ -1563,7 +1588,7 @@ pub fn route(cat: &Arc<Catalog>, req: &Req, library: &dyn Fn() -> Value, host_ad
         "hero" => cat.hero_candidates(&or("page", "home"), 20).map(|items| json!({ "items": items })),
         "art" => {
             let ids: Vec<String> = q("ids").split(',').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect();
-            Ok(json!({"art": cat.batch_art(&ids, 6.0, None).0}))
+            Ok(json!({"art": cat.batch_art(&ids, 6.0, None, library).0}))
         }
         _ => return None,
     };

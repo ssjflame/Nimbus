@@ -918,6 +918,184 @@ impl Catalog {
     }
 }
 
+impl Catalog {
+    /// Library titles matching the same filters as the catalogue filter: {"ids": [...], "pending": n}. Local fields
+    /// first, then cached TMDB details; titles whose data isn't known yet are left out and counted in pending.
+    pub fn library_filter(self: &Arc<Self>, qs: &HashMap<String, String>, library: &Value) -> Value {
+        let split = |k: &str| -> Vec<String> { qs.get(k).map(|v| v.split(',').filter(|g| !g.is_empty()).map(|g| g.to_string()).collect()).unwrap_or_default() };
+        let include: Vec<String> = split("genres").into_iter().filter(|g| unified(g).is_some()).collect();
+        let exclude: Vec<String> = split("exclude").into_iter().filter(|g| unified(g).is_some() && !include.contains(g)).collect();
+        let kind = qs.get("type").map(|s| s.as_str()).unwrap_or("all");
+        let f = parse_extra(qs);
+        let gm = self.genre_map().unwrap_or_default();
+        let titles: Vec<&Value> = garr(library, "titles").iter().filter(|t| kind == "all" || (kind == "show") == (gs(t, "type") == "show")).collect();
+        let (rel, upc) = (has(&f.status, "released"), has(&f.status, "upcoming"));
+        let series = has(&f.status, "ongoing") || has(&f.status, "ended");
+        let need_tmdb = !f.subgenres.is_empty() || !f.sub_exclude.is_empty() || !f.langs.is_empty() || !f.countries.is_empty() || f.score.map(|s| s != 0.0).unwrap_or(false) || series;
+        let mut details: HashMap<&str, Value> = HashMap::new();
+        let mut sub_ids: HashMap<&str, HashSet<i64>> = HashMap::new();
+        if need_tmdb {
+            let linked: Vec<&Value> = titles.iter().filter(|t| truthy(t.get("tmdbId"))).copied().collect();
+            let got: Vec<Option<Value>> = super::par_map(&linked, 6, &|t: &&Value| -> Option<Value> {
+                let id = match t.get("tmdbId") {
+                    Some(Value::String(s)) => s.trim().parse::<i64>().ok()?,
+                    Some(v) => v.as_i64().or_else(|| v.as_f64().map(|x| x as i64))?,
+                    None => return None,
+                };
+                self.tc(&format!("/{}/{}", if gs(t, "type") == "show" { "tv" } else { "movie" }, id), &json!({"append_to_response": "keywords"}), 7.0 * 86400.0).ok().filter(|d| truthy(Some(d)))
+            });
+            for (t, d) in linked.iter().copied().zip(got) {
+                if let Some(d) = d {
+                    details.insert(gs(t, "id"), d);
+                }
+            }
+            for key in f.subgenres.iter().chain(f.sub_exclude.iter()) {
+                sub_ids.insert(key.as_str(), self.resolve_subgenre(key, true).into_iter().collect());
+            }
+        }
+        let names_of = |g: &str, k: &str| -> Vec<String> {
+            let spec = unified(g);
+            let ids: &[i64] = match spec {
+                Some(s) => {
+                    if k == "movie" {
+                        s.1
+                    } else {
+                        s.2
+                    }
+                }
+                None => &[],
+            };
+            ids.iter().filter_map(|i| gm.get(i).cloned()).collect()
+        };
+        let mut out: Vec<Value> = vec![];
+        let mut pending = 0;
+        for t in titles.iter() {
+            let k = if gs(t, "type") == "movie" { "movie" } else { "tv" };
+            let names: HashSet<&str> = garr(t, "genres").iter().filter_map(|g| g.as_str()).collect();
+            let mut ok = true;
+            for g in include.iter() {
+                if !names_of(g, k).iter().any(|n| names.contains(n.as_str())) && !names.contains(g.as_str()) {
+                    ok = false;
+                }
+            }
+            for g in exclude.iter() {
+                if names_of(g, k).iter().any(|n| names.contains(n.as_str())) {
+                    ok = false;
+                }
+            }
+            if !f.status.is_empty() {
+                if k == "movie" && series && !(rel || upc) {
+                    continue; // series-only status: no films
+                }
+                if upc && !rel {
+                    continue; // library titles are files you have: they're out
+                }
+            }
+            let y = gi(t, "year").filter(|y| *y != 0);
+            if let Some(lo) = f.year_from {
+                if y.map(|y| y < lo).unwrap_or(true) {
+                    ok = false;
+                }
+            }
+            if let Some(hi) = f.year_to {
+                if y.map(|y| y > hi).unwrap_or(true) {
+                    ok = false;
+                }
+            }
+            if !ok {
+                continue;
+            }
+            let mut unknown = false;
+            let meta = if !f.certs.is_empty() || !f.runtime.is_empty() { crate::libmeta::library_meta(self, t) } else { Map::new() };
+            if !f.certs.is_empty() {
+                match cert_matches(meta.get("ageRating"), &f.certs) {
+                    None => unknown = true,
+                    Some(false) => ok = false,
+                    Some(true) => {}
+                }
+            }
+            if !f.runtime.is_empty() {
+                match runtime_range(&f.runtime, k) {
+                    None => ok = false,
+                    Some((lo, hi)) => {
+                        let mins: Option<f64> = if k == "movie" {
+                            meta.get("runtime").and_then(|m| m.as_f64())
+                        } else {
+                            details.get(gs(t, "id")).and_then(|d| garr(d, "episode_run_time").first().and_then(|m| m.as_f64()))
+                        };
+                        match mins.filter(|m| *m != 0.0) {
+                            None => unknown = true,
+                            Some(m) => {
+                                if lo.map(|lo| m < lo as f64).unwrap_or(false) || hi.map(|hi| m > hi as f64).unwrap_or(false) {
+                                    ok = false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if need_tmdb {
+                match details.get(gs(t, "id")) {
+                    None => unknown = true,
+                    Some(d) => {
+                        if !f.langs.is_empty() && !f.langs.iter().any(|l| l == gs(d, "original_language")) {
+                            ok = false;
+                        }
+                        if !f.countries.is_empty() {
+                            let mut oc: HashSet<&str> = garr(d, "origin_country").iter().filter_map(|c| c.as_str()).collect();
+                            oc.extend(garr(d, "production_countries").iter().map(|c| gs(c, "iso_3166_1")));
+                            if !f.countries.iter().any(|c| oc.contains(c.as_str())) {
+                                ok = false;
+                            }
+                        }
+                        if let Some(score) = f.score {
+                            if score != 0.0 && gf(d, "vote_average") < score {
+                                ok = false;
+                            }
+                        }
+                        if series && k == "tv" {
+                            let n = crate::util::py_str(d.get("status")).trim().to_lowercase();
+                            if n.is_empty() {
+                                unknown = true;
+                            } else {
+                                let ongoing = matches!(n.as_str(), "returning series" | "planned" | "in production" | "pilot");
+                                let ended = matches!(n.as_str(), "ended" | "canceled" | "cancelled");
+                                if !((has(&f.status, "ongoing") && ongoing) || (has(&f.status, "ended") && ended)) {
+                                    ok = false;
+                                }
+                            }
+                        }
+                        let kwl = d.get("keywords").cloned().unwrap_or(Value::Null);
+                        let kws: HashSet<i64> = garr(&kwl, "keywords").iter().chain(garr(&kwl, "results").iter()).filter_map(|x| gi(x, "id")).collect();
+                        for key in f.subgenres.iter() {
+                            if let Some(ids) = sub_ids.get(key.as_str()) {
+                                if !ids.is_empty() && !ids.iter().any(|i| kws.contains(i)) {
+                                    ok = false;
+                                }
+                            }
+                        }
+                        for key in f.sub_exclude.iter() {
+                            if sub_ids.get(key.as_str()).map(|ids| ids.iter().any(|i| kws.contains(i))).unwrap_or(false) {
+                                ok = false;
+                            }
+                        }
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            if unknown {
+                pending += 1;
+                continue;
+            }
+            out.push(t.get("id").cloned().unwrap_or(Value::Null));
+        }
+        json!({"ids": out, "pending": pending})
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
