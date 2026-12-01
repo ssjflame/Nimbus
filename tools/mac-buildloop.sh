@@ -106,6 +106,9 @@ while true; do
   NEW=$(git rev-parse origin/main 2>/dev/null)
   NOWSIG="$(toolsig)"
   if [ -n "$NEW" ] && [ "$NEW" != "$LAST" ]; then
+    # server-rs/Cargo.lock is tracked in the repo: drop a copy cargo generated or touched here, so the fast-forward can't fail
+    if git ls-files --error-unmatch server-rs/Cargo.lock >/dev/null 2>&1; then git checkout -q -- server-rs/Cargo.lock 2>/dev/null
+    elif git cat-file -e origin/main:server-rs/Cargo.lock 2>/dev/null; then rm -f server-rs/Cargo.lock; fi
     OLD=$(git rev-parse HEAD); git merge -q --ff-only origin/main 2>>"$LOGS/status.log"
     # this script itself changed: start the new version
     [ "$(cksum < "$0")" != "$SELF" ] && { status "build loop updated, restarting"; exec "$0"; }
