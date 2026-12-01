@@ -195,8 +195,13 @@
         requestAnimationFrame(() => { el.classList.remove("from-left", "from-right"); const f = el.querySelector("[autofocus]"); if (f) setTimeout(() => f.focus({ preventScroll: true }), 120); });
       };
       const signedIn = async (res) => {
-        if (res.j.token) setToken(res.j.token);
+        if (res.j.token && res.made && local) {
+          // The server's own screen is trusted without a token; don't leave a stray "device" behind for it.
+          try { await rawFetch("/api/auth/logout", { method: "POST", headers: { Authorization: "Bearer " + res.j.token, "Content-Type": "application/json" }, body: "{}" }); } catch {}
+          setToken("");
+        } else if (res.j.token) setToken(res.j.token);
         await load();
+        if (res.made && AUTH && !AUTH.signedIn && res.j.token) { setToken(res.j.token); await load(); }   // server wants sign-in here too
         go("done", { user: res.j.user || (AUTH && AUTH.user) || {}, server: res.j.server || (AUTH && AUTH.server) || {}, made: !!res.made, finish });
       };
       const addrField = (val) => local ? `<label class="acct-field"><span>Server address</span>
@@ -359,6 +364,14 @@
           };
           return el;
         },
+        unready: () => {
+          const el = h(`<section class="acct-card acct-done"><div class="acct-ic acct-ic-lg">${ICON.server}</div>
+            <h2>This server isn't set up yet</h2>
+            <p class="acct-sub">Open Nimbus on the server itself and create the owner account first. Then come back here to connect.</p>
+            <button type="button" class="acct-primary">Try again${ICON.arrow}</button></section>`);
+          el.querySelector("button").onclick = () => location.reload();
+          return el;
+        },
         done: (data) => {
           const el = h(`<section class="acct-card acct-done"><div class="acct-tick">${ICON.check}</div>
             <h2>${data.made ? "Your server is ready" : "You're in"}</h2>
@@ -403,6 +416,7 @@
       await flow("welcome", {});
       return;
     }
+    if (!AUTH.setup) { await flow("unready", {}); return; }
     const start = hr ? (hr.kind === "pair" ? "connect" : hr.kind) : "connect";
     await flow(start, { data: { code: hr ? hr.code : "" } });
   }
@@ -429,7 +443,7 @@
   function paintPill() {
     const on = !!(ENABLED && AUTH && AUTH.local && AUTH.setup);
     document.body.classList.toggle("is-server", on);
-    document.body.classList.toggle("acct-member", !!(ENABLED && AUTH && AUTH.user && AUTH.user.role === "member"));
+    document.body.classList.toggle("acct-member", !!(ENABLED && AUTH && AUTH.user && !perm(AUTH.user, "canAddToServer")));
     const logo = document.getElementById("navLogo");
     if (!logo) return;
     let p = logo.querySelector(".srv-pill");
@@ -543,9 +557,8 @@
   function addUserDialog() {
     const w = dialog("Add a person", `<form novalidate>
       <label class="acct-field"><span>Name</span><input name="name" type="text" maxlength="32" autocapitalize="off" spellcheck="false" autofocus required></label>
-      <div class="acct-field"><span>Role</span><div class="acct-seg" role="radiogroup">
-        <label><input type="radio" name="role" value="member" checked><span><b>Member</b>Watches, with their own profiles</span></label>
-        <label><input type="radio" name="role" value="admin"><span><b>Admin</b>Also manages the library and settings</span></label></div></div>
+      <div class="acct-field"><span>Role</span><div class="acct-seg" role="radiogroup">${rolesBelow((AUTH && AUTH.user && AUTH.user.role) || "admin").reverse().map((r, i) =>
+        `<label><input type="radio" name="role" value="${r}"${i ? "" : " checked"}><span><b>${roleName[r]}</b>${ROLE_HINT[r]}</span></label>`).join("")}</div></div>
       <p class="acct-err" hidden></p><div class="acct-dlg-btns"><button type="submit" class="acct-primary sm">Create invite</button></div></form>`);
     const f = w.querySelector("form");
     f.onsubmit = async (e) => {
@@ -575,7 +588,15 @@
     const ms = Date.now() - (t > 1e11 ? t : t * 1000), m = Math.round(ms / 60000);
     return m < 2 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
   };
-  const roleName = { owner: "Owner", admin: "Admin", member: "Member" };
+  const roleName = { owner: "Owner", coowner: "Co-owner", admin: "Admin", member: "Member" };
+  const RANK = { owner: 4, coowner: 3, admin: 2, member: 1 };
+  const rank = (r) => RANK[r] || 0;
+  const ROLE_HINT = { coowner: "Everything you can do, except change you", admin: "Can add films and shows to the server", member: "Watches, downloads for offline and requests titles" };
+  const rolesBelow = (r) => ["coowner", "admin", "member"].filter((x) => rank(x) < rank(r));
+  const perm = (p, k) => (p && p.permissions && typeof p.permissions[k] === "boolean" ? p.permissions[k]
+    : k === "canAddToServer" ? rank(p && p.role) >= 2 : rank(p && p.role) >= 3);
+  // Other modules (parental controls, activity, requests) fill the [data-acct-mount] slots when this fires.
+  const announce = (root, me, users) => document.dispatchEvent(new CustomEvent("nimbus:account-rendered", { detail: { root, me, users: users || null } }));
   async function fillAccount(el) {
     if (!ENABLED || !AUTH) { el.innerHTML = ""; el.hidden = true; return; }
     el.hidden = false;
@@ -586,8 +607,8 @@
       el.querySelector('[data-a="create"]')?.addEventListener("click", createAccount);
       return;
     }
-    const u = AUTH.user || {}, srv = AUTH.server || {}, admin = u.role === "owner" || u.role === "admin";
-    const hasToken = !!getToken() || (AUTH.signedIn && !AUTH.local);
+    const u = AUTH.user || {}, srv = AUTH.server || {}, admin = rank(u.role) >= 2, boss = perm(u, "canManageUsers");
+    const hasToken = AUTH.signedIn && (!AUTH.local || !!AUTH.requireLocalSignIn);
     el.innerHTML = `<section class="set-card acct-set"><h3>Account ${AUTH.local ? `<span class="set-opt acct-chip">this device is the server</span>` : ""}</h3>
         <div class="acct-me"><span class="acct-ava">${esc((u.name || "?").slice(0, 1).toUpperCase())}</span>
           <div><b>${esc(u.name || "")}</b><span>${esc(roleName[u.role] || "")}${srv.name ? ` · ${esc(srv.name)}` : ""}</span></div>
@@ -595,15 +616,19 @@
           ${hasToken ? `<button type="button" class="acct-ghost sm" data-a="out">Sign out</button>` : ""}</div></div>
         <details class="acct-more"><summary>Delete account</summary>
           <p class="hint">Removes your account, your profiles and their watch history from this server. Films and shows stay.</p>
-          <button type="button" class="acct-danger sm" data-a="del">Delete my account…</button></details></section>
+          <button type="button" class="acct-danger sm" data-a="del">Delete my account…</button></details>
+        <div class="acct-mount" data-acct-mount="my-parental"></div></section>
       <section class="set-card acct-set"><h3>Devices</h3>
         <p class="hint">Every device signed in to your account. Remove one to sign it out.</p>
         <div class="acct-list acct-devs"><p class="acct-empty">Loading…</p></div>
         <button type="button" class="acct-primary sm" data-a="pair">Add a device</button></section>
       ${admin ? `<section class="set-card acct-set"><h3>People</h3>
-        <p class="hint">Others who can sign in to this server. Members only watch; admins can manage the library.</p>
+        <p class="hint">Others who can sign in to this server. Everyone can watch and download for offline; you choose who can add to the server.</p>
         <div class="acct-list acct-users"><p class="acct-empty">Loading…</p></div>
-        <button type="button" class="acct-ghost sm" data-a="adduser">Add a person</button></section>` : ""}`;
+        ${boss || u.role === "admin" ? `<button type="button" class="acct-ghost sm" data-a="adduser">Add a person</button>` : ""}</section>
+      <div class="acct-mount" data-acct-mount="requests"></div>
+      ${boss ? `<div class="acct-mount" data-acct-mount="parental"></div><div class="acct-mount" data-acct-mount="activity"></div>` : ""}` : `<div class="acct-mount" data-acct-mount="requests"></div>`}`;
+    announce(el, u, null);
     const on = (a, fn) => el.querySelector(`[data-a="${a}"]`)?.addEventListener("click", fn);
     on("pw", passwordDialog);
     on("pair", pairDialog);
@@ -643,20 +668,30 @@
       if (!res.ok) { box.innerHTML = `<p class="acct-empty">Couldn't load people.</p>`; return; }
       box.innerHTML = "";
       list.forEach((p) => {
-        const me = p.id === u.id, fixed = me || p.role === "owner" || (u.role !== "owner" && p.role === "admin");
-        const row = h(`<div class="acct-row"><span class="acct-ava sm">${esc((p.name || "?").slice(0, 1).toUpperCase())}</span>
-          <div><b>${esc(p.name)}${me ? " <em>(you)</em>" : ""}</b><span>${p.pending || p.invited ? "Invite not used yet" : roleName[p.role] || ""}</span></div>
-          ${fixed ? `<span class="acct-chip">${esc(roleName[p.role] || "")}</span>` : `<select class="acct-role" aria-label="Role for ${esc(p.name)}"><option value="member"${p.role === "member" ? " selected" : ""}>Member</option><option value="admin"${p.role === "admin" ? " selected" : ""}>Admin</option></select>
-            <button type="button" class="acct-ghost sm">Remove</button>`}</div>`);
+        const me = p.id === u.id, fixed = me || !boss || rank(p.role) >= rank(u.role);
+        const opts = rolesBelow(u.role);
+        const row = h(`<div class="acct-person" data-user-id="${esc(p.id)}"><div class="acct-row"><span class="acct-ava sm">${esc((p.name || "?").slice(0, 1).toUpperCase())}</span>
+          <div><b>${esc(p.name)}${me ? " <em>(you)</em>" : ""}</b><span>${p.pending || p.invited ? `Invite not used yet${p.invite && p.invite.code ? ` · <code>${esc(p.invite.code)}</code>` : ""}` : roleName[p.role] || ""}</span></div>
+          ${fixed ? `<span class="acct-chip">${esc(roleName[p.role] || "")}</span>` : `<label class="acct-switch" title="Lets them use Prowlarr, upload and edit the library"><input type="checkbox" data-perm="canAddToServer"${perm(p, "canAddToServer") ? " checked" : ""}><i></i><span>Can add to server</span></label>
+            <select class="acct-role" aria-label="Role for ${esc(p.name)}">${opts.map((r) => `<option value="${r}"${p.role === r ? " selected" : ""}>${roleName[r]}</option>`).join("")}</select>
+            <button type="button" class="acct-ghost sm">Remove</button>`}</div>
+          <div class="acct-row-extra acct-mount" data-acct-mount="user" data-user-id="${esc(p.id)}"></div></div>`);
         row.querySelector("select")?.addEventListener("change", async (e) => {
           const r = await api("PATCH", "/api/users/" + encodeURIComponent(p.id), { role: e.target.value });
-          if (r.ok) say(`${p.name} is now ${e.target.value === "admin" ? "an admin" : "a member"}`); else { e.target.value = p.role; say(errText(r, "Couldn't change the role.")); }
+          if (r.ok) { p.role = e.target.value; const sub = row.querySelector(".acct-row > div > span"); if (sub && !(p.pending || p.invited)) sub.textContent = roleName[p.role]; if (!(p.permissions && "canAddToServer" in p.permissions)) row.querySelector("[data-perm]").checked = rank(p.role) >= 2; say(`${p.name} is now ${/^[aeiou]/.test(roleName[p.role].toLowerCase()) ? "an" : "a"} ${roleName[p.role].toLowerCase()}`); }
+          else { e.target.value = p.role; say(errText(r, "Couldn't change the role.")); }
+        });
+        row.querySelector("[data-perm]")?.addEventListener("change", async (e) => {
+          const r = await api("PATCH", "/api/users/" + encodeURIComponent(p.id), { permissions: { canAddToServer: e.target.checked } });
+          if (r.ok) { p.permissions = Object.assign({}, p.permissions, { canAddToServer: e.target.checked }); say(e.target.checked ? `${p.name} can add to the server` : `${p.name} can no longer add to the server`); }
+          else { e.target.checked = !e.target.checked; say(errText(r, "Couldn't change that.")); }
         });
         row.querySelector("button")?.addEventListener("click", () => confirmTyped({
           title: `Remove ${p.name}`, word: p.name, button: "Remove", html: `<b>${esc(p.name)}</b> will be signed out everywhere, and their profiles and watch history on this server will be removed.`,
           run: async () => { const r = await api("DELETE", "/api/users/" + encodeURIComponent(p.id)); if (!r.ok) return errText(r, "Couldn't remove them."); row.remove(); say(`${p.name} removed`); } }));
         box.append(row);
       });
+      announce(el, u, list);
     });
   }
   function section() { const el = document.createElement("div"); el.className = "acct-sections"; mounted.add(el); fillAccount(el); return el; }
@@ -682,7 +717,8 @@
   window.NimbusAccount = {
     gate, load, mountSettings, renderPage, claimLink, nudgeCard, createAccount,
     enabled: () => ENABLED, state: () => AUTH,
-    isMember: () => !!(ENABLED && AUTH && AUTH.user && AUTH.user.role === "member"),
+    isMember: () => !!(ENABLED && AUTH && AUTH.user && !perm(AUTH.user, "canAddToServer")),   // "can't add to the server"
+    rank, can: (k) => !!(ENABLED && AUTH && AUTH.user && perm(AUTH.user, k)),
     isServer: () => !!(ENABLED && AUTH && AUTH.local && AUTH.setup),
     _flow: flow, _pair: pairDialog, _strength: strength,
   };

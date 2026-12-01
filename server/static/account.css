@@ -132,6 +132,8 @@ html.in-mac-app .acct-top { padding-top: 34px; }
 .acct-code s { width: clamp(8px, 2vw, 14px); height: 2px; border-radius: 2px; background: rgba(var(--text-rgb, 255,255,255), .25); flex: none; }
 
 /* done */
+.acct-ic-lg { width: 60px; height: 60px; margin: 4px auto 18px; grid-row: auto; }
+.acct-ic-lg svg { width: 30px; height: 30px; }
 .acct-done { text-align: center; }
 .acct-tick { width: 68px; height: 68px; margin: 4px auto 20px; border-radius: 50%; display: grid; place-items: center; color: var(--on-accent, #000); background: var(--accent-grad, var(--accent));
   box-shadow: 0 0 0 10px rgba(var(--accent-rgb), .12), 0 16px 40px -10px rgba(var(--accent-rgb), .7); animation: acctPop .5s cubic-bezier(.2, 1.4, .4, 1) both .1s; }
@@ -225,11 +227,44 @@ body.srv-beside #nav .logo { margin-right: 62px; }
 .acct-row > div { flex: 1; min-width: 0; }
 .acct-row-ic { width: 36px; height: 36px; border-radius: var(--r-md, 8px); display: grid; place-items: center; color: var(--text-dim); background: rgba(var(--text-rgb, 255,255,255), .06); flex: none; }
 .acct-row-ic svg { width: 19px; height: 19px; }
+.acct-person { border-top: 1px solid var(--border, rgba(255,255,255,.08)); }
+.acct-person:first-child { border-top: 0; }
+.acct-person > .acct-row { border-top: 0; flex-wrap: wrap; }
+.acct-row code { font-size: 12.5px; color: var(--text-soft); letter-spacing: .04em; }
+.acct-mount:empty { display: none; }
+.acct-row-extra { padding: 0 0 12px 48px; }
+.acct-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-dim); cursor: pointer; white-space: nowrap; }
+.acct-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.acct-switch i { position: relative; width: 34px; height: 20px; border-radius: 999px; background: rgba(var(--text-rgb, 255,255,255), .18); transition: background .2s; flex: none; }
+.acct-switch i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .2s cubic-bezier(.2, .8, .2, 1); }
+.acct-switch input:checked + i { background: var(--accent); }
+.acct-switch input:checked + i::after { transform: translateX(14px); }
+.acct-switch input:focus-visible + i { box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .3); }
 .acct-empty { color: var(--text-faint); font-size: 13.5px; margin: 0; padding: 6px 0; }
 .acct-role { height: 34px; padding: 0 10px; border-radius: 999px; font: inherit; font-size: 13px; color: var(--text-soft); background: transparent; border: 1px solid rgba(var(--text-rgb, 255,255,255), .18); }
 
 /* members only watch: hide the tools they can't use */
 body.acct-member .add-btn, body.acct-member .enc-nav { display: none !important; }
+
+/* ------------------------------------------------------------ profile picker: up to 15 profiles, wrapping centred rows */
+.gate { display: flex; padding: 84px 20px 40px; }
+.gate-inner { margin: auto; width: 100%; max-width: 980px; }
+.gate .profiles { margin-left: auto; margin-right: auto; }
+.gate .profile { min-width: 0; }
+.gate .profile > span { display: block; max-width: clamp(90px, 10vw, 150px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gate .profiles.many { gap: clamp(14px, 2vw, 26px); max-width: 860px; }
+.gate .profiles.many .av { width: clamp(76px, 8.4vw, 124px); }
+.gate .profiles.many .profile > span { max-width: clamp(76px, 8.4vw, 124px); }
+.gate .profiles.lots { gap: clamp(12px, 1.7vw, 22px) clamp(12px, 1.9vw, 26px); max-width: 900px; }
+.gate .profiles.lots .av { width: clamp(64px, 7vw, 108px); }
+.gate .profiles.lots .profile { font-size: clamp(12.5px, 1.1vw, 15px); gap: 8px; }
+.gate .profiles.lots .profile > span { max-width: clamp(64px, 7vw, 108px); }
+.gate .profiles.lots + .pill-btn, .gate .profiles.many + .pill-btn { margin-bottom: 8px; }
+@media (max-width: 520px) {
+  .gate { padding: 72px 14px 32px; }
+  .gate h1 { margin-bottom: 24px; }
+  .gate .profiles { margin-bottom: 32px; }
+}
 
 /* ------------------------------------------------------------ narrow / phone */
 @media (max-width: 720px) {
@@ -242,6 +277,8 @@ body.acct-member .add-btn, body.acct-member .enc-nav { display: none !important;
   .acct-pair-time { justify-content: center; }
   .acct-nudge { right: 16px; bottom: 16px; }
   .acct-me-btns { width: 100%; }
+  .acct-person > .acct-row > div { flex-basis: calc(100% - 60px); }
+  .acct-person .acct-switch { margin-left: 48px; }
 }
 @media (max-width: 420px) {
   .acct-choice { grid-template-columns: 1fr; padding-right: 20px; }

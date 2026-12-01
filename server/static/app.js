@@ -5958,12 +5958,13 @@ function showProfileGate(manage = false) {
     ${PROFILES.length ? `<button class="pill-btn ${manage ? "on" : ""}" data-a="manage">${manage ? "Done" : "Manage Profiles"}</button>` : ""}
   </div></div>`);
   const box = g.querySelector(".profiles");
+  box.classList.toggle("many", PROFILES.length > 5); box.classList.toggle("lots", PROFILES.length > 9);   // up to 15: smaller tiles, tidy centred rows
   PROFILES.forEach((p, i) => {
-    const el = h(`<button class="profile" style="animation-delay:${i * 70}ms"><div class="av">${avatarSVG(p)}${manage ? `<div class="edit-ov"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></div>` : ""}</div><span>${esc(p.name)}</span></button>`);
+    const el = h(`<button class="profile" style="animation-delay:${Math.min(i, 8) * 60}ms"><div class="av">${avatarSVG(p)}${manage ? `<div class="edit-ov"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></div>` : ""}</div><span>${esc(p.name)}</span></button>`);
     el.onclick = () => (manage ? profileEditor(p) : selectProfile(p));
     box.append(el);
   });
-  if (PROFILES.length < 8) {
+  if (PROFILES.length < 15) {
     const add = h(`<button class="profile add" style="animation-delay:${PROFILES.length * 70}ms"><div class="av"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></div><span>Add Profile</span></button>`);
     add.onclick = () => profileEditor(null);
     box.append(add);
