@@ -5,11 +5,11 @@ name: Server tests (Mac system Python)
 on:
   push:
     branches: [main]
-    paths: ['server/*.py', 'server/tests/**', 'server-rs/compat/*.py', '.github/workflows/test-server.yml']
+    paths: ['server/*.py', 'server/tests/**', '.github/workflows/test-server.yml']
   workflow_dispatch:
 concurrency:
   group: server-tests-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false   # the running check finishes; only the newest waiting one is kept
 jobs:
   linux-shim:
     runs-on: ubuntu-latest
