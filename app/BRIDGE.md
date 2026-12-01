@@ -57,6 +57,7 @@ If `url` is missing the app builds `<origin>/media/<path>`.
 |---|---|---|
 | `openExternal` | `url` | opens in the default browser |
 | `revealInFinder` | `path` (absolute) | shows the file in Finder |
+| `logoStyle` | `style`: `"standard"` \| `"window"` | Dock icon follows the Appearance → Logo style setting (saved in UserDefaults, applied at launch; default Window = the bundle's AppIcon) |
 | `log` | `message` | written to the app log (Console.app, "Nimbus page") |
 
 ## App → page
