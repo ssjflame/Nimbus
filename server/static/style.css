@@ -2531,7 +2531,7 @@ button, .btn, .round-btn, a.btn, [role="button"] { cursor: pointer; -webkit-tap-
 .lib-btn svg path, .lib-btn svg rect { stroke: currentColor; }
 .set-btn { gap: 6px; }
 .set-btn svg path, .set-btn svg circle { stroke: currentColor; }
-.lib-btn + .set-btn { margin-left: -8px; }   /* Library and Settings sit together as a pair */
+/* Library and Settings keep the same gap as the other top-bar controls */
 .add-btn.on { border-color: rgba(255,255,255,.75); background: rgba(255,255,255,.08); }
 @media (max-width: 1100px) { .set-btn span { display: none; } .set-btn { padding: 0 8px; } }
 .set-card { background: var(--bg-elev, #1a1a1a); border: 1px solid var(--border, rgba(255,255,255,.08)); border-radius: var(--r-lg, 12px);
@@ -2616,3 +2616,16 @@ kbd { display: inline-block; min-width: 22px; padding: 2px 7px; border-radius: v
 .seq-card .mc-meta { flex-wrap: wrap; }
 .seq-card .seq-have { font-size: 11px; font-weight: 600; color: var(--accent); white-space: nowrap; }
 @media (max-width: 700px) { .seq-grid { grid-template-columns: repeat(2, 1fr); } }
+
+/* ===== Top bar polish ===== */
+/* Mac app: slightly larger wordmark, still vertically centred with the nav text. */
+html.in-mac-app .logo .wordmark { height: clamp(30px, 2.2vw, 40px); }
+/* Mac app: the traffic lights live in their own strip above the page, so the page doesn't need the browser's
+   wide gutter. Bring the nav (and the content it lines up with) closer to the window edge, not flush. */
+html.in-mac-app { --pad: max(16px, 2.2vw); }
+/* Keep the bar on one line at every width: labels go first, then the links tighten, then they fold into Browse. */
+@media (max-width: 1240px) { .lib-btn span, .set-btn span { display: none; } .lib-btn, .set-btn { padding: 0 8px; } }
+@media (max-width: 1100px) { #nav .links a { padding: 6px 9px; font-size: 13.5px; } #nav { gap: 20px; } }
+@media (max-width: 1060px) { #nav .links { display: none; } #nav .browse-dd { display: block; } }
+/* Closed search: no gap after the icon, so the spacing either side of it matches the other controls. */
+#nav .search:not(.open) { gap: 0; }
