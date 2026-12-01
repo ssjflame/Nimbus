@@ -582,7 +582,15 @@ def _send(h, obj, code=200, headers=()):
     h.send_header("Content-Type", "application/json; charset=utf-8")
     h.send_header("Content-Length", str(len(body)))
     h.send_header("Cache-Control", "no-store")
+    secure = False
+    try:
+        r = _remote()
+        secure = bool(r is not None and r.is_tls(h))
+    except Exception:
+        pass
     for k, v in headers:
+        if secure and k == "Set-Cookie" and "Secure" not in v:   # over https the cookie never travels in the clear
+            v += "; Secure"
         h.send_header(k, v)
     h.end_headers()
     if h.command != "HEAD":
