@@ -7832,9 +7832,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(subs_auto(body["video"]))
             if path == "/api/config":
                 body = self.read_body_json()
+                if not isinstance(body, dict) or "tmdb_api_key" not in body:   # a body without the key must not wipe it
+                    raise ValueError("Nothing to save")
                 cfg = load_config()
                 old = cfg.get("tmdb_api_key", "")
-                key = clean_key(body.get("tmdb_api_key", ""))
+                key = clean_key(body.get("tmdb_api_key") or "")
                 cfg["tmdb_api_key"] = key
                 write_json(CONFIG_FILE, cfg)
                 _genres.clear()
