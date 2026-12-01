@@ -43,3 +43,5 @@
 /api/shows/missing	features
 /api/vpn*	features
 /api/backup*	features
+/api/library/delete	features
+/api/library/sizes	features
