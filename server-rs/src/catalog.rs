@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 mod art;
 mod details;
+mod filter;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CErr {
@@ -480,6 +481,9 @@ pub struct Catalog {
     fanart_agent: ureq::Agent,
     /// page -> (built at, items)
     hero: Mutex<HashMap<String, (f64, Vec<Value>)>>,
+    /// sub-genre key -> (TMDB keyword ids, resolved at)
+    kw_cache: Mutex<HashMap<String, (Vec<i64>, f64)>>,
+    franchise_ids: Mutex<HashMap<String, filter::Franchise>>,
 }
 
 impl Catalog {
@@ -500,6 +504,8 @@ impl Catalog {
             awarm: Mutex::new(art::ArtWarm::default()),
             fanart_agent: ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(4)).build(),
             hero: Mutex::new(HashMap::new()),
+            kw_cache: Mutex::new(HashMap::new()),
+            franchise_ids: Mutex::new(HashMap::new()),
         })
     }
 
@@ -1379,6 +1385,15 @@ pub fn route(cat: &Arc<Catalog>, req: &Req, library: &dyn Fn() -> Value, host_ad
         let ids: Vec<String> = q("ids").split(',').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect();
         return Some(Resp::json(&cat.batch_ratings(&ids), 200));
     }
+    if path == "/api/genres" {
+        return Some(Resp::json(&cat.genre_options(), 200));
+    }
+    if path == "/api/franchises" {
+        return Some(Resp::json(&cat.franchise_list(), 200));
+    }
+    if path == "/api/franchises/search" {
+        return Some(Resp::json(&cat.franchise_search(&q("q")), 200));
+    }
     if path == "/api/art" {
         let all = parse_qs(&req.query, false);
         let mut ids: Vec<String> = q("ids").split(',').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect();
@@ -1419,6 +1434,14 @@ pub fn route(cat: &Arc<Catalog>, req: &Req, library: &dyn Fn() -> Value, host_ad
                 Err(CErr::NotFound) => return Some(Resp::error(500, "HTTP Error 404: Not Found")),
                 other => other,
             }
+        }
+        "filter" => {
+            let split = |k: &str| -> Vec<String> { q(k).split(',').filter(|g| !g.is_empty()).map(|g| g.to_string()).collect() };
+            cat.catalog_filter(&or("type", "all"), &split("genres"), &split("exclude"), &or("sort", "popular"), &or("page", "1"), &q("franchise"), &filter::parse_extra(&qs)).map(|v| pending(v))
+        }
+        "franchise-match" => {
+            let ids: Vec<String> = q("ids").split(',').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect();
+            cat.franchise_match(&q("key"), &ids).map(|ids| json!({ "ids": ids }))
         }
         "hero" => cat.hero_candidates(&or("page", "home"), 20).map(|items| json!({ "items": items })),
         "art" => {
