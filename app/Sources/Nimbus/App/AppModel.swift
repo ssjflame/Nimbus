@@ -397,6 +397,7 @@ final class AppModel: ObservableObject {
             alert.informativeText = error.localizedDescription + "\n\nYou can also add Nimbus in System Settings → General → Login Items."
             alert.runModal()
         }
+        WebBridge.broadcastAlwaysOn()   // the Account page's "Open at login" switch follows the menu bar
     }
 
     /// When we're using a Nimbus that was already running, make sure it knows about the Drive folder too.
