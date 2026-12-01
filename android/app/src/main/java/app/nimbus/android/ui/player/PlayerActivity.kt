@@ -23,6 +23,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import app.nimbus.android.NimbusApp
+import app.nimbus.android.data.Episode
 import app.nimbus.android.data.dbl
 import app.nimbus.android.data.enc
 import app.nimbus.android.data.obj
