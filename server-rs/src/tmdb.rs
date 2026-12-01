@@ -108,7 +108,8 @@ pub struct Tmdb {
     base: String,
     lang: String,
     agent: ureq::Agent,
-    mem: Mutex<HashMap<String, (f64, Value)>>,
+    /// answers kept in memory; shared so a hit costs one copy (the caller's), not two
+    mem: Mutex<HashMap<String, (f64, Arc<Value>)>>,
     refreshing: Mutex<HashSet<String>>,
     /// (calls, total ms, recent calls) for /api/perf
     timing: Mutex<(u64, f64, VecDeque<Value>)>,
@@ -204,7 +205,7 @@ impl Tmdb {
                 m.remove(&k);
             }
         }
-        m.insert(h.to_string(), (at, data.clone()));
+        m.insert(h.to_string(), (at, Arc::new(data.clone())));
     }
 
     /// One uncached call to TMDB.
@@ -270,7 +271,7 @@ impl Tmdb {
     /// A TMDB answer from the cache when it is younger than `ttl` seconds, else stale-while-revalidate (see the top).
     pub fn cached(self: &Arc<Self>, path: &str, params: &[(String, Value)], ttl: f64) -> Result<Value, TmdbError> {
         let h = cache_key(path, params, &self.lang);
-        let mut hit = self.mem.lock().unwrap_or_else(|e| e.into_inner()).get(&h).cloned();
+        let mut hit: Option<(f64, Arc<Value>)> = self.mem.lock().unwrap_or_else(|e| e.into_inner()).get(&h).cloned();
         if hit.is_none() {
             let f = self.cache_file(&h);
             if f.exists() {
@@ -279,14 +280,14 @@ impl Tmdb {
                 if !empty {
                     let at = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs_f64()).unwrap_or(0.0);
                     self.remember(&h, at, &data);
-                    hit = Some((at, data));
+                    hit = Some((at, Arc::new(data)));
                 }
             }
         }
         if let Some((at, data)) = &hit {
             let age = now() - at;
             if age < ttl {
-                return Ok(data.clone());
+                return Ok((**data).clone());
             }
             if age < 30.0 * 86400.0 {
                 let go = self.refreshing.lock().unwrap_or_else(|e| e.into_inner()).insert(h.clone());
@@ -298,7 +299,7 @@ impl Tmdb {
                         me.refreshing.lock().unwrap_or_else(|e| e.into_inner()).remove(&hh);
                     });
                 }
-                return Ok(data.clone());
+                return Ok((**data).clone());
             }
         }
         match self.fetch_store(path, params, &h) {
@@ -306,7 +307,7 @@ impl Tmdb {
             Err(TmdbError::NoKey) => Err(TmdbError::NoKey),
             Err(e @ TmdbError::Other(_)) => Err(e),
             Err(e) => match hit {
-                Some((_, data)) => Ok(data), // offline (or 404 now): serve the old copy
+                Some((_, data)) => Ok((*data).clone()), // offline (or 404 now): serve the old copy
                 None => Err(e),
             },
         }
