@@ -248,6 +248,11 @@ Applied (saved) when confidence ≥ 0.15; otherwise `method: "none"`, offset 0, 
 (`measured` still shows what it found). `method` is `"fps"` when a frame-rate factor was needed.
 Results are cached per video version + subtitle text (`data/subsync_cache.json`), so pressing it again is instant.
 
+### GET /api/subs/list?video=<video id>
+`{"subtitles": [...]}` — the subtitle files kept next to that video (same shape as `subtitles` in the library / bridge
+play request). The native player calls it on every load so subtitles downloaded since the page loaded show up too.
+Unknown or outside-the-library video → `{"subtitles": []}`.
+
 ### GET /api/subs/syncstatus?path=<sub path>
 `{"state": "idle"|"running"|"done"|"error", "offset", "scale", "confidence"?, "method"?, "error"?, "path"}` —
 poll after a download to see when the background sync finished (then reload the track: its `url` may have changed).
