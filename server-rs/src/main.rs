@@ -7,6 +7,7 @@ mod accounts;
 mod http;
 mod library;
 mod media;
+mod tmdb;
 mod qr;
 mod state;
 mod sync;

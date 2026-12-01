@@ -1,0 +1,283 @@
+//! TMDB client with the Python server's on-disk cache (data/tmdb_cache/<sha1>.json), so both servers share one cache.
+//! Same rules as tmdb_cached in server/server.py: fresh entries are served from memory/disk; an expired entry (up to
+//! 30 days old) is served at once and refreshed in the background; when TMDB can't be reached the old copy is used.
+//! Nothing in the HTTP API uses this yet - the catalogue endpoints are not ported (see COMPAT.md).
+#![allow(dead_code)]
+use crate::util::{hex, now, py_str, read_json};
+use serde_json::Value;
+use sha1::{Digest, Sha1};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, UNIX_EPOCH};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TmdbError {
+    /// no TMDB key in the settings
+    NoKey,
+    /// TMDB could not be reached
+    Offline,
+    /// TMDB answered 404 for this path
+    NotFound,
+    /// anything else, with the message the Python server shows
+    Other(String),
+}
+
+/// json.dumps(str) with ensure_ascii (what Python uses for the cache key).
+fn py_json_str(s: &str, out: &mut String) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c if c.is_ascii() => out.push(c),
+            c => {
+                let mut buf = [0u16; 2];
+                for u in c.encode_utf16(&mut buf) {
+                    out.push_str(&format!("\\u{:04x}", u));
+                }
+            }
+        }
+    }
+    out.push('"');
+}
+
+/// json.dumps(params, sort_keys=True) for the flat string/number/bool dictionaries TMDB calls use.
+fn py_json_sorted(params: &[(String, Value)]) -> String {
+    let mut ps: Vec<&(String, Value)> = params.iter().collect();
+    ps.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out = String::from("{");
+    for (i, (k, v)) in ps.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        py_json_str(k, &mut out);
+        out.push_str(": ");
+        match v {
+            Value::String(s) => py_json_str(s, &mut out),
+            other => out.push_str(&other.to_string()),
+        }
+    }
+    out.push('}');
+    out
+}
+
+/// The cache file name (without ".json") for a TMDB call.
+pub fn cache_key(path: &str, params: &[(String, Value)], lang: &str) -> String {
+    hex(Sha1::digest(format!("{}{}{}", path, py_json_sorted(params), lang).as_bytes()).as_slice())
+}
+
+/// urllib.parse.urlencode for the same dictionaries (quote_plus on every key and value).
+pub fn urlencode(params: &[(String, Value)]) -> String {
+    let q = |s: &str| {
+        let mut out = String::new();
+        for &b in s.as_bytes() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b'~') {
+                out.push(b as char);
+            } else if b == b' ' {
+                out.push('+');
+            } else {
+                out.push_str(&format!("%{:02X}", b));
+            }
+        }
+        out
+    };
+    params.iter().map(|(k, v)| format!("{}={}", q(k), q(&py_str(Some(v))))).collect::<Vec<_>>().join("&")
+}
+
+/// Accept the key however it was pasted: quotes, "Bearer " prefix, spaces or line breaks.
+pub fn clean_key(key: &str) -> String {
+    let k: String = key.chars().filter(|c| !c.is_whitespace()).collect();
+    let k = k.trim_matches(|c| c == '"' || c == '\'');
+    if k.len() >= 6 && k[..6].eq_ignore_ascii_case("bearer") {
+        k[6..].to_string()
+    } else {
+        k.to_string()
+    }
+}
+
+pub struct Tmdb {
+    data: PathBuf,
+    config: PathBuf,
+    base: String,
+    lang: String,
+    agent: ureq::Agent,
+    mem: Mutex<HashMap<String, (f64, Value)>>,
+    refreshing: Mutex<HashSet<String>>,
+}
+
+const MEM_MAX: usize = 4000;
+
+impl Tmdb {
+    pub fn new(data: PathBuf, config: PathBuf) -> Arc<Tmdb> {
+        let env = |k: &str, d: &str| std::env::var(k).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| d.to_string());
+        Arc::new(Tmdb {
+            data,
+            config,
+            base: env("TMDB_BASE", "https://api.themoviedb.org/3"),
+            lang: env("TMDB_LANG", "en-GB"),
+            agent: ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).build(),
+            mem: Mutex::new(HashMap::new()),
+            refreshing: Mutex::new(HashSet::new()),
+        })
+    }
+
+    fn cache_file(&self, h: &str) -> PathBuf {
+        self.data.join("tmdb_cache").join(format!("{}.json", h))
+    }
+
+    fn remember(&self, h: &str, at: f64, data: &Value) {
+        let mut m = self.mem.lock().unwrap_or_else(|e| e.into_inner());
+        if m.len() >= MEM_MAX {
+            let mut by_age: Vec<(String, f64)> = m.iter().map(|(k, v)| (k.clone(), v.0)).collect();
+            by_age.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+            for (k, _) in by_age.into_iter().take(MEM_MAX / 4) {
+                m.remove(&k);
+            }
+        }
+        m.insert(h.to_string(), (at, data.clone()));
+    }
+
+    /// One uncached call to TMDB.
+    pub fn get(&self, path: &str, params: &[(String, Value)]) -> Result<Value, TmdbError> {
+        let cfg = read_json(&self.config);
+        let key = clean_key(cfg.get("tmdb_api_key").and_then(|v| v.as_str()).unwrap_or(""));
+        if key.is_empty() {
+            return Err(TmdbError::NoKey);
+        }
+        let mut ps: Vec<(String, Value)> = params.to_vec();
+        if !ps.iter().any(|(k, _)| k == "language") {
+            ps.push(("language".into(), Value::String(self.lang.clone())));
+        }
+        let bearer = key.len() > 40; // v4 "read access token"
+        if !bearer {
+            ps.push(("api_key".into(), Value::String(key.clone())));
+        }
+        let url = format!("{}{}?{}", self.base, path, urlencode(&ps));
+        let mut req = self.agent.get(&url).set("Accept", "application/json");
+        if bearer {
+            req = req.set("Authorization", &format!("Bearer {}", key));
+        }
+        match req.call() {
+            Ok(resp) => {
+                let text = resp.into_string().map_err(|_| TmdbError::Offline)?;
+                serde_json::from_str(&text).map_err(|_| TmdbError::Other("TMDB returned an error (bad JSON). Try again in a minute.".into()))
+            }
+            Err(ureq::Error::Status(401, _)) => Err(TmdbError::Other(
+                "TMDB says that key isn't valid. Copy the API Key or the API Read Access Token again from themoviedb.org → Settings → API.".into(),
+            )),
+            Err(ureq::Error::Status(404, _)) => Err(TmdbError::NotFound),
+            Err(ureq::Error::Status(code, _)) => Err(TmdbError::Other(format!("TMDB returned an error ({}). Try again in a minute.", code))),
+            Err(_) => Err(TmdbError::Offline),
+        }
+    }
+
+    fn fetch_store(&self, path: &str, params: &[(String, Value)], h: &str) -> Result<Value, TmdbError> {
+        let data = self.get(path, params)?;
+        let f = self.cache_file(h);
+        if let Some(dir) = f.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = f.with_extension(format!("tmp{:?}", std::thread::current().id()).replace(['(', ')'], ""));
+        if std::fs::write(&tmp, serde_json::to_string(&data).unwrap_or_default()).is_ok() {
+            let _ = std::fs::rename(&tmp, &f);
+        }
+        self.remember(h, now(), &data);
+        Ok(data)
+    }
+
+    /// A TMDB answer from the cache when it is younger than `ttl` seconds, else stale-while-revalidate (see the top).
+    pub fn cached(self: &Arc<Self>, path: &str, params: &[(String, Value)], ttl: f64) -> Result<Value, TmdbError> {
+        let h = cache_key(path, params, &self.lang);
+        let mut hit = self.mem.lock().unwrap_or_else(|e| e.into_inner()).get(&h).cloned();
+        if hit.is_none() {
+            let f = self.cache_file(&h);
+            if f.exists() {
+                let data = read_json(&f);
+                let empty = data.as_object().map(|o| o.is_empty()).unwrap_or(false);
+                if !empty {
+                    let at = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+                    self.remember(&h, at, &data);
+                    hit = Some((at, data));
+                }
+            }
+        }
+        if let Some((at, data)) = &hit {
+            let age = now() - at;
+            if age < ttl {
+                return Ok(data.clone());
+            }
+            if age < 30.0 * 86400.0 {
+                let go = self.refreshing.lock().unwrap_or_else(|e| e.into_inner()).insert(h.clone());
+                if go {
+                    let me = self.clone();
+                    let (p, ps, hh) = (path.to_string(), params.to_vec(), h.clone());
+                    std::thread::spawn(move || {
+                        let _ = me.fetch_store(&p, &ps, &hh);
+                        me.refreshing.lock().unwrap_or_else(|e| e.into_inner()).remove(&hh);
+                    });
+                }
+                return Ok(data.clone());
+            }
+        }
+        match self.fetch_store(path, params, &h) {
+            Ok(v) => Ok(v),
+            Err(TmdbError::NoKey) => Err(TmdbError::NoKey),
+            Err(e @ TmdbError::Other(_)) => Err(e),
+            Err(e) => match hit {
+                Some((_, data)) => Ok(data), // offline (or 404 now): serve the old copy
+                None => Err(e),
+            },
+        }
+    }
+
+    pub fn has(&self, path: &str, params: &[(String, Value)]) -> bool {
+        let h = cache_key(path, params, &self.lang);
+        self.mem.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&h) || self.cache_file(&h).exists()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn p(v: Value) -> Vec<(String, Value)> {
+        v.as_object().unwrap().iter().map(|(k, x)| (k.clone(), x.clone())).collect()
+    }
+
+    #[test]
+    fn cache_names_match_the_python_server() {
+        // values printed by server/server.py's tmdb_cached key (sha1 of path + json.dumps(params, sort_keys=True) + language)
+        assert_eq!(cache_key("/movie/603", &[], "en-GB"), "56d64b102aeb53613b8fd05e712380f4195acbff");
+        assert_eq!(cache_key("/search/movie", &p(json!({"query": "Amélie 🎬 \"x\"\\", "year": 2001, "include_adult": "false"})), "en-GB"), "f739caa488520d438d7b615f9a67bbb2ce0365ca");
+        assert_eq!(cache_key("/discover/tv", &p(json!({"with_genres": "16,35", "page": 2, "sort_by": "popularity.desc", "flag": true})), "en-GB"), "a377e84d3e9ad18937dd6147b21069b5bf1dba68");
+    }
+
+    #[test]
+    fn query_strings_and_keys() {
+        let ps = vec![("query".to_string(), json!("Amélie & co/2 ~x*")), ("page".to_string(), json!(2)), ("language".to_string(), json!("en-GB"))];
+        assert_eq!(urlencode(&ps), "query=Am%C3%A9lie+%26+co%2F2+~x%2A&page=2&language=en-GB");
+        assert_eq!(clean_key(" \"Bearer abc\n123\" "), "abc123");
+        assert_eq!(clean_key("'k e y'"), "key");
+    }
+
+    #[test]
+    fn serves_what_the_python_server_cached() {
+        let dir = std::env::temp_dir().join(format!("nimbus-tmdbtest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("tmdb_cache")).unwrap();
+        std::fs::write(dir.join("tmdb_cache").join("56d64b102aeb53613b8fd05e712380f4195acbff.json"), r#"{"id":603,"title":"The Matrix"}"#).unwrap();
+        let t = Tmdb::new(dir.clone(), dir.join("config.json"));
+        assert!(t.has("/movie/603", &[]));
+        assert_eq!(t.cached("/movie/603", &[], 3600.0).unwrap()["title"], "The Matrix");
+        assert_eq!(t.cached("/movie/604", &[], 3600.0), Err(TmdbError::NoKey));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
