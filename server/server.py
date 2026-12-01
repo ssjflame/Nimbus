@@ -445,14 +445,21 @@ def is_video(p):
     return p.is_file()
 
 
+def _undot(s):
+    """'The.Matrix' -> 'The Matrix', but a name that already has spaces keeps its dots ('Kill Bill Vol. 1', 'Mr. Robot')."""
+    if " " not in s.strip():
+        s = s.replace(".", " ").replace("_", " ")
+    return re.sub(r"\s{2,}", " ", s).strip()
+
+
 def split_title_year(name):
     m = re.match(r"^(.*?)[\s._-]*[(\[]((?:19|20)\d{2})[)\]]\s*$", name)
     if m:
-        return m.group(1).replace(".", " ").strip(), int(m.group(2))
+        return _undot(m.group(1)), int(m.group(2))
     m = re.match(r"^(.*?)[\s._-]+((?:19|20)\d{2})$", name)
     if m:
-        return m.group(1).replace(".", " ").strip(), int(m.group(2))
-    return name.replace(".", " ").replace("_", " ").strip(), None
+        return _undot(m.group(1)), int(m.group(2))
+    return _undot(name), None
 
 
 LANG_NAMES = {"en": "English", "eng": "English", "es": "Spanish", "spa": "Spanish", "fr": "French", "fre": "French",
@@ -652,6 +659,27 @@ def build_movie(node, video, info, title, year, poster, backdrop, logo):
     }
 
 
+EP_JUNK = re.compile(r"(?i)(?:^|[\s._\-\[(])(?:2160p|1080[pi]|720p|576p|480p|4k|uhd|x\.?26[45]|h\.?26[45]|hevc|avc|web-?dl|web-?rip|webrip|blu-?ray|bdrip|brrip|hdtv|remux|10-?bit|hdr10\+?|dovi|aac\d?|e?ac-?3|ddp?\d|dts|truehd|atmos)(?=$|[\s._\-\])])")
+
+
+def _ep_title(stem, m, am, number):
+    if m:
+        t = re.sub(r"^(?:[\s._-]*[Ee]\d{1,3})+", "", stem[m.end():])   # "S01E02-E03" -> drop the "-E03"
+    elif am:
+        t = stem[am.end():]
+    else:
+        t = stem
+    t = re.sub(r"\[[^\]]*\]|\{[^}]*\}", " ", t)
+    if " " not in t.strip():
+        t = t.replace(".", " ").replace("_", " ")
+    j = EP_JUNK.search(t)
+    if j:
+        t = t[:j.start()]
+    t = re.sub(r"\(\s*\)", " ", t)
+    t = re.sub(r"\s{2,}", " ", t).strip(" .-_")
+    return t or f"Episode {number}"
+
+
 EP_RE = re.compile(r"[Ss](\d{1,2})[\s._-]*[Ee](\d{1,3})|(\d{1,2})x(\d{1,3})")
 
 
@@ -673,6 +701,9 @@ def scan_show(d, files=None, key=None, name=None, pretty=False):
         if m:
             season = int(m.group(1) or m.group(3))
             number = int(m.group(2) or m.group(4))
+        am = None if m else ANIME_EP.search(f.stem)
+        if season is None and f.parent != d and re.fullmatch(r"(?i)\s*(specials?|season\s*0+|s0+)\s*", f.parent.name):
+            season = 0                                                       # "Specials" folder
         if season is None:
             sm = re.search(r"(?:season|series|\bs)\s*(\d+)", f.parent.name, re.I)
             if f.parent == d and files is None:
@@ -680,13 +711,13 @@ def scan_show(d, files=None, key=None, name=None, pretty=False):
                 season = int(sp.group(1) or sp.group(2)) if sp else 1
             else:
                 season = int(sm.group(1)) if sm else 1
+        if number is None and am:
+            number = int(am.group(1))                                        # "[Group] Show - 07 (1080p)"
         if number is None:
             nm = re.search(r"(\d+)", f.stem)
             number = int(nm.group(1)) if nm else len(episodes) + 1
-        # episode title = text after "S01E01 - " (or the whole name)
-        ep_title = f.stem
-        if m:
-            ep_title = f.stem[m.end():].strip(" .-_") or f"Episode {number}"
+        # episode title = text after "S01E01 - " (or the whole name), minus "-E03" and release junk
+        ep_title = _ep_title(f.stem, m, am, number)
         if ov.get("season") is not None:
             season = int(ov["season"])
         if ov.get("episode") is not None:
