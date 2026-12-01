@@ -93,6 +93,14 @@ def stop(n):
 def stop_all():
     for n in list(PROCS): stop(n)
 
+class Headers(dict):
+    """Response headers, looked up case-insensitively (the Rust server sends them in lower case)."""
+    def __init__(self, msg):
+        super().__init__((k.lower(), v) for k, v in msg.items())
+    def get(self, k, d=None): return super().get(k.lower(), d)
+    def __getitem__(self, k): return super().__getitem__(k.lower())
+    def __contains__(self, k): return super().__contains__(str(k).lower())
+
 def req(n, method, path, body=None, headers=None, raw=False, timeout=30):
     data = None if body is None else json.dumps(body).encode()
     hd = dict(headers or {})
@@ -100,9 +108,9 @@ def req(n, method, path, body=None, headers=None, raw=False, timeout=30):
     r = urllib.request.Request("http://127.0.0.1:%d%s" % (PORTS[n], path), data=data, headers=hd, method=method)
     try:
         with urllib.request.urlopen(r, timeout=timeout) as f:
-            b = f.read(); st = f.status; h = dict(f.headers)
+            b = f.read(); st = f.status; h = Headers(f.headers)
     except urllib.error.HTTPError as e:
-        b = e.read(); st = e.code; h = dict(e.headers)
+        b = e.read(); st = e.code; h = Headers(e.headers)
     if raw: return st, b, h
     try: return st, json.loads(b.decode() or "{}")
     except ValueError: return st, {"_raw": b[:200]}
