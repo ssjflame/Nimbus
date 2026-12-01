@@ -71,7 +71,8 @@ def init(data_dir, **deps):
 
 
 def _blank():
-    return {"v": 1, "secret": "", "settings": {"newDevices": "all", "askSince": 0}, "devices": {}}
+    # v 2: a newly signed-in device starts with NO profiles ("ask"); devices paired before that keep what they had.
+    return {"v": 0, "secret": "", "settings": {"newDevices": "ask", "askSince": 0}, "devices": {}}
 
 
 def _load():
@@ -86,12 +87,46 @@ def _load():
             d = _blank()
         d.setdefault("settings", {})
         if d["settings"].get("newDevices") not in ("all", "ask"):
-            d["settings"]["newDevices"] = "all"
+            d["settings"]["newDevices"] = "ask"
         d["settings"].setdefault("askSince", 0)
         if not isinstance(d.get("devices"), dict):
             d["devices"] = {}
         _cache[0] = d
     return _cache[0]
+
+
+def migrate():
+    """Once per data folder (marked v 2): every device that is paired NOW gets an explicit entry that keeps exactly
+    what it can use today, and - unless someone chose "all" on purpose - devices signed in from now on start with no
+    profiles. Safe to call often; does nothing after the first time. Never call it while holding _lock's caller's
+    accounts lock in the other order: it takes the accounts lock first, then ours."""
+    with _lock:
+        if _load().get("v") == 2:
+            return
+    acc = _acc()
+    try:
+        devs = acc.list_devices() if acc is not None and hasattr(acc, "list_devices") else []
+    except Exception:
+        devs = []
+    with _lock:
+        d = _load()
+        if d.get("v") == 2:
+            return
+        s = d["settings"]
+        was_ask = d.get("v") == 1 and s.get("newDevices") == "ask" and int(s.get("askSince") or 0) > 0
+        for x in devs:
+            if x.get("id") in d["devices"]:
+                continue
+            if was_ask and int(x.get("created") or 0) >= int(s.get("askSince") or 0):
+                d["devices"][x["id"]] = {"mode": "listed", "profiles": []}     # already started empty under v 1
+            else:
+                d["devices"][x["id"]] = {"mode": "all", "profiles": []}
+        if not s.get("explicit"):
+            s["newDevices"] = "all" if os.environ.get("NIMBUS_NEW_DEVICES") == "all" else "ask"
+        s["askSince"] = 0            # every device without an entry is new from here on
+        d["v"] = 2
+        if _file[0] is not None:
+            _save()
 
 
 def _save():
@@ -171,9 +206,18 @@ def _entry(dev):
     if isinstance(e, dict) and e.get("mode") in ("all", "listed"):
         return e["mode"], [p for p in (e.get("profiles") or []) if isinstance(p, str)]
     s = d["settings"]
-    if s.get("newDevices") == "ask" and int(dev.get("created") or 0) >= int(s.get("askSince") or 0) > 0:
+    if s.get("newDevices") == "ask" and int(dev.get("created") or 0) >= int(s.get("askSince") or 0):
         return "listed", []
     return "all", []
+
+
+def device_set(dev):
+    """(mode, [pid]) for an accounts device RECORD (no device listing). For limits.py."""
+    if not dev or not dev.get("id"):
+        return "all", []
+    migrate()
+    with _lock:
+        return _entry(dev)
 
 
 def device_profiles(device_id):
@@ -181,6 +225,7 @@ def device_profiles(device_id):
     dev = _device(device_id)
     if dev is None:
         return None
+    migrate()
     with _lock:
         mode, pids = _entry(dev)
     return {"mode": mode, "profiles": pids}
@@ -204,6 +249,7 @@ def usable(a, profiles=None):
     own = [dict(p) for p in ps if p.get("owner") == uid]
     if a.device is None:                      # this computer acting as the owner
         return own
+    migrate()
     with _lock:
         mode, pids = _entry(a.device)
     by = {p.get("id"): p for p in ps}
@@ -251,6 +297,7 @@ def set_device(device_id, mode, profiles):
             pids.append(p)
     if len(pids) > 40:
         raise ValueError("Too many profiles for one device")
+    migrate()
     with _lock:
         _load()["devices"][device_id] = {"mode": mode, "profiles": pids}
         _save()
@@ -258,6 +305,7 @@ def set_device(device_id, mode, profiles):
 
 
 def _grant(dev, pid):
+    migrate()
     with _lock:
         mode, pids = _entry(dev)
         if pid not in pids:
@@ -268,17 +316,20 @@ def _grant(dev, pid):
 
 def check_profile_action(h, body):
     """Before POST /api/profiles. A 'listed' device may only touch the profiles on its list, and may only create a
-    profile when its account has none yet (a new person's first device)."""
+    profile when it already holds every profile of its account (so: a new person's first device, or their main one)."""
     a = getattr(h, "auth", None)
     if a is None or not a.active or a.device is None or not a.user:
         return
+    migrate()
     with _lock:
         mode, pids = _entry(a.device)
     if mode != "listed":
         return
     act = body.get("action") if isinstance(body, dict) else None
     if act == "create":
-        if any(p.get("owner") == a.uid for p in _profiles()):
+        # allowed on a person's own main device: one that already holds every profile of its account (a new
+        # person's first device holds all zero of them). A device still waiting to be given a profile can't make more.
+        if any(p.get("owner") == a.uid and p.get("id") not in pids for p in _profiles()):
             raise PermissionError("This device can only use the profiles chosen for it. Add your profile from a device that has it.")
     elif act in ("update", "delete"):
         if body.get("id") not in pids:
@@ -468,6 +519,7 @@ def _devices_view():
     names = {u["id"]: u.get("name") for u in (acc.list_users() if acc is not None else [])}
     known = {p.get("id") for p in _profiles()}
     out = []
+    migrate()
     with _lock:
         d = _load()
         ids = {x["id"] for x in devs}
@@ -489,15 +541,19 @@ def _set_settings(body):
     v = body.get("newDevices")
     if v not in ("all", "ask"):
         raise Refuse(400, "newDevices must be all or ask")
+    migrate()
+    acc = _acc()
+    devs_now = acc.list_devices() if acc is not None and hasattr(acc, "list_devices") else []
     with _lock:
         s = _load()["settings"]
-        if v == "ask" and s.get("newDevices") != "ask":
-            s["askSince"] = int(time.time())
-            acc = _acc()                       # devices that exist now keep what they have
-            devs = _load()["devices"]
-            for x in (acc.list_devices() if acc is not None and hasattr(acc, "list_devices") else []):
-                devs.setdefault(x["id"], {"mode": "all", "profiles": []})
+        if v != s.get("newDevices"):
+            entries = _load()["devices"]       # devices that exist now keep exactly what they have
+            for x in devs_now:
+                if x["id"] not in entries:
+                    mode, pids = _entry(x)
+                    entries[x["id"]] = {"mode": mode, "profiles": pids}
         s["newDevices"] = v
+        s["explicit"] = True
         _save()
     return {"ok": True, "newDevices": v}
 

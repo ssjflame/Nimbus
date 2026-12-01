@@ -76,13 +76,13 @@ def _save():
             pass
 
 
-def init(data_dir, accounts=None, parental=None, activity=None, load_profiles=None):
+def init(data_dir, accounts=None, parental=None, activity=None, load_profiles=None, handoff=None):
     """Wire up. Devices that already exist the first time this runs are trusted (nobody is locked out by an update)."""
     global _file, _cache, _wrapped
     _file = os.path.join(str(data_dir), "limits.json")
     _cache = None
     _fails.clear()
-    _deps.update(accounts=accounts, parental=parental, activity=activity, load_profiles=load_profiles)
+    _deps.update(accounts=accounts, parental=parental, activity=activity, load_profiles=load_profiles, handoff=handoff)
     with _lock:
         first = not os.path.exists(_file)
         d = _load()
@@ -141,14 +141,16 @@ def _is_kids(p):
 
 
 def admin_level(user):
-    """Owner, or the role just under it (coowner today; "admin" once the three-role model lands)."""
+    """Owner, or the rank just under it — whatever accounts.py calls that role (asked by rank, not by name)."""
     if not user:
         return False
-    role = user.get("role")
-    if role in ("owner", "coowner"):
-        return True
     acc = _acc()
-    return role == "admin" and "coowner" not in tuple(getattr(acc, "ROLES", ()) or ())   # three roles: admin is the second rank
+    try:
+        ranks = sorted(set(getattr(acc, "_RANK", {}).values()))
+        floor = ranks[-2] if len(ranks) >= 2 else (ranks[-1] if ranks else 0)
+        return floor > 0 and acc.rank(user) >= floor
+    except Exception:
+        return user.get("role") == "owner"
 
 
 def _rank(user):
@@ -226,13 +228,84 @@ def _rec(d, dev):
     return rec
 
 
-def _norm_limits(rec):
-    rec = rec if isinstance(rec, dict) else {}
+def _handoff_set(dev):
+    """(mode, [pid]) from handoff.py - THE one place that stores which profiles a device has. Never call this while
+    holding _lock (handoff takes its own lock and, once, the accounts lock)."""
+    ho = _deps.get("handoff")
+    if ho is None or not dev or not dev.get("id"):
+        return None
+    try:
+        return ho.device_set(dev)
+    except Exception:
+        return None
+
+
+def _migrate_allowed(dev, rec):
+    """A list stored here by the first version of this module moves into handoff.py, once."""
     ap = rec.get("allowedProfiles")
-    out = {"allowedProfiles": [str(x) for x in ap] if isinstance(ap, list) else None}
+    ho = _deps.get("handoff")
+    if not isinstance(ap, list) or ho is None:
+        return rec
+    try:
+        ho.set_device(dev["id"], "listed", [str(x) for x in ap])
+    except Exception:
+        return rec
+    with _lock:
+        d = _load()
+        cur = dict(_rec(d, dev))
+        cur.pop("allowedProfiles", None)
+        cur["lockProfiles"] = True
+        cur["c"] = dev.get("created") or 0
+        d["devices"][dev["id"]] = cur
+        _save()
+        return cur
+
+
+def _norm_limits(rec, dev=None):
+    """allowedProfiles: the device's list when an owner / admin LOCKED it to chosen profiles (a "limited" device:
+    it can't change profiles and every request is one of them), else None. `usable`: the profiles handoff.py lets the
+    device use at all (None = no narrowing) - a newly signed-in device has an empty list without being "limited"."""
+    rec = rec if isinstance(rec, dict) else {}
+    if dev is not None and isinstance(rec.get("allowedProfiles"), list) and _deps.get("handoff") is not None:
+        rec = _migrate_allowed(dev, rec)
+    hs = _handoff_set(dev) if dev is not None else None
+    if hs is None:                                   # no handoff module: the list lives here (old behaviour)
+        ap = rec.get("allowedProfiles")
+        allowed = [str(x) for x in ap] if isinstance(ap, list) else None
+        usable = allowed
+    else:
+        mode, pids = hs
+        usable = [str(x) for x in pids] if mode == "listed" else None
+        allowed = usable if (rec.get("lockProfiles") and usable is not None) else None
+    out = {"allowedProfiles": allowed}
     for k in LIMIT_KEYS:
         out[k] = bool(rec.get(k))
+    out["_usable"] = usable
     return out
+
+
+def _public(lim):
+    return {k: v for k, v in lim.items() if not k.startswith("_")}
+
+
+def _device_profiles(a):
+    """Every profile record this device could name: its account's own, plus the ones handed to it (handoff.py)."""
+    own = _profiles_of(a.uid)
+    hs = _handoff_set(getattr(a, "device", None))
+    if not hs or not hs[1]:
+        return own
+    have = {str(p.get("id")) for p in own}
+    given = set(hs[1]) - have
+    return own + [p for p in _profiles() if str(p.get("id")) in given] if given else own
+
+
+def _profile_owner(p, fallback=None):
+    acc = _acc()
+    try:
+        u = acc.get_user(p.get("owner")) if acc is not None and p.get("owner") else None
+    except Exception:
+        u = None
+    return u or fallback
 
 
 def _is_limited(lim):
@@ -244,7 +317,8 @@ def _limits_of(a):
     if not dev or not dev.get("id"):
         return _norm_limits(None)      # this computer is never limited
     with _lock:
-        return _norm_limits(_rec(_load(), dev))
+        rec = dict(_rec(_load(), dev))
+    return _norm_limits(rec, dev)
 
 
 def _trusted(a):
@@ -313,9 +387,9 @@ def _wrap_rights(acc):
 
 def device_summary(dev):
     with _lock:
-        rec = _rec(_load(), dev)
-    lim = _norm_limits(rec)
-    return {"trusted": bool(rec.get("trusted")), "limited": _is_limited(lim), "limits": lim}
+        rec = dict(_rec(_load(), dev))
+    lim = _norm_limits(rec, dev)
+    return {"trusted": bool(rec.get("trusted")), "limited": _is_limited(lim), "limits": _public(lim)}
 
 
 def forget_profile(pid):
@@ -374,7 +448,7 @@ def _access(a, p, lim=None, trusted=None, aware=True):
     """None when this device may use profile p now, else the refusal body (always a 403)."""
     pid = str(p.get("id"))
     lim = _limits_of(a) if lim is None else lim
-    if lim["allowedProfiles"] is not None and pid not in lim["allowedProfiles"]:
+    if lim.get("_usable") is not None and pid not in lim["_usable"]:
         return {"error": "This device can't use that profile.", "limit": "profile", "profile": pid}
     if lim["kidsDevice"] and not _is_kids(p):
         return {"error": "This device is set up for kids profiles only.", "limit": "kids", "profile": pid}
@@ -384,7 +458,7 @@ def _access(a, p, lim=None, trusted=None, aware=True):
         if _is_open(_devkey(a), pid):
             return None
         return {"error": "Enter this profile's PIN.", "pin": "required", "profile": pid}
-    if aware and _needs_setup(a.user) and not getattr(a, "local", False):
+    if aware and _needs_setup(_profile_owner(p, a.user)) and not getattr(a, "local", False):
         return {"error": "Set a PIN for this profile first. Update Nimbus on this device if you can't see where.",
                 "pin": "setup-required", "profile": pid}
     return None
@@ -457,7 +531,7 @@ def pre(h):
         hp = (h.headers.get("X-Nimbus-Profile") or "").strip()
         if hp:
             pids = list(pids) + [hp]
-        mine = {str(p.get("id")): p for p in _profiles_of(a.uid)}
+        mine = {str(p.get("id")): p for p in _device_profiles(a)}
         named = [mine[x] for x in pids if x in mine]
         if named:
             trusted = _trusted(a)
@@ -528,24 +602,30 @@ def _state(a):
     key = _devkey(a)
     trusted = _trusted(a)
     out = []
-    for p in _profiles_of(a.uid):
+    for p in _device_profiles(a):
         pid = str(p.get("id"))
         no = _access(a, p, lim, trusted)
         hp = has_pin(pid)
         allowed = not (no and no.get("limit"))
-        out.append({"id": pid, "name": p.get("name"), "kids": _is_kids(p), "hasPin": hp,
-                    "pinRequired": bool(not trusted and (hp or (_needs_setup(a.user) and not a.local))),
-                    "needsSetup": bool(not hp and _needs_setup(a.user)), "open": no is None, "allowed": allowed})
+        owner = _profile_owner(p, a.user)
+        row = {"id": pid, "name": p.get("name"), "kids": _is_kids(p), "hasPin": hp,
+               "pinRequired": bool(not trusted and (hp or (_needs_setup(owner) and not a.local))),
+               "needsSetup": bool(not hp and _needs_setup(owner)), "open": no is None, "allowed": allowed}
+        if p.get("owner") != a.uid:
+            row["given"] = True
+        out.append(row)
     with _lock:
         cur = _load()["current"].get(key)
     dev = getattr(a, "device", None)
-    return {"device": {"id": dev.get("id") if dev else None, "local": bool(a.local), "trusted": trusted, "limits": lim},
+    return {"device": {"id": dev.get("id") if dev else None, "local": bool(a.local), "trusted": trusted, "limits": _public(lim)},
             "profiles": [x for x in out if x["allowed"]], "current": cur if any(x["id"] == cur and x["open"] for x in out) else None,
             "settings": _settings_view(), "canSetLimits": bool(admin_level(a.user) and not _is_limited(lim))}
 
 
 def _open(a, body):
-    p = _own_profile(a, body.get("profile"))
+    p = next((x for x in _device_profiles(a) if str(x.get("id")) == str(body.get("profile"))), None)
+    if p is None:
+        raise _bad("Unknown profile", 404)
     pid = str(p["id"])
     lim = _limits_of(a)
     trusted = _trusted(a)
@@ -733,22 +813,41 @@ def _set_device(a, body):
     target = acc.get_user(dev.get("userId"))
     if dev.get("userId") != a.uid and (a.user or {}).get("role") != "owner" and not _rank(a.user) > _rank(target):
         raise _Err(403, {"error": "You can only limit devices of people ranked below you."})
+    ho = _deps.get("handoff")
+    lock_change = None
+    if "allowedProfiles" in body:
+        ap = body.get("allowedProfiles")
+        if ap is not None:
+            if not isinstance(ap, list) or len(ap) > 20:
+                raise _bad("allowedProfiles is a list of profile ids, or null.")
+            own = {str(p.get("id")) for p in _profiles_of(dev.get("userId"))}
+            ap = [str(x) for x in ap]
+            if any(x not in own for x in ap):
+                raise _bad("Those profiles don't belong to this device's account.")
+            ap = sorted(set(ap))
+        if ho is not None:                       # the list itself is stored by handoff.py (one source of truth)
+            try:
+                if ap is None:
+                    mode, pids = ho.device_set(dev)
+                    own = {str(p.get("id")) for p in _profiles_of(dev.get("userId"))}
+                    ho.set_device(dev["id"], "all", [x for x in pids if x not in own])
+                else:
+                    ho.set_device(dev["id"], "listed", ap)
+            except ValueError as e:
+                raise _bad(str(e))
+        lock_change = ap
     with _lock:
         d = _load()
         rec = dict(_rec(d, dev))
         rec["c"] = dev.get("created") or 0
         if "allowedProfiles" in body:
-            ap = body.get("allowedProfiles")
-            if ap is None:
-                rec.pop("allowedProfiles", None)
+            rec.pop("allowedProfiles", None)
+            if lock_change is None:
+                rec.pop("lockProfiles", None)
             else:
-                if not isinstance(ap, list) or len(ap) > 20:
-                    raise _bad("allowedProfiles is a list of profile ids, or null.")
-                own = {str(p.get("id")) for p in _profiles_of(dev.get("userId"))}
-                ap = [str(x) for x in ap]
-                if any(x not in own for x in ap):
-                    raise _bad("Those profiles don't belong to this device's account.")
-                rec["allowedProfiles"] = sorted(set(ap))
+                rec["lockProfiles"] = True
+                if ho is None:
+                    rec["allowedProfiles"] = lock_change
         for k in LIMIT_KEYS:
             if k in body:
                 if not isinstance(body.get(k), bool):
@@ -758,12 +857,15 @@ def _set_device(a, body):
                 else:
                     rec.pop(k, None)
         d["devices"][dev["id"]] = rec
+        _save()
+    lim = _norm_limits(rec, dev)
+    with _lock:
+        d = _load()
         key = "dev:%s:%s" % (dev["id"], dev.get("created") or 0)
         cur = d["current"].get(key)
-        lim = _norm_limits(rec)
-        if cur and lim["allowedProfiles"] is not None and cur not in lim["allowedProfiles"]:
+        if cur and lim["_usable"] is not None and cur not in lim["_usable"]:
             d["current"].pop(key, None)
-        _save()
+            _save()
     _log(a, "Device limits changed: %s" % (dev.get("name") or dev["id"]))
     return dict({"ok": True, "device": dev["id"]}, **device_summary(dev))
 

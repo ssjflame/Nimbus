@@ -153,6 +153,7 @@ def main():
         st, j = req(P, "/api/auth/setup", {"name": "Owner", "password": "correct horse", "serverName": "QA"})
         ok("setup", st == 200 and j.get("token"), (st, j))
         st, j = req(G, "/api/profiles"); p_local = j["profiles"][0]["id"]
+        req(P, "/api/handoff/settings", {"newDevices": "all"})   # roles only: paired devices see their profiles (default "ask" = none)
         toks, pids = {}, {}
         st, j = req(P, "/api/pair/start", {}); st, j = req(P, "/api/pair/claim", {"code": j["code"], "deviceName": "phone", "platform": "android"}, headers=LAN)
         toks["owner"] = j["token"]; pids["owner"] = p_local

@@ -1306,6 +1306,14 @@ Only the top two ranks, or this computer, may change a device's set:
 | `GET /api/handoff/devices` | `{devices:[{id,name,platform,userId,userName,mode,profiles,extra}], newDevices}` |
 | `POST /api/handoff/devices/<deviceId>` `{mode:"all"\|"listed", profiles:[pid]}` | the entry (`all` + profiles = extra profiles given to it) |
 | `POST /api/handoff/settings` `{newDevices:"all"\|"ask"}` | with `ask`, devices signed in from now on start `listed` and empty |
+
+**Default (since this change): `newDevices = "ask"`.** A device signed in or paired from now on starts with NO profiles and must be
+given one (hand-off code approved by a device that has it, an owner/admin, or this computer). On first start after the update every
+device that was already paired gets an explicit entry keeping exactly what it could use, so nothing changes for existing devices.
+A device whose list already holds every profile of its account (a new person's first device holds all zero of them) may create a
+profile; a device still waiting for one can't. This computer is unaffected. An owner/admin can choose `all` again in settings
+(stored as an explicit choice); env `NIMBUS_NEW_DEVICES=all` sets the default for a fresh data folder. Clients that sign in and get
+`profiles: []` should show "Add a profile to this device" / "Bring my profile" / (when allowed) "Create a new profile".
 | `GET /api/handoff/me` | `{device:{id,mode}\|null, profiles:[…usable here], canApprove, canManage}` |
 
 **Hand-off ("add my profile to this device").**
