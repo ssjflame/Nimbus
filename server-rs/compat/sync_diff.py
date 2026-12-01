@@ -65,7 +65,7 @@ try:
     base = int(time.time() * 1000) - 3 * 3600 * 1000
     tick = [0]
     def ts():
-        tick[0] += rnd.choice([1, 1, 250, 1000, 5000]); return base + tick[0]
+        tick[0] += rnd.choice([50, 50, 250, 1000, 5000]); return base + tick[0]   # 50 ms apart: a clock-corrected push lands a few ms off, which must not reorder anything
     videos = [f"movies/F{i}/f{i}.mkv" for i in range(6)]
     titles = [f"tmdb:movie:{i}" for i in range(8)]
     lids = ["mylist", "la", "lb", "lc"]
