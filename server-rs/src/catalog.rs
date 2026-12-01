@@ -12,8 +12,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 mod art;
+mod available;
 mod details;
 mod filter;
+mod img;
+mod recs;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CErr {
@@ -1368,6 +1371,120 @@ fn err_json(e: &CErr) -> Value {
         CErr::NotFound => json!({"error": "TMDB doesn't know that title", "rows": [], "results": []}),
         CErr::Msg(m) => json!({"error": m, "rows": [], "results": []}),
     }
+}
+
+/// Run `f` over every item on up to `workers` threads; results come back in the items' order.
+pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], workers: usize, f: &(dyn Fn(&T) -> R + Sync)) -> Vec<R> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let out: Mutex<Vec<Option<R>>> = Mutex::new((0..items.len()).map(|_| None).collect());
+    std::thread::scope(|s| {
+        for _ in 0..workers.min(items.len()) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if i >= items.len() {
+                    break;
+                }
+                let r = f(&items[i]);
+                out.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(r);
+            });
+        }
+    });
+    out.into_inner().unwrap_or_else(|e| e.into_inner()).into_iter().flatten().collect()
+}
+
+fn all_digits(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
+}
+
+/// The profile the request is about (?p=), which must exist.
+fn recs_pid(c: &crate::routes::Ctx) -> Result<String, String> {
+    if !c.p.is_empty() && crate::state::load_profiles(&c.app.data).iter().any(|p| p.get("id").and_then(|v| v.as_str()) == Some(c.p.as_str())) {
+        Ok(c.p.clone())
+    } else {
+        Err("Unknown profile".into())
+    }
+}
+
+/// Everything this module answers (plugged in through routes.rs).
+pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
+    let cat = &c.app.cat;
+    if c.get() {
+        match c.path {
+            "/img" => return Some(cat.img_serve(c.req)),
+            "/api/recs" => {
+                // ratings-driven recommendations (per profile)
+                let pid = match recs_pid(c) {
+                    Ok(p) => p,
+                    Err(e) => return Some(Resp::error(400, &e)),
+                };
+                let ex: Vec<String> = c.q("exclude").split(',').filter(|x| !x.is_empty()).take(400).map(|x| x.to_string()).collect();
+                let row = c.q("row");
+                let row = if row.is_empty() { "for-you".to_string() } else { row };
+                let cs = c.q("count");
+                let count = match (if cs.is_empty() { "20" } else { cs.as_str() }).trim().parse::<i64>() {
+                    Ok(n) => n.clamp(1, 40) as usize,
+                    Err(_) => return Some(Resp::error(400, &format!("invalid literal for int() with base 10: '{}'", cs))),
+                };
+                return Some(match cat.recommend(&pid, &row, count, &ex, &c.app.lib.scan()) {
+                    Ok(v) => Resp::json(&v, 200),
+                    Err(recs::RErr::Bad(m)) => Resp::error(400, &m),
+                    Err(recs::RErr::C(CErr::NoKey)) => Resp::json(&json!({"error": "no_key", "items": []}), 200),
+                    Err(recs::RErr::C(CErr::Offline)) => Resp::json(&json!({"error": "offline", "offline": true, "items": []}), 200),
+                    Err(recs::RErr::C(e)) => Resp::error(500, gs(&err_json(&e), "error")),
+                });
+            }
+            "/api/recs/profile" => {
+                return Some(match recs_pid(c) {
+                    Ok(pid) => Resp::json(&cat.recs_profile_summary(&pid, &c.app.lib.scan()), 200),
+                    Err(e) => Resp::error(400, &e),
+                });
+            }
+            "/api/catalog/available-rows" => {
+                let cap = c.q("own");
+                let recommend = c.q("recommend") != "0";
+                let mut rpt = c.q("perTitle"); // "Allowed rows per movie/show" (0 = unlimited)
+                if rpt.is_empty() && !c.p.is_empty() && recommend {
+                    // default: the profile's Recommendations setting
+                    rpt = match recs_pid(c) {
+                        Ok(pid) => match cat.recs_settings(&pid).get("ownRowsPerTitle") {
+                            Some(Value::String(s)) if s == "all" => "0".to_string(),
+                            Some(Value::Number(n)) => n.as_i64().unwrap_or(2).to_string(),
+                            Some(Value::String(s)) if s.trim().parse::<i64>().is_ok() => s.trim().to_string(),
+                            _ => "2".to_string(),
+                        },
+                        Err(_) => "2".to_string(),
+                    };
+                }
+                let own_cap = if all_digits(&cap) { cap.parse::<usize>().unwrap_or(0) } else { 0 };
+                let per_title = if all_digits(&rpt) { rpt.parse::<usize>().unwrap_or(10).min(10) } else { 0 };
+                let exclude: Vec<String> = c.q("exclude").split(',').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect();
+                let page = c.q("page");
+                let mut v = cat.available_rows(if page.is_empty() { "home" } else { page.as_str() }, own_cap, &exclude, recommend, per_title, &c.app.lib.scan());
+                v["ratingPending"] = json!(cat.meta_pending());
+                v["artPending"] = json!(cat.art_pending());
+                return Some(Resp::json(&v, 200));
+            }
+            _ => {}
+        }
+        return route(cat, c.req, &|| c.app.lib.scan(), c.can_manage && c.local());
+    }
+    if c.post() && matches!(c.path, "/api/recs/rate" | "/api/recs/settings" | "/api/recs/feedback") {
+        let body = match c.body(100_000) {
+            Ok(b) => b,
+            Err(e) => return Some(Resp::error(400, &e)),
+        };
+        let pid = match recs_pid(c) {
+            Ok(p) => p,
+            Err(e) => return Some(Resp::error(400, &e)),
+        };
+        let r = match c.path {
+            "/api/recs/rate" => cat.recs_rate(&pid, &body),
+            "/api/recs/settings" => cat.recs_set_settings(&pid, &body).map(|s| json!({"ok": true, "settings": s})),
+            _ => cat.recs_feedback(&pid, &body),
+        };
+        return Some(crate::routes::ok_json(r));
+    }
+    None
 }
 
 /// The catalogue's GET endpoints. None = not one of ours.
