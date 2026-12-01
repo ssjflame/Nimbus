@@ -96,7 +96,7 @@ enum BridgeScripts {
         var raw = e ? e.video : t.video;
         return {
           id: path, path: path,
-          url: raw && raw.indexOf("/media/") === 0 ? abs(raw) : mediaUrl(path),
+          url: raw && (raw.indexOf("/media/") === 0 || raw.indexOf("/linked/") === 0) ? abs(raw) : mediaUrl(path),
           title: t.title || "",
           subtitle: e ? ("S" + e.season + ":E" + e.episode + (e.title ? " “" + e.title + "”" : "")) : (t.year ? String(t.year) : ""),
           season: e ? e.season : null, episode: e ? e.episode : null, episodeTitle: e ? (e.title || null) : null,
@@ -130,7 +130,9 @@ enum BridgeScripts {
         return { action: "play", v: 1, titleId: t.id, title: t.title || "", type: t.type, start: start, current: current, items: items,
                  backdrop: abs(t.backdrop || null), logo: abs(t.logo || null), subStyle: subStyleNow(),
                  audioPrefs: (window.NimbusLang && window.NimbusLang.bridgePrefs(t)) || null,
-                 themeAccent: (window.NimbusTheme && window.NimbusTheme.accentHex) || null };
+                 themeAccent: (window.NimbusTheme && window.NimbusTheme.accentHex) || null,
+                 versions: t.type === "movie" ? (t.versions || []).filter(function (v) { return v && v.videoPath && v.online !== false; })
+                   .map(function (v) { return { path: v.videoPath, label: v.label || v.quality || "Version", selected: v.videoPath === t.videoPath }; }) : [] };
       }
       var orig = window.openPlayer;
       if (typeof orig !== "function") return;

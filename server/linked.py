@@ -781,14 +781,24 @@ def _invalidate():
         pass
 
 
+_misses = {}           # peer id -> polls in a row without an answer
+_polls = [0]
+
+
 def refresh(pid=None):
     was = {p["id"]: online(p["id"]) for p in peers()}
+    if not pid:
+        _polls[0] += 1
     for p in peers():
         if pid and p["id"] != pid:
             continue
         if p.get("status") not in ("active", "pending-out"):
             continue
+        miss = _misses.get(p["id"], 0)
+        if not pid and miss > 5 and _polls[0] % min(2 ** (miss - 5), 20):
+            continue                      # a device that stays off is asked less and less often (at most every 20 polls)
         r = _hello(p)
+        _misses[p["id"]] = 0 if r else min(miss + 1, 12)
         if r is None and time.time() - (p.get("added") or 0) > 20:   # the other side unlinked (or declined)
             _forget(p["id"])
     if any(was.get(p["id"]) != online(p["id"]) for p in peers()):
@@ -1375,6 +1385,50 @@ def status():
             "reachable": bool(my_urls()[:-1]) or bool(os.environ.get("NIMBUS_LINK_URLS"))}
 
 
+def selftest():
+    """Why can't the other device see this one? Plain checks, each with what to do about it."""
+    checks = []
+
+    def add(key, ok, title, fix=""):
+        checks.append({"key": key, "ok": bool(ok), "title": title, "fix": "" if ok else fix})
+
+    rem = _ctx["remote"]
+    try:
+        lan_on = bool(rem.settings().get("lan")) or rem.settings().get("mode") in ("tailscale", "portforward")
+    except Exception:
+        lan_on = False
+    urls = [u for u in my_urls() if not re.match(r"https?://(127\.|localhost|\[::1\])", u)]
+    add("lan", lan_on or bool(urls), "This device accepts connections from your home Wi-Fi",
+        "Turn on “Also allow devices on my home Wi-Fi” under Remote access (linking does this for you when you ask for a code).")
+    add("address", bool(urls), "This device has an address other devices can use" + ((": " + urls[0]) if urls else ""),
+        "Connect this device to your Wi-Fi or network cable. If it is connected, quit and reopen Nimbus.")
+    tool = "dns-sd" if shutil.which("dns-sd") else "avahi-browse" if shutil.which("avahi-browse") else ""
+    add("discovery", bool(tool), "This device can look for others on the network",
+        "This system has no network-discovery tool. Link with a code instead and paste the link shown under it.")
+    seen_self = None
+    if tool and urls:
+        try:
+            found = _mdns()
+            ports = {urllib.parse.urlsplit(u).port for u in urls}
+            seen_self = any(urllib.parse.urlsplit(f).port in ports for f in found)
+        except Exception:
+            seen_self = False
+        add("announce", seen_self, "This device is announcing itself on the network",
+            "Your Mac's firewall may be blocking Nimbus: System Settings → Network → Firewall → Options → allow incoming "
+            "connections for Nimbus (and Python). Then quit and reopen Nimbus.")
+    others = nearby(wait=True)
+    add("others", bool(others) or bool(peers()), "Another Nimbus device is visible" + ((": " + ", ".join(o["name"] for o in others[:3])) if others else ""),
+        "Open Nimbus on the other device and check both are on the same Wi-Fi (not a guest network, and not one on mobile "
+        "data or a VPN). Some routers stop devices seeing each other (“client isolation”): link with a code and paste the "
+        "link shown under it, or use Tailscale.")
+    off = [p for p in peers("active") if not online(p["id"])]
+    if peers("active"):
+        add("peers", not off, "Linked devices are answering",
+            "%s %s not answering. Check it is switched on with Nimbus open; its films stay listed and come back by themselves."
+            % (", ".join(p.get("name") or "A device" for p in off[:3]), "is" if len(off) == 1 else "are"))
+    return {"ok": all(c["ok"] for c in checks), "checks": checks}
+
+
 # ---------------------------------------------------------------- HTTP: before sign-in is checked
 def _send(h, obj, code=200):
     body = json.dumps(obj).encode("utf-8")
@@ -1827,6 +1881,9 @@ def _user_api(h, method, path, url):
                 return True
             if path == "/api/link/sharing":
                 h.send_json(sharing_view())
+                return True
+            if path == "/api/link/selftest":
+                h.send_json(selftest())
                 return True
             h.send_error_json(404, "Unknown endpoint")
             return True

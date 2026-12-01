@@ -34,6 +34,13 @@ struct PlayItem: Hashable {
     let subtitles: [SubtitleFile]
 }
 
+/// One copy of a film when linked devices hold it more than once ("4K · Mac", "720p · NAS").
+struct VersionOption: Hashable {
+    let path: String        // that copy's video path (what the page switches to)
+    let label: String
+    let selected: Bool      // the copy this request plays
+}
+
 /// The bridge "play" message (see BRIDGE.md).
 struct PlayRequest {
     let titleId: String
@@ -49,6 +56,8 @@ struct PlayRequest {
     var audioPrefs: AudioPrefs
     /// Nimbus theme accent from the page ("#5ab8ff"), if the page sends one; nil = default cloud blue.
     let themeAccentHex: String?
+    /// Other copies of this film on linked devices (empty unless there are at least two).
+    var versions: [VersionOption] = []
 
     init?(message m: [String: Any], baseURL: URL) {
         func url(_ any: Any?) -> URL? {
@@ -118,5 +127,11 @@ struct PlayRequest {
         self.subStyle = m["subStyle"] as? [String: Any]
         self.audioPrefs = AudioPrefs(m["audioPrefs"] as? [String: Any])
         self.themeAccentHex = (m["themeAccent"] as? String) ?? ((m["theme"] as? [String: Any])?["accent"] as? String)
+        let rawVersions = (m["versions"] as? [[String: Any]]) ?? []
+        let parsed: [VersionOption] = rawVersions.compactMap { v in
+            guard let p = v["path"] as? String, !p.isEmpty else { return nil }
+            return VersionOption(path: p, label: (v["label"] as? String) ?? "Version", selected: (v["selected"] as? Bool) ?? false)
+        }
+        self.versions = parsed.count > 1 ? parsed : []
     }
 }

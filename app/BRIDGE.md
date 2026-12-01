@@ -154,3 +154,10 @@ What the app does in client mode:
 - **Player**: mpv streams `/media/…` and `/api/stream/…` with `Authorization: Bearer <token>` (`http-header-fields`),
   starts at the server's `lanDefault` / `remoteDefault` quality depending on the address in use, and never tries to
   open files by path.
+
+
+### Versions (linked devices)
+The `play` message may carry `versions: [{path, label, selected}]` for a film that linked devices hold more than
+once. The Quality tab lists them above the conversion sizes. Picking one calls
+`NimbusLinked.playVersion(titleId, path)` in the page, which saves the position (shared between copies) and sends a
+new `play` message for that copy. Item URLs may start with `/linked/<device>/media/…` as well as `/media/…`.

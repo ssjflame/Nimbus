@@ -12,6 +12,7 @@
   const state = { path: null, quality: "original", session: null, audio: null, burn: null };
 
   function player() { return typeof P !== "undefined" ? P : null; }
+  function versions() { const p = player(); return p && p.t && !p.ep && window.NimbusLinked && window.NimbusLinked.versionsOf ? window.NimbusLinked.versionsOf(p.t) : []; }
 
   // q: a quality id. extra: {audio: index} / {burn: index | null} to change the sound track or draw a picture subtitle
   // (both mean converting: the stream starts again at the same position).
@@ -48,6 +49,23 @@
     menu.dataset.kind = "quality";
     menu.className = "pl-menu open";
     menu.innerHTML = `<h4>Quality</h4><div class="q-note">Loading…</div>`;
+    // Versions = the same film on linked devices (linked.js). Picking one plays THAT file; "Convert to" below
+    // shrinks whichever version is playing.
+    const vers = versions(), title = p.t;
+    const verHtml = vers.length > 1 ? `<h4>Version</h4>` + vers.map((v, i) =>
+      `<button class="${v.videoPath === p.path ? "on" : ""}" data-ver="${i}"><span>${esc(v.label || v.quality || "Version")}</span><small class="q-detail">${v.here ? "the copy on this device" : "plays that copy"}</small></button>`).join("") : "";
+    const pickVersion = (e) => {
+      const b = e.target.closest("[data-ver]"); if (!b) return false;
+      menu.className = "pl-menu";
+      const v = vers[+b.dataset.ver];
+      if (v && v.videoPath !== p.path) window.NimbusLinked.playVersion(title.id, v.videoPath);
+      return true;
+    };
+    if (!nativeHls()) {        // this browser can't play converted streams: versions only
+      menu.innerHTML = verHtml + `<div class="q-note">Each version is a separate copy of the film. Your place is kept when you switch.</div>`;
+      menu.onclick = pickVersion;
+      return;
+    }
     let j;
     try { j = await fetch("/api/stream/qualities?video=" + encodeURIComponent(p.path), { cache: "no-store" }).then((r) => r.json()); }
     catch (e) { j = { options: [] }; }
@@ -55,7 +73,7 @@
     const cur = state.path === p.path ? state.quality : "original";
     const same = state.path === p.path, pics = j.pictureSubtitles || [], sounds = j.audioTracks || [];
     const burn = same ? state.burn : null, snd = same && state.audio != null ? state.audio : 0;
-    menu.innerHTML = `<h4>Quality</h4>` + (j.options || []).map((o) =>
+    menu.innerHTML = verHtml + `<h4>${verHtml ? "Convert to" : "Quality"}</h4>` + (j.options || []).map((o) =>
       `<button class="${o.id === cur ? "on" : ""}" data-q="${esc(o.id)}"><span>${esc(o.label)}</span><small class="q-detail">${esc(o.id === "auto" ? "changes with your connection as you watch" : o.detail || "")}</small></button>`).join("")
       + (pics.length && j.canConvert !== false ? `<h4>Picture subtitles</h4><button class="${burn == null ? "on" : ""}" data-burn="off"><span>Off</span></button>`
         + pics.map((s) => `<button class="${burn === s.index ? "on" : ""}" data-burn="${s.index}"><span>${esc(s.label)}</span><small class="q-detail">drawn into the picture</small></button>`).join("") : "")
@@ -63,6 +81,7 @@
         + sounds.map((s) => `<button class="${snd === s.index ? "on" : ""}" data-snd="${s.index}"><span>${esc(s.label)}</span></button>`).join("") : "")
       + `<div class="q-note">${j.canConvert === false ? "Install ffmpeg on the server to convert while streaming." : "Smaller sizes are converted by the server as you watch. Your file is never changed."}</div>`;
     menu.onclick = (e) => {
+      if (pickVersion(e)) return;
       const b = e.target.closest("[data-q],[data-burn],[data-snd]"); if (!b) return;
       menu.className = "pl-menu";
       const conv = cur === "original" ? "1080p" : cur;       // these two need a converted stream
@@ -75,6 +94,7 @@
   function addButton() {
     const speed = document.querySelector('#player .pl-btn[data-a="speed"]');
     if (!speed || speed.parentNode.querySelector(".pl-quality-btn")) return;
+    if (!nativeHls() && versions().length < 2) return;      // nothing to choose in this browser
     const b = document.createElement("button");
     b.className = "pl-btn pl-quality-btn"; b.type = "button"; b.title = "Quality"; b.innerHTML = ICON;
     b.addEventListener("click", (e) => { e.stopPropagation(); openMenu(b); });
@@ -83,7 +103,7 @@
   }
 
   function watch() {
-    if (!nativeHls() || window.NimbusApp) return;   // the Mac app plays in its own native player
+    if (window.NimbusApp) return;   // the Mac app plays in its own native player
     const root = document.getElementById("player") || document.body;
     new MutationObserver(addButton).observe(root, { childList: true, subtree: true });
     addButton();

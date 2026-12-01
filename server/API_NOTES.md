@@ -1115,3 +1115,29 @@ embedded server (the Rust core) and a partial wake lock + Wi-Fi lock ONLY while 
 to start it after a reboot when the user ticked "Start sharing when the phone starts"; a battery-optimisation exemption
 request explained in plain words; "Only share while charging / on Wi-Fi" switches; and the same `/api/presence` data for
 its notification. TV boxes: same service, default "Don't store downloads here", no wake locks needed (always powered).
+
+## Linked devices: round 2 (linked.py, linkpake.py)
+
+- **Linking never sends the key in the clear.** `POST /api/link/claim` is two steps (SPAKE2 over the RFC 3526
+  2048-bit group, standard library only): `{v:2, peer, x}` → `{v:2, peer, y, hid, enc, tag, mac}`, then
+  `{v:2, hid, mac}` → `{ok}`. One open code at a time; every step 1 counts as a try (5 per code).
+  `POST /api/link/request` (Link click on the home network) is `{v:2, peer, x}` → `{v:2, peer, status, y}`:
+  plain Diffie-Hellman, so both owners are shown the same 4-digit `check` number (`peers[].check`,
+  `requests[].check` in `/api/link/status`) unless someone is tampering in between. Old-style bodies get
+  `400 {update:true}`.
+- **Re-keying:** `POST /api/link/rekey {id}` (owner) and automatically every 30 days. The previous key is honoured
+  for 7 hours (open tickets, a lost answer). Signed peer route: `POST /api/link/rekey {x}` → `{y, mac}`.
+- **Threat model, honestly:** a listener on the network learns nothing that lets them sign requests. Someone who can
+  alter traffic gets a handful of guesses at a 6-digit code, or is caught by the check number. Plain-HTTP traffic
+  between devices on the home network is signed, not encrypted (titles and video are visible on that network).
+- **Parental controls** apply to `/linked/<device>/media|subs/...`, `/linked/<device>/api/thumb?...`, forwarded
+  calls (`/api/mediainfo?id=linked:...`), `POST /api/stream/start {video: "linked:..."}` and
+  `GET /api/link/play` (no ticket for a title the profile can't open). Unknown linked paths fail closed.
+- **Versions share one watch position.** Progress stays keyed by video path (sync keys unchanged); the page writes
+  an update to every version's path of that film and reads the newest. Clients that keep their own state (Android)
+  should do the same: write `progress/<path>` for each `versions[].videoPath`, read the newest by `at`.
+- **Player:** the play message to the Mac app carries `versions: [{path, label, selected}]`; the app asks the page
+  to switch with `NimbusLinked.playVersion(titleId, path)`. The web player's Quality menu has a "Version" section
+  above "Convert to".
+- `GET /api/link/selftest` (owner): `{ok, checks: [{key, ok, title, fix}]}` for "Can't see your other device?".
+- `GET /api/link/hidden` + `POST /api/link/unhide` are for every signed-in person (Account page → Hidden from my library).

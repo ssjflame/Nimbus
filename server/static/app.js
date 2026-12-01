@@ -139,7 +139,34 @@ addEventListener("pagehide", () => { if (P.video) saveProgress(); flushState(tru
 document.addEventListener("visibilitychange", () => { if (document.hidden) { if (P.video) saveProgress(); flushState(true); } });
 
 const progressAll = () => STATE.progress;
-const getProg = (path) => STATE.progress[path];
+/* Versions of one film (the same title on linked devices) share ONE watch position: reads take the newest entry
+   among the versions, writes go to every version's path. Entries stay keyed by file path, so sync, the Mac player
+   and phones need no change. */
+const VER_SIBS = new Map();        // video path -> every version's path of that film (only when there are 2+)
+function rebuildVersions() {
+  VER_SIBS.clear();
+  for (const t of LIB) {
+    const ps = (t.versions || []).map((v) => v.videoPath).filter(Boolean);
+    if (ps.length > 1) ps.forEach((p) => VER_SIBS.set(p, ps));
+  }
+}
+function newestProg(paths) { let best; for (const p of paths) { const e = STATE.progress[p]; if (e && (!best || (e.at || 0) > (best.at || 0))) best = e; } return best; }
+const getProg = (path) => { const sib = VER_SIBS.get(path); return sib ? newestProg(sib) : STATE.progress[path]; };
+function putProg(path, entry) {    // -> the patch to queue
+  const patch = {};
+  for (const p of VER_SIBS.get(path) || [path]) { STATE.progress[p] = entry; patch[p] = entry; }
+  return patch;
+}
+function shareVersionProgress() {  // progress saved before two copies were known to be the same film: level it up once
+  const patch = {}, seen = new Set();
+  for (const sib of VER_SIBS.values()) {
+    if (seen.has(sib[0])) continue;
+    seen.add(sib[0]);
+    const best = newestProg(sib);
+    if (best) for (const p of sib) if (STATE.progress[p] !== best && JSON.stringify(STATE.progress[p]) !== JSON.stringify(best)) { STATE.progress[p] = best; patch[p] = best; }
+  }
+  if (Object.keys(patch).length) queueState({ progress: patch });
+}
 /* ---- "finished" rules (Netflix-like). Stopping during the credits counts as watched:
    - at/after the detected credits start (/api/markers, cached per file), else
    - films: within the last 8 min AND ≥ 92% in;  episodes: within the last 2.5 min AND ≥ 94% in
@@ -174,13 +201,12 @@ function lazyCredits(path, titleId) {   // near the end with no markers cached: 
 }
 function markDone(path, d, titleId, at) {
   const entry = { t: 0, d: d || 0, at: at || Date.now(), title: titleId, done: true, completedAt: Date.now() };
-  STATE.progress[path] = entry;
-  queueState({ progress: { [path]: entry } });
+  queueState({ progress: putProg(path, entry) });
   return entry;
 }
 function setProg(path, t, d, titleId) {
   if (!d || !isFinite(d)) return;
-  const prev = STATE.progress[path];
+  const prev = getProg(path);
   if (reachedEnd(path, t, d, isEpisodePath(path, titleId))) {
     if (prev && prev.done && Date.now() - (prev.completedAt || 0) < 60000) return;   // already counted (credits still rolling)
     markDone(path, d, titleId);
@@ -189,11 +215,10 @@ function setProg(path, t, d, titleId) {
   // rewatching a finished title keeps its watched mark until it's finished again
   const entry = { t, d, at: Date.now(), title: titleId };
   if (prev && (prev.watched || prev.done)) entry.watched = true;
-  STATE.progress[path] = entry;
-  queueState({ progress: { [path]: entry } });
+  queueState({ progress: putProg(path, entry) });
   if (t / d >= 0.85) lazyCredits(path, titleId);
 }
-const isWatched = (path) => { const p = STATE.progress[path]; return !!(p && (p.done || p.watched)); };
+const isWatched = (path) => { const p = getProg(path); return !!(p && (p.done || p.watched)); };
 function setWatched(paths, titleId, on) {
   const patch = {};
   for (const path of paths) {
@@ -204,7 +229,7 @@ function setWatched(paths, titleId, on) {
   }
   if (Object.keys(patch).length) queueState({ progress: patch });
 }
-function titlePaths(t) { return t.type === "show" ? (t.episodes || []).map((e) => e.videoPath).filter(Boolean) : [t.videoPath].filter(Boolean); }
+function titlePaths(t) { return t.type === "show" ? (t.episodes || []).map((e) => e.videoPath).filter(Boolean) : (VER_SIBS.get(t.videoPath) || [t.videoPath]).filter(Boolean); }
 function removeFromContinue(t) {   // hides it from the row without touching watched marks; new progress brings it back
   const patch = {};
   for (const path of titlePaths(t)) { const p = STATE.progress[path]; if (p && !p.dismissed) { const e = { ...p, dismissed: true }; STATE.progress[path] = e; patch[path] = e; } }
@@ -270,7 +295,8 @@ async function loadLibrary() {
   const r = await fetch("/api/library", { cache: "no-store" });
   const j = await r.json();
   LIB = j.titles || [];
-  if (PROFILE) { try { sweepFinished(); } catch {} }
+  rebuildVersions();
+  if (PROFILE) { try { sweepFinished(); shareVersionProgress(); } catch {} }
   TMDB = !!j.tmdb;
   CAN_MANAGE = !!j.canManage && !window.NimbusAccount?.isMember();   // members only watch (account.js)
   if (CAN_MANAGE && j.version !== APP_VERSION) showRestartBanner();
@@ -5952,7 +5978,7 @@ async function selectProfile(p, quiet) {
   for (const k of ["progress", "likes", "plays"]) STATE[k] = STATE[k] || {};
   STATE.mylist = STATE.mylist || [];
   STATE.lists = Array.isArray(STATE.lists) ? STATE.lists : [];
-  try { sweepFinished(); } catch (e) { console.warn("sweep", e); }
+  try { sweepFinished(); shareVersionProgress(); } catch (e) { console.warn("sweep", e); }
   $(".avatar").innerHTML = avatarSVG(p);
   window.NimbusAccount?.paint(p);   // "kids" bubble by the logo (account.js)
   $("#gate")?.classList.add("leaving");

@@ -46,6 +46,7 @@ window.NimbusLinked = (() => {
       <details class="lk-more"><summary>What this device shares</summary><div class="lk-sharing"></div></details>
       <details class="lk-more"><summary>Hidden from this library</summary><div class="lk-hidden"></div></details>
       <details class="lk-more"><summary>Downloads</summary><div class="lk-downloads"></div></details>
+      <details class="lk-more lk-help"><summary>Can't see your other device?</summary><div class="lk-selftest"></div></details>
     </section>`);
     const anchor = document.getElementById("remoteSettings") || body.querySelector(".set-card:last-of-type");
     if (anchor) anchor.after(card); else body.append(card);
@@ -179,7 +180,17 @@ window.NimbusLinked = (() => {
         tick(); codeTimer = setInterval(tick, 1000);
       } catch (e) { msg(e.message, true); }
     }
-    card.querySelectorAll(".lk-more").forEach((d, i) => d.addEventListener("toggle", () => { if (d.open) [paintSharing, paintHidden, () => st && paintDownloads(st)][i](); }));
+    async function paintSelftest() {
+      const box = q(".lk-selftest");
+      box.innerHTML = `<p class="set-sub">Checking this device…</p>`;
+      let v;
+      try { v = await api("selftest"); } catch (e) { box.textContent = e.message; return; }
+      box.innerHTML = `<ol>${v.checks.map((c) => `<li class="${c.ok ? "ok" : "bad"}">${c.ok ? "✓" : "✕"} ${esc(c.title)}${c.fix ? `<span class="lk-fix">${esc(c.fix)}</span>` : ""}</li>`).join("")}</ol>
+        <p class="set-sub">${v.ok ? "This device looks fine. Run the same check on the other device, or link with a code: it also works when the two can't see each other, if you paste the link shown under the code." : "Fix the lines marked ✕, then check again."}</p>
+        <button type="button" class="small-btn ghost" data-recheck>Check again</button>`;
+      box.querySelector("[data-recheck]").onclick = (e) => { e.stopPropagation(); paintSelftest(); };
+    }
+    card.querySelectorAll(".lk-more").forEach((d, i) => d.addEventListener("toggle", () => { if (d.open) [paintSharing, paintHidden, () => st && paintDownloads(st), paintSelftest][i](); }));
     refresh();
     timer = setInterval(() => { if (!card.isConnected) return clearInterval(timer); if (!document.hidden && !card.querySelector("select:focus, input:focus")) refresh(); }, 4000);
   }
@@ -187,6 +198,20 @@ window.NimbusLinked = (() => {
   /* ------------------------------------------------------------ title details: chip + ⋯ menu */
   const playable = (t) => (t.versions || t.sources || []).filter((s) => s.video && s.online !== false);
   const useVersion = (t, s) => { Object.assign(t, { video: s.video, videoPath: s.videoPath, subtitles: s.subtitles || [], native: s.native }); (t.versions || []).forEach((v) => (v.selected = v === s)); };
+  /* Switch the film that is playing (or about to play) to another copy, at the same position. Used by the web
+     player's Quality menu and by the Mac player's Quality tab (through the bridge). */
+  function playVersion(titleId, path) {
+    const t = typeof getAny === "function" ? getAny(titleId) : null;
+    const v = t && (t.versions || []).find((x) => x.videoPath === path);
+    if (!v || !v.video || v.online === false) { say("That version isn't reachable right now."); return false; }
+    let at;
+    try { if (typeof P !== "undefined" && P.video && P.t === t) { if (typeof saveProgress === "function") saveProgress(); at = P.video.currentTime || undefined; } } catch {}
+    useVersion(t, v);
+    if (typeof openPlayer === "function") openPlayer(t, null, at);
+    say(`Playing the ${v.label} version`);
+    return true;
+  }
+  const versionsOf = (t) => (t && t.type === "movie" ? (t.versions || []).filter((v) => v.video && v.online !== false) : []);
   function menuItem(t) {
     const out = [];
     if (String(t.id || "").startsWith("linked:")) out.push(`<button type="button" data-a="hidelinked">${(window.I && I.x) || ""}<span>Hide from my library</span></button>`);
@@ -296,5 +321,5 @@ window.NimbusLinked = (() => {
   }
   document.addEventListener("nimbus:account-rendered", (e) => mountAccount(e.detail && e.detail.root));
 
-  return { mountSettings, menuItem, decorateModal, handle, chooseTarget, mountAccount };
+  return { mountSettings, menuItem, decorateModal, handle, chooseTarget, mountAccount, playVersion, versionsOf };
 })();
