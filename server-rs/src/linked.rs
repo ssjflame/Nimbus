@@ -1088,7 +1088,7 @@ pub fn merge(mut val: Value) -> Value {
             }
             if home["type"] == "movie" {
                 if !truthy(home.get("sources")) {
-                    home["sources"] = if truthy(home.get("video")) { json!([src(home, "local", &me_name)]) } else { json!([]) };
+                    home["sources"] = if truthy(home.get("video")) { json!([src(home, "local", &me_name, true)]) } else { json!([]) };
                 }
                 let s = src(&pt, &pid, &pname, on);
                 if let Some(a) = home["sources"].as_array_mut() {
