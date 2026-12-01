@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 
-KINDS = ("watch", "download", "add", "request")
+KINDS = ("watch", "download", "add", "request", "security")
 MAX_EVENTS = 40000          # compacted back to KEEP_EVENTS when the file grows past this
 KEEP_EVENTS = 30000
 WATCH_DEDUPE = 30 * 60      # the same person re-opening the same video within 30 min is one "watched" line

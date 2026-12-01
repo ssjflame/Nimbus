@@ -7637,6 +7637,7 @@ import recs as nimbus_recs
 import sync as nimbus_sync
 import remote as nimbus_remote
 import vpnguard as nimbus_vpn  # noqa: E402  (VPN check before downloads)
+import limits as nimbus_limits   # profile PINs, trusted devices, per-device limits
 import parental as nimbus_parental   # parental controls: rating limits, allow/block lists, profile PINs
 import activity as nimbus_activity   # who watched / downloaded / added / requested what
 
@@ -7876,6 +7877,7 @@ def _acct_check_pw(uid, pw):
 
 
 nimbus_parental.init(DATA)
+nimbus_limits.init(DATA, accounts=accounts, parental=nimbus_parental, activity=nimbus_activity, load_profiles=load_profiles)
 nimbus_activity.init(DATA)
 nimbus_parental.wire(
     meta_cached=lambda kind, tid: meta_cached(kind, tid), fetch_meta=lambda kind, tid: fetch_meta(kind, tid),
@@ -8160,6 +8162,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_DELETE(self):   # the accounts API, plus removing a profile picture
+        if nimbus_limits.pre(self):   # profile PINs, trusted devices, per-device limits (limits.py)
+            return
         if accounts.gate(self):
             return
         m_av = re.fullmatch(r"/api/profiles/(p\d{1,12})/avatar", urllib.parse.urlparse(self.path).path)
@@ -8185,6 +8189,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if linked.pre(self):      # linked servers (linked.py): a peer's signed request, or a link handshake
+            return
+        if nimbus_limits.pre(self):   # profile PINs, trusted devices, per-device limits (limits.py)
             return
         if accounts.gate(self):   # accounts API, or "sign in first" once an owner exists
             return
@@ -8654,6 +8660,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         if linked.pre(self):      # linked servers (linked.py)
             return
+        if nimbus_limits.pre(self):   # profile PINs, trusted devices, per-device limits (limits.py)
+            return
         if accounts.gate(self):
             return
         if nimbus_parental.handle(self):
@@ -8886,6 +8894,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 res_ = profile_action(body, owner)
                 if body.get("action") == "delete":
                     nimbus_parental.forget_profile(body.get("id"))
+                    nimbus_limits.forget_profile(body.get("id"))
                 return self.send_json(res_)
             if path == "/api/state":
                 if n > 2_000_000:

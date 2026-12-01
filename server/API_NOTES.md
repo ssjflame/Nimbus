@@ -1149,3 +1149,52 @@ its notification. TV boxes: same service, default "Don't store downloads here", 
   above "Convert to".
 - `GET /api/link/selftest` (owner): `{ok, checks: [{key, ok, title, fix}]}` for "Can't see your other device?".
 - `GET /api/link/hidden` + `POST /api/link/unhide` are for every signed-in person (Account page → Hidden from my library).
+
+## Profile PINs, trusted devices, device limits (limits.py)
+All under `/api/limits/*` (JSON, signed-in user or this computer; nothing here needs `?p=`). "Admin-level" = owner or the
+role just under it (coowner today, "admin" after perm2's 3-role migration). Device key = the signed-in device, or
+"this computer" (local).
+Two different PINs exist — don't mix them up in UI:
+- **Profile PIN** (this module): needed to OPEN a profile on a device. Any profile may have one. 4–8 digits.
+- Parental **exit PIN** (parental.py, unchanged): needed to LEAVE a restricted / kids profile.
+
+Enforcement (server-side, every request): a request naming a profile (`?p=` or `X-Nimbus-Profile`) is refused unless
+this device has that profile open, when the profile has a PIN or needs one. Refusals are `403` with
+`{error, pin: "required" | "setup-required", profile}`; device-limit refusals carry `{error, limit: "profile" | "update" | "settings" | "kids"}`
+or `{profile: "choose"}` (a limited device that hasn't opened a profile yet). Trusted devices skip PIN prompts.
+- `GET  /api/limits/state` -> `{device: {id|null, local, trusted, limits: {allowedProfiles: [pid]|null, noUpdate, noSettings, kidsDevice}},
+  profiles: [{id, name, kids, hasPin, pinRequired, needsSetup, open, allowed}], current: pid|null,
+  settings: {requirePinForAdmins}, canSetLimits: bool}`  (profiles = the caller's own, `allowed:false` ones are hidden by device limits)
+- `POST /api/limits/open {profile, pin?}` -> `{ok, profile, expires}` (grant lasts 12 h, per device; also becomes the device's current profile).
+  Errors: `403 {pin:"required"}` (no/empty pin sent), `403 {pin:"wrong", triesLeft}`, `429 {retryAfter}` (5 wrong / 5 min per device+profile),
+  `403 {pin:"setup-required"}` (admin-level account's profile without a PIN, opened on a device that isn't trusted / this computer),
+  `403 {limit:"profile"|"kids"}`.
+- `POST /api/limits/close {profile?}` -> `{ok}` (lock again on this device; no profile = all).
+- `POST /api/limits/pin {profile, pin, currentPin?, password?}` set / change (own profile). Needs `currentPin` when one exists, else the
+  account `password`; this computer may set a FIRST pin without either. `pin: ""` or `null` removes it (same proof needed;
+  refused `409 {pin:"required-for-admins"}` for admin-level accounts while `requirePinForAdmins` is on). Setting a PIN opens the profile on this device.
+- `POST /api/limits/pin/reset {profile, password?}` forgot it: the account holder with their account `password` (own profile), or an
+  admin-level user for any profile of a strictly lower-ranked account (no password). Removes the PIN.
+- `POST /api/limits/trust {device?, trusted}` "this is my personal device — don't ask here". Only from an already-trusted device or this
+  computer; target = one of the caller's own devices (`device` omitted = this computer itself, only from this computer).
+- `GET  /api/limits/devices` -> `{devices: [{id, userId, userName, name, platform, lastSeen, trusted, limited, limits}]}` (admin-level: every device; others: their own).
+- `POST /api/limits/device {device, allowedProfiles?: [pid]|null, noUpdate?, noSettings?, kidsDevice?}` admin-level ONLY, never from a device that
+  itself has limits. `allowedProfiles` must be profiles of the device's account. Effective rights = account rights ∩ device limits:
+  `noUpdate` -> can_manage / can_delete / Prowlarr all false on that device; `noSettings` -> no server settings, users, devices, passwords
+  or limits changes from it; `kidsDevice` -> only kids profiles; a limited device must open a profile first and every request is then
+  treated as that profile (parental limits apply).
+- `GET /api/limits/settings` -> `{requirePinForAdmins}`; `POST /api/limits/settings {requirePinForAdmins, password, iUnderstand: true}`
+  (admin-level, not from a limited device; turning it off needs the account password AND `iUnderstand:true`; written to the activity log).
+- Rollout: devices that were already signed in when this feature first ran are marked trusted automatically (nobody gets locked out by
+  the update). Devices paired afterwards are not. Old clients that don't know `pin:"setup-required"` just see the 403 `error` text.
+- **Clients that implement this flow MUST send `X-Nimbus-Caps: pins` on every request.** Without it the server does not answer
+  `setup-required` (older apps keep working until a PIN is actually set; a set PIN is enforced for every client). The owner can force
+  it for all clients with `POST /api/limits/settings {strictPinSetup: true}`. `GET /api/limits/settings` returns both switches.
+- Rights on limited devices: other modules ask `limits.device_allows(handler, "update" | "settings")`; every `accounts.can_*()` is
+  already wrapped (can_admin -> settings, the rest -> update), so new granular checks named `can_*` in accounts.py are covered
+  automatically - anything else must call device_allows itself.
+- `/api/devices` items also carry `trusted`, `limited`, `limits`.
+- UI flow for clients: after sign-in call `GET /api/limits/state`; when picking a profile call `POST /api/limits/open`; on `pin:"required"`
+  show the PIN pad; on `setup-required` show "Set a PIN for this profile" (POST /api/limits/pin with the account password). Any other
+  endpoint answering `403 {pin:…}` means the 12 h grant ran out: prompt and retry.
+- Data: `DATA/limits.json` (0600). Activity kind `security` records PIN / limit / rule changes. Tests: `qa-pins/pins_test.py`, `unit_test.py`.
