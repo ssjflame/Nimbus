@@ -103,6 +103,8 @@ jobs:
             kill -0 $APP || { echo "::error::$1: the app is not running"; tail -40 "$D/app.out"; return 1; }
             sleep 12
             import -window root "shots/desktop_linux_$1.png" || true
+            # the page must have reached the app through the bridge (window.webkit.messageHandlers.nimbus → Rust)
+            grep -q "bridge: hello from http://127.0.0.1:$PORT" "$D/logs/desktop.log" || { echo "::error::$1: the page never reached the app's bridge"; cat "$D/logs/desktop.log"; return 1; }
             xwininfo -root -tree | grep -i nimbus | head -5 || true
             pkill -f "^$BIN" 2>/dev/null || true
             kill $APP 2>/dev/null || true
@@ -265,6 +267,7 @@ jobs:
             $bmp.Save("shots\desktop_windows.png")
           } catch { Write-Host "no screenshot: $_" }
           Copy-Item "$d\desktop-state.json" shots\state_windows.json -ErrorAction SilentlyContinue
+          if (-not (Select-String -Path "$d\logs\desktop.log" -Pattern "bridge: hello from http://127.0.0.1" -Quiet)) { Write-Host "::error::the page never reached the app's bridge"; Get-Content "$d\logs\desktop.log"; Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; exit 1 }
           Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
           Get-Process nimbus-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
