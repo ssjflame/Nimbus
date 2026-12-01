@@ -123,6 +123,7 @@ pub fn dispatch(c: &Ctx) -> Option<Resp> {
         .or_else(|| crate::subs::endpoints(c))
         .or_else(|| crate::sync::endpoints(c))
         .or_else(|| crate::titlerequests::route(c.app, c.req, c.a))
+        .or_else(|| crate::tidy::endpoints(c))
         .or_else(|| crate::titles::endpoints(c))
         .or_else(|| crate::transcode::endpoints(c))
         .or_else(|| crate::vpnguard::endpoints(c))

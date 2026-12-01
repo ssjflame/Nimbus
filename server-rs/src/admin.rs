@@ -226,7 +226,8 @@ fn folder_action(c: &Ctx, body: &Value) -> Result<Value, String> {
         let row = rows.iter().find(|f| f["id"] == json!(rid)).cloned().unwrap_or(json!({}));
         let st = json!({"status": row.get("status").cloned().unwrap_or(json!("ok")), "count": row.get("count").cloned().unwrap_or(json!(0)),
                         "error": row.get("error").cloned().unwrap_or(json!(""))});
-        return Ok(json!({"ok": true, "id": rid, "count": st["count"], "status": st, "job": null, "folders": rows}));
+        let job = crate::tidy::folder_tidy(c, &rid);
+        return Ok(json!({"ok": true, "id": rid, "count": st["count"], "status": st, "job": job, "folders": folder_rows(c)}));
     }
     let rid = body.get("id").cloned().unwrap_or(Value::Null);
     if rid == json!("main") {
@@ -237,7 +238,8 @@ fn folder_action(c: &Ctx, body: &Value) -> Result<Value, String> {
         }
         if act == "rescan" {
             c.app.lib.invalidate();
-            return Ok(json!({"ok": true, "job": null, "folders": folder_rows(c)}));
+            let job = crate::tidy::folder_tidy(c, "main");
+            return Ok(json!({"ok": true, "job": job, "folders": folder_rows(c)}));
         }
         return Err("The main library can't be removed".into());
     }
@@ -266,7 +268,8 @@ fn folder_action(c: &Ctx, body: &Value) -> Result<Value, String> {
         }
         "rescan" => {
             c.app.lib.invalidate();
-            Ok(json!({"ok": true, "job": null, "folders": folder_rows(c)}))
+            let job = crate::tidy::folder_tidy(c, &py_str(Some(&rid)));
+            Ok(json!({"ok": true, "job": job, "folders": folder_rows(c)}))
         }
         _ => Err("Unknown action".into()),
     }
