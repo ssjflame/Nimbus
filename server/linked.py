@@ -1381,6 +1381,13 @@ def route(h, url, path):
         return False
     try:
         if path.startswith(URL_PREFIX):
+            a = getattr(h, "auth", None)     # the sign-in gate only knows /media and /subs: hold linked files to the same rule
+            if a is not None and getattr(a, "active", False) and not getattr(a, "user", None) and not getattr(a, "local", False):
+                h.send_response(401)
+                h.send_header("WWW-Authenticate", 'Bearer realm="nimbus"')
+                h.send_header("Content-Length", "0")
+                h.end_headers()
+                return True
             pid, _, rest = path[len(URL_PREFIX):].partition("/")
             return _proxy(h, pid, "/" + rest, url.query, method)
         if path.startswith("/api/link/"):
@@ -1837,7 +1844,7 @@ def targets(h):
 def send_grab(h, body):
     pid = str(body.get("target") or "")
     if not any(t["id"] == pid for t in targets(h)["targets"]) or pid == "local":
-        raise PermissionError("You can't save downloads to that device.")
+        raise ValueError("You can't save downloads to that device. Its owner has to allow you by name first.")
     peer = _peer(pid)
     out = {"user": _user_name(h), "title": str(body.get("title") or "")[:200]}
     if isinstance(body.get("magnet"), str) and body["magnet"]:
