@@ -188,6 +188,12 @@ fn cap(caps: &Value, k: &str, default: bool) -> bool {
 
 /// The Python server's play_plan. `audio`: the ?audio= text when given.
 pub fn play_plan(app: &crate::App, video_rel: &str, caps: &Value, audio: Option<&str>, pref_lang: Option<&str>, force_transcode: bool) -> Result<Value, String> {
+    play_plan_opts(app, video_rel, caps, audio, pref_lang, force_transcode, false)
+}
+
+/// force_stream (?mse=1): never answer "direct", so a web player that switches quality without stopping can keep one
+/// MediaSource for the whole film (the original is then remuxed, video copied).
+pub fn play_plan_opts(app: &crate::App, video_rel: &str, caps: &Value, audio: Option<&str>, pref_lang: Option<&str>, force_transcode: bool, force_stream: bool) -> Result<Value, String> {
     let f = match app.lib.resolve(video_rel) {
         Some(f) if crate::library::is_video(&f) => f,
         _ => return Err("Unknown video".into()),
@@ -289,7 +295,7 @@ pub fn play_plan(app: &crate::App, video_rel: &str, caps: &Value, audio: Option<
     base.insert("audio".into(), json!(audio_list));
     base.insert("audioIdx".into(), json!(ai));
     base.insert("embeddedSubs".into(), json!(subs));
-    if native_container && v_ok && a_ok && ai == first_audio && !force_transcode {
+    if native_container && v_ok && a_ok && ai == first_audio && !force_transcode && !force_stream {
         base.insert("mode".into(), json!("direct"));
         return Ok(Value::Object(base));
     }
@@ -732,7 +738,7 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
         };
         let qs = crate::util::parse_qs(c.query, false);
         let first = |k: &str| qs.get(k).and_then(|v| v.first()).map(|x| x.as_str());
-        return Some(match play_plan(c.app, first("v").unwrap_or(""), &caps, first("audio"), first("lang"), first("vt") == Some("1")) {
+        return Some(match play_plan_opts(c.app, first("v").unwrap_or(""), &caps, first("audio"), first("lang"), first("vt") == Some("1"), first("mse") == Some("1")) {
             Ok(mut plan) => {
                 crate::markers::prefetch(c.app, first("v").unwrap_or(""));
                 let peer_local = matches!(c.req.peer.as_str(), "127.0.0.1" | "::1" | "::ffff:127.0.0.1") && !c.req.has_header("tailscale-funnel-request") && !c.req.has_header("x-forwarded-for");

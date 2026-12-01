@@ -5418,7 +5418,7 @@ def default_audio(p, pref_lang=None):
     return 0
 
 
-def play_plan(video_rel, caps, audio=None, pref_lang=None, force_transcode=False, _prefetch=True):
+def play_plan(video_rel, caps, audio=None, pref_lang=None, force_transcode=False, _prefetch=True, force_stream=False):
     f = lib_path(video_rel)
     if not inside_lib(f) or not is_video(f):
         raise ValueError("Unknown video")
@@ -5448,7 +5448,7 @@ def play_plan(video_rel, caps, audio=None, pref_lang=None, force_transcode=False
                                "path": f"embedded/{video_rel}#{sb['index']}", "offset": sub_offsets().get(f"embedded/{video_rel}#{sb['index']}", 0),
                                "scale": sub_scales().get(f"embedded/{video_rel}#{sb['index']}", 1.0),
                                "embedded": True} for sb in p["subs"] if sb["text"]])
-    if native_container and v_ok and a_ok and ai == first_audio and not force_transcode:
+    if native_container and v_ok and a_ok and ai == first_audio and not force_transcode and not force_stream:
         base["mode"] = "direct"
         return base
     vcopy = bool(v_ok) and not force_transcode
@@ -5459,8 +5459,21 @@ def play_plan(video_rel, caps, audio=None, pref_lang=None, force_transcode=False
     return base
 
 
-def ffmpeg_stream_cmd(f, start, audio_idx, vcopy, acopy, p):
+# Web players without HLS (Chrome, Edge, the Windows/Linux app) shrink a film through this fMP4 stream instead:
+# /api/stream?q=<size>. size -> (max width, hardware bitrate, hardware max, x264 crf, x264 max, x264 buffer, audio kbit/s)
+STREAM_SIZES = {
+    "1080p": (1920, "7M", "9M", "21", "9M", "18M", "192k"),
+    "720p": (1280, "3M", "3500k", "23", "3500k", "7M", "160k"),
+    "480p": (854, "1100k", "1400k", "24", "1400k", "2800k", "128k"),
+    "saver": (1280, "1200k", "1400k", "27", "1400k", "2800k", "96k"),
+}
+
+
+def ffmpeg_stream_cmd(f, start, audio_idx, vcopy, acopy, p, size=None):
     v = p.get("video") or {}
+    w, hb, hm, crf, sm, sb, ab = STREAM_SIZES.get(size) or STREAM_SIZES["1080p"]
+    if size in STREAM_SIZES:
+        vcopy = False
     cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin"]
     if start > 0.0005:
         cmd += ["-ss", f"{start:.6f}"]
@@ -5472,14 +5485,14 @@ def ffmpeg_stream_cmd(f, start, audio_idx, vcopy, acopy, p):
         if v.get("codec") == "hevc":
             cmd += ["-tag:v", "hvc1"]
     else:
-        vf = "scale='min(1920,iw)':-2,format=yuv420p"
+        vf = "scale='min(%d,iw)':-2,format=yuv420p" % w
         if HW_ENCODER:
-            cmd += ["-vf", vf, "-c:v", HW_ENCODER, "-b:v", "7M", "-maxrate", "9M", "-profile:v", "high", "-allow_sw", "1", "-g", "48"]
+            cmd += ["-vf", vf, "-c:v", HW_ENCODER, "-b:v", hb, "-maxrate", hm, "-profile:v", "high", "-allow_sw", "1", "-g", "48"]
         else:
-            cmd += ["-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-maxrate", "9M", "-bufsize", "18M",
+            cmd += ["-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", crf, "-maxrate", sm, "-bufsize", sb,
                     "-profile:v", "high", "-level", "4.1", "-g", "48", "-keyint_min", "24"]
     if audio_idx is not None:
-        cmd += ["-c:a", "copy"] if acopy else ["-c:a", "aac", "-ac", "2", "-b:a", "192k"]
+        cmd += ["-c:a", "copy"] if acopy and size not in STREAM_SIZES else ["-c:a", "aac", "-ac", "2", "-b:a", ab]
     cmd += ["-sn", "-dn", "-map_metadata", "-1", "-f", "mp4",
             "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "2000000", "pipe:1"]
     return cmd
@@ -8126,7 +8139,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if audio_idx is not None:
             audio_idx = max(0, min(audio_idx, len(p["audio"]) - 1))
         sid = re.sub(r"[^a-zA-Z0-9]", "", qs.get("sid", ""))[:40] or "x"
-        vcopy = qs.get("vc") == "1"
+        size = qs.get("q") if qs.get("q") in STREAM_SIZES else None
+        vcopy = qs.get("vc") == "1" and size is None
         real_start = start
         if vcopy and p.get("video") and start > 0.3:
             # copied video can only start on a keyframe: restart there (cached lookup over a short window).
@@ -8134,7 +8148,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             k = keyframe_before(f, start, p)
             real_start = k if k is not None else start
         # seek a hair past the keyframe so the demuxer lands exactly on it; output time 0 == real_start
-        cmd = ffmpeg_stream_cmd(f, real_start + (0.001 if vcopy and real_start > 0 else 0), audio_idx, vcopy, qs.get("ac") == "1", p)
+        cmd = ffmpeg_stream_cmd(f, real_start + (0.001 if vcopy and real_start > 0 else 0), audio_idx, vcopy, qs.get("ac") == "1", p, size)
         stop_stream(sid)
         with _streams_lock:
             while len(_streams) >= MAX_STREAMS:  # too many viewers/tabs - stop the oldest
@@ -8641,7 +8655,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
                 caps = json.loads(qs.get("caps") or "{}")
                 try:
-                    plan = play_plan(qs.get("v", ""), caps, qs.get("audio"), qs.get("lang"), qs.get("vt") == "1")
+                    plan = play_plan(qs.get("v", ""), caps, qs.get("audio"), qs.get("lang"), qs.get("vt") == "1",
+                                     force_stream=qs.get("mse") == "1")   # ?mse=1: one MediaSource, quality switches without stopping
                     if self.is_local_host():
                         # the native app on this Mac opens the file itself (mpv: instant seeks, no HTTP in between)
                         plan["localPath"] = str(lib_path(qs.get("v", "")))
