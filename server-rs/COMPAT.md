@@ -13,7 +13,7 @@
 | Gates only | `/api/library/sizes`, `/api/browse`, `GET /api/prowlarr/config` | who-may-call rules ported and tested; Prowlarr search itself is not |
 | Two-factor sign-in, sign-in notices | `/api/auth/2fa*`, `/api/auth/notices*` | not started |
 | Remote access (HTTPS, fingerprint, port mapping, candidate urls) | `/api/remote/*` | not started |
-| Sync | `/api/sync` | not started |
+| Sync | `/api/sync` | **ported** — `compat/sync_http.py` 15/15, and `compat/sync_diff.py` sends the same random mix of web writes and device pushes to the Python and the Rust server (5 seeds × 400 steps, about 1,150 comparisons each) with every answer, pull and state equal. The Python server's pure-function tests (`sync_unit.py`) can't run against a binary; the differential test stands in for them |
 | TMDB catalogue, art, search, details, recommendations | `/api/catalog*`, `/api/art`, `/api/recs`, … | not started |
 | Prowlarr, requests, parental controls, activity | | not started |
 | ffmpeg: thumbnails, streaming conversion, shrinking | | not started |
