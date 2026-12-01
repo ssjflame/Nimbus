@@ -4,7 +4,8 @@
 # Every 20 s it pulls the latest code. When android/ or server-rs/ changed (or the tools on this Mac changed, e.g. the
 # Android SDK finished installing, or the last build failed and something is new) it builds them and writes the output
 # to .buildlogs/ in this folder. After a good Android build it installs the app on a phone connected over USB, opens it,
-# and saves a screenshot and the error log. It only ever runs the fixed commands below.
+# and saves a screenshot and the error log. It also notes which VPN this Mac has (read-only) in .buildlogs/vpn.txt.
+# It only ever runs the fixed commands below.
 cd "$(dirname "$0")/.." || exit 1
 ROOT="$PWD"; LOGS="$ROOT/.buildlogs"; mkdir -p "$LOGS"; APP_ID="app.nimbus.android"
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
@@ -137,7 +138,38 @@ build_rust() {
   rc=$?; echo "exit=$rc head=$(git rev-parse --short HEAD) at=$(date '+%H:%M:%S')" > "$LOGS/rust.result"
   status "server-rs: exit $rc (build folder $(target_gb) GB, $(free_gb) GB free)"
 }
-tools; status "build loop started"; LAST=""; FIRST=1; SIG="$(toolsig)"; ARC=1; SELF=$(cksum < "$0")
+# VPN facts for the download guard (read-only; changes nothing on this Mac). Written once when the loop starts and
+# again whenever a new word is put in .buildlogs/vpn.request. Values that could be secrets are never printed.
+vpn_diag() {
+  { echo "time: $(date)"; echo "macOS: $(sw_vers -productVersion 2>/dev/null)"
+    echo "=== scutil --nc list"; scutil --nc list 2>&1
+    echo "=== scutil --nwi"; scutil --nwi 2>&1
+    echo "=== route -n get 1.1.1.1"; route -n get 1.1.1.1 2>&1
+    echo "=== route -n get default"; route -n get default 2>&1
+    echo "=== netstat -rn -f inet (first 40)"; netstat -rn -f inet 2>&1 | head -40
+    echo "=== ifconfig -l"; ifconfig -l 2>&1
+    echo "=== tunnel interfaces (addresses only)"
+    for i in $(ifconfig -l 2>/dev/null); do case "$i" in utun*|ipsec*|ppp*|tun*|tap*|wg*)
+      echo "$i: $(ifconfig "$i" 2>/dev/null | grep -E 'flags=|inet ' | sed -E 's/^[[:space:]]+//' | tr '\n' ' ')";; esac; done
+    echo "=== VPN apps in /Applications"; ls /Applications 2>/dev/null | grep -i -E "vpn|proton|mullvad|nord|wireguard|tailscale|surfshark|express|windscribe"
+    echo "=== VPN processes"; ps -axo comm 2>/dev/null | grep -i -E "vpn|proton|mullvad|nord|wireguard|tailscale" | grep -v grep | sed -E 's#.*/##' | sort | uniq -c
+    echo "=== system extensions"; systemextensionsctl list 2>/dev/null | grep -i -E "vpn|proton|wireguard|mullvad|nord"
+    echo "=== ProtonVPN settings (names of connect/start/kill-switch keys; long values hidden)"
+    defaults read ch.protonvpn.mac 2>/dev/null | grep -i -E "connect|kill|start" | head -20 | sed -E 's/= *"?[A-Za-z0-9+\/=_-]{24,}"?;/= <hidden>;/'
+    echo "=== Nimbus /api/vpn/status"
+    for port in $(lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | grep -i -E "^python|^Python" | grep -E '127\.0\.0\.1|\*|localhost' | sed -E 's/.*:([0-9]+) \(LISTEN\).*/\1/' | sort -u | head -6); do
+      r=$(curl -s --max-time 5 "http://127.0.0.1:$port/api/vpn/status" 2>/dev/null)
+      case "$r" in *active*) echo "port $port: $r";; esac
+    done
+  } > "$LOGS/vpn.txt" 2>&1
+}
+vpn_check() {
+  [ -f "$LOGS/vpn.request" ] || return
+  want=$(cat "$LOGS/vpn.request" 2>/dev/null); [ -n "$want" ] || return
+  [ "$want" = "$(cat "$LOGS/vpn.done" 2>/dev/null)" ] && return
+  echo "$want" > "$LOGS/vpn.done"; vpn_diag; status "vpn: facts saved"
+}
+tools; vpn_diag; status "build loop started"; LAST=""; FIRST=1; SIG="$(toolsig)"; ARC=1; SELF=$(cksum < "$0")
 while true; do
   git fetch -q origin main 2>/dev/null
   NEW=$(git rev-parse origin/main 2>/dev/null)
@@ -160,5 +192,6 @@ while true; do
     [ -d server-rs ] && build_rust
   fi
   tour_check
+  vpn_check
   sleep 20
 done
