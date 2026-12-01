@@ -1,0 +1,73 @@
+name: Build server-rs (experimental Rust server)
+
+on:
+  push:
+    branches: [main]
+    paths: ["server-rs/**", ".github/workflows/build-server-rs.yml"]
+  pull_request:
+    paths: ["server-rs/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: server-rs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server-rs
+      - name: Build
+        run: cargo build --release 2>&1 | tee build.log
+      - name: Unit tests
+        run: cargo test --release
+      - name: Clippy (report only)
+        continue-on-error: true
+        run: cargo clippy --release 2>&1 | tail -n 60
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compatibility tests (the Python server's own HTTP tests, run against the Rust binary)
+        run: |
+          pip install --quiet opencv-python-headless numpy
+          cd compat
+          NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 acct_tests.py 2>&1 | tee ../compat.log
+      - name: Show the server log when something failed
+        if: failure()
+        run: tail -n 80 compat/env/acct/qa_server.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nimbus-server-linux-x86_64
+          path: |
+            server-rs/target/release/nimbus-server
+            server-rs/compat.log
+          if-no-files-found: ignore
+
+  macos:
+    runs-on: macos-latest
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: server-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server-rs
+      - run: cargo build --release
+      - run: cargo test --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nimbus-server-macos-arm64
+          path: server-rs/target/release/nimbus-server
