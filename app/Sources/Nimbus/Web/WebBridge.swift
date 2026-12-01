@@ -27,7 +27,10 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
             PlayerWindowManager.shared.open(request, bridge: self)
         case "openExternal":
-            if let s = msg["url"] as? String, let url = URL(string: s) { NSWorkspace.shared.open(url) }
+            // Web links only — never file:// or another app's URL scheme.
+            if let s = msg["url"] as? String, let url = URL(string: s), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                NSWorkspace.shared.open(url)
+            }
         case "revealInFinder":
             if let p = msg["path"] as? String { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
         case "playback":
@@ -169,8 +172,15 @@ final class ScriptMessageProxy: NSObject, WKScriptMessageHandler {
     init(_ bridge: WebBridge) { self.bridge = bridge }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        // Only the Nimbus page itself may drive the app. `window.webkit.messageHandlers` also exists inside iframes
+        // (YouTube trailers), which must not be able to open players, Finder windows or URLs.
+        guard message.frameInfo.isMainFrame, Self.isLocal(message.frameInfo.securityOrigin.host) else { return }
         let body = message.body
         MainActor.assumeIsolated { bridge?.handle(body) }
+    }
+
+    static func isLocal(_ host: String) -> Bool {
+        host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
     }
 }
 
