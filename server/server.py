@@ -7856,8 +7856,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             super().log_message(fmt, *[_TOKEN_IN_URL.sub(r"\1t=…", a) if isinstance(a, str) else a for a in args])
 
     def end_headers(self):
-        # players pass the device token as ?t= on media URLs: never let a browser forward that URL as a Referer
-        self.send_header("Referrer-Policy", "no-referrer")
+        # players pass the device token as ?t= on media URLs: never let a browser forward such a URL as a Referer.
+        # (Only those answers: the page itself keeps the default policy, which YouTube trailer embeds need.)
+        if _TOKEN_IN_URL.search(getattr(self, "path", "") or ""):
+            self.send_header("Referrer-Policy", "no-referrer")
         super().end_headers()
 
     # ---- remote access (remote.py): header deadline for non-local peers, then who may come in from where

@@ -715,6 +715,31 @@ scrypt password hashes, devices with sha256 token hashes, pending invites, the s
 | `GET /api/pair/qr.svg?code=` | SVG QR of that link (built-in encoder, byte mode, level M) |
 | `POST /api/pair/claim` `{code,deviceName,platform}` | → `{token,user,device,server}`; 5 wrong codes kill live codes and lock the IP for 5 min |
 
+## Who may call what (role matrix) — enforced in `server.py`, tested route by route
+Before an owner account exists nothing below applies: the old rules hold (this computer manages, everyone on the network watches).
+Once accounts are on, every request is one of: **this computer** (loopback peer + `localhost` Host, acts as the owner),
+a **signed-in device** (owner > coowner > admin > member, plus per-user switches), or **nobody** (401; from the internet
+over plain http: 403 for everything, even the open routes).
+
+| Level | Who | Guard | Routes |
+|---|---|---|---|
+| open | anyone who can reach the server | — | `GET /`, static files, `GET /api/status` (no paths), `GET /api/ping`, `/api/auth/*` (sign-in, setup state), `POST /api/pair/claim`, `GET /img` (public TMDB / fanart artwork only) |
+| user | any signed-in account | accounts gate (+ `?p=` must be one of the caller's own profiles) | `/api/library`, `/api/catalog/*`, `/api/art*`, `/api/genres`, `/api/franchises*`, `/api/library/filter`, `/api/ratings`, `/api/recs*`, `/api/profiles` (own), `/api/state`, `/api/lists`, `/api/sync`, `/api/play`, `/api/stream`, `/media/*`, `/subs/*`, `/api/subtrack`, `/api/subs/list`, `/api/subs/syncstatus`, `/api/subs/config` (GET: booleans), `/api/fanart/config` (GET: booleans), `/api/thumb`, `/api/epthumb`, `/api/mediainfo`, `/api/media-info` (no ffmpeg path), `/api/markers` (GET), `/api/markers/status`, `/api/markers/prefetch`, `/api/bars`, `/api/bars/playing`, `/api/shows/missing`, `/api/folders` (GET: names only), `/api/tidy/status` (empty for non-managers), `POST /api/subs/autosync`, `POST /api/subs/offset` (shared timing fix), `/api/devices`, `/api/pair/start`, `/api/auth/2fa*`, `/api/auth/notices*` |
+| add | `canAddToServer` (owner, co-owner, admin by default; switchable per user) | `can_manage()` / `can_use_prowlarr()` | `/api/library/sizes`, `/api/folders` (GET with paths), `/api/prowlarr/search`, `/api/prowlarr/episode`, `/api/prowlarr/complete`, `/api/prowlarr/grab`, `GET /api/prowlarr/config`, `GET /api/prowlarr/indexers`, `/api/subs/search`, `/api/subs/download`, `/api/subs/auto`, `/api/subs/delete`, `/api/tidy`, `/api/tidy/apply`, `/api/tidy/undo`, `/api/tidy/search`, `/api/titles`, `/api/titles/update`, `/api/episodes`, `/api/episodes/tmdb`, `/api/tmdb`, `/api/upload`, `/api/autothumb`, `/api/art/pin`, `POST /api/markers` |
+| delete | `canDeleteFromServer` (owner, co-owner by default) **and** add | `can_delete()` | `POST /api/library/delete` |
+| admin | owner / co-owner only (never switchable) | `can_admin()` | `/api/config` (API keys), `POST /api/subs/config`, `POST /api/fanart/config`, `POST /api/prowlarr/config`, `POST /api/prowlarr/indexers`, `POST /api/folders`, `/api/browse` (server file browser), `/api/tidy/config`, `/api/encode/*`, `/api/backup`, `/api/backups`, `/api/backup/import`, `/api/remote/status`, `/api/users*`, `/api/status` extras (`dataDir`, `configPath`) |
+| this computer | the server machine itself, as owner / co-owner | `is_this_computer()` + `can_admin()` | `POST /api/remote/*` (settings, cert, automap, publicip, test), `POST /api/reveal` (Show in Finder) |
+
+- `GET /api/library` carries `canManage` (add), `canAdmin`, `canDelete` so the page can hide what the caller can't use.
+- Device tokens: `Authorization: Bearer`, the `nimbus_token` cookie (HttpOnly, SameSite=Lax, `Secure` over https), or `?t=`
+  on GET/HEAD only (players). Answers to `?t=` URLs send `Referrer-Policy: no-referrer` (the page keeps the default, which trailer embeds need); `--verbose` logs print `t=…`, never the token.
+- Backups: `accounts.json` + `security.json` (password hashes, paired devices, two-factor secrets) are included only with
+  `?keys=1` ("Include accounts & API keys"). Restoring one reloads accounts at once; profiles left without an owner go to the owner.
+  The HTTPS certificate is not in backups: a restored server on a new machine gets a new fingerprint (pair again).
+- Tests: `/home/claude/qa-harden/roles_matrix.py` (every route × owner / co-owner / admin / member / switched permissions /
+  nobody on the LAN / nobody from the internet over http and https; it fails when `server.py` gains a route with no row)
+  and `e2e_accounts.py` (pair → browse → stream → sync → refused → backups → logs).
+
 ## Sync for other devices (sync.py) — per profile, `?p=<profile id>`
 
 For the phone app or a second computer: pull what changed, push what was queued offline. The profile's state file
@@ -793,7 +818,7 @@ Settings live in `config.json` → `remote: {mode: off|tailscale|portforward, la
   Non-loopback peers get a 20 s header deadline and a 300 s stall timeout; extra listeners cap at 200 connections.
 - Discovery: `_nimbus._tcp` announced with the system tool (`dns-sd` on macOS, `avahi-publish` on Linux) while a non-loopback
   listener exists. TXT: `id, name, v, tls=<https port>, fp=<first 16 hex of fingerprint>, http=<plain port>`.
-## Bulk delete (libdelete.py) — host only (`can_manage`; owner/admin once accounts land)
+## Bulk delete (libdelete.py) — `can_manage` + `canDeleteFromServer` (see the role matrix)
 Always two steps: ask for the plan, show it, then send it back with the typed phrase.
 - `GET /api/library/sizes` → `{sizes: {<title id>: {bytes, files: {<videoPath>: bytes}|null, remote}}}` (cached 20 s; for the Select totals).
 - `POST /api/library/delete {scope: "server", items, dryRun?: true}` → the plan (nothing is touched; `dryRun` defaults to true):
