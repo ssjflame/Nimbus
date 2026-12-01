@@ -2660,6 +2660,7 @@ async function renderPage(hash) {
     case "movies": renderBrowse(app, "movie"); break;
     case "new": renderNew(app); break;
     case "mylist": renderMyList(app); break;
+    case "ratings": if (window.NimbusRatings) window.NimbusRatings.renderPage(app); else renderBrowse(app, null); break;
     case "search": renderSearch(app, params.get("q") || ""); break;
     case "downloads": renderDownloads(app); break;
     case "browse": renderRowPage(app, params); break;
