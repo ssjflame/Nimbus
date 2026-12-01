@@ -674,13 +674,13 @@ private struct SubtitleFooter: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                Text("Style").font(.system(size: 13, weight: .semibold))
+                Text("Subtitle style").font(.system(size: 13, weight: .semibold))
                 PillSegment(options: SubtitleMode.allCases.map { ($0, $0.label) }, selection: model.subtitleMode,
                             accent: model.accent) { model.setSubtitleMode($0) }
                 Spacer(minLength: 0)
             }
-            .help(model.subtitleMode == .nimbus ? "Your Nimbus subtitle style, also on built-in tracks"
-                                                 : "Built-in tracks keep their own look and placement")
+            .help(model.subtitleMode == .nimbus ? "Your Nimbus subtitle style on every track"
+                                                 : "Styled tracks keep their own colours and font; Position still moves them")
             HStack(spacing: 8) {
                 Text("Position").font(.system(size: 13, weight: .semibold)).padding(.trailing, 4)
                 Text("Lower").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(0.6))

@@ -1,21 +1,24 @@
 import Foundation
 
-/// How subtitles look in the native player.
+/// How subtitles look in the native player ("Subtitle style" in the Subtitles tab).
 ///
-/// - `nimbus`: the user's Nimbus subtitle style (Settings → Subtitles on the web side, `STATE.prefs.subStyle`),
-///   or — if they never changed it — clean white text with a soft shadow near the bottom, like Netflix. Applied to
-///   embedded ASS tracks too (`sub-ass-override=force`), so a track's own yellow text / odd placement is replaced;
-///   explicit sign positions inside the track are still honoured.
-/// - `original`: embedded tracks keep their own fonts, colours and placement (best for heavily styled anime ASS).
+/// - `original` ("File's own", default): styled ASS tracks keep their own font, colour and outline (South Park's
+///   yellow), but the dialogue's height follows Nimbus placement and the Position slider (see `ASSHeader`).
+///   Plain text tracks (SRT/WebVTT) have no look of their own and use the Nimbus style either way.
+/// - `nimbus`: the user's Nimbus subtitle style everywhere (`sub-ass-override=force`); signs placed with
+///   explicit positions inside the track are still honoured.
 enum SubtitleMode: String, CaseIterable {
-    case nimbus, original
+    case original, nimbus
+
+    /// New key: "File's own" is the new default even for people who had the old "Nimbus" default stored.
+    private static let key = "subtitleStyleMode"
 
     static var current: SubtitleMode {
-        get { SubtitleMode(rawValue: UserDefaults.standard.string(forKey: "subtitleMode") ?? "") ?? .nimbus }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: "subtitleMode") }
+        get { SubtitleMode(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .original }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
     }
 
-    var label: String { self == .nimbus ? "Nimbus" : "Original" }
+    var label: String { self == .nimbus ? "Nimbus" : "File's own" }
 }
 
 /// The web player's subtitle style (same fields as `SUB_STYLE_DEFAULT` in static/app.js).
@@ -82,7 +85,8 @@ struct SubtitleStyle {
             ("sub-pos", "100"),
             ("sub-align-y", "bottom"),
             ("sub-ass-override", mode == .nimbus ? "force" : "scale"),   // refined per track once it's known
-            ("sub-ass-use-video-data", mode == .nimbus ? "none" : "all"),  // ditto (see SubtitlePlacement.trackOptions)
+            ("sub-ass-use-video-data", "none"),  // ditto (see SubtitlePlacement.trackOptions)
+            ("sub-ass-style-overrides", ""),     // set per ASS track in File's own mode (see ASSHeader)
             ("sub-margin-y", String(SubtitlePlacement.defaultMarginUnits)),
             ("sub-font", fontName),
             ("sub-font-size", String(format: "%.1f", 44 * size / 100)),
@@ -198,22 +202,38 @@ enum SubtitlePlacement {
         ["hdmv_pgs_subtitle", "pgssub", "dvd_subtitle", "dvdsub", "dvb_subtitle", "dvbsub", "xsub"].contains(codec.lowercased())
     }
 
+    static func isASS(codec: String) -> Bool { ["ass", "ssa"].contains(codec.lowercased()) }
+
+    /// Tracks titled as typesetting (signs & songs) are never re-placed: their lines belong where the file puts them.
+    static func isTypesetTitle(_ title: String?) -> Bool {
+        let t = (title ?? "").lowercased()
+        return ["sign", "song", "karaoke", "typeset"].contains { t.contains($0) }
+    }
+
     /// Per-track mpv options, applied whenever a track is picked (by us or by mpv).
-    /// - `sub-ass-override`: see `assOverride`.
-    /// - `sub-ass-use-video-data`: `none` for tracks drawn in our style. With `all` libass is told the video's
-    ///   storage size and pixel aspect; with the display-only bar crop (`video-crop`) those describe the UNcropped
-    ///   frame, so libass "corrects" for an aspect that isn't on screen — text is stretched sideways and its centre
-    ///   drifts right (Street Fighter: lines centred ~6 % right of the screen centre). Our own style doesn't need
-    ///   video data (square screen pixels, sizes from `sub-scale-by-window`), so turning it off keeps dialogue centred.
-    ///   Tracks keeping their own look (`scale`) keep `all` so typeset signs still line up with the picture.
-    /// - `sub-pos`: 100 (placement is `sub-margin-y`), except picture subtitles — see `bitmapSubPos`.
-    static func trackOptions(mode: SubtitleMode, codec: String, title: String?, bitmapSubPos: Double) -> [(String, String)] {
+    /// - `sub-ass-override`: see `assOverride` (`scale` keeps a styled track's look in File's own mode).
+    /// - `sub-ass-use-video-data`: `none` unless the track keeps its own look on an uncropped picture. With `all`
+    ///   libass is told the video's storage size and pixel aspect; with the display-only bar crop (`video-crop`)
+    ///   those describe the UNcropped frame, so libass "corrects" for an aspect that isn't on screen — text is
+    ///   stretched sideways and its centre drifts right (Street Fighter: ~6 % right of centre). Text in our style
+    ///   never needs video data, and with a crop active a styled track doesn't either (square pixels on screen).
+    static func trackOptions(mode: SubtitleMode, codec: String, title: String?, cropActive: Bool) -> [(String, String)] {
         let override = assOverride(mode: mode, codec: codec, title: title)
+        let ownLook = override != "force" && isASS(codec: codec)
         return [
             ("sub-ass-override", override),
-            ("sub-ass-use-video-data", override == "force" ? "none" : "all"),
-            ("sub-pos", isBitmap(codec: codec) ? String(format: "%.1f", bitmapSubPos) : "100"),
+            ("sub-ass-use-video-data", ownLook && !cropActive ? "all" : "none"),
         ]
+    }
+
+    /// `sub-pos` for a styled ASS track in File's own mode: mpv passes (100 − sub-pos) to libass as the "line
+    /// position", which lifts only ordinary bottom-aligned dialogue (no \pos/\move, not \an7-9) by that % of the
+    /// picture — signs stay put. Used for the live part of placement: the slider's "higher" half and the hop over
+    /// the control bar. "Lower" can't be done this way; it lowers the dialogue styles' MarginV (`ASSHeader`).
+    static func assSubPos(windowWidth w: Double, windowHeight h: Double, videoAspect: Double?,
+                          controlsVisible: Bool, controlBar: Double = controlBarPoints, userRaisePercent: Double) -> Double {
+        bitmapSubPos(windowWidth: w, windowHeight: h, videoAspect: videoAspect, controlsVisible: controlsVisible,
+                     controlBar: controlBar, userRaisePercent: max(0, userRaisePercent))
     }
 
     /// `sub-pos` for picture subtitles: 100 = where the disc put them; every point is 1 % of the picture height
@@ -228,5 +248,55 @@ enum SubtitlePlacement {
             if video.height > 0 { pos -= max(0, controlBar - video.bottomBar) / video.height * 100 }
         }
         return min(max(pos, 0), 150)
+    }
+}
+
+/// The header of an ASS track (mpv `sub-ass-extradata`): the script's PlayResY and its dialogue styles, so File's
+/// own mode can put dialogue at Nimbus height without touching colours/fonts (`sub-ass-style-overrides`).
+struct ASSHeader: Equatable {
+    var playResY: Double
+    /// Bottom-aligned styles that look like dialogue (not signs/songs/titles/karaoke).
+    var dialogueStyles: [String]
+
+    /// libass defaults: no PlayResY → 288 (or derived from PlayResX 4:3), as in ass_process_header.
+    static func parse(_ text: String) -> ASSHeader? {
+        guard text.contains("[") else { return nil }
+        var resX: Double?, resY: Double?
+        var format: [String] = []
+        var styles: [String] = []
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            let lower = line.lowercased()
+            if lower.hasPrefix("playresx:") { resX = Double(line.dropFirst(9).trimmingCharacters(in: .whitespaces)) }
+            else if lower.hasPrefix("playresy:") { resY = Double(line.dropFirst(9).trimmingCharacters(in: .whitespaces)) }
+            else if lower.hasPrefix("format:"), format.isEmpty || styles.isEmpty, lower.contains("alignment") {
+                format = line.dropFirst(7).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            } else if lower.hasPrefix("style:"), !format.isEmpty {
+                let fields = line.dropFirst(6).split(separator: ",", omittingEmptySubsequences: false)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                guard fields.count >= format.count,
+                      let ni = format.firstIndex(of: "name"), let ai = format.firstIndex(of: "alignment") else { continue }
+                let name = fields[ni]
+                let align = Int(fields[ai]) ?? 2
+                if [1, 2, 3].contains(align), isDialogue(name), !name.contains("="), !name.isEmpty { styles.append(name) }
+            }
+        }
+        var y = resY ?? 0
+        if y <= 0 { y = (resX ?? 0) > 0 ? (resX! == 1280 ? 1024 : resX! * 3 / 4) : 288 }
+        return ASSHeader(playResY: y, dialogueStyles: styles)
+    }
+
+    static func isDialogue(_ name: String) -> Bool {
+        let n = name.lowercased()
+        if ["sign", "song", "karaoke", "typeset", "lyric", "romaji", "kanji", "title", "logo", "eyecatch"].contains(where: { n.contains($0) }) { return false }
+        let words = Set(n.split(whereSeparator: { !$0.isLetter }).map(String.init))
+        return words.isDisjoint(with: ["op", "ed", "kfx", "kara", "ts", "note", "notes", "insert", "card", "sfx", "tl"])
+    }
+
+    /// `sub-ass-style-overrides` value: each dialogue style's MarginV set to `fraction` of the picture height
+    /// (6.5 % = Nimbus default; the slider's "lower" half reduces it). Alignment, colours, fonts untouched.
+    func styleOverrides(fraction: Double) -> String {
+        let mv = Int((playResY * min(max(fraction, 0.005), 0.45)).rounded())
+        return dialogueStyles.map { "\($0).MarginV=\(mv)" }.joined(separator: ",")
     }
 }
