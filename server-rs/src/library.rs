@@ -1548,7 +1548,7 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
             lib["ratingPending"] = json!(pending);
             lib["canManage"] = json!(can_manage);
             // server settings (owner / co-owner once accounts exist) and deleting from the library
-            lib["canAdmin"] = json!(if a.active { crate::accounts::rank(a.user.as_ref()) >= 2 } else { can_manage });
+            lib["canAdmin"] = json!(if a.active { a.can("settings") } else { can_manage }); // accounts.py can_admin: perms["settings"] (device limits apply)
             lib["canDelete"] = json!(if a.active { a.can("delete") } else { can_manage });
             lib["version"] = json!(crate::APP_VERSION);
             lib["online"] = json!(true);
