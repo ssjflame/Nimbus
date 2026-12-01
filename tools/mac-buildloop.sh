@@ -106,6 +106,7 @@ build_android() {
   if low_disk "android"; then return; fi
   status "android: building $(git rev-parse --short HEAD)"
   [ -d "$ANDROID_HOME" ] && printf 'sdk.dir=%s\n' "$ANDROID_HOME" > android/local.properties
+  tools/fetch-p2p-libs.sh > "$LOGS/p2p-libs.txt" 2>&1     # "connect from anywhere" library, built by CI
   ( cd android && { [ -x ./gradlew ] && ./gradlew --console=plain assembleDebug || gradle --console=plain assembleDebug; } ) > "$LOGS/android.log" 2>&1
   ARC=$?; echo "exit=$ARC head=$(git rev-parse --short HEAD) at=$(date '+%H:%M:%S')" > "$LOGS/android.result"
   if [ $ARC -eq 0 ] && adb devices 2>/dev/null | sed 1d | grep -q 'device$'; then

@@ -21,3 +21,5 @@ __pycache__/
 *.log
 .DS_Store
 .buildlogs/
+# zero-setup remote access library for the Android app (tools/fetch-p2p-libs.sh puts it here)
+android/app/src/main/jniLibs/
