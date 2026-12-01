@@ -1542,6 +1542,7 @@ def norm(item, kind=None):
         "poster": img(item.get("poster_path"), "w342"),
         "backdrop": img(item.get("backdrop_path"), "w780"),
         "rating": round(item.get("vote_average") or 0, 1),
+        "votes": item.get("vote_count") or 0,
         "catalog": True, "available": False, "hd": True,
         **dict(zip(("releaseDate", "released"), release_info(item, kind))),
         **_card_from_cache(kind, item["id"]),
@@ -3864,6 +3865,7 @@ def apply_tmdb(info, d, is_show):
         info["maturity"] = m
     info["tmdb_id"] = d["id"]
     info["rating"] = round(d.get("vote_average") or 0, 1)
+    info["votes"] = d.get("vote_count") or 0
     if d.get("poster_path"):
         info["poster_url"] = img(d["poster_path"], "w500")
     if d.get("backdrop_path"):
@@ -6050,6 +6052,10 @@ def profile_action(body):
             f = state_file(pid)
             if f and f.exists():
                 f.unlink()
+            try:
+                nimbus_recs.forget(pid)
+            except Exception:
+                pass
         else:
             raise ValueError("Unknown action")
         save_profiles(profiles)
@@ -6069,6 +6075,15 @@ def get_state(pid):
            "likes": st.get("likes", {}), "plays": st.get("plays", {}), "prefs": st.get("prefs", {})}
     out["lists"] = _norm_lists(st.get("lists"), out["mylist"])
     out["mylist"] = [i["key"] for i in out["lists"][0]["items"]]   # "My List" is always the first list
+    # 1-10 ratings (replace 👍). Old likes become an 8 once; see recs.py.
+    out["ratings"] = {k: v for k, v in (st.get("ratings") or {}).items() if isinstance(v, int) and 1 <= v <= 10}
+    out["ratedAt"] = st.get("ratedAt") or {}
+    out["ratingsMigrated"] = bool(st.get("ratingsMigrated"))
+    if not out["ratingsMigrated"]:
+        for k, v in out["likes"].items():
+            if v and k not in out["ratings"]:
+                out["ratings"][k] = 8
+        out["ratingsMigrated"] = True
     return out
 
 
@@ -6235,6 +6250,19 @@ def patch_state(pid, patch):
         for k in ("likes", "plays"):
             if k in patch:
                 st[k] = patch[k]
+        if isinstance(patch.get("likes"), dict) and "ratings" not in patch:
+            for k, v in patch["likes"].items():              # older clients / old backups: a like is an 8
+                if v is True and str(k) not in st["ratings"]:
+                    st["ratings"][str(k)[:500]] = 8
+        if isinstance(patch.get("ratings"), dict):          # merge; null / out of range clears
+            for k, v in patch["ratings"].items():
+                k = str(k)[:500]
+                if isinstance(v, int) and 1 <= v <= 10:
+                    st["ratings"][k] = v
+                    st["ratedAt"][k] = int(time.time())
+                else:
+                    st["ratings"].pop(k, None)
+                    st["ratedAt"].pop(k, None)
         if isinstance(patch.get("mylist"), list):            # older clients: keep the default list in sync
             _sync_mylist_into(st["lists"], patch["mylist"])
         st["lists"] = _norm_lists(st["lists"])
@@ -6742,6 +6770,7 @@ def start_backup_scheduler():
 
 # ---------------------------------------------------------------- shrinking files (encode.py)
 import encode as nimbus_encode
+import recs as nimbus_recs
 
 
 def _encode_title_of(vid):
@@ -6810,6 +6839,22 @@ def _encode_is_remote(f):
         return any(r.get("remote") and fs.startswith(str(Path(r["path"]).resolve())) for r in roots()) or "NimbusDrive" in fs
     except Exception:
         return False
+
+
+def start_recs():
+    try:
+        nimbus_recs.init({"data_dir": DATA, "tmdb_cached": tmdb_cached, "norm_list": norm_list, "row_registry": row_registry,
+                          "scan_library": scan_library, "get_state": get_state, "patch_state": patch_state,
+                          "genre_map": genre_map})
+    except Exception as e:
+        print("  Recommendations unavailable:", e)
+
+
+def _recs_pid(url):
+    pid = qs_get(url, "p")
+    if not pid or pid not in {p["id"] for p in load_profiles()}:
+        raise ValueError("Unknown profile")
+    return pid
 
 
 def start_encoder():
@@ -7054,6 +7099,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if self.command != "HEAD":
                     self.wfile.write(blob)
                 return
+            if path == "/api/recs":           # ratings-driven recommendations (per profile)
+                try:
+                    ex = [x for x in (qs_get(url, "exclude") or "").split(",") if x][:400]
+                    return self.send_json(nimbus_recs.recommend(_recs_pid(url), qs_get(url, "row") or "for-you",
+                                                                max(1, min(40, int(qs_get(url, "count") or 20))), ex))
+                except NoKey:
+                    return self.send_json({"error": "no_key", "items": []})
+                except Offline:
+                    return self.send_json({"error": "offline", "offline": True, "items": []})
+                except ValueError as e:
+                    return self.send_error_json(400, str(e))
+            if path == "/api/recs/profile":
+                try:
+                    return self.send_json(nimbus_recs.profile_summary(_recs_pid(url)))
+                except ValueError as e:
+                    return self.send_error_json(400, str(e))
             if path.startswith("/api/encode/"):   # shrink-files queue (host only)
                 if not self.can_manage():
                     return self.send_error_json(403, "Only the host can manage encoding")
@@ -7342,6 +7403,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 try:
                     return self.send_json(backup_import(body))
                 except nimbus_backup.BackupError as e:
+                    return self.send_error_json(400, str(e))
+            if path in ("/api/recs/rate", "/api/recs/settings", "/api/recs/feedback"):
+                if n > 100_000:
+                    raise ValueError("Too big")
+                body = self.read_body_json()
+                try:
+                    pid = _recs_pid(url)
+                    if path == "/api/recs/rate":
+                        return self.send_json(nimbus_recs.rate(pid, body))
+                    if path == "/api/recs/settings":
+                        return self.send_json({"ok": True, "settings": nimbus_recs.set_settings(pid, body)})
+                    return self.send_json(nimbus_recs.feedback(pid, body))
+                except ValueError as e:
                     return self.send_error_json(400, str(e))
             if path.startswith("/api/encode/"):   # shrink-files queue (host only)
                 if not self.can_manage():
@@ -7704,6 +7778,7 @@ def main():
     start_backup_scheduler()
     detect_encoders()
     start_encoder()
+    start_recs()
     MOVIES.mkdir(parents=True, exist_ok=True)
     SHOWS.mkdir(parents=True, exist_ok=True)
     host = "0.0.0.0" if "--lan" in sys.argv else "127.0.0.1"
