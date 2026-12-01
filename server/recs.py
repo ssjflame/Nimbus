@@ -24,7 +24,14 @@ _profiles = {}            # pid -> computed taste profile (memory)
 _served = {}              # pid -> {title id: [(row, ts)]}  (cross-row "max 2 rows" bookkeeping)
 
 DEFAULTS = {"wildcardShare": 0.15, "ownTitlesPerRow": "all", "ownRowsPerTitle": 2, "freshness": 0.3, "excludeGenres": [],
-            "includeAnime": True, "maturityMax": None}
+            "includeAnime": True, "maturityMax": None, "listPrioWeight": 0.85, "listOtherWeight": 0.15}
+
+
+def prio_lists_on(state):
+    """The opt-in "Priority lists" feature (profile prefs.priorityLists). Off: every list counts the same as before."""
+    return bool(((state or {}).get("prefs") or {}).get("priorityLists"))
+
+
 CERT_ORDER = ["U", "PG", "12", "12A", "15", "18", "R18"]
 LANG_NAMES = {"en": "English", "ja": "Japanese", "ko": "Korean", "fr": "French", "es": "Spanish", "de": "German",
               "it": "Italian", "zh": "Chinese", "cn": "Cantonese", "hi": "Hindi", "sv": "Swedish", "da": "Danish",
@@ -99,6 +106,10 @@ def set_settings(pid, body):
                 cur["ownRowsPerTitle"] = "all"
             else:
                 cur["ownRowsPerTitle"] = max(1, min(10, int(v)))
+        if "listPrioWeight" in body:       # Priority list items: ~ an 8/10 rating by default (0.85)
+            cur["listPrioWeight"] = round(max(0.0, min(1.5, float(body["listPrioWeight"]))), 3)
+        if "listOtherWeight" in body:      # non-priority items in a priority list
+            cur["listOtherWeight"] = round(max(0.0, min(1.0, float(body["listOtherWeight"]))), 3)
         if "freshness" in body:
             cur["freshness"] = max(0.0, min(1.0, float(body["freshness"])))
         if "excludeGenres" in body:
@@ -205,20 +216,39 @@ def _seeds(pid, state):
         add(tid, w, f"rated:{r}")
     for t in lib:
         add(t["id"], 0.6, "library")
+    s = settings(pid) if pid else dict(DEFAULTS)
+    w_prio = float(s.get("listPrioWeight", DEFAULTS["listPrioWeight"]))
+    w_other = float(s.get("listOtherWeight", DEFAULTS["listOtherWeight"]))
+    prio_on = prio_lists_on(state)
     for lst in state.get("lists") or []:
+        if lst.get("noRecs"):                       # "Exclude from recommendations"
+            continue
+        name = lst.get("title") or "My List"
         for it in lst.get("items") or []:
-            add(it.get("key"), 0.5, "list:" + (lst.get("title") or "My List"))
+            if prio_on and lst.get("prioList"):     # priority list: Priority titles strong, the rest weak
+                if it.get("prio"):
+                    if w_prio > 0:
+                        add(it.get("key"), w_prio, "listprio:" + name)
+                elif w_other > 0:
+                    add(it.get("key"), w_other, "list:" + name)
+            else:
+                add(it.get("key"), 0.5, "list:" + name)
     for path, e in (state.get("progress") or {}).items():
         if isinstance(e, dict) and e.get("done") and e.get("title"):
             add(e["title"], 0.45, "watched")
     return list(out.values()), lib
 
 
-def _signal_version(state, lib):
+def _signal_version(state, lib, pid=None):
     h = hashlib.sha1()
     h.update(json.dumps(state.get("ratings") or {}, sort_keys=True).encode())
     h.update(json.dumps(sorted(t["id"] for t in lib)).encode())
-    h.update(json.dumps([[i.get("key") for i in (l.get("items") or [])] for l in (state.get("lists") or [])]).encode())
+    h.update(json.dumps([[bool(l.get("prioList")), bool(l.get("noRecs"))] + [[i.get("key"), bool(i.get("prio"))] for i in (l.get("items") or [])]
+                         for l in (state.get("lists") or [])]).encode())
+    h.update(str(prio_lists_on(state)).encode())
+    if pid:
+        s = settings(pid)
+        h.update(json.dumps([s.get("listPrioWeight"), s.get("listOtherWeight")]).encode())
     h.update(str(sum(1 for e in (state.get("progress") or {}).values() if isinstance(e, dict) and e.get("done"))).encode())
     return h.hexdigest()[:16]
 
@@ -227,7 +257,7 @@ def build_profile(pid, state=None, wait=True):
     """Taste vector + seed list. Cached in memory per signal version; first build fetches seed details."""
     state = state or D["get_state"](pid)
     seeds, lib = _seeds(pid, state)
-    ver = _signal_version(state, lib)
+    ver = _signal_version(state, lib, pid)
     cur = _profiles.get(pid)
     if cur and cur["version"] == ver:
         return cur
@@ -245,7 +275,7 @@ def build_profile(pid, state=None, wait=True):
 def _safe_build(pid, state):
     try:
         seeds, lib = _seeds(pid, state)
-        _compute(pid, state, seeds, lib, _signal_version(state, lib))
+        _compute(pid, state, seeds, lib, _signal_version(state, lib, pid))
     except Exception as e:
         print("  ! recs profile build failed:", e)
     finally:
@@ -349,6 +379,7 @@ def _candidates(prof, spec, st):
         lab = s[4]
         why = (f"Because you rated {name} {lab.split(':')[1]}" if lab.startswith("rated")
                else f"Because you added {name}" if lab == "library"
+               else f"Because {name} is a priority on your list" if lab.startswith("listprio")
                else f"Because {name} is on your list" if lab.startswith("list")
                else f"Because you watched {name}")
         jobs.append((f"/{s[1]}/{s[2]}/recommendations", {}, s[1], f"seed:{s[1]}:{s[2]}", why))
@@ -640,7 +671,9 @@ def profile_summary(pid):
         pass
     return {
         "signals": {"ratings": len(rat), "library": len(lib),
-                    "lists": sum(len(l.get("items") or []) for l in lists),
+                    "lists": sum(len(l.get("items") or []) for l in lists if not l.get("noRecs")),
+                    "listPriority": sum(1 for l in lists if l.get("prioList") and not l.get("noRecs") and prio_lists_on(state)
+                                        for i in (l.get("items") or []) if i.get("prio")),
                     "watched": sum(1 for e in (state.get("progress") or {}).values() if isinstance(e, dict) and e.get("done"))},
         "top": {"genres": top("genre", lambda f: f[1]),
                 "keywords": top("keyword", lambda f: f[1].title()),

@@ -6351,11 +6351,19 @@ def _norm_lists(lists, mylist=None):
             k = it.get("key") if isinstance(it, dict) else it
             if isinstance(k, str) and k and k not in keys:
                 keys.add(k)
-                items.append({"key": k, "added": (it.get("added") if isinstance(it, dict) else None) or 0})
+                item = {"key": k, "added": (it.get("added") if isinstance(it, dict) else None) or 0}
+                if isinstance(it, dict) and it.get("prio") is True:
+                    item["prio"] = True                     # "Priority": a title he actually cares about (recs signal)
+                items.append(item)
         seen.add(l["id"])
-        out.append({"id": str(l["id"]), "title": _clean_text(l.get("title"), 40) or "Untitled list",
-                    "subtitle": _clean_text(l.get("subtitle"), 80), "items": items[:MAX_LIST_ITEMS],
-                    "showOnHome": l.get("showOnHome") is True})
+        nl = {"id": str(l["id"]), "title": _clean_text(l.get("title"), 40) or "Untitled list",
+              "subtitle": _clean_text(l.get("subtitle"), 80), "items": items[:MAX_LIST_ITEMS],
+              "showOnHome": l.get("showOnHome") is True}
+        if l.get("prioList") is True:                       # "Priority list": asks "Is this a priority?" on add (opt-in feature)
+            nl["prioList"] = True
+        if l.get("noRecs") is True:                         # "Exclude from recommendations"
+            nl["noRecs"] = True
+        out.append(nl)
     default = next((l for l in out if l["id"] == LIST_DEFAULT_ID), None)
     if default is None:
         now = int(time.time())
@@ -6414,6 +6422,12 @@ def list_action(pid, body):
                 l["subtitle"] = _clean_text(body.get("subtitle"), 80)
             if "showOnHome" in body:
                 l["showOnHome"] = body.get("showOnHome") is True
+            for flag in ("prioList", "noRecs"):
+                if flag in body:
+                    if body.get(flag) is True:
+                        l[flag] = True
+                    else:
+                        l.pop(flag, None)
             result = {}
         elif action == "home":                              # show / hide one list as a row on Home
             l = need(body.get("id"))
@@ -6436,11 +6450,31 @@ def list_action(pid, body):
             targets = body.get("ids") if isinstance(body.get("ids"), list) else [body.get("id")]
             for lid in targets:
                 l = need(lid)
+                prev = next((i for i in l["items"] if i["key"] == key), None)
                 l["items"] = [i for i in l["items"] if i["key"] != key]
                 if action == "add":
                     if len(l["items"]) >= MAX_LIST_ITEMS:
                         raise ValueError("That list is full")
-                    l["items"].insert(0, {"key": key, "added": int(time.time())})
+                    item = {"key": key, "added": int(time.time())}
+                    prio = body.get("prio") if "prio" in body else (prev or {}).get("prio")
+                    if prio is True:
+                        item["prio"] = True
+                    l["items"].insert(0, item)
+            result = {}
+        elif action == "prio":                              # mark / unmark one title as a priority in a list
+            l = need(body.get("id"))
+            key = _clean_key(body.get("key"))
+            it = next((i for i in l["items"] if i["key"] == key), None)
+            if not it:
+                raise ValueError("That title isn't in this list")
+            if body.get("on") is True:
+                it["prio"] = True
+            else:
+                it.pop("prio", None)
+            result = {}
+        elif action == "sortPrio":                          # priority titles first, otherwise keep the order
+            l = need(body.get("id"))
+            l["items"] = [i for i in l["items"] if i.get("prio")] + [i for i in l["items"] if not i.get("prio")]
             result = {}
         elif action == "move":
             l = need(body.get("id"))
