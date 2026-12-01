@@ -7,7 +7,8 @@
    isUnreleased, playTitle) and NimbusProwlarr (prowlarr.js). Server: /api/requests (titlerequests.py). */
 (function () {
   const ST = { list: [], canApprove: false, pending: 0, limit: 10, open: 0, loaded: false, profile: undefined };
-  const LABEL = { pending: "Requested", approved: "Approved", declined: "Declined", available: "Available" };
+  const LABEL = { pending: "Requested", approved: "Approved", declined: "Declined", available: "Available", sending: "Waiting to send", cancelled: "Cancelled" };
+  const OPEN = (st) => st === "pending" || st === "approved" || st === "sending";
   const ICON = {
     ask: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5h16v10.5h-7l-4.5 4v-4H4z"/><path d="M12 8.2v5M9.5 10.7h5"/></svg>',
     clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
@@ -155,7 +156,7 @@
     closeSheet();
     const mine = mineFor(t);
     const isShow = t.type === "show";
-    const active = mine && (mine.status === "pending" || mine.status === "approved");
+    const active = mine && OPEN(mine.status);
     const poster = t.poster || (mine && mine.poster) || "";
     sheet = h(`<div class="rq-sheet" role="dialog" aria-modal="true" aria-label="Request ${esc(t.title)}">
       <div class="rq-card">
@@ -171,11 +172,12 @@
           </div>
         </div>
         ${isShow ? `<div class="rq-field"><div class="rq-label">Which seasons?</div><div class="rq-seasons"><button type="button" class="rq-chip on" data-s="all">All seasons</button></div></div>` : ""}
+        <div class="rq-field rq-to" hidden><div class="rq-label">Send to</div><div class="rq-targets"></div><p class="rq-tohint"></p></div>
         <label class="rq-field"><div class="rq-label">Note <span>(optional)</span></div>
           <textarea class="rq-note" maxlength="280" rows="2" placeholder="Anything they should know — e.g. “the extended cut”">${esc((mine && mine.by.find((b) => b.me)?.note) || "")}</textarea></label>
         <p class="rq-msg" role="status"></p>
         <div class="rq-actions">
-          ${active ? `<button type="button" class="rq-ghost" data-act="withdraw">Withdraw request</button>` : `<span class="rq-quota">${ST.canApprove ? "" : `${Math.max(0, ST.limit - ST.open)} of ${ST.limit} requests left`}</span>`}
+          ${active ? `<button type="button" class="rq-ghost" data-act="withdraw">Cancel request</button>` : `<span class="rq-quota">${ST.canApprove ? "" : `${Math.max(0, ST.limit - ST.open)} of ${ST.limit} requests left`}</span>`}
           <button type="button" class="btn btn-accent rq-send" data-act="send">${ICON.ask}<span>${active ? "Update request" : mine ? "Ask again" : "Send request"}</span></button>
         </div>
       </div></div>`);
@@ -196,20 +198,56 @@
       });
       paintSeasons();
     }
+    // where it goes: this server is ticked; linked servers that take requests are offered but never ticked for you
+    const toBox = s.querySelector(".rq-to"), toList = s.querySelector(".rq-targets"), toHint = s.querySelector(".rq-tohint");
+    const picked = new Set(["local"]);
+    let targets = [];
+    const sentTo = new Map(((mine && mine.targets) || []).map((x) => [x.id, x]));
+    if (active) { picked.clear(); sentTo.forEach((x, id) => { if (OPEN(x.status)) picked.add(id); }); if (!sentTo.size) picked.add("local"); }
+    const paintTargets = () => {
+      toList.innerHTML = targets.map((x) => {
+        const was = sentTo.get(x.id);
+        const st = was && was.status !== "cancelled" ? `<em class="rq-ts rq-s-${esc(was.status)}">${esc(LABEL[was.status] || was.status)}</em>` : "";
+        return `<button type="button" class="rq-chip rq-tgt${picked.has(x.id) ? " on" : ""}" data-t="${esc(x.id)}" aria-pressed="${picked.has(x.id)}">
+          <span>${esc(x.here ? x.name + " (this server)" : x.name)}</span>${!x.online ? `<small>offline</small>` : ""}${st}</button>`;
+      }).join("");
+      const off = targets.filter((x) => picked.has(x.id) && !x.online);
+      toHint.textContent = !picked.size ? "Pick at least one server." : off.length ? `${off.map((x) => x.name).join(", ")} ${off.length === 1 ? "is" : "are"} offline — it'll be sent when ${off.length === 1 ? "it's" : "they're"} back.` : "";
+      send.disabled = !picked.size;
+    };
+    api("GET", "/targets").then((j) => {
+      if (sheet !== s) return;
+      targets = j.targets || [];
+      sentTo.forEach((x, id) => { if (!targets.some((y) => y.id === id)) targets.push({ id, name: x.name, online: true, gone: true }); });
+      if (targets.length > 1) { toBox.hidden = false; paintTargets(); }
+    }).catch(() => {});
+    toList.addEventListener("click", (e) => {
+      const c = e.target.closest(".rq-tgt"); if (!c) return;
+      const id = c.dataset.t;
+      if (picked.has(id)) picked.delete(id); else picked.add(id);
+      paintTargets();
+    });
     const busy = (on) => { s.querySelectorAll("button[data-act]").forEach((b) => (b.disabled = on)); };
     s.addEventListener("click", async (e) => {
       if (e.target === s || e.target.closest(".rq-x")) return closeSheet();
       const act = e.target.closest("[data-act]")?.dataset.act;
       if (!act) return;
+      if (act === "withdraw" && !(await confirmIn(e.target.closest("[data-act]"), "Cancel everywhere?"))) return;
       busy(true); msg.textContent = ""; msg.classList.remove("err");
       try {
         if (act === "withdraw") {
-          await api("DELETE", "/" + encodeURIComponent(mine.id));
-          flash("Request withdrawn");
+          await api("POST", "/" + encodeURIComponent(mine.id) + "/cancel", { all: true });
+          flash("Request cancelled");
         } else {
-          await api("POST", "", { tmdbId: +t.tmdbId, kind: isShow ? "show" : "movie", title: t.title, year: t.year || null, poster: t.poster || null,
-            seasons: isShow && chosen.size ? [...chosen].sort((a, b) => a - b) : null, note: s.querySelector(".rq-note").value });
-          flash(active ? "Request updated" : `Requested “${t.title}”`);
+          const tg = targets.length > 1 ? [...picked] : null;
+          if (active && tg) {   // servers you unticked: take it back there
+            const drop = [...sentTo.keys()].filter((id) => OPEN(sentTo.get(id).status) && !picked.has(id));
+            if (drop.length) await api("POST", "/" + encodeURIComponent(mine.id) + "/cancel", { targets: drop });
+          }
+          const res = await api("POST", "", { tmdbId: +t.tmdbId, kind: isShow ? "show" : "movie", title: t.title, year: t.year || null, poster: t.poster || null,
+            seasons: isShow && chosen.size ? [...chosen].sort((a, b) => a - b) : null, note: s.querySelector(".rq-note").value, ...(tg ? { targets: tg } : {}) });
+          const refused = Object.entries(res.sent || {}).filter(([, v]) => v === "declined").map(([id]) => (targets.find((x) => x.id === id) || {}).name || "A server");
+          flash(refused.length ? `${refused.join(", ")} didn't take the request` : active ? "Request updated" : `Requested “${t.title}”`);
         }
         closeSheet();
         await refresh();
@@ -235,6 +273,24 @@
     document.addEventListener("keydown", s._key, true);
     document.body.append(s);
     requestAnimationFrame(() => { s.classList.add("show"); send.focus({ preventScroll: true }); });
+  }
+
+  /* An inline "are you sure?" in place of the button: resolves true on Yes, false on No / click away / Esc. */
+  function confirmIn(btn, question) {
+    return new Promise((resolve) => {
+      if (!btn || btn._confirming) return resolve(false);
+      btn._confirming = true;
+      const box = h(`<span class="rq-confirm" role="group" aria-label="${esc(question)}"><span>${esc(question)}</span>
+        <button type="button" class="small-btn accent rq-yes">Yes, cancel</button><button type="button" class="small-btn rq-no">Keep it</button></span>`);
+      btn.hidden = true;
+      btn.after(box);
+      const done = (v) => { document.removeEventListener("keydown", esc_, true); box.remove(); btn.hidden = false; btn._confirming = false; if (!v) btn.focus({ preventScroll: true }); resolve(v); };
+      const esc_ = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); } };
+      document.addEventListener("keydown", esc_, true);
+      box.querySelector(".rq-yes").onclick = (e) => { e.stopPropagation(); done(true); };
+      box.querySelector(".rq-no").onclick = (e) => { e.stopPropagation(); done(false); };
+      box.querySelector(".rq-no").focus({ preventScroll: true });
+    });
   }
 
   /* ---------------------------------------------------------------- toasts */
@@ -272,8 +328,17 @@
   let pageHost = null;
   function rerender() { if (pageHost && document.body.contains(pageHost)) fill(pageHost); }
   const ORDER = [["pending", "Waiting for an answer"], ["approved", "Approved · on the way"], ["available", "Now on Nimbus"], ["declined", "Declined"]];
+  const SECTION = { sending: "pending", cancelled: "pending" };
+  function targetsHTML(r) {
+    const ts = r.targets || [];
+    if (!r.mine || (ts.length <= 1 && !r.remote)) return "";
+    return `<ul class="rq-where" aria-label="Where you sent it">${ts.map((x) => `<li><span class="rq-wn">${esc(x.id === "local" ? x.name + " (here)" : x.name)}</span>
+      <span class="rq-ws rq-s-${esc(x.status)}">${esc(LABEL[x.status] || x.status)}${x.syncing && x.status === "cancelled" ? " · syncing" : x.status === "sending" ? " · offline" : ""}</span>
+      ${x.reason ? `<q>${esc(x.reason)}</q>` : ""}
+      ${OPEN(x.status) ? `<button type="button" class="rq-wx" data-ra="cancel1" data-t="${esc(x.id)}" aria-label="Cancel on ${esc(x.name)}" title="Cancel on ${esc(x.name)}">${I.x}</button>` : ""}</li>`).join("")}</ul>`;
+  }
   function rowHTML(r) {
-    const approver = ST.canApprove;
+    const approver = ST.canApprove && !r.remote;   // a request that only went to linked servers is theirs to answer
     const people = r.by.map((b) => `<li><b>${esc(b.me ? "You" : b.name)}</b><span>${esc(when(b.t))}</span>${b.note ? `<q>${esc(b.note)}</q>` : ""}</li>`).join("");
     const also = !approver && r.others ? `<span class="rq-plus">+${r.others} also want${r.others === 1 ? "s" : ""} this</span>` : approver && r.wanted > 1 ? `<span class="rq-plus">Wanted by ${r.wanted}</span>` : "";
     const acts = [];
@@ -284,15 +349,16 @@
     if (approver && r.status === "approved") acts.push(`<button class="small-btn" data-ra="available">Mark available</button>`);
     if (r.status === "available") acts.push(`<button class="small-btn accent" data-ra="open">${r.mine && r.fresh ? "Watch" : "Open"}</button>`);
     if (!approver && r.status === "declined") acts.push(`<button class="small-btn accent" data-ra="again">Ask again</button>`);
-    if (r.mine && !approver && (r.status === "pending" || r.status === "approved")) acts.push(`<button class="small-btn" data-ra="withdraw">Withdraw</button>`);
-    if (approver) acts.push(`<button class="small-btn rq-rm" data-ra="remove" title="Remove this request">${I.x}</button>`);
+    if (r.mine && OPEN(r.status)) acts.push(`<button class="small-btn" data-ra="withdraw">${(r.targets || []).filter((x) => OPEN(x.status)).length > 1 ? "Cancel everywhere" : "Cancel request"}</button>`);
+    if (approver) acts.push(`<button class="small-btn rq-rm" data-ra="remove" title="Remove this request for everyone" aria-label="Remove this request for everyone">${I.x}</button>`);
     return `<article class="rq-row" data-id="${esc(r.id)}" data-status="${r.status}">
       <button type="button" class="rq-art" data-ra="open" aria-label="Open ${esc(r.title)}">${r.poster ? `<img src="${esc(r.poster)}" alt="" loading="lazy">` : ""}</button>
       <div class="rq-main">
-        <div class="rq-titleline"><button type="button" class="rq-title" data-ra="open">${esc(r.title)}</button><span class="rq-status rq-s-${r.status}">${esc(LABEL[r.status])}</span>
+        <div class="rq-titleline"><button type="button" class="rq-title" data-ra="open">${esc(r.title)}</button><span class="rq-status rq-s-${r.status}">${esc(LABEL[r.status] || r.status)}</span>
           ${r.status === "available" && r.mine && r.fresh ? `<span class="rq-asked">${ICON.spark}Because you asked</span>` : ""}</div>
         <div class="rq-meta">${r.kind === "show" ? "Show" : "Film"}${r.year ? " · " + esc(r.year) : ""}${r.kind === "show" ? " · " + esc(seasonsText(r)) : ""} ${also}</div>
-        <ul class="rq-people">${people}</ul>
+        ${r.remote ? "" : `<ul class="rq-people">${people}</ul>`}
+        ${targetsHTML(r)}
         ${r.status === "declined" && r.reason ? `<p class="rq-reason"><b>Why:</b> ${esc(r.reason)}</p>` : ""}
         ${approver && r.decidedBy && r.status !== "pending" ? `<p class="rq-by">${esc(LABEL[r.status])} by ${esc(r.decidedBy)} · ${esc(when(r.updated))}</p>` : ""}
         <form class="rq-decline" hidden><input type="text" maxlength="280" placeholder="Reason (optional) — they'll see this" aria-label="Reason"><button class="small-btn accent" type="submit">Decline</button><button class="small-btn" type="button" data-ra="cancel">Cancel</button></form>
@@ -322,7 +388,7 @@
       return;
     }
     body.innerHTML = ORDER.map(([st, label]) => {
-      const rows = ST.list.filter((r) => r.status === st);
+      const rows = ST.list.filter((r) => (SECTION[r.status] || r.status) === st);
       return rows.length ? `<section class="rq-sec" data-sec="${st}"><h2>${esc(label)}<span>${rows.length}</span></h2>${rows.map(rowHTML).join("")}</section>` : "";
     }).join("");
   }
@@ -341,8 +407,15 @@
       if (r.kind === "show") NimbusProwlarr.openFinder(t, "complete", btn); else NimbusProwlarr.open(t, btn);
       return;
     }
+    if (a === "withdraw" || a === "cancel1" || a === "remove") {
+      const where = a === "cancel1" ? (r.targets || []).find((x) => x.id === btn.dataset.t) : null;
+      const q = a === "remove" ? "Remove it for everyone?" : where ? `Cancel on ${where.name}?` : (r.targets || []).filter((x) => OPEN(x.status)).length > 1 ? "Cancel everywhere?" : "Cancel this request?";
+      if (!(await confirmIn(btn, q))) return;
+    }
     try {
-      if (a === "withdraw" || a === "remove") await api("DELETE", "/" + encodeURIComponent(r.id));
+      if (a === "withdraw") await api("POST", "/" + encodeURIComponent(r.id) + "/cancel", { all: true });
+      else if (a === "cancel1") await api("POST", "/" + encodeURIComponent(r.id) + "/cancel", { targets: [btn.dataset.t] });
+      else if (a === "remove") await api("DELETE", "/" + encodeURIComponent(r.id));
       else await api("PATCH", "/" + encodeURIComponent(r.id), { status: a });
       await refresh(); rerender();
     } catch (err) { flash(err.message); }

@@ -7,6 +7,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -193,7 +195,16 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
     suspend fun person(id: Int): JsonObject = get("/api/catalog/person?id=$id")
     suspend fun missing(titleId: String): JsonObject = get("/api/shows/missing?id=${enc(titleId)}")
     suspend fun requests(): List<JsonObject> = get("/api/requests")["requests"].arr().mapNotNull { it.obj() }
-    suspend fun request(tmdbId: Int, kind: String): JsonObject = post("/api/requests", buildJsonObject { put("tmdbId", tmdbId); put("kind", kind) })
+    suspend fun request(tmdbId: Int, kind: String, targets: List<String>? = null): JsonObject = post("/api/requests", buildJsonObject {
+        put("tmdbId", tmdbId); put("kind", kind)
+        if (targets != null) put("targets", JsonArray(targets.map { JsonPrimitive(it) }))
+    })
+    /** Where this person can send a request: this server first ("local"), then linked servers that take requests. */
+    suspend fun requestTargets(): List<JsonObject> = try { get("/api/requests/targets")["targets"].arr().mapNotNull { it.obj() } } catch (e: ApiException) { emptyList() }
+    /** Take a request back on some servers (ids from the row's "targets"), or everywhere when [targets] is null. */
+    suspend fun cancelRequest(id: String, targets: List<String>? = null): JsonObject = post("/api/requests/${enc(id)}/cancel", buildJsonObject {
+        if (targets == null) put("all", true) else put("targets", JsonArray(targets.map { JsonPrimitive(it) }))
+    })
     suspend fun delete(path: String): JsonObject = call(Request.Builder().url(baseUrl + path).delete().build())
     suspend fun deleteWithBody(path: String, body: JsonObject): JsonObject = call(Request.Builder().url(baseUrl + path).delete(Http.body(body)).build())
     /** Built-in avatar artwork: id -> absolute url (empty when the server has no avatar library yet). */
