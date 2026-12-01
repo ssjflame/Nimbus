@@ -14,7 +14,7 @@ object NameParser {
     private val JUNK = Regex(
         """(?i)(^|[ ._\-(\[])(2160p|1080p|1080i|720p|576p|480p|4k|uhd|hdr10\+?|hdr|dv|dovi|dolby|bluray|blu-ray|brrip|bdrip|bdremux|remux|web-?dl|webrip|web|hdtv|dvdrip|dvd|x264|x265|h\.?264|h\.?265|hevc|avc|av1|aac|ac3|e-?ac-?3|ddp?\d?(\.\d)?|dts(-?hd)?|truehd|atmos|flac|10bit|8bit|proper|repack|extended|unrated|remastered|imax|multi|dual|nf|amzn|dsnp|hmax|atvp)($|[ ._\-)\]]).*$""",
     )
-    private val SXXEYY = Regex("""(?i)(?:^|[ ._\-\[(])S(\d{1,2})[ ._\-]*E(\d{1,3})(?:[ ._\-]*E?\d{1,3})*""")
+    private val SXXEYY = Regex("""(?i)(?:^|[ ._\-\[(])S(\d{1,2})[ ._\-]*E(\d{1,3})(?:[ ._\-]?E\d{1,3})*""")
     private val NXNN = Regex("""(?i)(?:^|[ ._\-\[(])(\d{1,2})x(\d{2,3})(?=$|[ ._\-\])])""")
     private val SEASON_DIR = Regex("""(?i)^(?:season|series|staffel|s)[ ._\-]*(\d{1,2})$""")
     private val SPECIALS_DIR = Regex("""(?i)^(specials?|extras?|s00|season[ ._\-]*0+)$""")
