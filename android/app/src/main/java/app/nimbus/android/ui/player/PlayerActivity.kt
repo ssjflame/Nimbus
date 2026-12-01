@@ -59,11 +59,7 @@ class PlayerActivity : ComponentActivity() {
         titleId = intent.getStringExtra(EXTRA_TITLE_ID) ?: ""
         if (api == null || videoPath.isEmpty()) { finish(); return }
 
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
+        immersive()
 
         // phones play in landscape; tablets and unfolded foldables may also be held upright
         if (resources.configuration.smallestScreenWidthDp >= 600) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER
@@ -82,7 +78,7 @@ class PlayerActivity : ComponentActivity() {
         engine.onUnsupported = { convertOnServer() }
 
         engine.onTracksChanged = { refreshTracks() }
-        engine.onPlayingChanged = { ui.playing = it }
+        engine.onPlayingChanged = { ui.playing = it; keepAwake(it) }
         val prefs = app.session.current
         ui.seekStep = prefs.pref("seekStep", "10").toIntOrNull() ?: 10
         ui.gestures = prefs.flag("gestures", true)
@@ -155,6 +151,34 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * The player owns the whole screen: no status bar, no navigation bar (a swipe from the edge shows them for a moment),
+     * and the picture runs under the camera cut-out. Android brings the bars back after rotation, fold / unfold,
+     * picture-in-picture, a notification or a dialog, so this is applied again every time the window gets focus.
+     */
+    private fun immersive() {
+        try {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= 30) android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    else android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+        } catch (e: Exception) { }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) immersive() }
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) { super.onConfigurationChanged(newConfig); immersive() }
+    override fun onResume() { super.onResume(); immersive() }
+
+    /** The screen stays awake while something is playing, and may sleep again when paused. */
+    private fun keepAwake(on: Boolean) {
+        if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     private var volumeLevel = -1f

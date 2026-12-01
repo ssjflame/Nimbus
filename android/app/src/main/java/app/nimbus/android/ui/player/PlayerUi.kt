@@ -20,7 +20,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -45,8 +46,6 @@ import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -61,6 +60,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -128,27 +128,66 @@ internal fun clock(s: Double): String {
     return if (t >= 3600) "%d:%02d:%02d".format(t / 3600, t % 3600 / 60, t % 60) else "%d:%02d".format(t / 60, t % 60)
 }
 
+/** How big the controls are. Phones in landscape get the smallest set, unfolded foldables and tablets a little more, TV the most. */
+private data class Sizes(
+    val big: Int, val bigIcon: Int, val side: Int, val sideIcon: Int, val gap: Int,
+    val barIcon: Int, val barText: Int, val barPadH: Int, val barPadV: Int, val title: Int, val sub: Int, val edge: Int, val skipText: Int,
+)
+private val PhoneSizes = Sizes(big = 56, bigIcon = 30, side = 40, sideIcon = 24, gap = 30, barIcon = 20, barText = 12, barPadH = 9, barPadV = 10, title = 15, sub = 12, edge = 14, skipText = 14)
+private val TabletSizes = Sizes(big = 64, bigIcon = 34, side = 46, sideIcon = 28, gap = 36, barIcon = 22, barText = 13, barPadH = 11, barPadV = 10, title = 16, sub = 13, edge = 18, skipText = 15)
+private val TvSizes = Sizes(big = 72, bigIcon = 44, side = 52, sideIcon = 30, gap = 36, barIcon = 22, barText = 13, barPadH = 12, barPadV = 10, title = 16, sub = 13, edge = 18, skipText = 15)
+private val LocalSizes = androidx.compose.runtime.staticCompositionLocalOf { PhoneSizes }
+
 @Composable
 private fun RoundIcon(icon: ImageVector, label: String, big: Boolean = false, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
+    val z = LocalSizes.current
     Box(
-        Modifier.size(if (big) 72.dp else 52.dp).clip(CircleShape).background(if (focused) Color.White else if (big) Color(0x33FFFFFF) else Color.Transparent)
+        Modifier.size((if (big) z.big else z.side).dp).clip(CircleShape).background(if (focused) Color.White else if (big) Color(0x33FFFFFF) else Color.Transparent)
             .clickable(interactionSource = src, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, label, tint = if (focused) Color(0xFF0F1218) else Color.White, modifier = Modifier.size(if (big) 44.dp else 30.dp)) }
+    ) { Icon(icon, label, tint = if (focused) Color(0xFF0F1218) else Color.White, modifier = Modifier.size((if (big) z.bigIcon else z.sideIcon).dp)) }
+}
+
+/** A thin seek bar (3.5dp track, small round thumb that grows while you drag) with a finger-sized touch area. */
+@Composable
+private fun SeekBar(fraction: Float, modifier: Modifier = Modifier, onScrub: (Float) -> Unit, onDone: () -> Unit) {
+    var w by remember { mutableStateOf(1f) }
+    var dragging by remember { mutableStateOf(false) }
+    val scrubNow by androidx.compose.runtime.rememberUpdatedState(onScrub)
+    val doneNow by androidx.compose.runtime.rememberUpdatedState(onDone)
+    val f = fraction.coerceIn(0f, 1f)
+    val thumb = if (dragging) 16.dp else 12.dp
+    val thumbPx = with(LocalDensity.current) { thumb.toPx() }
+    Box(
+        modifier.height(30.dp).onSizeChanged { w = it.width.toFloat().coerceAtLeast(1f) }
+            .pointerInput(Unit) { detectTapGestures { o -> scrubNow((o.x / w).coerceIn(0f, 1f)); doneNow() } }
+            .pointerInput(Unit) {
+                androidx.compose.foundation.gestures.detectHorizontalDragGestures(
+                    onDragStart = { o -> dragging = true; scrubNow((o.x / w).coerceIn(0f, 1f)) },
+                    onDragEnd = { dragging = false; doneNow() }, onDragCancel = { dragging = false; doneNow() },
+                ) { change, _ -> scrubNow((change.position.x / w).coerceIn(0f, 1f)); change.consume() }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x55FFFFFF)))
+        Box(Modifier.fillMaxWidth(f).height(3.5.dp).clip(RoundedCornerShape(2.dp)).background(Nimbus.Sky))
+        Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((f * w - thumbPx / 2f).toInt().coerceIn(0, (w - thumbPx).toInt().coerceAtLeast(0)), 0) }.size(thumb).background(Color.White, CircleShape))
+    }
 }
 
 @Composable
 private fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
+    val z = LocalSizes.current
     Row(
-        Modifier.clip(RoundedCornerShape(10.dp)).background(if (focused) Color.White else Color.Transparent).clickable(interactionSource = src, indication = null, onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
+        Modifier.clip(RoundedCornerShape(10.dp)).background(if (focused) Color.White else Color.Transparent).clickable(interactionSource = src, indication = null, onClick = onClick).padding(horizontal = z.barPadH.dp, vertical = z.barPadV.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val c = if (focused) Color(0xFF0F1218) else Color.White
-        Icon(icon, null, tint = c, modifier = Modifier.size(22.dp)); Spacer(Modifier.width(6.dp)); Text(label, color = c, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Icon(icon, null, tint = c, modifier = Modifier.size(z.barIcon.dp)); Spacer(Modifier.width(6.dp)); Text(label, color = c, fontSize = z.barText.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -188,9 +227,16 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
     var hud by remember { mutableStateOf<String?>(null) }
     var poke by remember { mutableStateOf(0) }
     val density = LocalDensity.current
+    val cfg = androidx.compose.ui.platform.LocalConfiguration.current
+    val z = when {
+        (cfg.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION -> TvSizes
+        minOf(cfg.screenWidthDp, cfg.screenHeightDp) < 500 -> PhoneSizes
+        else -> TabletSizes
+    }
     LaunchedEffect(shown, poke, ui.playing, sheet) { if (shown && ui.playing && sheet.isEmpty()) { delay(3500); shown = false } }
     LaunchedEffect(hud) { if (hud != null && scrub == null) { delay(700); hud = null } }
 
+    androidx.compose.runtime.CompositionLocalProvider(LocalSizes provides z) {
     Box(Modifier.fillMaxSize()) {
         // gestures live under the controls
         Box(Modifier.fillMaxSize()
@@ -222,34 +268,32 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
             })
 
         if (ui.buffering) CircularProgressIndicator(Modifier.align(Alignment.Center).size(46.dp), color = Color.White, strokeWidth = 3.dp)
-        hud?.let { Text(it, Modifier.align(Alignment.TopCenter).systemBarsPadding().padding(top = 70.dp).background(Color(0xB3000000), RoundedCornerShape(50)).padding(horizontal = 16.dp, vertical = 8.dp), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+        hud?.let { Text(it, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 70.dp).background(Color(0xB3000000), RoundedCornerShape(50)).padding(horizontal = 16.dp, vertical = 8.dp), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp) }
 
         AnimatedVisibility(shown, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             val top = with(density) { ui.tabletopTop.toDp() }
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xB3000000), 0.25f to Color.Transparent, 0.6f to Color.Transparent, 1f to Color(0xCC000000)))) {
-                Row(Modifier.align(Alignment.TopStart).fillMaxWidth().systemBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.align(Alignment.TopStart).fillMaxWidth().safeDrawingPadding().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     RoundIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back") { act.back() }
                     Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
-                        Text(ui.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (ui.subtitle.isNotBlank()) Text(ui.subtitle, color = Nimbus.Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(ui.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = z.title.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (ui.subtitle.isNotBlank()) Text(ui.subtitle, color = Nimbus.Dim, fontSize = z.sub.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (ui.local) Text("Downloaded", color = Nimbus.Dim, fontSize = 12.sp, modifier = Modifier.padding(end = 12.dp))
                 }
                 // on a half-folded phone the centre buttons move to the lower half, under the picture
-                Row(Modifier.align(if (ui.tabletopTop > 0) Alignment.TopCenter else Alignment.Center).padding(top = if (ui.tabletopTop > 0) top + 24.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.align(if (ui.tabletopTop > 0) Alignment.TopCenter else Alignment.Center).padding(top = if (ui.tabletopTop > 0) top + 24.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(z.gap.dp), verticalAlignment = Alignment.CenterVertically) {
                     RoundIcon(Icons.Filled.Replay10, "Back ${ui.seekStep} seconds") { act.seekBy(-ui.seekStep); poke++ }
                     RoundIcon(if (ui.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (ui.playing) "Pause" else "Play", big = true) { act.toggle(); poke++ }
                     RoundIcon(Icons.Filled.Forward10, "Forward ${ui.seekStep} seconds") { act.seekBy(ui.seekStep); poke++ }
                 }
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().systemBarsPadding().padding(horizontal = 18.dp, vertical = 6.dp)) {
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding().padding(horizontal = z.edge.dp, vertical = 4.dp)) {
                     val pos = scrub ?: ui.position
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(clock(pos), color = Color.White, fontSize = 12.sp)
-                        Slider(
-                            value = if (ui.duration > 0) (pos / ui.duration).toFloat().coerceIn(0f, 1f) else 0f,
-                            onValueChange = { v -> scrub = v * ui.duration; poke++ }, onValueChangeFinished = { scrub?.let { act.seekTo(it) }; scrub = null },
-                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-                            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Nimbus.Sky, inactiveTrackColor = Color(0x55FFFFFF)),
+                        SeekBar(
+                            if (ui.duration > 0) (pos / ui.duration).toFloat() else 0f, Modifier.weight(1f).padding(horizontal = 10.dp),
+                            onScrub = { v -> scrub = v * ui.duration; poke++ }, onDone = { scrub?.let { act.seekTo(it) }; scrub = null },
                         )
                         Text(clock(ui.duration), color = Nimbus.Dim, fontSize = 12.sp)
                     }
@@ -269,15 +313,15 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
         if (sheet.isEmpty()) ui.skipLabel?.let { label ->
             val src = remember { MutableInteractionSource() }
             // glides down when the controls fade away instead of jumping
-            val lift by androidx.compose.animation.core.animateDpAsState(if (shown) 108.dp else 36.dp, androidx.compose.animation.core.tween(220), label = "skip")
-            Text(label, Modifier.align(Alignment.BottomEnd).systemBarsPadding().padding(end = 24.dp, bottom = lift).clip(RoundedCornerShape(10.dp)).background(Color.White)
-                .clickable(interactionSource = src, indication = null) { act.skip() }.padding(horizontal = 20.dp, vertical = 12.dp), color = Color(0xFF0F1218), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            val lift by androidx.compose.animation.core.animateDpAsState(if (shown) (z.barPadV * 2 + 62).dp else 28.dp, androidx.compose.animation.core.tween(220), label = "skip")
+            Text(label, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 24.dp, bottom = lift).clip(RoundedCornerShape(10.dp)).background(Color.White)
+                .clickable(interactionSource = src, indication = null) { act.skip() }.padding(horizontal = 16.dp, vertical = 10.dp), color = Color(0xFF0F1218), fontWeight = FontWeight.Bold, fontSize = z.skipText.sp)
         }
 
         // sheets slide over the right edge (landscape-friendly) and never cover the whole picture
         if (sheet.isNotEmpty()) Box(Modifier.fillMaxSize().background(Color(0x66000000)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { sheet = "" }) {
             Column(
-                Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(if (sheet == "eps") 320.dp else 280.dp).background(Color(0xF2151920)).systemBarsPadding()
+                Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(if (sheet == "eps") 320.dp else 280.dp).background(Color(0xF2151920)).safeDrawingPadding()
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }.verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
             ) {
                 @Composable fun head(t: String) = Text(t.uppercase(), Modifier.padding(start = 14.dp, top = 10.dp, bottom = 6.dp), color = Nimbus.Faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
@@ -335,5 +379,6 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                 }
             }
         }
+    }
     }
 }
