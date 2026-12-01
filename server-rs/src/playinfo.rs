@@ -734,6 +734,7 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
         let first = |k: &str| qs.get(k).and_then(|v| v.first()).map(|x| x.as_str());
         return Some(match play_plan(c.app, first("v").unwrap_or(""), &caps, first("audio"), first("lang"), first("vt") == Some("1")) {
             Ok(mut plan) => {
+                crate::markers::prefetch(c.app, first("v").unwrap_or(""));
                 let peer_local = matches!(c.req.peer.as_str(), "127.0.0.1" | "::1" | "::ffff:127.0.0.1") && !c.req.has_header("tailscale-funnel-request") && !c.req.has_header("x-forwarded-for");
                 if peer_local {
                     // the native app on this Mac opens the file itself (mpv: instant seeks, no HTTP in between)

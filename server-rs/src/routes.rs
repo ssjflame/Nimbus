@@ -109,6 +109,7 @@ pub fn dispatch(c: &Ctx) -> Option<Resp> {
         .or_else(|| crate::legacystream::endpoints(c))
         .or_else(|| crate::libdelete::endpoints(c))
         .or_else(|| crate::library::endpoints(c))
+        .or_else(|| crate::markers::endpoints(c))
         .or_else(|| crate::media::endpoints(c))
         .or_else(|| crate::p2p::endpoints(c))
         .or_else(|| crate::playinfo::endpoints(c))
