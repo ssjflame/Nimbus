@@ -471,6 +471,19 @@ class Session(object):
         self.stop_proc()
         shutil.rmtree(str(self.dir), ignore_errors=True)
 
+    def text_subs(self):
+        out = []
+        import urllib.parse
+        for sb in self.probe.get("subs") or []:
+            if sb.get("text"):
+                lang = (sb.get("lang") or "und")
+                title = sb.get("title") or ""
+                label = (lang.upper() if lang != "und" else "Unknown") + (" (Forced)" if sb.get("forced") else "") \
+                    + ((" · " + title) if title and len(title) < 30 else "")
+                out.append({"index": sb.get("index"), "lang": lang, "label": label, "forced": bool(sb.get("forced")),
+                            "url": "/api/subtrack?v=%s&i=%d" % (urllib.parse.quote(self.rel), int(sb.get("index") or 0))})
+        return out
+
     def public(self):
         return {"session": self.id, "url": "/api/stream/%s/master.m3u8" % self.id, "quality": self.quality,
                 "label": LABELS.get(self.quality, self.quality), "width": self.w, "height": self.h,
@@ -635,6 +648,7 @@ def start(body, owner="", kind="private", handler=None):
         raise
     out = s.public()
     out["start"] = start_at
+    out["subtitles"] = s.text_subs()        # the converted stream carries no subtitle tracks: add these (WebVTT) beside it
     return out
 
 

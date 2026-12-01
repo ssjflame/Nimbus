@@ -74,6 +74,11 @@ final class PlayerModel: ObservableObject {
 
     // picture
     @Published var viewMode: ViewMode = .fit
+    /// Convert-while-streaming quality (Quality tab). `.original` plays the file itself.
+    @Published var streamQuality: StreamQuality = .original
+    private var streamSession: String?
+    private var streamSubs: [SubtitleFile] = []
+    private let streamClient = "mac-" + UUID().uuidString
     @Published var osdText: String?
     private var osdTimer: Timer?
     /// Black bars burned into the image (e.g. a 2.39:1 film in a 16:9 file), detected once per file.
@@ -217,7 +222,29 @@ final class PlayerModel: ObservableObject {
         // Open the file straight from disk / the Drive mount when this Mac has it; else stream over HTTP.
         loadTask?.cancel()
         let current = item
+        let quality = streamQuality
+        streamSubs = []
         loadTask = Task { [weak self] in
+            if quality != .original, let base = self?.baseURL {
+                // Ask the server to shrink the film as it plays (HLS). Falls back to the file itself if it can't.
+                let client = self?.streamClient ?? "mac"
+                let (stream, refusal) = await StreamAPI.start(baseURL: base, video: current.path, quality: quality,
+                                                              start: start, client: client)
+                guard let self, !Task.isCancelled, self.item.id == current.id, !self.closed else { return }
+                if let stream {
+                    self.streamSession = stream.session
+                    self.streamSubs = stream.subtitles
+                    self.mark("stream \(quality.rawValue)")
+                    self.sourceKind = .http
+                    self.currentFile = nil
+                    self.loadStage = "Converting to \(quality.label)…"
+                    self.mpv?.load(stream.url, start: start, source: .http)
+                    self.mark("loadfile sent")
+                    return
+                }
+                self.streamQuality = .original
+                self.showOSD(refusal ?? "Couldn't convert right now — playing the original")
+            }
             let src = await LocalMedia.shared.resolve(current, baseURL: self?.baseURL)
             guard let self, !Task.isCancelled, self.item.id == current.id, !self.closed else { return }
             self.mark("resolved (\(src.kind.rawValue))")
@@ -882,6 +909,7 @@ final class PlayerModel: ObservableObject {
     private func addExternalSubtitles() {
         addedExternalSubs = []
         for sub in item.subtitles { addExternalSub(sub, select: false) }
+        for sub in streamSubs { addExternalSub(sub, select: false) }   // a converted stream has no built-in tracks
         // The page's copy of the list can be stale (a subtitle downloaded since it loaded): ask the server too.
         if let baseURL, let url = URL(string: "api/subs/list?video=\(HTTP.queryEscape(item.path))", relativeTo: baseURL) {
             let path = item.path
@@ -933,6 +961,19 @@ final class PlayerModel: ObservableObject {
     }
 
     func closeSubtitleFinder() { subFinder = .closed }
+
+    // MARK: quality (convert while streaming)
+
+    /// Switches between the file itself and a smaller version converted by the server as it plays; keeps the position.
+    func setStreamQuality(_ q: StreamQuality) {
+        guard q != streamQuality, !closed else { return }
+        let at = max(0, position)
+        if let old = streamSession, let base = baseURL { StreamAPI.stop(baseURL: base, session: old) }
+        streamSession = nil
+        streamQuality = q
+        showOSD(q == .original ? "Original quality" : "Quality: \(q.label)")
+        loadCurrent(start: at)
+    }
 
     func downloadSubtitle(_ result: SubSearchResult) {
         guard let baseURL, let url = URL(string: "api/subs/download", relativeTo: baseURL) else { return }
