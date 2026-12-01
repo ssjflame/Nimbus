@@ -1237,6 +1237,7 @@ function cardEl(t, opts = {}) {
   }
   return el;
 }
+const cwTitle = () => (PROFILE && PROFILE.name ? `Continue Watching for ${PROFILE.name}` : "Continue Watching");
 function rowEl(title, items, opts = {}) {
   if (!items.length) return null;
   const row = h(`
@@ -1369,7 +1370,7 @@ function refreshContinueRow() {
   const old = $('[data-row="continue"]');
   if (!old) return;
   const kind = old.dataset.kind || null;
-  const fresh = rowEl("Continue Watching", continueItems().filter((x) => !kind || x.t.type === kind), { key: "continue" });
+  const fresh = rowEl(cwTitle(), continueItems().filter((x) => !kind || x.t.type === kind), { key: "continue" });
   if (fresh && kind) fresh.dataset.kind = kind;
   fresh ? old.replaceWith(fresh) : old.remove();
 }
@@ -2200,7 +2201,7 @@ function renderBrowse(app, kind) {
     body.innerHTML = "";
     if (filterActive(f)) return filteredGrid(body, f, { kind });
     const add = (r) => r && body.append(r);
-    add(rowEl("Continue Watching", continueItems().filter((x) => !kind || x.t.type === kind), { key: "continue" }));
+    add(rowEl(cwTitle(), continueItems().filter((x) => !kind || x.t.type === kind), { key: "continue" }));
     const anchor = h(`<i class="row-anchor-list"></i>`);
     if (kind) anchor.dataset.kind = kind;
     body.append(anchor);
