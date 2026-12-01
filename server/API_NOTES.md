@@ -588,3 +588,8 @@ Keys are the same title ids the front end already stores (`movie:123`, `tv:456`,
   maturityMax: null | "U"|"PG"|"12"|"15"|"18", reset?: true}` → `{ok, settings}`. `reset: true` wipes the taste
   cache, feedback and settings (ratings are kept).
 - `POST /api/recs/feedback?p=` `{id, action: "not_interested" | "seen" | "undo"}` → `{ok}` — hidden from all recs.
+- Catalogue items and library metadata now also carry `votes` (TMDB vote count) next to `rating`.
+- Old clients that still POST `likes` to `/api/state` get an 8 for each new like (unless that patch also sends
+  `ratings`). Deleting a profile deletes its `data/recs/<pid>.json`.
+- Front end: `static/recs.js` exposes `window.NimbusRecs` (`rateBtn`, `openRate`, `scoreLine`, `notIntBtn`,
+  `notIntItem`, `mountSettings`, `openPanel`). Cards carry `data-tid` so "Not interested" can hide them.
