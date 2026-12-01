@@ -85,3 +85,4 @@
 /api/limits*	pins
 /api/remote/	remote
 /api/remote/automap	portmap
+/api/folders	folders
