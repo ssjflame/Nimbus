@@ -29,6 +29,8 @@ interface PlayerEngine {
     val durationMs: Long
     var onEnded: (() -> Unit)?
     var onError: ((String) -> Unit)?
+    /** The device can't decode the file as it is. Return true if you handled it (e.g. asked the server to convert). */
+    var onUnsupported: (() -> Boolean)?
     var onPlayingChanged: ((Boolean) -> Unit)?
     fun release()
 }
@@ -42,6 +44,7 @@ class ExoEngine(context: Context, http: OkHttpClient) : PlayerEngine {
 
     override var onEnded: (() -> Unit)? = null
     override var onError: ((String) -> Unit)? = null
+    override var onUnsupported: (() -> Boolean)? = null
     override var onPlayingChanged: ((Boolean) -> Unit)? = null
 
     init {
@@ -49,7 +52,9 @@ class ExoEngine(context: Context, http: OkHttpClient) : PlayerEngine {
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) onEnded?.invoke() }
             override fun onIsPlayingChanged(isPlaying: Boolean) { onPlayingChanged?.invoke(isPlaying) }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                onError?.invoke(if (error.errorCode in 4000..4999) "This device can't play this file's video or audio format yet" else "Playback stopped: can't reach the server")
+                val format = error.errorCode in 3000..4999      // container / decoder problems, not the network
+                if (format && onUnsupported?.invoke() == true) return
+                onError?.invoke(if (format) "This device can't play this file's video or audio format" else "Playback stopped: can't reach the server")
             }
         })
     }
