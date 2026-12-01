@@ -703,3 +703,67 @@ scrypt password hashes, devices with sha256 token hashes, pending invites, the s
 | `POST /api/pair/start` | signed-in user → `{code:"482 913", qr:"nimbus://pair?u=<urls>&c=<code>&s=<serverId>&f=<fingerprint>", qrSvg, expires}`; 5 min, single use, one live code per user |
 | `GET /api/pair/qr.svg?code=` | SVG QR of that link (built-in encoder, byte mode, level M) |
 | `POST /api/pair/claim` `{code,deviceName,platform}` | → `{token,user,device,server}`; 5 wrong codes kill live codes and lock the IP for 5 min |
+
+## Sync for other devices (sync.py) — per profile, `?p=<profile id>`
+
+For the phone app or a second computer: pull what changed, push what was queued offline. The profile's state file
+stays the truth, so `/api/state`, `/api/lists` and ratings keep working exactly as before; anything they write is
+noticed by diffing and gets a sequence number (sidecar in `data/sync/<profile>.json`, not part of backups — it
+rebuilds itself and devices simply start over).
+
+Keys (one value each):
+
+| key | value |
+|---|---|
+| `progress/<video path>` | `{t, d, at, title, done?, watched?, dismissed?, completedAt?}` (same as `/api/state`) |
+| `rating/<title key>` | `1..10` |
+| `pref/<name>` | any JSON (theme, recs settings, `rateSkip`, …) |
+| `list/<list id>` | `{title, subtitle, showOnHome, prioList?, noRecs?, order}` — `order` sorts lists; `mylist` is always first and can't be deleted |
+| `item/<list id>/<title key>` | `{added, prio?, pos}` — `pos` (a number) orders titles inside the list; omit it to add at the front |
+| `like/<title key>`, `play/<title key>` | legacy likes / play counters |
+
+### GET /api/sync?p=&since=<cursor>&limit=<1..2000>
+`→ {cursor, changes: [{k, v, t} | {k, del: true, t}], more, serverTime, reset?}`
+- No `since` (first run) returns everything. Keep the returned `cursor` and send it next time.
+- `more: true` → call again with the new cursor until it's false.
+- `reset: true` → the cursor was unknown (server data replaced, or the device was away longer than deletes are
+  remembered, 90 days): drop local synced keys, then apply this answer and its following pages.
+
+### POST /api/sync?p=  `{device, clientTime, changes: [{id, k, v, t} | {id, k, del: true, t}]}`
+`→ {ok, head, applied, duplicate, superseded: [{id?, k, t, v | del}], rejected: [{id?, k?, reason, v? | del?}], serverTime}`
+- `id`: any unique string per change. Sending the same change again (lost reply, retry) is safe: it's counted in
+  `duplicate` and not applied twice.
+- `t`: when the change happened on the device (ms). `clientTime`: the device's clock right now — the server shifts
+  every `t` by the difference, so a wrong phone clock doesn't matter. Times still more than a day ahead are
+  rejected (`future`); slightly-ahead ones are clamped.
+- `device`: a stable id for the device (lets it rewind its own progress).
+- `superseded`: changes that lost, each with the value the server kept — apply those locally. `rejected` carries
+  the server's value too when the key was valid. `head` is informational; **pull with your own previous cursor
+  after pushing**, so other devices' changes aren't skipped.
+- Up to 5000 changes / 4 MB per call; values up to 64 KB.
+
+Merge rules:
+- **progress** — from a different device, the furthest position wins; a newer change that finishes (`done`),
+  dismisses, or carries `"reset": true` on the change wins outright. A position that arrives late doesn't undo a
+  finish; a late finish marks the newer position `watched`. The same `device` (or `reset`) is plain newest-wins.
+- **lists** — each title is its own key, so two devices adding different titles both survive; add-vs-remove of
+  the same title is newest-wins; deleting a list removes its titles; a title for a list that doesn't exist is
+  rejected (`no_list`).
+- **everything else** — newest `t` wins (equal times: a fixed tie-break, so every device agrees).
+
+Reference client (what the phone app should do), tested in `qa-sync/sync_unit.py`:
+```
+change locally  -> update local store, append {id,k,v,t} to the offline queue
+sync:  if queue: POST it; apply superseded + rejected values; clear queue (keep it if the request failed)
+       loop: GET since=cursor; if reset (first page) clear local; apply changes; cursor = answer.cursor; until !more
+```
+Example:
+```
+GET  /api/sync?p=p1                      -> {"cursor":"9f2c…:41","changes":[{"k":"rating/tmdb:movie:603","v":9,"t":1796126400000}, …],"more":false,"reset":true}
+POST /api/sync?p=p1 {"device":"pixel-9","clientTime":1796130000000,"changes":[
+       {"id":"a1","k":"progress/movies/Dune (2021)/Dune.mkv","v":{"t":3120,"d":9300,"at":1796129000000,"title":"movies/Dune (2021)"},"t":1796129000000},
+       {"id":"a2","k":"item/mylist/tmdb:movie:603","v":{"added":1796129100},"t":1796129100000},
+       {"id":"a3","k":"rating/tmdb:movie:11","del":true,"t":1796129200000}]}
+                                         -> {"ok":true,"applied":3,"duplicate":0,"superseded":[],"rejected":[],"head":"9f2c…:44"}
+GET  /api/sync?p=p1&since=9f2c…:41       -> the three changes as stored (plus anything other devices did)
+```
