@@ -156,7 +156,8 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
             let cfg = load_config(&app.config);
             let key = cfg.get("tmdb_api_key").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
             let mut out = json!({"online": true, "tmdb": !key.is_empty(), "ffmpeg": app.lib.has_ffmpeg(), "fanart": false, "version": APP_VERSION,
-                                 "imgProxy": false, "server": "rust"});
+                                 "imgProxy": false, "server": "rust",
+                                 "build": concat!("rust-", env!("CARGO_PKG_VERSION"))});
             if can_manage {
                 out["dataDir"] = json!(app.data.to_string_lossy());
                 out["configPath"] = json!(app.config.to_string_lossy());
@@ -194,7 +195,7 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
             return Ok(Resp::json(&json!({"url": cfg.get("prowlarr_url").and_then(|v| v.as_str()).unwrap_or(""), "configured": truthy(cfg.get("prowlarr_api_key"))}), 200));
         }
         if path.starts_with("/api/") {
-            return Ok(Resp::error(404, "Unknown endpoint - not ported to the Rust server yet (see server-rs/COMPAT.md)"));
+            return Ok(Resp::json(&json!({"error": "Unknown endpoint - not ported to the Rust server yet (see server-rs/COMPAT.md)", "unported": true}), 404));
         }
         // static files (single-page app: unknown paths -> index.html)
         let index = app.static_dir.join("index.html");
