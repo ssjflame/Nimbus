@@ -190,8 +190,29 @@ fn keyframe_before(ffprobe: Option<&PathBuf>, f: &Path, t: f64, p: &Value) -> Op
     Some(out)
 }
 
+/// The Python server's STREAM_SIZES: ?q=<size> shrinks the fMP4 stream (web players without HLS).
+/// (max width, hardware bitrate, hardware max, x264 crf, x264 max, x264 buffer, audio bitrate)
+fn stream_size(q: Option<&str>) -> Option<(u32, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str)> {
+    match q? {
+        "1080p" => Some((1920, "7M", "9M", "21", "9M", "18M", "192k")),
+        "720p" => Some((1280, "3M", "3500k", "23", "3500k", "7M", "160k")),
+        "480p" => Some((854, "1100k", "1400k", "24", "1400k", "2800k", "128k")),
+        "saver" => Some((1280, "1200k", "1400k", "27", "1400k", "2800k", "96k")),
+        _ => None,
+    }
+}
+
 /// The Python server's ffmpeg_stream_cmd, argument for argument.
 fn stream_args(f: &Path, start: f64, audio_idx: Option<i64>, vcopy: bool, acopy: bool, p: &Value, hw: bool) -> Vec<std::ffi::OsString> {
+    stream_args_sized(f, start, audio_idx, vcopy, acopy, p, hw, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stream_args_sized(f: &Path, start: f64, audio_idx: Option<i64>, vcopy: bool, acopy: bool, p: &Value, hw: bool, size: Option<&str>) -> Vec<std::ffi::OsString> {
+    let sized = stream_size(size);
+    let (w, hb, hm, crf, sm, sb, ab) = sized.unwrap_or((1920, "7M", "9M", "21", "9M", "18M", "192k"));
+    let vcopy = vcopy && sized.is_none();
+    let acopy = acopy && sized.is_none();
     let mut a: Vec<std::ffi::OsString> = Vec::new();
     let mut add = |xs: &[&str]| {
         for x in xs {
@@ -219,12 +240,13 @@ fn stream_args(f: &Path, start: f64, audio_idx: Option<i64>, vcopy: bool, acopy:
             add(&["-tag:v", "hvc1"]);
         }
     } else {
-        let vf = "scale='min(1920,iw)':-2,format=yuv420p";
+        let vf = format!("scale='min({},iw)':-2,format=yuv420p", w);
+        let vf = vf.as_str();
         if hw {
-            add(&["-vf", vf, "-c:v", "h264_videotoolbox", "-b:v", "7M", "-maxrate", "9M", "-profile:v", "high", "-allow_sw", "1", "-g", "48"]);
+            add(&["-vf", vf, "-c:v", "h264_videotoolbox", "-b:v", hb, "-maxrate", hm, "-profile:v", "high", "-allow_sw", "1", "-g", "48"]);
         } else {
             add(&[
-                "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-maxrate", "9M", "-bufsize", "18M", "-profile:v", "high",
+                "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", crf, "-maxrate", sm, "-bufsize", sb, "-profile:v", "high",
                 "-level", "4.1", "-g", "48", "-keyint_min", "24",
             ]);
         }
@@ -233,7 +255,7 @@ fn stream_args(f: &Path, start: f64, audio_idx: Option<i64>, vcopy: bool, acopy:
         if acopy {
             add(&["-c:a", "copy"]);
         } else {
-            add(&["-c:a", "aac", "-ac", "2", "-b:a", "192k"]);
+            add(&["-c:a", "aac", "-ac", "2", "-b:a", ab]);
         }
     }
     add(&[
@@ -286,14 +308,15 @@ fn stream_video(c: &crate::routes::Ctx) -> Resp {
     if sid.is_empty() {
         sid = "x".into();
     }
-    let vcopy = first("vc") == Some("1");
+    let size = first("q").filter(|q| stream_size(Some(q)).is_some());
+    let vcopy = first("vc") == Some("1") && size.is_none();
     let mut real_start = start;
     if vcopy && p.get("video").map(|v| v.is_object()).unwrap_or(false) && start > 0.3 {
         // copied video can only start on a keyframe: restart there
         real_start = keyframe_before(tc.ffprobe_path().as_ref(), &f, start, &p).unwrap_or(start);
     }
     let hw = !vcopy && tc.has_videotoolbox();
-    let args = stream_args(&f, real_start + if vcopy && real_start > 0.0 { 0.001 } else { 0.0 }, audio_idx, vcopy, first("ac") == Some("1"), &p, hw);
+    let args = stream_args_sized(&f, real_start + if vcopy && real_start > 0.0 { 0.001 } else { 0.0 }, audio_idx, vcopy, first("ac") == Some("1"), &p, hw, size);
     stop_stream(&sid);
     let (proc, out) = {
         let mut s = lock(streams());
@@ -349,6 +372,15 @@ mod tests {
         assert_eq!(got.join(" "), want);
         let hw = strs(stream_args(Path::new("f.mkv"), 0.0, Some(0), false, false, &p, true)).join(" ");
         assert!(hw.contains("-c:v h264_videotoolbox -b:v 7M -maxrate 9M -profile:v high -allow_sw 1 -g 48 -c:a aac -ac 2 -b:a 192k"));
+    }
+
+    #[test]
+    fn sized_command_matches_python() {
+        let p = json!({"video": {"codec": "h264"}});
+        let got = strs(stream_args_sized(Path::new("f.mkv"), 0.0, Some(0), true, true, &p, false, Some("720p"))).join(" ");
+        assert!(got.contains("-vf scale='min(1280,iw)':-2,format=yuv420p -c:v libx264 -preset veryfast -crf 23 -maxrate 3500k -bufsize 7M"));
+        assert!(got.contains("-c:a aac -ac 2 -b:a 160k"));
+        assert!(!got.contains("-c:v copy"));
     }
 
     #[test]
