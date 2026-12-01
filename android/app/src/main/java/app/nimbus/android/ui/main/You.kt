@@ -226,12 +226,14 @@ private fun RequestsPage(onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var cancelling by remember { mutableStateOf<JsonObject?>(null) }
     var reload by remember { mutableStateOf(0) }
+    var actionError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(reload) { try { list = app.api?.requests() ?: emptyList(); error = null } catch (e: Exception) { list = emptyList(); error = if ((e as? ApiException)?.code == 404) "This server doesn't take requests yet. Update Nimbus on the server." else e.message } }
     cancelling?.let { row ->
         CancelRequestDialog(row, onCancel = { which ->
             cancelling = null
-            scope.launch { try { app.api?.cancelRequest(row.s("id") ?: "", which) } catch (e: Exception) { error = e.message }; reload++ }
+            actionError = null
+            scope.launch { try { app.api?.cancelRequest(row.s("id") ?: "", which) } catch (e: Exception) { actionError = e.message ?: "Couldn't cancel that request." }; reload++ }
         }, onDismiss = { cancelling = null })
     }
     SubPage("Requests", onBack, ready = list != null) {
@@ -239,8 +241,10 @@ private fun RequestsPage(onBack: () -> Unit) {
         when {
             l == null -> Box(Modifier.fillMaxWidth().height(160.dp)) { Loading() }
             error != null -> Text(error ?: "", Modifier.padding(20.dp), color = Nimbus.Dim)
-            l.isEmpty() -> Text("Nothing requested yet. Open a title that isn't on the server and tap Request.", Modifier.padding(20.dp), color = Nimbus.Dim)
-            else -> l.forEach { r ->
+            l.isEmpty() -> Text("Nothing requested yet. Search for a film or show that isn't on the server, open it and tap Request. You'll see the answer here.", Modifier.padding(20.dp), color = Nimbus.Dim)
+            else -> {
+              actionError?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = Nimbus.Red, fontSize = 13.sp) }
+              l.forEach { r ->
                 val status = r.s("status") ?: "pending"
                 val colour = when (status) { "available" -> Nimbus.Ok; "declined" -> Nimbus.Red; "approved" -> Nimbus.Sky; else -> Nimbus.Dim }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).tvReadable(), verticalAlignment = Alignment.CenterVertically) {
@@ -262,6 +266,7 @@ private fun RequestsPage(onBack: () -> Unit) {
                         if (r["mine"].bool() && requestOpen(status)) TextButton(onClick = { cancelling = r }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Cancel", color = Nimbus.Dim, fontSize = 13.sp) }
                     }
                 }
+            }
             }
         }
     }
