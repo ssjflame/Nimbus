@@ -40,8 +40,6 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             // theme.js: the active colour scheme → native player, panels, window background
             ThemeStore.shared.update(from: msg)
             webView?.underPageBackgroundColor = Theme.nsBackground
-        case "logoStyle":
-            break   // retired (logo has one style now); older pages may still send it
         case "log":
             NSLog("Nimbus page: %@", String(describing: msg["message"] ?? ""))
         default:
