@@ -82,6 +82,12 @@ try:
     s, j, _ = req(SP, "GET", "/api/p2p/status")
     ok("owner sees the connected device and whether it is direct or relayed", s == 200 and len(j.get("clients", [])) == 1 and j["clients"][0]["path"] in ("direct", "relay", "connecting"), j)
     print("   path:", j.get("clients"))
+    want = os.environ.get("NIMBUS_P2P_EXPECT", "")           # "relay" when CI blocks the client's UDP, so no direct path can exist
+    if want:
+        end = time.time() + 20
+        while time.time() < end and (j.get("clients") or [{}])[0].get("path") != want:
+            time.sleep(1); s, j, _ = req(SP, "GET", "/api/p2p/status")
+        ok("the connection is %s (as this run forces)" % want, (j.get("clients") or [{}])[0].get("path") == want, j)
     log = (app / "qa_server.log").read_text()
     ok("no panics in the server log", "panicked" not in log, log[-800:])
 finally:

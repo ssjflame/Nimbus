@@ -76,4 +76,11 @@ HTTP against that local address: same API, same `Authorization: Bearer` token, R
    old tunnel. Show `status().path` in Settings ("Direct" / "Relayed").
 5. The player can use the same base URL; append the token as `?t=` exactly as on other paths.
 
+CI also builds the library for Android (workflow "Build server-rs", job `android-p2p`, artifact
+`nimbus-p2p-android-jniLibs`), and the Kotlin class above is in `android/p2p/NimbusP2p.kt` (not part of the app
+build yet). A second CI run of the tunnel test blocks the client's UDP, so the connection can only go through a relay.
+
+The pairing link is kept within what a QR code holds (331 bytes): when the addresses would make it too long,
+the least useful ones are left out, and the id (`n=`) always stays.
+
 Not done yet: an iOS/Swift wrapper (the C API is what it would use), and switching relays without a restart.

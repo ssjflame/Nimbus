@@ -846,11 +846,21 @@ def _lan_ips():
     return ips
 
 
-def _pair_link(h, code):
+_QR_MAX_BYTES = 331   # what the largest QR code made below can hold (version 13, level M, byte mode)
+
+
+def _pair_link(h, code, urls=None):
+    """The link inside the pairing QR. Addresses come best first, so when the link would be too long for a QR code
+    the least useful ones are left out (it always keeps at least one)."""
     info = server_info()
-    q = urllib.parse.urlencode({"u": ",".join(_base_urls(h)), "c": code, "s": info["id"], "f": info.get("fingerprint", "")},
-                               safe=":/,")
-    return "nimbus://pair?" + q
+    urls = list(_base_urls(h) if urls is None else urls)
+    while True:
+        q = urllib.parse.urlencode({"u": ",".join(urls), "c": code, "s": info["id"], "f": info.get("fingerprint", "")},
+                                   safe=":/,")
+        link = "nimbus://pair?" + q
+        if len(link) <= _QR_MAX_BYTES or len(urls) <= 1:
+            return link
+        urls.pop()
 
 
 def _pair_start(h, a):

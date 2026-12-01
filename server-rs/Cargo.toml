@@ -17,7 +17,7 @@ default-members = ["."]
 resolver = "2"
 
 [dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "time", "sync", "signal"] }
 iroh = "1"
 tokio-util = { version = "0.7", features = ["io"] }
 axum = "0.7"
@@ -32,6 +32,11 @@ fancy-regex = "0.13"
 sha1 = "0.10"
 ureq = { version = "2", default-features = false, features = ["tls"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# remote access (remote.rs): the HTTPS listener and its self-signed certificate
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-pemfile = "2"
+rcgen = "0.13"
 
 # small debug builds: no debug info, no incremental cache (a dev build of the dependencies is several GB otherwise)
 [profile.dev]

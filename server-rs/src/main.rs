@@ -21,8 +21,10 @@ mod tmdb;
 mod p2p;
 mod parental;
 mod playinfo;
+mod portmap;
 mod prowlarr;
 mod qr;
+mod remote;
 mod routes;
 mod security;
 mod state;
@@ -326,18 +328,30 @@ fn plain_error(status: u16, msg: &str, head: bool) -> Response {
 }
 
 async fn handler(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, request: Request) -> Response {
-    serve_request(app, Some(addr), request).await
+    serve_request(app, Some(addr), false, request).await
+}
+
+/// Requests that came in through one of remote.rs's extra listeners (HTTPS, the LAN or Tailscale address): the
+/// real peer and whether TLS was used are looked up by this internal connection's source port.
+async fn handler_extra(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, request: Request) -> Response {
+    match remote::extra_peer(addr.port()) {
+        Some((ip, tls)) => match ip.parse::<std::net::IpAddr>() {
+            Ok(ip) => serve_request(app, Some(SocketAddr::new(ip, 0)), tls, request).await,
+            Err(_) => plain_error(400, "Bad request.", false),
+        },
+        None => serve_request(app, Some(addr), false, request).await,
+    }
 }
 
 /// Requests that arrived over iroh (p2p.rs pipes them to an internal loopback listener). They count as coming from
 /// the internet: never "this computer", always behind the sign-in gate.
 async fn handler_p2p(State(app): State<Arc<App>>, request: Request) -> Response {
-    serve_request(app, None, request).await
+    serve_request(app, None, false, request).await
 }
 
 const P2P_PEER: &str = "192.0.2.1"; // TEST-NET-1: a public-looking address no real device has
 
-async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, request: Request) -> Response {
+async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let method = parts.method.as_str().to_uppercase();
     let head = method == "HEAD";
@@ -348,6 +362,10 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, request: Request
         }
     }
     headers.remove("x-nimbus-via");
+    headers.remove("x-nimbus-tls");
+    if tls {
+        headers.insert("x-nimbus-tls".into(), "1".into());
+    }
     let peer = match addr.map(|a| a.ip()) {
         Some(std::net::IpAddr::V6(v6)) => match v6.to_ipv4_mapped() {
             Some(v4) => v4.to_string(),
@@ -359,6 +377,14 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, request: Request
             P2P_PEER.to_string()
         }
     };
+    // remote access rules first (remote.rs): who may come in from where, and how much an internet peer may send
+    let via_p2p = addr.is_none();
+    let public = via_p2p || remote::classify(&peer) == "public";
+    if let Some((code, msg)) = remote::gate(&peer, tls, via_p2p, &headers) {
+        let mut r = plain_error(code, &msg, head);
+        r.headers_mut().insert("connection", axum::http::HeaderValue::from_static("close"));
+        return r;
+    }
     // a backup to restore is the one large upload
     let limit = if parts.uri.path() == "/api/backup/import" { backup::MAX_ZIP + 1024 * 1024 } else { MAX_BODY };
     let bytes = match axum::body::to_bytes(body, limit).await {
@@ -375,10 +401,20 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, request: Request
         body: bytes,
     };
     let app2 = app.clone();
-    let resp = match tokio::task::spawn_blocking(move || handle_sync(&app2, &req)).await {
+    let mut resp = match tokio::task::spawn_blocking(move || handle_sync(&app2, &req)).await {
         Ok(r) => r,
         Err(_) => Resp::error(500, "Something went wrong on the server."),
     };
+    if public && resp.status >= 500 {
+        resp = Resp::error(resp.status, "Something went wrong on the server."); // no file paths / internals to internet visitors
+    }
+    if tls {
+        for (k, v) in resp.headers.iter_mut() {
+            if k.eq_ignore_ascii_case("set-cookie") && !v.contains("Secure") {
+                v.push_str("; Secure"); // over https the cookie never travels in the clear
+            }
+        }
+    }
     match resp.body {
         Body::File { path, cache } => send_file(path, cache, range, head, resp.headers).await,
         Body::Bytes(data) => plain(resp.status, resp.headers, data, head),
@@ -456,6 +492,49 @@ async fn main() {
             }
         });
     }
+
+    // remote access (remote.rs): HTTPS / LAN / Tailscale listeners pipe into this internal loopback listener
+    if let Ok(internal) = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await {
+        let internal_port = internal.local_addr().map(|a| a.port()).unwrap_or(0);
+        let extra = axum::Router::new().fallback(handler_extra).with_state(app.clone());
+        tokio::spawn(async move {
+            let _ = axum::serve(internal, extra.into_make_service_with_connect_info::<SocketAddr>()).await;
+        });
+        let (a1, a2) = (app.clone(), app.clone());
+        remote::init(remote::Ctx {
+            data: data.clone(),
+            config: config.clone(),
+            port,
+            bound_all: host == "0.0.0.0",
+            version: APP_VERSION,
+            rt: tokio::runtime::Handle::current(),
+            internal_port,
+            is_setup: Arc::new(move || a1.accounts.is_setup()),
+            server_info: Arc::new(move || a2.accounts.server_info()),
+        });
+        remote::start();
+    }
+    // on the way out: stop announcing the server and take our port-forward rule off the router
+    tokio::spawn(async {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{signal, SignalKind};
+            if let (Ok(mut term), Ok(mut int)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) {
+                tokio::select! {
+                    _ = term.recv() => {}
+                    _ = int.recv() => {}
+                }
+            } else {
+                std::future::pending::<()>().await;
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+        let _ = tokio::task::spawn_blocking(remote::shutdown).await;
+        std::process::exit(0);
+    });
 
     let router = axum::Router::new().fallback(handler).with_state(app);
     let listener = match tokio::net::TcpListener::bind((host, port)).await {
