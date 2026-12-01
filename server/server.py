@@ -190,7 +190,7 @@ SHOWS = LIB / "shows"
 PROFILES_FILE = DATA / "profiles.json"
 STATE_DIR = DATA / "state"
 STATE_LOCK = threading.Lock()
-MAX_PROFILES = 8
+MAX_PROFILES = 10   # same cap with or without accounts (accounts.MAX_PROFILES_PER_ACCOUNT)
 PORT = int(os.environ.get("PORT", "8080"))
 TMDB_BASE = os.environ.get("TMDB_BASE", "https://api.themoviedb.org/3")
 TMDB_IMG = os.environ.get("TMDB_IMG", "https://image.tmdb.org/t/p/")
@@ -7740,7 +7740,7 @@ def stream_get(h, path, url):
         h.send_json(dict(transcode.settings(), caps=dict(transcode.caps())))
         return True
     if path == "/api/stream/status":
-        if not h.can_manage():
+        if not h.can_admin():
             h.send_error_json(403, "Only the host can do that")
         else:
             h.send_json(transcode.status())
@@ -7794,8 +7794,8 @@ def stream_post(h, path):
         h.send_json({"ok": transcode.stop(str((body or {}).get("session") or ""), _stream_owner(h))})
         return True
     if path == "/api/stream/settings":
-        if not h.can_manage():
-            h.send_error_json(403, "Only the host can do that")
+        if not h.can_admin():   # server-wide conversion limits: owner / co-owner once accounts exist
+            h.send_error_json(403, "Only the server's owner can change that setting.")
             return True
         h.send_json(transcode.set_settings(h.read_body_json()))
         return True
@@ -8170,7 +8170,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_error_json(403, "Remote access is set up on the computer running Nimbus.")
                 return self.send_json(nimbus_remote.status())
             if path == "/api/perf":   # debugging slow pages: recent TMDB calls, cache and warm-up state (host only)
-                if not self.is_local_host():
+                if not self.is_this_computer() or not self.can_admin():
                     return self.send_error_json(403, "Host only")
                 return self.send_json({"tmdb": {"calls": TMDB_TIMING["calls"], "avgMs": round(TMDB_TIMING["ms"] / max(1, TMDB_TIMING["calls"])),
                                                 "recent": list(TMDB_TIMING["log"])[-60:]},
@@ -8748,6 +8748,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if n > 4_000_000:
                     raise ValueError("Too big")
                 return self.send_json(sync_push(qs.get("p"), self.read_body_json()))
+            if path.startswith("/api/stream/") and stream_post(self, path):   # on-the-fly conversion (transcode.py): any viewer
+                return
             if not self.can_manage():
                 self.close_connection = True
                 return self.send_error_json(403, "Adding and editing titles only works on the computer running " + BRAND)
@@ -8760,8 +8762,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             invalidate_scan()                       # anything below may change files
             if path == "/api/folders":
                 return self.send_json(folder_action(self.read_body_json()))
-            if path.startswith("/api/stream/") and stream_post(self, path):   # on-the-fly conversion (transcode.py)
-                return
             if path == "/api/library/delete":       # bulk delete: dry-run plan first, then type-to-confirm (libdelete.py)
                 if n > 2_000_000:
                     raise ValueError("Too big")
