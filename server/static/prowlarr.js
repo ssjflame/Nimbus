@@ -32,6 +32,12 @@ window.NimbusProwlarr = (() => {
       <option value="">Any</option>${values.map((v) => `<option>${esc(v)}</option>`).join("")}</select></label>`;
   }
 
+  // Quick filter: a Nimbus filter pill wrapping a native select (keyboard + VoiceOver friendly).
+  function pill(name, label, values) {
+    return `<label class="prow-pill"><span class="prow-pill-k">${label}</span><select name="${name}" aria-label="${label}">
+      <option value="">Any</option>${values.map((v) => `<option>${esc(v)}</option>`).join("")}</select>${I.down}</label>`;
+  }
+
   function number(name, label, step = 1) {
     return `<label class="field"><span>${label}</span><input type="number" name="${name}" min="0" step="${step}" inputmode="decimal"></label>`;
   }
@@ -47,6 +53,7 @@ window.NimbusProwlarr = (() => {
     const isShow = title.type === "show";
     const wrap = h(`<div class="review-wrap"><section class="review prow-sheet" role="dialog" aria-modal="true" aria-labelledby="prow-title">
       <button class="md-close" type="button" data-x aria-label="Close">${I.x}</button>
+      <div class="prow-head">
       <h2 id="prow-title">Search Prowlarr</h2>
       <p class="rv-sub">${esc(title.title)}${title.year ? ` · ${esc(title.year)}` : ""}</p>
       <div class="prow-setup" hidden>
@@ -56,32 +63,39 @@ window.NimbusProwlarr = (() => {
       <form class="prow-query" hidden>
         <label class="field prow-query-title"><span>Search title</span><input name="query" maxlength="210" required></label>
         ${isShow ? `${number("season", "Season")}${number("episode", "Episode")}` : ""}
-        <button class="btn btn-accent" type="submit">Search</button>
+        <button class="btn btn-accent prow-go" type="submit">${I.search}<span>Search</span></button>
       </form>
       <form class="prow-filters" hidden>
-        <div class="prow-grid">
-          ${select("resolution", "Resolution", Object.keys(tags.resolution))}
-          ${select("source", "Source", Object.keys(tags.source))}
+        <div class="prow-pills">
+          ${pill("resolution", "Resolution", Object.keys(tags.resolution))}
+          ${pill("source", "Source", Object.keys(tags.source))}
+          ${pill("range", "HDR", Object.keys(tags.range))}
+          ${pill("audio", "Audio", Object.keys(tags.audio))}
+          <label class="prow-pill"><span class="prow-pill-k">Sort</span><select name="sort" aria-label="Sort"><option value="seeds">Most seeders</option><option value="newest">Newest</option><option value="smallest">Smallest</option><option value="largest">Largest</option><option value="indexer">Indexer order</option></select>${I.down}</label>
+          <button class="prow-pill prow-more-f" type="button" aria-expanded="false">More filters ${I.down}</button>
+          <button class="prow-reset" type="reset" hidden>Reset</button>
+        </div>
+        <div class="prow-grid" hidden>
           ${select("codec", "Video codec", Object.keys(tags.codec))}
-          ${select("range", "Dynamic range", Object.keys(tags.range))}
-          ${select("audio", "Audio format", Object.keys(tags.audio))}
           ${select("channels", "Audio channels", Object.keys(tags.channels))}
           ${select("language", "Language tag", Object.keys(tags.language))}
           <label class="field"><span>Remux</span><select name="remux"><option value="">Include</option><option value="only">Only remux</option><option value="no">Exclude remux</option></select></label>
           ${select("indexer", "Indexer", [])}
           ${select("protocol", "Protocol", ["torrent", "usenet"])}
-          ${number("minSize", "Minimum GB", 0.1)}
-          ${number("maxSize", "Maximum GB", 0.1)}
-          ${number("minSeeders", "Minimum seeders")}
+          ${number("minSize", "Min GB", 0.1)}
+          ${number("maxSize", "Max GB", 0.1)}
+          ${number("minSeeders", "Min seeders")}
           <label class="field"><span>Contains</span><input name="include" placeholder="e.g. IMAX"></label>
           <label class="field"><span>Excludes</span><input name="exclude" placeholder="e.g. CAM"></label>
-          <label class="field"><span>Sort</span><select name="sort"><option value="seeds">Most seeders</option><option value="newest">Newest</option><option value="smallest">Smallest</option><option value="largest">Largest</option><option value="indexer">Indexer order</option></select></label>
+          <p class="prow-hint">Media and language tags come from release names.</p>
         </div>
-        <div class="prow-buttons"><button class="small-btn ghost" type="reset">Reset filters</button><span class="set-sub">Media and language tags come from release names.</span></div>
       </form>
-      <p class="set-sub prow-status" role="status"></p>
+    </div>
+    <div class="prow-body">
+      <p class="prow-status" role="status"></p>
       <div class="prow-results"></div>
       <button type="button" class="small-btn ghost prow-more" hidden>Show more results</button>
+    </div>
     </section></div>`);
     const close = wrap.querySelector("[data-x]");
     const setup = wrap.querySelector(".prow-setup");
@@ -108,11 +122,30 @@ window.NimbusProwlarr = (() => {
       event.preventDefault();
       (event.shiftKey ? controls[controls.length - 1] : controls[0])?.focus();
     });
+    const moreF = wrap.querySelector(".prow-more-f"), grid = wrap.querySelector(".prow-grid");
+    moreF.onclick = () => { grid.hidden = !grid.hidden; moreF.setAttribute("aria-expanded", String(!grid.hidden)); moreF.classList.toggle("on", !grid.hidden); };
+    wrap.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close.click(); }
+    });
     document.body.append(wrap);
     requestAnimationFrame(() => wrap.classList.add("show"));
     close.focus();
 
+    const setState = (kind, text) => {
+      status.className = "prow-status" + (kind ? " is-" + kind : "");
+      status.innerHTML = kind === "error" ? `${I.info}<span>${esc(text)}</span>` : esc(text);
+    };
+    const skeleton = () => list.replaceChildren(...Array.from({ length: 6 }, () => h(`<div class="prow-result prow-sk" aria-hidden="true">
+      <div class="prow-main"><i class="sk-l"></i><i class="sk-s"></i></div><i class="sk-c"></i><i class="sk-c"></i><i class="sk-c"></i></div>`)));
+    const activeCount = () => {
+      const f = Object.fromEntries(new FormData(filters));
+      const n = Object.entries(f).filter(([k, v]) => k !== "sort" && v).length;
+      wrap.querySelector(".prow-reset").hidden = !n;
+      moreF.dataset.n = [...grid.querySelectorAll("select, input")].filter((el) => el.value).length || "";
+    };
+
     function render() {
+      activeCount();
       list.replaceChildren();
       more.hidden = true;
       if (!searched) return;
@@ -126,20 +159,25 @@ window.NimbusProwlarr = (() => {
       const found = items.filter((row) => matches(row, filter));
       if (order[filter.sort]) found.sort(order[filter.sort]);
       more.hidden = found.length <= limit;
-      status.textContent = items.length ? `${found.length} of ${items.length} results for “${activeQuery}”` : `No results for “${activeQuery}”. Try a shorter title or check your Prowlarr indexers.`;
-      if (!found.length && items.length) status.textContent += ". Clear a filter to see more.";
+      if (!items.length) setState("empty", `No results for “${activeQuery}”. Try a shorter title or check your Prowlarr indexers.`);
+      else if (!found.length) setState("empty", `None of the ${items.length} results match these filters. Clear a filter to see more.`);
+      else setState("", `${found.length === items.length ? found.length : `${found.length} of ${items.length}`} results for “${activeQuery}”`);
+      if (found.length) list.append(h(`<div class="prow-cols" aria-hidden="true"><span>Release</span><span>Size</span><span>Seeds</span><span>Indexer</span><span></span></div>`));
       list.append(...found.slice(0, limit).map((row) => {
         const badges = ["resolution", "source", "codec"].flatMap((key) =>
           Object.entries(tags[key]).filter(([, rule]) => rule.test(row.title.replace(/_/g, "."))).map(([label]) => label));
         if (remux.test(row.title.replace(/_/g, "."))) badges.push("Remux");
-        const details = [row.indexer, row.size != null ? fmtBytes(row.size) : null,
-          row.seeders != null ? `${row.seeders} seeds` : null, row.leechers != null ? `${row.leechers} peers` : null,
-          row.date && !Number.isNaN(Date.parse(row.date)) ? new Date(row.date).toLocaleDateString() : null].filter(Boolean);
+        const date = row.date && !Number.isNaN(Date.parse(row.date)) ? new Date(row.date).toLocaleDateString() : "";
+        const peers = row.leechers != null ? `${row.leechers} peers` : "";
         return h(`<article class="prow-result">
-          <div><b>${esc(row.title)}</b><div class="prow-meta">${esc([...details, ...badges].join(" · "))}</div></div>
+          <div class="prow-main"><div class="prow-name">${esc(row.title)}</div>
+            <div class="prow-tags">${badges.map((b) => `<span class="q-badge">${esc(b.replace(/ \/.*$/, ""))}</span>`).join("")}${date ? `<span class="prow-date">${esc(date)}</span>` : ""}</div></div>
+          <div class="prow-size">${row.size != null ? esc(fmtBytes(row.size)) : "—"}</div>
+          <div class="prow-seeds${row.seeders > 0 ? " live" : ""}" title="${esc(peers)}">${row.seeders != null ? esc(String(row.seeders)) : "—"}</div>
+          <div class="prow-idx">${esc(row.indexer || "—")}</div>
           <div class="prow-links">
-            ${row.details ? `<a class="small-btn ghost" href="${esc(row.details)}" target="_blank" rel="noopener noreferrer">Details</a>` : ""}
-            ${row.magnet ? `<a class="small-btn ghost" href="${esc(row.magnet)}" title="Open in your default torrent client">Open magnet</a>` : ""}
+            ${row.details ? `<a class="round-btn prow-act" href="${esc(row.details)}" target="_blank" rel="noopener noreferrer" title="Release details" aria-label="Release details">${I.info}</a>` : ""}
+            ${row.magnet ? `<a class="round-btn prow-act prow-mag" href="${esc(row.magnet)}" title="Open in your torrent app" aria-label="Open magnet in your torrent app">${window.NimbusIcons ? NimbusIcons.icon("download", { size: 18 }) : I.down}</a>` : ""}
           </div>
         </article>`);
       }));
@@ -150,7 +188,7 @@ window.NimbusProwlarr = (() => {
       const season = query.elements.season?.value;
       const episode = query.elements.episode?.value;
       if (!text || (episode && !season)) {
-        status.textContent = text ? "Enter a season to search for a specific episode." : "Enter a title to search.";
+        setState("error", text ? "Enter a season to search for a specific episode." : "Enter a title to search.");
         return;
       }
       const part = season ? ` S${season.padStart(2, "0")}${episode ? "E" + episode.padStart(2, "0") : ""}` : "";
@@ -161,7 +199,8 @@ window.NimbusProwlarr = (() => {
       searched = false;
       list.replaceChildren();
       more.hidden = true;
-      status.textContent = "Searching Prowlarr…";
+      setState("loading", "Searching Prowlarr…");
+      skeleton();
       try {
         const answer = await request("search", { kind: isShow ? "show" : "movie", q: term }, run.signal);
         if (run.signal.aborted) return;
@@ -176,7 +215,7 @@ window.NimbusProwlarr = (() => {
         limit = 50;
         render();
       } catch (error) {
-        if (!run.signal.aborted) status.textContent = error.message;
+        if (!run.signal.aborted) { list.replaceChildren(); setState("error", error.message); }
       }
     }
 
@@ -202,7 +241,7 @@ window.NimbusProwlarr = (() => {
       query.hidden = filters.hidden = false;
       searchField.focus();
       search();
-    }).catch((error) => { if (!attempted.signal.aborted) status.textContent = error.message; });
+    }).catch((error) => { if (!attempted.signal.aborted) setState("error", error.message); });
   }
 
   function onHost() {
@@ -212,7 +251,7 @@ window.NimbusProwlarr = (() => {
   function mountSettings(after, jump) {
     if (!onHost()) return;
     const card = h(`<section class="set-card prow-settings" id="prowlarrSettings">
-      <h3>Prowlarr <span class="set-opt">optional</span></h3>
+      <h3>Prowlarr <span class="set-opt">optional</span> <span class="prow-chip"></span></h3>
       <p class="set-sub">Search your indexers from a movie or show’s ⋯ menu. Find your API key in Prowlarr → Settings → General.</p>
       <form class="fa-form" autocomplete="off">
         <div class="field"><label for="prowlarrUrl">Server URL</label>
@@ -242,6 +281,7 @@ window.NimbusProwlarr = (() => {
       key.value = "";
       key.placeholder = config.configured ? "Saved — paste a new key to replace it" : "Prowlarr API key";
       clear.hidden = saved.hidden = !config.configured;
+      card.querySelector(".prow-chip").innerHTML = config.configured ? `<span class="chip-ok">● connected</span>` : `<span class="chip-na">off</span>`;
     }
 
     function message(text, isError = false) {
