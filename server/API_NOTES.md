@@ -1106,7 +1106,7 @@ Checked by `resilience_test.py` (kill -9, restart, new port, backup restore) aga
 - **Away from home** a device reaches the server only if Remote access is on (Tailscale, port forwarding, or p2p on the
   Rust server). With "home Wi-Fi only" the device stays signed in while away and reconnects when it is back.
 - The server must be running: the Mac app offers "Open at login" + "Keep sharing when the window is closed" during setup
-  (see `app/BRIDGE.md`), and holds the Mac awake only while a device is streaming.
+  (see `app/BRIDGE.md`), and holds the device awake only when the "Keep this device awake" rule says so (below).
 
 **Presence** (`presence.py`, memory only, empty after a restart):
 - `GET /api/presence` (owner / co-owner, or this computer) → `{devices:[{name, user, platform, via: lan|tailscale|public,
@@ -1117,9 +1117,37 @@ Checked by `resilience_test.py` (kill -9, restart, new port, backup restore) aga
   A client that is downloading for offline can send the header `X-Nimbus-Download: 1` on its `/media/` requests so the
   owner sees "downloading" instead of "watching".
 
+**Keep this device awake** (`awake.py`; the same rule on every platform that can run a library):
+- The person picks one of four modes in Settings → Account → "Keep this device awake" (`static/awake.js`):
+  `never` (Nimbus doesn't control sleep), `big` (DEFAULT: only while other devices still have more than `thresholdGb`
+  left to fetch from this one; default 30, range 1–500), `active` (while someone is watching or downloading, or a
+  conversion is running), `always` (whenever sharing is on). Stored in `config.json` as `awake: {mode, thresholdGb}`.
+- `GET /api/awake` (this computer only, 403 elsewhere) → `{hold: bool, reason, line: "Staying awake: sending 42 GB to
+  Pixel Fold" | "", bytesRemaining, mode, thresholdGb, transfers, watching, converting, released}`.
+  `POST /api/awake/settings {mode?, thresholdGb?}` (this computer, owner/admin) → the same object; 400 on bad values.
+  `POST /api/awake/release` (this computer) = "Let it sleep": no hold until the current transfers are over.
+- The app around the server polls `/api/awake` every 20 s and holds a SYSTEM sleep lock (never the display) while
+  `hold` is true: Mac `ProcessInfo.beginActivity(.idleSystemSleepDisabled)` (`AlwaysOn.swift`), Windows
+  `SetThreadExecutionState`, Linux `systemd-inhibit --what=sleep` (`desktop/src-tauri/src/awake.rs`).
+- What counts: `/media/…` and `/linked/…` requests from another device in the last 75 s. With `X-Nimbus-Download: 1`
+  the request is a download and what is left of that file (size − Range start) is added up per device; without it the
+  device is "watching" (counts for `active`, never as bytes). A client with a download QUEUE should also send
+  `X-Nimbus-Download-Remaining: <bytes left in the whole queue>` on each request — the server otherwise only sees
+  the file that is open, so a 60 GB season would look like one 5 GB episode. Uploads to `/api/upload*` count their
+  Content-Length; running conversions count for `active`.
+- Honest limits (shown in the UI): a device that is asleep or off can't share; a laptop with its lid closed sleeps
+  whatever is chosen unless it is on power with an external display.
+- **Android (when a phone shares a library; no code yet):** the foreground service below takes a `PARTIAL_WAKE_LOCK`
+  plus a `WifiManager.WifiLock` (high-perf) exactly while `hold` is true and releases both otherwise; the ongoing
+  notification shows `line` with a "Let it sleep" action (→ `/api/awake/release`); `never` = no locks ever; Doze
+  still applies when no lock is held, which is the intended "it sleeps like normal". TV boxes are always powered:
+  no locks needed, the setting is hidden there.
+- **Android as a CLIENT (now):** send `X-Nimbus-Download: 1` and `X-Nimbus-Download-Remaining` on offline-download
+  requests so the serving device knows when a big transfer is running.
+
 **A phone or TV box as the device that shares (future, no code yet).** The same contract needs, on Android:
 a foreground service with an ongoing notification ("Nimbus is sharing — 1 device connected", with Stop) holding the
-embedded server (the Rust core) and a partial wake lock + Wi-Fi lock ONLY while `busy` is true; `RECEIVE_BOOT_COMPLETED`
+embedded server (the Rust core) and a partial wake lock + Wi-Fi lock ONLY while `/api/awake` says `hold`; `RECEIVE_BOOT_COMPLETED`
 to start it after a reboot when the user ticked "Start sharing when the phone starts"; a battery-optimisation exemption
 request explained in plain words; "Only share while charging / on Wi-Fi" switches; and the same `/api/presence` data for
 its notification. TV boxes: same service, default "Don't store downloads here", no wake locks needed (always powered).

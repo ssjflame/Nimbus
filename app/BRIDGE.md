@@ -69,6 +69,9 @@ refreshed with the `nimbus:alwayson` event (on every page load and after each ch
 - `{action: "getLoginItem"}` / `{action: "getBackgroundMode"}` → the app pushes `alwaysOn` again.
 - `{action: "setLoginItem", on}` → `SMAppService.mainApp` register / unregister ("Open at Login"). Marks `asked`.
 - `{action: "setBackgroundMode", keepSharing?, stayAwake?, asked?}` → "Keep sharing when the window is closed"
+  (`stayAwake` is kept for old pages but no longer drives sleep: the app asks its own server `GET /api/awake` every
+  20 s and holds a system sleep lock while `hold` is true; the rule is edited by `static/awake.js` through
+  `POST /api/awake/settings`. Menu bar: the `line` text plus "Let It Sleep" → `POST /api/awake/release`.)
   (off = closing the main window quits Nimbus), "Stay awake while another device is watching", and "the one-time
   step was answered".
 The two setters are ignored while this Mac is connected to another server (only this Mac's own pages may change what
