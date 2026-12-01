@@ -92,8 +92,8 @@ def _clean_name(s):
 _NC_LINE = re.compile(r'^\*?\s*\((?P<state>[^)]*)\)\s+(?P<id>[0-9A-Fa-f-]{8,})\s+(?P<kind>.*?)\s*"(?P<name>[^"]+)"\s*(?:\[(?P<tag>[^\]]*)\])?')
 
 
-def services():
-    """System VPN configurations (System Settings -> VPN): [{name, state, connected, kind}] - macOS only."""
+def _nc_rows():
+    """Every `scutil --nc list` row, mesh networks included: [{name, state, connected, kind, bundle, mesh}]."""
     if _platform() != "mac":
         return []
     code, out = _run(["scutil", "--nc", "list"])
@@ -103,11 +103,43 @@ def services():
         if not m:
             continue
         name, kind = m.group("name").strip(), ((m.group("tag") or "") + " " + (m.group("kind") or "")).strip()
-        if not _clean_name(name) or _NOT_PRIVACY.search(name) or _NOT_PRIVACY.search(kind):
+        if not _clean_name(name):
             continue
         state = m.group("state").strip()
-        rows.append({"name": name, "state": state, "connected": state.lower() == "connected", "kind": kind})
+        b = re.search(r"VPN:([A-Za-z0-9._-]+)", kind) or re.search(r"\(([A-Za-z0-9._-]+\.[A-Za-z0-9._-]+)\)", kind)
+        rows.append({"name": name, "state": state, "connected": state.lower() == "connected", "kind": kind,
+                     "bundle": b.group(1) if b else "", "mesh": bool(_NOT_PRIVACY.search(name) or _NOT_PRIVACY.search(kind))})
     return rows
+
+
+def services():
+    """System VPN configurations (System Settings -> VPN): [{name, state, connected, kind, bundle}] - macOS only.
+    Mesh networks (Tailscale, ZeroTier) are left out: they are not privacy VPNs."""
+    return [r for r in _nc_rows() if not r["mesh"]]
+
+
+def service_state(name):
+    """First line of `scutil --nc status <name>`: Connected / Connecting / Disconnecting / Disconnected / ""."""
+    if _platform() != "mac" or not _clean_name(name):
+        return ""
+    code, out = _run(["scutil", "--nc", "status", name])
+    first = (out.strip().splitlines() or [""])[0].strip()
+    return first if re.fullmatch(r"[A-Za-z ]{1,24}", first) else ""
+
+
+def app_for(service, found=None):
+    """The installed app a system VPN configuration belongs to (ProtonVPN's entry is made by the ProtonVPN app), or None.
+    Such a VPN is run by its app: macOS lists it, but the app decides whether a start request really connects."""
+    found = apps() if found is None else found
+    if not service or not service.get("bundle"):
+        return None
+    key = re.sub(r"[^a-z0-9]", "", service["name"].lower())
+    bundle = re.sub(r"[^a-z0-9]", "", service["bundle"].lower())
+    for a in found:
+        k = re.sub(r"[^a-z0-9]", "", a.lower())
+        if k and (k == key or k in bundle or key and key in k):
+            return a
+    return None
 
 
 def _app_dirs():
@@ -165,13 +197,17 @@ def detect(fresh=True):
     if plat == "other":
         res["method"] = "unsupported"
     else:
-        svc = [s for s in services() if s["connected"]]
+        rows = _nc_rows()
+        svc = [s for s in rows if s["connected"] and not s["mesh"]]
+        mesh_only = bool([s for s in rows if s["connected"] and s["mesh"]]) and not svc and bool([s for s in rows if not s["mesh"]])
         iface = None
         for ip in _PROBE_IPS:
             cand = _route_iface(ip)
             if _is_vpn_iface(cand):
                 iface = cand
                 break
+        if iface and mesh_only and re.match(r"utun", iface, re.I):
+            iface = None   # Tailscale exit node while the real VPN (listed, not connected) is off
         method = "route"
         if iface is None and plat == "mac" and _bin("route") is None:
             cand = _nwi_iface()
@@ -239,9 +275,19 @@ def status(fresh=True):
     kind, name = _target(s, svcs, found)
     out = {"active": d["active"], "method": d.get("method", "none"), "platform": _platform(),
            "mode": mode(s, bool(svcs or found)), "modeIsDefault": s.get("mode") not in MODES,
-           "services": [{"name": x["name"], "connected": x["connected"]} for x in svcs], "apps": found,
-           "service": s.get("service") or "", "app": s.get("app") or "", "wait": _wait(s),
+           "services": [{"name": x["name"], "connected": x["connected"], "state": x["state"], "app": app_for(x, found) or ""} for x in svcs],
+           "apps": found, "service": s.get("service") or "", "app": s.get("app") or "", "wait": _wait(s),
            "canConnect": bool(name), "target": ({"kind": kind, "name": name} if name else None)}
+    if name:
+        row = next((x for x in svcs if x["name"] == name), None) if kind == "service" else None
+        owner = name if kind == "app" else app_for(row, found)
+        if owner:   # the VPN is run by an app: Nimbus can ask, the app decides
+            out["targetApp"] = owner
+        if row:
+            out["targetState"] = row["state"]
+    mesh = [x["name"] for x in _nc_rows() if x["mesh"] and x["connected"]]
+    if mesh and not d["active"]:
+        out["meshOn"] = mesh[0]   # e.g. Tailscale is on, which is not a privacy VPN
     for k in ("name", "interface"):
         if d.get(k):
             out[k] = d[k]
@@ -316,31 +362,80 @@ def _start(kind, name):
     if kind == "service":
         code, _ = _run(["scutil", "--nc", "start", name], timeout=10)
         return code == 0
+    if kind == "service2":   # the older way to ask macOS for the same thing
+        code, _ = _run(["networksetup", "-connectpppoeservice", name], timeout=10)
+        return code == 0
     if kind == "app":
         code, _ = _run(["open", "-g", "-a", name], timeout=10)
         return code == 0
     return False
 
 
+def open_app(name=None):
+    """Bring the VPN's own app to the front so the person can press Connect there. Never drives its window."""
+    if _platform() != "mac":
+        raise ValueError("Nimbus can only open a VPN app on a Mac.")
+    st = status(fresh=False)
+    owner = name if name in apps() else (st.get("targetApp") or (apps() or [None])[0])
+    if not owner or not _clean_name(owner):
+        raise ValueError("No VPN app found on this Mac.")
+    code, _ = _run(["open", "-a", owner], timeout=10)
+    if code != 0:
+        raise ValueError(f"Couldn't open {owner}.")
+    return {"opened": owner}
+
+
+_NO_EFFECT_AFTER = 6   # seconds a system VPN may sit on "Disconnected" after a start request before trying another way
+
+
 def connect(wait=None, sleep=time.sleep):
-    """Try to switch the VPN on and wait for it. Returns status() plus {tried, started}."""
+    """Try to switch the VPN on and wait for it. Returns status() plus {tried, started, outcome, steps}.
+    outcome: connected | already | no-effect (macOS accepted the request, the VPN never left Disconnected)
+             | timeout (it began connecting and didn't finish) | failed (the request was refused) | none"""
     with _lock:
         d = detect()
         tried = None
         started = False
+        outcome = "already" if d["active"] else "none"
+        steps = []
         if not d["active"] and _platform() == "mac":
             kind, name = _target()
             if name:
                 tried = {"kind": kind, "name": name}
+                row = next((x for x in services() if x["name"] == name), None) if kind == "service" else None
+                owner = app_for(row) if row else None
                 started = _start(kind, name)
-                if started:
-                    deadline = time.time() + (_wait() if wait is None else wait)
-                    while time.time() < deadline:
+                steps.append(("scutil" if kind == "service" else "open") + (":ok" if started else ":refused"))
+                outcome = "failed"
+                total = _wait() if wait is None else wait
+                deadline = time.time() + total
+                moved = kind != "service"          # an app has no state Nimbus can read
+                began = time.time()
+                fallbacks = ["service2"] + (["app"] if owner else []) if kind == "service" else []
+                while time.time() < deadline:
+                    if started or steps[-1].endswith(":ok"):
                         sleep(1.0)
-                        if detect()["active"]:
-                            break
+                    if detect()["active"]:
+                        outcome = "connected"
+                        break
+                    if kind == "service":
+                        state = service_state(name).lower()
+                        if state.startswith("connecting") or state.startswith("connected"):
+                            moved = True
+                        if not moved and fallbacks and (not started or time.time() - began >= _NO_EFFECT_AFTER):
+                            fb = fallbacks.pop(0)
+                            ok = _start(fb, owner if fb == "app" else name)
+                            steps.append(("networksetup" if fb == "service2" else "open") + (":ok" if ok else ":refused"))
+                            started = started or ok
+                            began = time.time()
+                            if not ok and not fallbacks and not started:
+                                break
+                    elif not started:
+                        break
+                if outcome != "connected":
+                    outcome = "failed" if not started else ("timeout" if moved and kind == "service" else "no-effect" if kind == "service" else "timeout")
         out = status()
-        out["tried"], out["started"] = tried, started
+        out["tried"], out["started"], out["outcome"], out["steps"] = tried, started, outcome, steps
         if out["active"]:
             _keep_bound(out)
         return out

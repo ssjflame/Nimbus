@@ -91,6 +91,45 @@ os.environ["NIMBUS_VPN_PLATFORM"] = "linux"
 reset(); st = V.connect(wait=3); rec("linux: status only, never starts anything", not st["active"] and st["tried"] is None and not any(c.startswith("open") or "start" in c for c in calls()), calls())
 os.environ["NIMBUS_VPN_PLATFORM"] = "mac"
 
+# (A tunnel the ProtonVPN app brings up shows as its system entry turning Connected, which the fakes mimic.)
+# ---- Albert's Mac (fixtures/vpn-mac-protonvpn-off): ProtonVPN's system entry is owned by the app, which ignores
+# `scutil --nc start` while it is "intentionally disconnected"; Tailscale is on but is not a privacy VPN.
+FIX = os.path.join(HERE, "fixtures", "vpn-mac-protonvpn-off")
+NC_REAL = "".join(l for l in open(os.path.join(FIX, "nc_list.txt")) if l.startswith("*"))
+reset(nc=NC_REAL, apps=("ProtonVPN", "Tailscale")); st = V.status()
+rec("fixture: VPN off even though Tailscale is connected", not st["active"] and st["meshOn"] == "Tailscale", st)
+rec("fixture: target is the ProtonVPN entry, owned by the ProtonVPN app", st["target"] == {"kind": "service", "name": "ProtonVPN"} and st["targetApp"] == "ProtonVPN" and st["targetState"] == "Disconnected", st)
+reset(nc=NC_REAL, iface="utun4"); rec("fixture: Tailscale exit node (utun default route) with ProtonVPN off is not a privacy VPN", not V.detect()["active"])
+V._NO_EFFECT_AFTER, _ne = 1, V._NO_EFFECT_AFTER
+reset(nc=NC_REAL, apps=("ProtonVPN", "Tailscale")); t = time.time(); st = V.connect(wait=6)
+c = calls()
+rec("fixture: start accepted but stays Disconnected -> outcome no-effect", not st["active"] and st["started"] and st["outcome"] == "no-effect", st)
+rec("fixture: falls back to networksetup, then opens the ProtonVPN app", "scutil --nc start ProtonVPN" in c and "networksetup -connectpppoeservice ProtonVPN" in c and "open -g -a ProtonVPN" in c
+    and c.index("scutil --nc start ProtonVPN") < c.index("networksetup -connectpppoeservice ProtonVPN") < c.index("open -g -a ProtonVPN"), c)
+rec("fixture: steps reported in order", st["steps"] == ["scutil:ok", "networksetup:ok", "open:ok"], st["steps"])
+rec("fixture: never opens Tailscale", not any("Tailscale" in x for x in c if x.startswith("open")), c)
+reset(nc=NC_REAL, apps=("ProtonVPN",), app_connects=True); st = V.connect(wait=8)
+rec("fixture: opening the app connects (auto-connect on) -> connected", st["active"] and st["outcome"] == "connected" and st["steps"][-1] == "open:ok", st)
+reset(nc=NC_REAL, apps=("ProtonVPN",), start_connecting=True); st = V.connect(wait=3)
+rec("fixture: 'Connecting' that never finishes -> timeout, no fallbacks", st["outcome"] == "timeout" and st["steps"] == ["scutil:ok"], st)
+reset(nc=NC_REAL, apps=("ProtonVPN",), ns_connects=True); st = V.connect(wait=8)
+rec("fixture: networksetup fallback connects -> connected", st["active"] and st["steps"][:2] == ["scutil:ok", "networksetup:ok"], st)
+V._NO_EFFECT_AFTER = _ne
+reset(nc=NC_REAL, apps=("ProtonVPN", "Tailscale")); r = V.open_app("ProtonVPN")
+rec("open_app brings ProtonVPN to the front (foreground, no -g)", r == {"opened": "ProtonVPN"} and "open -a ProtonVPN" in calls(), calls())
+reset(nc=NC_REAL, apps=("ProtonVPN",)); r = V.open_app("Calculator"); rec("open_app ignores names that aren't installed VPN apps", r["opened"] == "ProtonVPN" and not any("Calculator" in x for x in calls()))
+reset(nc=NC_REAL, apps=("ProtonVPN",)); r = V.open_app("-a"); rec("open_app ignores option-like names", r["opened"] == "ProtonVPN")
+reset(); 
+try: V.open_app(); rec("open_app with no VPN app -> error", False)
+except ValueError: rec("open_app with no VPN app -> error", True)
+reset(nc=NC_REAL, apps=("ProtonVPN",), open_fail=True)
+try: V.open_app(); rec("open_app failing -> error", False)
+except ValueError: rec("open_app failing -> error", True)
+os.environ["NIMBUS_VPN_PLATFORM"] = "linux"
+try: V.open_app(); rec("linux: open_app refused", False)
+except ValueError: rec("linux: open_app refused", True)
+os.environ["NIMBUS_VPN_PLATFORM"] = "mac"
+
 # ---- guard
 reset(nc=NC_PROTON); CFG["vpn"] = {"mode": "off"}
 e = V.ensure("grab", True); rec("off: ok, doesn't apply", e["ok"] and not e["applies"]); rec("off: grab allowed", V.allow_grab())

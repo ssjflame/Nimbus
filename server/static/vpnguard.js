@@ -19,6 +19,26 @@ window.NimbusVPN = (() => {
     if (!r.ok) { const e = new Error(j.error || "Couldn't reach Nimbus"); e.status = r.status; throw e; }
     return j;
   }
+  /* What happened when Nimbus tried to switch the VPN on, in plain words (server: connect() -> outcome). */
+  function why(st) {
+    const t = st.tried, app = st.targetApp, secs = st.wait || 25;
+    if (!t) return "";
+    if (st.outcome === "no-effect") return app
+      ? `Nimbus asked macOS to connect ${t.name}, but ${app} kept it off. Open ${app} and press Connect there, then try again. To make this automatic, switch on auto-connect in ${app}’s own settings.`
+      : `Nimbus asked macOS to connect “${t.name}” and nothing happened. Connect it in System Settings → VPN, then try again.`;
+    if (st.outcome === "failed" || !st.started) return app && app !== t.name
+      ? `macOS wouldn’t start ${t.name}. Open ${app} and connect there, then try again.`
+      : `Nimbus couldn’t switch on ${t.name}. Connect it yourself, then try again.`;
+    if (t.kind === "app") return `Nimbus opened ${t.name}, but it didn’t connect within ${secs} seconds. Press Connect in ${t.name}, then try again. To make this automatic, switch on auto-connect in ${t.name}’s own settings.`;
+    return `${t.name} started connecting but wasn’t ready within ${secs} seconds. Give it a moment, then try again.`;
+  }
+  /* What Nimbus sees right now, for the Settings chip. */
+  function found(j) {
+    if (j.active) return label(j) + (j.interface ? " · " + j.interface : "");
+    const t = j.target;
+    if (!t) return j.meshOn ? `VPN off · ${j.meshOn} doesn’t count` : "VPN off · none found";
+    return `VPN off · ${t.name} ${t.kind === "app" ? "installed, not connected" : (j.targetState || "not connected").toLowerCase()}`;
+  }
   const label = (st) => st && st.active ? `VPN on${st.name ? " · " + st.name : ""}` : "VPN off";
   function remember(st) {
     if (!st || typeof st.active !== "boolean") return;
@@ -92,17 +112,22 @@ window.NimbusVPN = (() => {
         wrap.classList.remove("vpn-busy");
         const name = st.target?.name || st.name || "";
         q("#vpn-title").textContent = "Your VPN isn’t connected";
-        q("#vpn-text").textContent = st.tried && st.started
-          ? `Nimbus ${st.tried.kind === "app" ? "opened" : "started"} ${st.tried.name}, but it didn’t connect in time. Connect it, then try again.`
-          : st.tried ? `Nimbus couldn’t switch on ${st.tried.name}. Connect it yourself, then try again.`
+        const app = onHost() ? st.targetApp || "" : "";
+        q("#vpn-text").textContent = st.tried ? why(st)
           : st.canConnect ? `Nothing has been sent to your torrent app. Nimbus can switch on ${name} first.`
           : "Nothing has been sent to your torrent app. Connect your VPN, then try again.";
         const acts = q(".vpn-actions");
         acts.innerHTML = `<button type="button" class="btn btn-accent" data-connect>${st.canConnect ? "Connect VPN & retry" : "Check again"}</button>
+          ${app ? `<button type="button" class="small-btn" data-open>Open ${esc(app)}</button>` : ""}
           <button type="button" class="small-btn" data-anyway>Download anyway once</button>
           ${onHost() ? `<a class="link-btn" href="#/settings?section=vpn" data-settings>Settings</a>` : ""}`;
         acts.querySelector("[data-connect]").onclick = onConnect;
         acts.querySelector("[data-anyway]").onclick = () => close({ go: true, anyway: true });
+        const opn = acts.querySelector("[data-open]");
+        if (opn) opn.onclick = async () => {
+          try { await api("open", { app }); q("#vpn-text").textContent = `${app} is open. Press Connect there, then come back and press “${st.canConnect ? "Connect VPN & retry" : "Check again"}”.`; }
+          catch (e) { q("#vpn-text").textContent = e.message; }
+        };
         acts.querySelector("[data-settings]")?.addEventListener("click", () => { document.querySelectorAll(".review-wrap").forEach((w) => w !== wrap && w.remove()); close({ go: false }); });
         acts.querySelector("[data-connect]").focus();
       },
@@ -158,7 +183,7 @@ window.NimbusVPN = (() => {
         <div class="field"><label for="vpnWait">Wait up to</label><select id="vpnWait">${[10, 15, 25, 40, 60, 90].map((n) => `<option value="${n}">${n} seconds</option>`).join("")}</select></div>
       </div>
       <p class="set-sub vpn-hint"></p>
-      <div class="vpn-row"><button type="button" class="small-btn" data-test>Connect now</button><span class="vpn-msg" role="status"></span></div>
+      <div class="vpn-row"><button type="button" class="small-btn" data-test>Connect now</button><button type="button" class="small-btn ghost" data-open hidden></button><span class="vpn-msg" role="status"></span></div>
       <details class="vpn-qbt">
         <summary>Stop downloads if the VPN drops <span class="vpn-qbt-chip"></span></summary>
         <p class="set-sub">Tie qBittorrent to the VPN’s network interface. If the VPN disconnects, qBittorrent has no connection at all until it’s back.</p>
@@ -188,7 +213,7 @@ window.NimbusVPN = (() => {
       st = j; remember(j);
       card.querySelectorAll(".rem-mode").forEach((b) => { const on = b.dataset.mode === j.mode; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); });
       q(".vpn-mode-sub").textContent = MODES.find((m) => m[0] === j.mode)[2];
-      q(".vpn-chip").innerHTML = j.active ? `<span class="chip-ok">● ${esc(label(j))}</span>` : `<span class="chip-na">VPN off</span>`;
+      q(".vpn-chip").innerHTML = j.active ? `<span class="chip-ok">● ${esc(label(j))}</span>` : `<span class="chip-na">${esc(found(j))}</span>`;
       const opts = [`<option value="">Automatic${j.target ? ` (${esc(j.target.name)})` : ""}</option>`]
         .concat(j.services.map((s) => `<option value="service:${esc(s.name)}">${esc(s.name)} · system VPN</option>`))
         .concat(j.apps.map((a) => `<option value="app:${esc(a)}">${esc(a)} · app</option>`));
@@ -202,7 +227,11 @@ window.NimbusVPN = (() => {
       hint.textContent = j.platform !== "mac" ? "On this computer Nimbus can check the VPN but can’t switch it on."
         : !j.canConnect ? "No VPN found on this Mac. Install one, or add it under System Settings → VPN, and it will appear here."
         : j.target.kind === "app" ? `Nimbus opens ${j.target.name} and waits for it to connect. In ${j.target.name}’s own settings, switch on “connect when the app starts” so that happens by itself.`
+        : j.targetApp ? `“${j.target.name}” is ${j.targetApp}’s VPN. Nimbus asks macOS to connect it, then opens ${j.targetApp} if that does nothing. ${j.targetApp} has the last word: if it stays off, press Connect in ${j.targetApp}, or switch on auto-connect in its settings.`
         : `Nimbus connects “${j.target.name}” from System Settings → VPN.`;
+      if (!j.active && j.meshOn) hint.textContent += ` ${j.meshOn} is on, but it links your own devices and doesn’t hide downloads, so it doesn’t count.`;
+      const ob = q("[data-open]"), oapp = j.targetApp || "";
+      ob.hidden = off || j.active || !oapp; ob.textContent = oapp ? `Open ${oapp}` : "";
       q("[data-test]").textContent = j.active ? "Check again" : j.canConnect ? "Connect now" : "Check again";
       q(".vpn-if").textContent = j.interface ? ` (right now: ${j.interface})` : "";
       if (document.activeElement !== form.elements.url) form.elements.url.value = j.qbt.url || "";
@@ -238,8 +267,12 @@ window.NimbusVPN = (() => {
       try {
         const j = await api("connect", {});
         paint(j);
-        tell(msg, j.active ? `${label(j)}${j.interface ? " · " + j.interface : ""}` : j.tried ? (j.started ? `${j.tried.name} opened but didn’t connect within ${j.wait} seconds.` : `Couldn’t start ${j.tried.name}.`) : "No VPN is connected.", !j.active);
+        tell(msg, j.active ? `${label(j)}${j.interface ? " · " + j.interface : ""}` : j.tried ? why(j) : "No VPN is connected.", !j.active);
       } catch (err) { tell(msg, err.message, true); } finally { b.disabled = false; }
+    };
+    q("[data-open]").onclick = async () => {
+      try { const r = await api("open", { app: st?.targetApp }); tell(msg, `${r.opened} is open. Press Connect there, then “Check again”.`); }
+      catch (err) { tell(msg, err.message, true); }
     };
     form.onsubmit = async (e) => {
       e.preventDefault();

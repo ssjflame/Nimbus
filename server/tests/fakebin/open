@@ -1,5 +1,5 @@
 #!/bin/bash
 echo "open $*" >> "$VPNFAKE/calls"
 [ -f "$VPNFAKE/open_fail" ] && exit 1
-if [ "$1" = "-g" ] && [ -f "$VPNFAKE/app_connects" ]; then ( sleep 1; echo utun9 > "$VPNFAKE/iface" ) >/dev/null 2>&1 & fi
+if [ "$1" = "-g" ] && [ -f "$VPNFAKE/app_connects" ]; then ( sleep 1; echo utun9 > "$VPNFAKE/iface"; sed -i 's/(Disconnected)/(Connected)/' "$VPNFAKE/nc_list" ) >/dev/null 2>&1 & fi
 exit 0

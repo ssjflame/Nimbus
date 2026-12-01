@@ -1,0 +1,8 @@
+ifconfig -l: lo0 gif0 stf0 en0 ... utun0 utun1 utun2 utun3 utun4 utun5 utun6   (no utun carries an IPv4 address)
+/Applications: ProtonVPN.app, Tailscale.app
+processes: ProtonVPN, ch.protonvpn.mac.WireGuard-Extension, IPNExtension
+system extensions: ch.protonvpn.mac.WireGuard-Extension (6.5.2) [activated enabled]
+                   ch.protonvpn.mac.Transparent-Proxy (6.5.2) Proton VPN Split Tunneling (experimental) [activated enabled]
+defaults ch.protonvpn.mac: ConnectOnDemand = 1; IntentionallyDisconnected = 1; StartMinimized = 1; StartOnBoot = 1;
+Nimbus /api/vpn/status: active false, mode require (default), services [ProtonVPN: not connected], apps [ProtonVPN],
+                        target {kind: service, name: ProtonVPN}, wait 25

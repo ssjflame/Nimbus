@@ -1078,10 +1078,11 @@ plus top-level `qbt_password` (redacted in backups). Unset mode = `require` when
 
 | Endpoint | Who | What |
 |---|---|---|
-| `GET /api/vpn/status` | may use Prowlarr | `{active, name?, interface?, method, mode, modeIsDefault, services[], apps[], target, canConnect, wait, qbt{…}}`; other devices get only `active, mode, name, canConnect, platform` |
+| `GET /api/vpn/status` | may use Prowlarr | `{active, name?, interface?, method, mode, modeIsDefault, services[], apps[], target, targetApp?, targetState?, meshOn?, canConnect, wait, qbt{…}}`; other devices get only `active, mode, name, canConnect, platform` |
 | `POST /api/vpn/ensure {kind: "magnet"|"grab", connect?: true}` | may use Prowlarr | Call before handing off a download. `{ok, applies, active, ask?, tried?, started?, …}`. `require`: tries to switch the VPN on and waits. `ask`: answers `ask: true` without trying unless `connect: true`. `kind:"magnet"` from another device → `applies: false` (the magnet opens on that device). |
 | `POST /api/vpn/settings` | this computer | `{mode?: "require"|"ask"|"off"|"auto", target?: ""|"service:<name>"|"app:<name>", wait?, qbt?: {url, user, pass, keepBound}|{clear: true}}` |
-| `POST /api/vpn/connect` | this computer | switch on now; status + `{tried, started}` |
+| `POST /api/vpn/connect` | this computer | switch on now; status + `{tried, started, outcome, steps}`. `outcome`: `connected`, `already`, `no-effect` (macOS accepted the request but the VPN never left Disconnected: its app, e.g. ProtonVPN after you disconnected it yourself, kept it off), `timeout`, `failed`, `none`. For a system VPN owned by an app (`targetApp`) Nimbus tries `scutil --nc start`, then `networksetup -connectpppoeservice`, then opens the app in the background |
+| `POST /api/vpn/open {app?}` | this computer | bring the VPN's own app to the front so the person can press Connect (an installed VPN app only; default `targetApp`). `{opened}` |
 | `GET /api/vpn/qbt`, `POST /api/vpn/qbt/bind {unbind?}` | this computer | qBittorrent Web API on loopback only: read / set `current_network_interface` to the VPN interface |
 
 `POST /api/prowlarr/grab` (the .torrent opens on the server) answers **409 `{error, vpn: true}`** when the mode is not
