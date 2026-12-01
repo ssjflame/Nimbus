@@ -33,6 +33,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.mandatorySystemGestures
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.key
@@ -163,7 +168,7 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
         // details open on top of the page, which stays composed underneath and comes back exactly as it was.
         Box(Modifier.fillMaxSize().background(Nimbus.Bg)) {
             val floating = session.pref("bar", "minimal") == "floating"
-            content(Modifier.padding(bottom = if (floating) 0.dp else 52.dp).then(if (floating) Modifier else Modifier.navigationBarsPadding()))
+            content(Modifier.padding(bottom = if (floating) 0.dp else 52.dp).then(if (floating) Modifier else Modifier.bottomSystemPadding()))
             Box(Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) { NimbusBottomBar(tab, floating, session.flag("barLabels", true)) { tab = it; stack = emptyList() } }
             if (detail != null) Box(Modifier.fillMaxSize().background(Nimbus.Bg)
                 .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { }) {
@@ -183,11 +188,21 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
 
 
 /** The phone's bottom bar. Two looks (Settings → Appearance): a thin minimal bar, or a floating pill of icons. */
+/** Bottom inset for the bar and the content above it: the navigation bar or, where a device reports none for its
+ *  gesture pill (some foldables' inner screens), the gesture area, so labels never sit under the pill. */
+@Composable
+fun Modifier.bottomSystemPadding(): Modifier = this.windowInsetsPadding(
+    androidx.compose.foundation.layout.WindowInsets.navigationBars
+        .union(androidx.compose.foundation.layout.WindowInsets.mandatorySystemGestures)
+        .only(androidx.compose.foundation.layout.WindowInsetsSides.Bottom),
+)
+
+
 @Composable
 fun NimbusBottomBar(tab: Tab, floating: Boolean = false, labels: Boolean = true, onTab: (Tab) -> Unit) {
     if (floating) {
         Row(
-            Modifier.navigationBarsPadding().padding(bottom = 10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(50)).background(Nimbus.SurfaceHigh.copy(alpha = 0.97f))
+            Modifier.bottomSystemPadding().padding(bottom = 10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(50)).background(Nimbus.SurfaceHigh.copy(alpha = 0.97f))
                 .border(1.dp, Nimbus.Line, androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
         ) {
@@ -202,7 +217,7 @@ fun NimbusBottomBar(tab: Tab, floating: Boolean = false, labels: Boolean = true,
     }
     Column(Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color.Transparent, 0.28f to Nimbus.Bg.copy(alpha = 0.94f), 1f to Nimbus.Bg))) {
         Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(55.dp)) {
+        Row(Modifier.fillMaxWidth().bottomSystemPadding().height(55.dp)) {
             Tab.entries.forEach { t ->
                 val sel = tab == t
                 Column(
