@@ -133,6 +133,7 @@ private fun finish(app: NimbusApp, baseUrl: String, fingerprint: String?, r: Aut
         it.copy(
             baseUrl = baseUrl, token = r.token,
             fingerprint = fingerprint ?: r.server?.fingerprint,
+            secure = baseUrl.startsWith("https://") && (fingerprint ?: r.server?.fingerprint) != null,
             urls = Failover.keep(listOf(baseUrl) + (r.server?.urls ?: emptyList()) + (link?.urls ?: emptyList()), r.server?.p2pId ?: link?.p2pId),
             p2pId = r.server?.p2pId ?: link?.p2pId, p2pRelay = r.server?.p2pRelay,
             serverName = r.server?.name, serverId = r.server?.id, userName = r.userName, role = r.role, profileId = null, profileName = null,
@@ -143,12 +144,27 @@ private fun finish(app: NimbusApp, baseUrl: String, fingerprint: String?, r: Aut
 /** Tries each address the QR / discovery gave us until one answers; then the zero-setup tunnel when the QR has one. */
 private suspend fun tryServers(app: NimbusApp, urls: List<String>, fingerprint: String?, link: PairLink? = null, call: suspend (app.nimbus.android.data.NimbusApi) -> AuthResult): String? {
     var last: String? = "Couldn't find the server"
-    // plain LAN addresses first (fast), then pinned https ones
-    for (u in urls.sortedBy { if (it.startsWith("https://")) 1 else 0 }) {
-        if (u.startsWith("https://") && fingerprint == null) { last = "Scan the QR code on the server to connect securely"; continue }
+    var addrs = urls
+    var pin = fingerprint
+    // No certificate to pin yet (a typed address, a server found on the Wi-Fi): ask the server for its encrypted
+    // address and certificate first, so the pairing code, password and sign-in token don't cross the network in
+    // the clear. Servers from before home-network https have none, and are used as before.
+    if (pin == null) {
+        for (u in addrs.filter { it.startsWith("http://") }) {
+            val info = try { kotlinx.coroutines.withTimeoutOrNull(4000) { app.clientFor(u, null, 3) { null }.serverInfo() } } catch (e: Exception) { null } ?: continue
+            val fp = info.fingerprint ?: break
+            val secure = info.urls.filter { it.startsWith("https://") && Failover.hostOf(it) == Failover.hostOf(u) }
+            if (secure.isNotEmpty()) { pin = fp; addrs = (secure + addrs).distinct() }
+            break
+        }
+    }
+    // encrypted addresses first; a plain one only when no encrypted address answers (a server from before
+    // home-network https has none). After the first connection over https the app never goes back to plain http.
+    for (u in addrs.sortedBy { if (it.startsWith("https://")) 0 else 1 }) {
+        if (u.startsWith("https://") && pin == null) { last = "Scan the QR code on the server to connect securely"; continue }
         try {
-            val r = call(app.clientFor(u, if (u.startsWith("https://")) fingerprint else null, 5) { null })
-            finish(app, u, fingerprint, r, link)
+            val r = call(app.clientFor(u, if (u.startsWith("https://")) pin else null, 5) { null })
+            finish(app, u, pin, r, link)
             return null
         } catch (e: ApiException) {
             last = e.message
@@ -161,7 +177,7 @@ private suspend fun tryServers(app: NimbusApp, urls: List<String>, fingerprint: 
     val tunnel = app.openTunnel(id, null, l.serverId) ?: return if (Anywhere.available) "Couldn't reach the server from here. Is it switched on and online?" else last
     return try {
         val r = call(app.clientFor(tunnel, null, 10) { null })
-        finish(app, tunnel, fingerprint, r, link)
+        finish(app, tunnel, pin, r, link)
         null
     } catch (e: ApiException) { e.message }
 }

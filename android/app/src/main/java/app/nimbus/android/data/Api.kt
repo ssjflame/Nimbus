@@ -42,11 +42,15 @@ object Http {
     private val JSON_TYPE = "application/json".toMediaType()
 
     /** `tokenFor`: the bearer token is only ever attached to requests for the server's own host. */
-    fun client(fingerprint: String?, serverHost: () -> String?, token: () -> String?, profile: () -> String? = { null }, connectSeconds: Long = 8): OkHttpClient {
+    /** `secure`: true once this server has been reached over pinned https; from then on a plain-http request to it
+     *  over a network is refused here too (the app never downgrades, whatever asked for the URL). */
+    fun client(fingerprint: String?, serverHost: () -> String?, token: () -> String?, profile: () -> String? = { null }, connectSeconds: Long = 8, secure: () -> Boolean = { false }): OkHttpClient {
         val b = OkHttpClient.Builder()
             .connectTimeout(connectSeconds, TimeUnit.SECONDS).readTimeout(if (connectSeconds <= 3) 4 else 40, TimeUnit.SECONDS).writeTimeout(40, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val req = chain.request()
+                if (!req.url.isHttps && req.url.host == serverHost() && secure() && !Failover.privateHttp(req.url.toString()))
+                    throw java.io.IOException("Not sending this over an unencrypted connection")
                 val t = token()
                 if (t != null && req.url.host == serverHost() && req.header("Authorization") == null) {
                     val b2 = req.newBuilder().header("Authorization", "Bearer $t").header("X-Nimbus-Caps", "pins")
@@ -128,7 +132,7 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
     private fun serverInfo(it: JsonObject) = ServerInfo(
         it.s("id") ?: "", it.s("name") ?: "Nimbus", PairLink.normalizeFingerprint(it.s("fingerprint")),
         it["urls"].arr().mapNotNull { u -> u.obj()?.s("url")?.trimEnd('/') },
-        Failover.cleanId(it["p2p"].obj()?.s("id")), it["p2p"].obj()?.get("relays").arr().firstNotNullOfOrNull { r -> r.str()?.takeIf { x -> x.startsWith("http") } },
+        Failover.cleanId(it["p2p"].obj()?.s("id")), it["p2p"].obj()?.get("relays").arr().firstNotNullOfOrNull { r -> r.str()?.takeIf { x -> x.startsWith("https://") || Failover.privateHttp(x) } },   // a relay is https (plain only on this device)
     )
 
     /** The server's id, name, certificate fingerprint and every address it can be reached on (home Wi-Fi first). */
