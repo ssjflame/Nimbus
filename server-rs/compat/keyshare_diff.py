@@ -4,6 +4,7 @@ server and the Rust server and every answer, and the saved "shareKeys" setting, 
     NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 keyshare_diff.py
     KEYSHARE_PY_ONLY=1 python3 keyshare_diff.py          # the Python server against itself (no Rust build at hand)"""
 import json, os, shutil, socket, subprocess, sys, time, urllib.request, urllib.error
+import oracle   # the 'py' side: the Python server, or its recorded answers (NIMBUS_ORACLE)
 from pathlib import Path
 Q = Path(__file__).resolve().parent
 W = Q / "env" / "keysharediff"
@@ -25,7 +26,7 @@ for name in ("py", "rs"):
     p = port()
     env = dict(os.environ, PORT=str(p), NIMBUS_LIBRARY=str(d / "library"), NIMBUS_DATA_DIR=str(d / "data"), NIMBUS_CONFIG=str(d / "config.json"),
                TMDB_BASE="http://127.0.0.1:1/3", NIMBUS_P2P="0", NIMBUS_NO_WARM="1")
-    cmd = [str(Path(BIN).resolve())] if name == "rs" and not PY_ONLY else [PY, str(SRV / "server.py"), "--no-browser"]
+    cmd = [str(Path(BIN).resolve())] if name == "rs" and not PY_ONLY else (oracle.py_cmd(SRV / "server.py", PY) if name == "py" else [PY, str(SRV / "server.py"), "--no-browser"])
     servers[name] = (subprocess.Popen(cmd, cwd=str(d), env=env, stdout=open(d / "server.log", "w"), stderr=subprocess.STDOUT), p, d)
 def call(name, method, path, body=None, headers=None, token=None):
     data = json.dumps(body).encode() if body is not None else None

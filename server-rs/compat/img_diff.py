@@ -5,6 +5,7 @@ status, content type, body, ETag, caching headers and 304 revalidation must matc
 
 A tiny local picture host stands in for image.tmdb.org (TMDB_IMG points at it, which makes its host allowed)."""
 import http.server, json, os, shutil, socket, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import oracle   # the 'py' side: the Python server, or its recorded answers (NIMBUS_ORACLE)
 from pathlib import Path
 Q = Path(__file__).resolve().parent
 W = Q / "env" / "imgdiff"
@@ -29,8 +30,11 @@ class Pics(http.server.BaseHTTPRequestHandler):
         if body is None: self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers(); return
         self.send_response(200); self.send_header("Content-Type", "application/octet-stream")   # make the servers sniff
         self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
-PIC_PORT = port()
-pic = http.server.ThreadingHTTPServer(("127.0.0.1", PIC_PORT), Pics)
+# a fixed port when it's free: the picture URL (and so the ETag both servers derive from it) then matches a recording
+try:
+    PIC_PORT = 47313; pic = http.server.ThreadingHTTPServer(("127.0.0.1", PIC_PORT), Pics)
+except OSError:
+    PIC_PORT = port(); pic = http.server.ThreadingHTTPServer(("127.0.0.1", PIC_PORT), Pics)
 threading.Thread(target=pic.serve_forever, daemon=True).start()
 IMGBASE = "http://127.0.0.1:%d/t/p/" % PIC_PORT
 
@@ -42,7 +46,7 @@ for name in ("py", "rs"):
     p = port()
     env = dict(os.environ, PORT=str(p), NIMBUS_LIBRARY=str(lib), NIMBUS_DATA_DIR=str(d / "data"), NIMBUS_CONFIG=str(d / "config.json"),
                TMDB_BASE="http://127.0.0.1:1/3", TMDB_IMG=IMGBASE, NIMBUS_P2P="0", NIMBUS_NO_WARM="1")
-    cmd = [str(Path(BIN).resolve())] if name == "rs" else [PY, str(SRV / "server.py"), "--no-browser"]
+    cmd = [str(Path(BIN).resolve())] if name == "rs" else (oracle.py_cmd(SRV / "server.py", PY) if name == "py" else [PY, str(SRV / "server.py"), "--no-browser"])
     servers[name] = (subprocess.Popen(cmd, cwd=str(d), env=env, stdout=open(d / "server.log", "w"), stderr=subprocess.STDOUT), p)
 
 KEEP = ("content-type", "etag", "cache-control", "access-control-allow-origin")
