@@ -83,7 +83,7 @@ final class AppModel: ObservableObject {
         if isClient {
             let name = ClientMode.shared.serverName
             switch ClientMode.shared.status {
-            case .connected: return "Connected to \(name)"
+            case .connected: return ClientMode.shared.viaAnywhere ? "Connected to \(name) · Anywhere" : "Connected to \(name)"
             case .unreachable: return "Can't reach \(name)"
             default: return "Connecting to \(name)…"
             }

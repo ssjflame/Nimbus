@@ -154,9 +154,11 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// The pages allowed to drive the app and to stay inside the window: this Mac's own server, or — when connected
     /// to another server — that server's addresses only.
-    static func isNimbusHost(_ host: String?) -> Bool {
+    /// `port` matters in client mode when the server is reached through the zero-setup tunnel (127.0.0.1:<port>),
+    /// so this Mac's own server on another loopback port never counts as the connected one.
+    static func isNimbusHost(_ host: String?, port: Int? = nil) -> Bool {
         guard let host, !host.isEmpty else { return false }
-        return RemoteAuth.isClient ? RemoteAuth.isRemoteHost(host) : ScriptMessageProxy.isLocal(host)
+        return RemoteAuth.isClient ? RemoteAuth.isRemoteOrigin(host: host, port: port) : ScriptMessageProxy.isLocal(host)
     }
 
     /// Route every open Nimbus page to a hash route, e.g. "#/encoding".
@@ -185,12 +187,13 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = navigationAction.request.url else { return .allow }
         let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
-        let local = Self.isNimbusHost(url.host) || ["about", "blob", "data"].contains(url.scheme ?? "")
+        let local = Self.isNimbusHost(url.host, port: url.port) || ["about", "blob", "data"].contains(url.scheme ?? "")
         let scheme = url.scheme?.lowercased() ?? ""
         // Magnet links from the Nimbus page itself → default torrent app. Never from iframes, never other app schemes.
         if scheme == "magnet" {
             let fromPage = navigationAction.sourceFrame.isMainFrame
-                && Self.isNimbusHost(navigationAction.sourceFrame.securityOrigin.host)
+                && Self.isNimbusHost(navigationAction.sourceFrame.securityOrigin.host,
+                                    port: navigationAction.sourceFrame.securityOrigin.port)
             if fromPage, let magnet = Self.magnetURL(url.absoluteString) { NSWorkspace.shared.open(magnet) }
             return .cancel
         }
@@ -230,7 +233,7 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = navigationAction.request.url {
-            if Self.isNimbusHost(url.host) { webView.load(URLRequest(url: url)) }
+            if Self.isNimbusHost(url.host, port: url.port) { webView.load(URLRequest(url: url)) }
             else { NSWorkspace.shared.open(url) }
         }
         return nil
@@ -286,7 +289,8 @@ final class ScriptMessageProxy: NSObject, WKScriptMessageHandler {
         // In client mode that page is the connected server's — and nothing else (not even localhost).
         guard message.frameInfo.isMainFrame else { return }
         let host = message.frameInfo.securityOrigin.host
-        guard RemoteAuth.isClient ? RemoteAuth.isRemoteHost(host) : Self.isLocal(host) else { return }
+        let port = message.frameInfo.securityOrigin.port
+        guard RemoteAuth.isClient ? RemoteAuth.isRemoteOrigin(host: host, port: port) : Self.isLocal(host) else { return }
         let body = message.body
         MainActor.assumeIsolated { bridge?.handle(body) }
     }

@@ -36,7 +36,7 @@ struct NimbusWebView: NSViewRepresentable {
         webView.customUserAgent = nil
         context.coordinator.webView = webView
         EscapeGuard.webView = webView
-        if RemoteAuth.isRemoteHost(url.host) {
+        if RemoteAuth.isRemote(url) {
             // Another server's pages: hand over this device's saved token first (see ClientMode.prepare).
             ClientMode.shared.prepare(url) { [weak webView] in webView?.load(URLRequest(url: url)) }
         } else {

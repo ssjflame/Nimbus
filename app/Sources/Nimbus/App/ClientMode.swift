@@ -25,6 +25,8 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
     /// What the window loads for `activeURL` (carries "#/pair?c=…" the first time).
     @Published private(set) var startURL: URL?
     @Published private(set) var lanServers: [LanServer] = []
+    /// Reaching the server through the zero-setup tunnel ("from anywhere") rather than one of its addresses.
+    @Published private(set) var viaAnywhere = false
 
     static let cookieName = "nimbus_token"
 
@@ -39,8 +41,11 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
     private var browser: LanBrowser?
 
     var isClient: Bool { link != nil }
+    /// The server has zero-setup remote access and this build carries the tunnel helper.
+    var canUseAnywhere: Bool { !(link?.p2p.isEmpty ?? true) && AnywhereTunnel.available }
     var serverName: String {
         if let n = link?.name, !n.isEmpty { return n }
+        if viaAnywhere { return "server" }
         return activeURL?.host ?? URL(string: link?.urls.first ?? "")?.host ?? "server"
     }
 
@@ -74,7 +79,9 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
             retryTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in
                 Task { @MainActor in
                     let c = ClientMode.shared
+                    // Unreachable: keep looking. On the tunnel: look for a real address again (home Wi-Fi beats the tunnel).
                     if c.isClient, c.status == .unreachable { c.probe(keepCurrent: false) }
+                    else if c.isClient, c.viaAnywhere { c.probe(keepCurrent: true) }
                 }
             }
         }
@@ -94,18 +101,27 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
 
     /// Point this Mac at another server. `hash` is where its page should open ("#/pair?c=123456", "#/signin").
     @discardableResult
-    func connect(to address: String, hash: String, fingerprint: String = "", more: [String] = []) -> Bool {
+    func connect(to address: String, hash: String, fingerprint: String = "", more: [String] = [], p2p: String = "") -> Bool {
         var urls: [String] = []
         for candidate in [address] + more {
             if let clean = Self.cleanBase(candidate), !urls.contains(clean) { urls.append(clean) }
         }
-        guard let first = urls.first, let firstURL = URL(string: first) else { return false }
-        if ScriptMessageProxy.isLocal(firstURL.host ?? ""), firstURL.port == AppModel.shared.port { return false }   // that's this Mac
+        let tunnelId = RemoteLink.cleanP2P(p2p)
+        guard !urls.isEmpty || !tunnelId.isEmpty else { return false }
+        if let first = urls.first, let firstURL = URL(string: first),
+           ScriptMessageProxy.isLocal(firstURL.host ?? ""), firstURL.port == AppModel.shared.port { return false }   // that's this Mac
         var next = RemoteLink()
         next.urls = urls
+        next.p2p = tunnelId
         next.fingerprint = RemoteAuth.normalise(fingerprint)
         // Same server as before? Keep its token.
-        if let old = link, !old.token.isEmpty, old.urls.contains(where: { urls.contains($0) }) { next.token = old.token; next.id = old.id; next.name = old.name }
+        if let old = link, !old.token.isEmpty,
+           old.urls.contains(where: { urls.contains($0) }) || (!tunnelId.isEmpty && old.p2p == tunnelId) {
+            next.token = old.token; next.id = old.id; next.name = old.name
+            if next.p2p.isEmpty { next.p2p = old.p2p; next.relays = old.relays }
+        }
+        AnywhereTunnel.shared.stop()
+        viaAnywhere = false
         link = next
         kinds = [:]
         persist()
@@ -118,7 +134,7 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
         return true
     }
 
-    /// `nimbus://pair?u=<urls csv>&c=<code>&s=<server id>&f=<fingerprint>` (the pairing QR's content).
+    /// `nimbus://pair?u=<urls csv>&c=<code>&s=<server id>&f=<fingerprint>&n=<tunnel id>` (the pairing QR's content).
     @discardableResult
     func connect(pairLink: String) -> Bool {
         guard pairLink.count < 2000, let comps = URLComponents(string: pairLink), comps.scheme?.lowercased() == "nimbus",
@@ -127,22 +143,27 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
         for item in comps.queryItems ?? [] { q[item.name] = item.value ?? "" }
         let urls = (q["u"] ?? "").split(separator: ",").map(String.init)
         let code = (q["c"] ?? "").filter { $0.isNumber }
-        guard let first = urls.first else { return false }
-        return connect(to: first, hash: code.count == 6 ? "#/pair?c=\(code)" : "#/signin",
-                       fingerprint: q["f"] ?? "", more: Array(urls.dropFirst()))
+        let tunnelId = RemoteLink.cleanP2P(q["n"])
+        guard !urls.isEmpty || !tunnelId.isEmpty else { return false }
+        return connect(to: urls.first ?? "", hash: code.count == 6 ? "#/pair?c=\(code)" : "#/signin",
+                       fingerprint: q["f"] ?? "", more: Array(urls.dropFirst()), p2p: tunnelId)
     }
 
     /// Forget the server. `signOut` also revokes this device's token on the server first.
     func leave(signOut: Bool, completion: @escaping () -> Void) {
         guard let old = link else { completion(); return }
         let base = activeURL
+        let wasTunnel = viaAnywhere
         probeTask?.cancel()
         retryTimer?.invalidate(); retryTimer = nil
         monitor?.cancel(); monitor = nil
         stopBrowsing()
         let finish = { [weak self] in
+            AnywhereTunnel.shared.stop()
+            self?.viaAnywhere = false
             guard let self else { return }
-            let hosts = Set(old.urls.compactMap { URL(string: $0)?.host?.lowercased() })
+            var hosts = Set(old.urls.compactMap { URL(string: $0)?.host?.lowercased() })
+            if wasTunnel, let h = base?.host { hosts.insert(h.lowercased()) }   // the tunnel's cookie (127.0.0.1)
             self.link = nil
             self.activeURL = nil
             self.startURL = nil
@@ -175,17 +196,38 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
         probeTask?.cancel()
         let candidates = link.urls
         let wantId = link.id
+        let tunnelId = link.p2p
+        let relays = link.relays
         let current = activeURL
+        let onTunnel = viaAnywhere
         if current == nil { status = .connecting }
         probeTask = Task { [weak self] in
-            // Still fine where we are? Then don't move (a reload would interrupt whatever is on screen).
-            if keepCurrent, let current, await ClientMode.ping(current, expecting: wantId) != nil { return }
-            for s in candidates {
-                guard !Task.isCancelled, let url = URL(string: s) else { continue }
-                if let id = await ClientMode.ping(url, expecting: wantId) {
-                    guard !Task.isCancelled else { return }
-                    self?.reached(url, id: id)
-                    return
+            // Still fine where we are on a real address? Then don't move (a reload would interrupt what's on screen).
+            if keepCurrent, !onTunnel, let current, await ClientMode.ping(current, expecting: wantId) != nil { return }
+            // Every known address at once; the best (earliest in the list) that answers wins.
+            if let (url, id) = await ClientMode.firstAnswering(candidates, expecting: wantId) {
+                guard !Task.isCancelled else { return }
+                self?.reached(url, id: id, tunnel: false)
+                return
+            }
+            guard !Task.isCancelled else { return }
+            // On the tunnel already and it still answers: stay.
+            if onTunnel, let current, await ClientMode.ping(current, expecting: wantId, timeout: 8) != nil { return }
+            guard !Task.isCancelled else { return }
+            // None answered: from anywhere, through the zero-setup tunnel (no setup on either side).
+            if !tunnelId.isEmpty, AnywhereTunnel.available {
+                let fresh = onTunnel                       // the old tunnel stopped answering: start a new one
+                let base = await Task.detached { AnywhereTunnel.shared.open(id: tunnelId, relays: relays, fresh: fresh) }.value
+                if let base, !Task.isCancelled {
+                    // The first request through a new tunnel finds the server (direct or via relay): allow time.
+                    for wait in [10.0, 15.0] {
+                        if let id = await ClientMode.ping(base, expecting: wantId, timeout: wait) {
+                            guard !Task.isCancelled else { return }
+                            self?.reached(base, id: id, tunnel: true)
+                            return
+                        }
+                        if Task.isCancelled { return }
+                    }
                 }
             }
             guard !Task.isCancelled else { return }
@@ -193,8 +235,28 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
         }
     }
 
-    private func reached(_ url: URL, id: String) {
+    /// Ping every candidate at once; the earliest in `candidates` that answers (after all have answered or timed out).
+    private nonisolated static func firstAnswering(_ candidates: [String], expecting id: String) async -> (URL, String)? {
+        let urls = candidates.compactMap { URL(string: $0) }.filter { !RemoteAuth.isTunnel($0) }
+        guard !urls.isEmpty else { return nil }
+        var results = [Int: String]()
+        await withTaskGroup(of: (Int, String?).self) { group in
+            for (i, u) in urls.enumerated() {
+                group.addTask { (i, await ClientMode.ping(u, expecting: id)) }
+            }
+            for await (i, got) in group {
+                if let got { results[i] = got }
+                if results[0] != nil { group.cancelAll(); break }     // the best one answered: no need to wait
+            }
+        }
+        guard let best = results.keys.min(), let got = results[best] else { return nil }
+        return (urls[best], got)
+    }
+
+    private func reached(_ url: URL, id: String, tunnel: Bool) {
         guard var l = link else { return }
+        if !tunnel, viaAnywhere { AnywhereTunnel.shared.stop() }      // a real address answers again: drop the tunnel
+        viaAnywhere = tunnel
         if l.id.isEmpty, !id.isEmpty { l.id = id; link = l; persist() }
         if activeURL != url || startURL == nil {
             var s = url.absoluteString
@@ -210,6 +272,8 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
     private func unreachable() {
         // Keep showing the page while a film is playing — mpv has its own retries; switch once it's closed.
         if activeURL != nil, AppModel.shared.player != nil { return }
+        AnywhereTunnel.shared.stop()
+        viaAnywhere = false
         activeURL = nil
         startURL = nil
         status = .unreachable
@@ -227,10 +291,10 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
     }
 
     /// GET /api/ping → the server's id; nil when it doesn't answer or it's a different server than the one we paired with.
-    private nonisolated static func ping(_ base: URL, expecting id: String) async -> String? {
+    private nonisolated static func ping(_ base: URL, expecting id: String, timeout: TimeInterval = 3) async -> String? {
         guard let url = URL(string: "api/ping", relativeTo: base) else { return nil }
         var req = URLRequest(url: url.absoluteURL)
-        req.timeoutInterval = 3
+        req.timeoutInterval = timeout
         do {
             let (data, response) = try await HTTP.session.data(for: req)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
@@ -263,20 +327,28 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
                 if let name = server["name"] as? String, !name.isEmpty { l.name = name }
                 if let id = server["id"] as? String, !id.isEmpty, l.id.isEmpty { l.id = id }
                 if let fp = server["fingerprint"] as? String, l.fingerprint.isEmpty { l.fingerprint = RemoteAuth.normalise(fp) }
+                // Zero-setup remote access: learned on any visit, so devices paired before it existed get it too.
+                if let p2p = server["p2p"] as? [String: Any] {
+                    let tid = RemoteLink.cleanP2P(p2p["id"] as? String)
+                    if !tid.isEmpty { l.p2p = tid }
+                    let relays = ((p2p["relays"] as? [Any]) ?? []).compactMap { $0 as? String }.filter { $0.hasPrefix("http") }
+                    if !relays.isEmpty { l.relays = Array(relays.prefix(4)) }
+                }
                 var urls: [String] = []
                 for entry in (server["urls"] as? [Any]) ?? [] {
                     var raw: String?
                     var kind = ""
                     if let d = entry as? [String: Any] { raw = d["url"] as? String; kind = (d["kind"] as? String) ?? "" }
                     else { raw = entry as? String }
-                    if let raw, let clean = ClientMode.cleanBase(raw), !urls.contains(clean) {
+                    if let raw, let clean = ClientMode.cleanBase(raw), !urls.contains(clean),
+                       !RemoteAuth.isTunnel(URL(string: clean)) {
                         urls.append(clean)
                         if !kind.isEmpty { self.kinds[clean] = kind }
                     }
                 }
                 // Signed-in answers list every address; keep the ones we already know after them.
                 if sentToken, !l.token.isEmpty, !urls.isEmpty {
-                    for old in l.urls where !urls.contains(old) { urls.append(old) }
+                    for old in l.urls where !urls.contains(old) && !RemoteAuth.isTunnel(URL(string: old)) { urls.append(old) }
                     l.urls = Array(urls.prefix(8))
                 }
             }
@@ -299,6 +371,7 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
     /// Quality to start a film at: the server's default for home Wi-Fi or for away. nil = leave the player's own default.
     var defaultQuality: StreamQuality? {
         guard isClient, let url = activeURL else { return nil }
+        if viaAnywhere { return remoteDefault }
         let key = Self.cleanBase(url.absoluteString) ?? ""
         let lan = kinds[key].map { $0 == "lan" } ?? Self.looksLocal(url.host ?? "")
         return lan ? lanDefault : remoteDefault
@@ -308,6 +381,7 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
     /// play the file untouched (`direct:true`) and only falls back to the converted ladder if it stalls.
     var onHomeNetwork: Bool {
         guard isClient, let url = activeURL else { return true }
+        if viaAnywhere { return false }                 // the tunnel is the internet, even though it's 127.0.0.1
         let key = Self.cleanBase(url.absoluteString) ?? ""
         return kinds[key].map { $0 == "lan" } ?? Self.looksLocal(url.host ?? "")
     }
@@ -329,7 +403,7 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
     /// Before the page loads from a (new) address: hand it the saved token, so moving between Wi-Fi and Tailscale
     /// doesn't ask you to sign in again.
     func prepare(_ url: URL, then load: @escaping () -> Void) {
-        guard let host = url.host, RemoteAuth.isRemoteHost(host), let token = link?.token, !token.isEmpty else { load(); return }
+        guard let host = url.host, RemoteAuth.isRemote(url), let token = link?.token, !token.isEmpty else { load(); return }
         var props: [HTTPCookiePropertyKey: Any] = [
             .domain: host, .path: "/", .name: ClientMode.cookieName, .value: token,
             .expires: Date().addingTimeInterval(400 * 86400),
@@ -393,7 +467,8 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
         ]
         if isClient {
             info["client"] = ["mode": "client", "server": serverName, "url": activeURL?.absoluteString ?? "",
-                              "pinned": !(link?.fingerprint.isEmpty ?? true)]
+                              "pinned": !(link?.fingerprint.isEmpty ?? true),
+                              "anywhere": viaAnywhere, "anywherePath": viaAnywhere ? AnywhereTunnel.shared.path : ""]
         } else {
             info["client"] = ["mode": "server"]
         }
