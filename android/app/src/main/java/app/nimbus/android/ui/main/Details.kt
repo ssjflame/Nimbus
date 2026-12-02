@@ -171,7 +171,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 val cur = versions.firstOrNull { it.videoPath == playable } ?: versions.first()
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.clip(RoundedCornerShape(50)).background(Nimbus.Surface).clickable { playFrom = "pick" }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Version", color = Nimbus.Faint, fontSize = 12.sp); Spacer(Modifier.width(8.dp))
+                    Text("Version", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp); Spacer(Modifier.width(8.dp))
                     Text(versionLabel(cur), color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 260.dp))
                     Icon(Icons.Filled.ArrowDropDown, null, tint = Nimbus.Dim, modifier = Modifier.size(18.dp))
                 }
@@ -209,7 +209,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 }
                 cancelError?.let { Text(it, color = Nimbus.Red, fontSize = 12.sp) }
                 Spacer(Modifier.height(6.dp))
-                Text(if (t.released) "It isn't on your server yet. Whoever runs it will see your request." else "Not released yet.", color = Nimbus.Faint, fontSize = 12.sp)
+                Text(if (t.released) "It isn't on your server yet. Whoever runs it will see your request." else "Not released yet.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
             }
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.Start) {      // scrolls sideways if a narrow screen can't fit every action
@@ -284,7 +284,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("${e.episode}. ${e.title.ifBlank { "Episode ${e.episode}" }}", color = Nimbus.Text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            minutes(e.runtime)?.let { Text(it, color = Nimbus.Faint, fontSize = 12.sp) }
+                            minutes(e.runtime)?.let { Text(it, color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp) }
                             if (e.description.isNotBlank()) Text(e.description, color = Nimbus.Dim, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         if (e.videoPath != null && app.canDownloadHere) IconButton(onClick = { download(e.videoPath, "S${e.season} E${e.episode} · ${e.title}") }, enabled = d == null || d.error != null) {
@@ -304,7 +304,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 if (prev != null || nxt != null) {
                     Spacer(Modifier.height(24.dp))
                     SectionTitle(collection.s("name") ?: "Collection")
-                    Text("Film ${collection["index"].int() ?: 1} of ${collection["total"].int() ?: 1}", color = Nimbus.Faint, fontSize = 12.sp)
+                    Text("Film ${collection["index"].int() ?: 1} of ${collection["total"].int() ?: 1}", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
                     Spacer(Modifier.height(10.dp))
                     Row(Modifier.widthIn(max = 560.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         // only the films that exist, from the left: a lone sequel sits on the left, not floating on the right
@@ -317,7 +317,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                                 }
                                 Column(Modifier.padding(10.dp)) {
                                     Text(c.title, color = Nimbus.Text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(if (c.released) (c.year?.toString() ?: "") else "Coming ${c.year ?: "soon"}", color = Nimbus.Faint, fontSize = 12.sp)
+                                    Text(if (c.released) (c.year?.toString() ?: "") else "Coming ${c.year ?: "soon"}", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
                                 }
                             }
                         }
@@ -422,14 +422,14 @@ internal fun PlayFromDialog(title: String, versions: List<VideoVersion>, current
         title = { Text(if (play) "Play from" else "Version", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         text = {
             Column {
-                Text(if (play) "Each copy of $title. Pick which device it plays from." else "Which copy Play uses for $title.", color = Nimbus.Dim, fontSize = 13.sp)
+                Text(if (play) "Each copy of $title. Pick which device it plays from." else "Which copy Play uses for $title.", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
                 Spacer(Modifier.height(10.dp))
                 versions.forEach { v ->
                     val on = v.videoPath == current
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) Nimbus.Surface else Color.Transparent).clickable { onPick(v) }.padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(v.device ?: v.label, color = Nimbus.Text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(listOfNotNull(if (v.here) "This server" else "Linked device", v.quality, v.size?.let { bytesText(it) }).joinToString(" · "), color = Nimbus.Faint, fontSize = 12.sp)
+                            Text(listOfNotNull(if (v.here) "This server" else "Linked device", v.quality, v.size?.let { bytesText(it) }).joinToString(" · "), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
                         }
                         if (on) Icon(Icons.Filled.Check, "In use", tint = Nimbus.Sky, modifier = Modifier.size(20.dp))
                     }

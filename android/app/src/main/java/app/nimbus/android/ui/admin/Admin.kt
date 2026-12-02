@@ -83,7 +83,7 @@ private fun Pills(content: @Composable RowScope.() -> Unit) =
 private fun Sheet(title: String, subtitle: String? = null, done: String = "Done", onClose: () -> Unit, confirm: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     AlertDialog(
         onDismissRequest = onClose, containerColor = Nimbus.SurfaceHigh,
-        title = { Column { Text(title); if (subtitle != null) Text(subtitle, color = Nimbus.Dim, fontSize = 13.sp) } },
+        title = { Column { Text(title); if (subtitle != null) Text(subtitle, color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp) } },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), content = content) },
         confirmButton = { if (confirm != null) confirm() else TextButton(onClick = onClose) { Text(done) } },
         dismissButton = { if (confirm != null) TextButton(onClick = onClose) { Text("Cancel") } },
@@ -246,7 +246,7 @@ fun LinkedDevicesPage(onBack: () -> Unit) {
         }) {
             OutlinedTextField(value = users, onValueChange = { users = it }, label = { Text("Nimbus names, separated by commas") }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
-            Text("Everyone on ${p.s("name")} can watch and download what you share. Nobody there can delete or change your files.", color = Nimbus.Dim, fontSize = 13.sp)
+            Text("Everyone on ${p.s("name")} can watch and download what you share. Nobody there can delete or change your files.", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
         }
     }
     when (sheet) {
@@ -263,17 +263,17 @@ private fun LinkCodeSheet(c: JsonObject, onClose: () -> Unit) {
     var left by remember { mutableStateOf(0L) }
     LaunchedEffect(c) { while (true) { left = maxOf(0L, (c["expires"].long() ?: 0L) - System.currentTimeMillis() / 1000); if (left == 0L) break; delay(1000) } }
     Sheet("Link another device", onClose = onClose) {
-        Text("On the other device open Settings → Sharing & remote → Linked devices and type", color = Nimbus.Dim, fontSize = 13.sp)
+        Text("On the other device open Settings → Sharing & remote → Linked devices and type", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
         Spacer(Modifier.height(10.dp))
         Text(c.s("code") ?: "", color = Nimbus.Text, fontSize = 34.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
-        Text(if (left > 0) "Good for ${left / 60}:${"%02d".format(left % 60)}" else "Run out. Close this and ask for a new code.", color = Nimbus.Faint, fontSize = 12.sp)
+        Text(if (left > 0) "Good for ${left / 60}:${"%02d".format(left % 60)}" else "Run out. Close this and ask for a new code.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
         c.s("link")?.let { link ->
             Spacer(Modifier.height(12.dp))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Qr(link) }
             Spacer(Modifier.height(8.dp))
             TextButton(onClick = { clip.setText(AnnotatedString(link)) }) { Text("Copy link instead") }
         }
-        if (c["openedLan"].bool()) Text("Turned on home Wi-Fi access so the other device can reach this one.", color = Nimbus.Faint, fontSize = 12.sp)
+        if (c["openedLan"].bool()) Text("Turned on home Wi-Fi access so the other device can reach this one.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
     }
 }
 
@@ -384,7 +384,7 @@ private fun LinkDownloadsSheet(st: JsonObject, onClose: () -> Unit) {
                 "sent" -> "Sent “${a.s("title") ?: "a download"}” to ${a.s("device")}"
                 "add" -> "${a.s("user")} on ${a.s("device")} saved “${a.s("title") ?: "a download"}” here"
                 else -> "Refused a download from ${a.s("user")} on ${a.s("device")}"
-            }, color = Nimbus.Faint, fontSize = 12.sp)
+            }, color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
         }
         err?.let { Text(it, color = Nimbus.Red, fontSize = 13.sp) }
     }
@@ -403,10 +403,10 @@ private fun SelfTestSheet(onClose: () -> Unit) {
         else {
             x.objs("checks").forEach { c ->
                 Text((if (c["ok"].bool()) "✓ " else "✕ ") + (c.s("title") ?: ""), color = if (c["ok"].bool()) Nimbus.Text else Nimbus.Red, fontSize = 14.sp)
-                c.s("fix")?.let { Text(it, Modifier.padding(start = 18.dp, bottom = 4.dp), color = Nimbus.Faint, fontSize = 12.sp) }
+                c.s("fix")?.let { Text(it, Modifier.padding(start = 18.dp, bottom = 4.dp), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp) }
             }
             Spacer(Modifier.height(8.dp))
-            Text(if (x["ok"].bool()) "This device looks fine. Run the same check on the other device, or link with a code." else "Fix the lines marked ✕, then check again.", color = Nimbus.Dim, fontSize = 13.sp)
+            Text(if (x["ok"].bool()) "This device looks fine. Run the same check on the other device, or link with a code." else "Fix the lines marked ✕, then check again.", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
             TextButton(onClick = { run++ }) { Text("Check again") }
         }
     }
@@ -517,16 +517,16 @@ private fun ParentalEditor(t: Target, onClose: () -> Unit, onSaved: () -> Unit) 
     Sheet("Parental controls", if (t.isProfile) "Profile: ${t.label}" else "Account: ${t.label} — applies to all of their profiles", onClose = onClose,
         confirm = { TextButton(enabled = !saving, onClick = { save() }) { Text("Save") } }) {
         Text("Highest age rating", color = Nimbus.Text, fontWeight = FontWeight.SemiBold)
-        Text("Anything rated above this is hidden everywhere and can't be opened, even from a link.", color = Nimbus.Faint, fontSize = 12.sp)
+        Text("Anything rated above this is hidden everywhere and can't be opened, even from a link.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
         Choice("", LADDER.map { it.first to it.first } + ("" to "No limit"), maxRating ?: "") { maxRating = it.ifEmpty { null } }
-        LADDER.firstOrNull { it.first == maxRating }?.let { Text(it.second, color = Nimbus.Faint, fontSize = 12.sp) }
+        LADDER.firstOrNull { it.first == maxRating }?.let { Text(it.second, color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp) }
         Toggle("Kids mode", "Limits to PG unless you pick a rating above, and hides unrated titles.", kids) { kids = it }
         Toggle("Hide titles with no age rating", "Home videos and anything TMDB has no certificate for.", hideUnrated ?: kids) { hideUnrated = it }
         listOf("allow" to (allow to "Always allowed"), "block" to (block to "Always blocked")).forEach { (k, v) ->
             val (list, label) = v
             Spacer(Modifier.height(10.dp))
             Text(label, color = Nimbus.Text, fontWeight = FontWeight.SemiBold)
-            Text(if (k == "allow") "Shown even if their rating is above the limit." else "Hidden whatever their rating.", color = Nimbus.Faint, fontSize = 12.sp)
+            Text(if (k == "allow") "Shown even if their rating is above the limit." else "Hidden whatever their rating.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
             list.forEach { e ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text((e.s("title") ?: e.s("key") ?: "") + (e["year"].int()?.let { "  ($it)" } ?: ""), Modifier.weight(1f), color = Nimbus.Text, fontSize = 14.sp)
@@ -539,7 +539,7 @@ private fun ParentalEditor(t: Target, onClose: () -> Unit, onSaved: () -> Unit) 
             Spacer(Modifier.height(10.dp))
             Text("Profile PIN", color = Nimbus.Text, fontWeight = FontWeight.SemiBold)
             val has = r?.get("hasPin").bool()
-            Text("Needed to leave this profile or change these controls. " + if (has) "A PIN is set." else "No PIN yet — without one, anyone can switch to another profile.", color = Nimbus.Faint, fontSize = 12.sp)
+            Text("Needed to leave this profile or change these controls. " + if (has) "A PIN is set." else "No PIN yet — without one, anyone can switch to another profile.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
             OutlinedTextField(value = pin, onValueChange = { pin = it.filter(Char::isDigit).take(8) }, singleLine = true, label = { Text(if (has) "New PIN" else "Set a PIN (4–8 digits)") },
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth())
             if (has) Toggle("Remove the PIN", null, clearPin) { clearPin = it }
@@ -683,7 +683,7 @@ fun SecurityPage(onBack: () -> Unit) {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Qr(uri) }
                 TextButton(onClick = { try { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri))) } catch (e: Exception) { err = "No authenticator app on this device handles the link. Scan the code or type the key." } }) { Text("Open in an authenticator app on this device") }
             }
-            Text("Can't scan? Enter this key by hand:", color = Nimbus.Dim, fontSize = 13.sp)
+            Text("Can't scan? Enter this key by hand:", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
             Text(b.s("secretPretty") ?: "", Modifier.clickable { clip.setText(AnnotatedString(b.s("secret") ?: "")) }.padding(vertical = 6.dp), color = Nimbus.Text, fontFamily = FontFamily.Monospace, fontSize = 15.sp)
             OutlinedTextField(value = code, onValueChange = { code = it.filter { c -> c.isDigit() || c == ' ' }.take(7) }, singleLine = true, label = { Text("6-digit code from the app") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())

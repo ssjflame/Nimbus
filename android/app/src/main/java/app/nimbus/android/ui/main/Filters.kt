@@ -70,7 +70,7 @@ private fun Pick(text: String, state: String, onClick: () -> Unit) {
 @Composable
 private fun Section(title: String, hint: String? = null, content: @Composable () -> Unit) {
     Text(title.uppercase(), Modifier.padding(top = 18.dp, bottom = if (hint == null) 8.dp else 2.dp), color = Nimbus.Faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-    if (hint != null) Text(hint, Modifier.padding(bottom = 8.dp), color = Nimbus.Faint, fontSize = 12.sp)
+    if (hint != null) Text(hint, Modifier.padding(bottom = 8.dp), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
     content()
 }
 
