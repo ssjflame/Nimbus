@@ -47,6 +47,7 @@ import app.nimbus.android.data.Row as MediaRow
 import app.nimbus.android.downloads.DownloadConfirmSheet
 import app.nimbus.android.downloads.DownloadItem
 import app.nimbus.android.prowlarr.ProwlarrScreen
+import app.nimbus.android.prowlarr.SeriesCompleteScreen
 import app.nimbus.android.prowlarr.prowlarrAccess
 import app.nimbus.android.ui.*
 import app.nimbus.android.ui.player.PlayerActivity
@@ -87,6 +88,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     var askDownload by remember(t0.id) { mutableStateOf<List<DownloadItem>?>(null) }   // always confirmed first: what, how big, how much room
     var canFind by remember(t0.id) { mutableStateOf(false) }                             // the server says who may search Prowlarr
     var find by remember(t0.id) { mutableStateOf(false) }
+    var complete by remember(t0.id) { mutableStateOf(false) }                           // "Complete this series" (Rust core)
     var manage by remember(t0.id) { mutableStateOf(false) }                            // Manage: fix match, edit, episodes, shrink, delete (LibraryManage.kt)
     var copying by remember(t0.id) { mutableStateOf(false) }                           // Copy or move to Google Drive / a drive (ui/storage/CloudStorage.kt)
     val libPerms = rememberLibPerms()
@@ -226,6 +228,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 if (versions.size > 1) IconAction(Icons.Outlined.Devices, "Play from") { playFrom = "play" }
                 if (t0.id.startsWith("linked:") || t.id.startsWith("linked:")) IconAction(Icons.Outlined.VisibilityOff, "Hide") { hideAsk = true }      // a title from a linked device: hide it from my library
                 if (canFind) IconAction(Icons.Filled.Search, "Find") { find = true }
+                if (canFind && t.isShow) IconAction(Icons.Outlined.Layers, "Complete") { complete = true }
                 if (libPerms?.let { it.editLibrary || it.convert || it.delete } == true && !LocalTv.current && t.videoFiles().isNotEmpty() && !t.id.startsWith("linked:")) IconAction(Icons.Outlined.Tune, "Manage") { manage = true }
                 if (canUseStorage(app.session.current.standalone, app.session.current.role) && !LocalTv.current && t.videoFiles().isNotEmpty() && !t.id.startsWith("linked:"))
                     IconAction(Icons.Outlined.CloudUpload, "Copy or move") { copying = true }
@@ -390,6 +393,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     if (manage) libPerms?.let { p -> TitleManageSheet(t, p, onDismiss = { manage = false }) { data.reload++ } }
     if (copying) CopyToSheet(t, onDismiss = { copying = false }) { data.reload++ }
     if (find) ProwlarrScreen(t, owned = playable != null || t.episodes.isNotEmpty(), onRequested = { requested = it }) { find = false }
+    if (complete) SeriesCompleteScreen(t) { complete = false }
 
     if (rate) ModalBottomSheet(onDismissRequest = { rate = false }, containerColor = Nimbus.Surface) {
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
