@@ -198,6 +198,16 @@ jobs:
           "$FF/ffprobe" -hide_banner -loglevel error -show_entries stream=codec_name -of csv=p=0 "$T/in.mp4"
           "$FF/ffmpeg" -hide_banner -loglevel error -i "$T/in.mp4" -c:v libx264 -preset veryfast -f hls -hls_time 2 "$T/o.m3u8"
           for b in "$FF"/ff*; do [ -f "$b" ] && codesign --force --sign - "$b"; done
+
+      # rclone next to ffmpeg (Storage: copy / move to cloud storage). Pinned in tools/rclone.lock; a release ships it.
+      - name: Bundle rclone
+        run: |
+          set -e
+          FF="$GITHUB_WORKSPACE/app/build/Build/Products/Release/Nimbus.app/Contents/Resources/ffmpeg"
+          tools/fetch-rclone.sh mac "$FF"
+          lipo -info "$FF/rclone" | grep -q arm64 && lipo -info "$FF/rclone" | grep -q x86_64
+          "$FF/rclone" version | head -1
+          codesign --force --sign - "$FF/rclone"
           du -sh "$FF"
 
       # Licence texts travel inside the app (GPL-3.0 for Nimbus, notices for mpv, FFmpeg, iroh, the shaders, …).
