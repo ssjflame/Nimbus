@@ -40,7 +40,7 @@ object Discovery {
         for (h in hosts) { if (http != null) urls.add("http://$h:$http") }
         for (h in hosts) { if (tls != null) urls.add("https://$h:$tls") }
         val problem = when {
-            hosts.isEmpty() -> "$name was found, but only with an address this phone can't use. Type its address instead (on the server: Settings → Devices & sharing → Remote access shows it)."
+            hosts.isEmpty() -> "$name was found, but only with an address this phone can't use. Type its address instead (on the server: Settings → Sharing & remote → Remote access shows it)."
             urls.isEmpty() -> "$name was found, but it didn't say which port to use. Update Nimbus on the server."
             else -> null
         }
