@@ -123,15 +123,26 @@ class PagedRow(val row: MediaRow) {
     var loading by mutableStateOf(false); private set
     var done by mutableStateOf(row.top10 || row.key in setOf("recent", "continue") || row.key.isBlank()); private set
     var failed by mutableStateOf(false); private set
+    companion object {
+        /** Whether the grid should fetch another page now (kept as a function so the rule is unit-tested). */
+        fun wantsMore(near: Boolean, failed: Boolean, done: Boolean) = near && !failed && !done
+    }
     private var next = 1        // page 1 too: Home drops titles that another row already showed, the full page fills those gaps
 
-    suspend fun more(api: app.nimbus.android.data.NimbusApi) {
+    suspend fun more(api: app.nimbus.android.data.NimbusApi) = more { k, n -> api.catalogRowPage(k, n) }
+
+    /** Fetch pages until the list no longer wants more ([near] false), the row ends, or a page fails. */
+    suspend fun fill(near: () -> Boolean, pause: Long = 30, fetch: suspend (String, Int) -> Pair<List<Title>, Int>) {
+        while (wantsMore(near(), failed, done)) { more(fetch); if (pause > 0) kotlinx.coroutines.delay(pause) }
+    }
+
+    suspend fun more(fetch: suspend (String, Int) -> Pair<List<Title>, Int>) {
         if (loading || done) return
         loading = true; failed = false
         try {
             var added = 0; var tries = 0
             while (added == 0 && !done && tries++ < 4) {        // a page of titles we already have: go straight on to the next
-                val (got, total) = api.catalogRowPage(row.key, next)
+                val (got, total) = fetch(row.key, next)
                 for (t in got) if (ids.add(t.id)) { items.add(t); added++ }
                 if (got.isEmpty() || next >= total) done = true
                 next++
@@ -152,9 +163,14 @@ internal fun MoreGrid(p: PagedRow, layout: Layout, open: (Title) -> Unit) {
         val info = p.grid.layoutInfo; val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
         last >= p.items.size - 1 - 2 * info.visibleItemsInfo.size.coerceAtLeast(layout.gridCols() * 3)
     } }
-    // one collector for the page's life: a key that changes while loading would cancel the request it started
+    // one collector for the page's life: a key that changes while loading would cancel the request it started.
+    // snapshotFlow only emits when its value CHANGES, and a page that leaves the end of the list still near (a short
+    // page, a wide grid, titles we already had) puts it straight back to `true`: so keep fetching here until the list
+    // reaches well past the screen, instead of waiting for an emission that never comes (the spinner then stayed forever).
     LaunchedEffect(p, api) {
-        if (api != null) snapshotFlow { near && !p.loading && !p.failed && !p.done }.collect { go -> if (go) p.more(api) }
+        if (api != null) snapshotFlow { near && !p.failed && !p.done }.collect { go ->
+            if (go) p.fill({ near }) { k, n -> api.catalogRowPage(k, n) }
+        }
     }
     TitleGrid(p.items, layout, state = p.grid, open = open, footer = if (p.done && !p.failed) null else ({
         Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
