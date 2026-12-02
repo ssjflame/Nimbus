@@ -122,6 +122,12 @@ class RecsState {
         finally { loading = false; refreshing = false }
     }
 
+    /** Keep fetching batches while the end of the grid is [near], until the server runs dry or a batch fails. */
+    suspend fun fill(near: () -> Boolean, pause: Long = 30, next: suspend () -> Unit) {
+        var rounds = 0
+        while (near() && loaded && !failed && !done && rounds++ < 40) { next(); if (pause > 0) kotlinx.coroutines.delay(pause) }
+    }
+
     /** The next batch for the last grid: the same "for you" row, leaving out everything already on the page. */
     suspend fun next(api: NimbusApi, profile: String) {
         if (loading || done || !loaded) return
@@ -167,7 +173,12 @@ fun RecommendedScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
         last >= info.totalItemsCount - 1 - 2 * info.visibleItemsInfo.size.coerceAtLeast(cols * 3)
     } }
     LaunchedEffect(st, api, profile) {
-        if (api != null && profile != null) snapshotFlow { near && st.loaded && !st.loading && !st.failed && !st.done }.collect { go -> if (go) st.next(api, profile) }
+        // snapshotFlow only emits when its value CHANGES: a batch that leaves the end still near (few or no new titles)
+        // puts it straight back to `true` and nothing would ask again - the wheel then turned forever. So keep asking
+        // here until the grid reaches well past the screen, the server runs dry, or a batch fails ("Try again").
+        if (api != null && profile != null) snapshotFlow { near && st.loaded && !st.failed && !st.done }.collect { go ->
+            if (go) st.fill({ near }) { st.next(api, profile) }
+        }
     }
     Column(Modifier.fillMaxSize()) {
         PageTitle("For You", layout)
