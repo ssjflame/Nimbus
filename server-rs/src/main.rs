@@ -477,6 +477,26 @@ async fn spool_body(mut body: AxBody, dest: &std::path::Path) -> Result<u64, ()>
     Ok(n)
 }
 
+/// Bodies over the limit but under this are read and discarded before the 413 (see serve_request).
+const DRAIN_MAX: u64 = 32 * 1024 * 1024;
+
+/// Read a request body and throw it away, giving up after `cap` bytes or 20 seconds.
+async fn drain_body(mut body: AxBody, cap: u64) {
+    use axum::body::HttpBody;
+    let read = async {
+        let mut n = 0u64;
+        while let Some(Ok(frame)) = std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await {
+            if let Ok(data) = frame.into_data() {
+                n += data.len() as u64;
+                if n > cap {
+                    break;
+                }
+            }
+        }
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(20), read).await;
+}
+
 const P2P_PEER: &str = "192.0.2.1"; // TEST-NET-1: a public-looking address no real device has
 
 async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, request: Request) -> Response {
@@ -542,7 +562,12 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
             r.headers_mut().insert("connection", axum::http::HeaderValue::from_static("close"));
             r
         };
-        if headers.get("content-length").and_then(|v| v.trim().parse::<u64>().ok()).map(|n| n > limit as u64).unwrap_or(false) {
+        // a declared size over the limit is never held in memory. A modest one is read and thrown away first, so the
+        // client hears the 413 rather than a broken pipe; an absurd one is refused without reading a byte of it.
+        if let Some(n) = headers.get("content-length").and_then(|v| v.trim().parse::<u64>().ok()).filter(|n| *n > limit as u64) {
+            if n <= DRAIN_MAX {
+                drain_body(body, DRAIN_MAX).await;
+            }
             return too_big(head);
         }
         match axum::body::to_bytes(body, limit).await {

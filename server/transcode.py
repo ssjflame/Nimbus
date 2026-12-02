@@ -338,8 +338,7 @@ class Session(object):
         text_burn = isinstance(burn, int) and 0 <= burn < len(subs) and subs[burn].get("text")
         if text_burn:
             # the subtitles filter reads the file from zero: give frames their real time, draw, then rebase
-            esc = str(self.f).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'").replace(",", "\\,") \
-                .replace("[", "\\[").replace("]", "\\]").replace(";", "\\;")
+            esc = _filter_path(self.f)
             chain.append("setpts=PTS+%.3f/TB" % start)
             chain.append("subtitles=filename='%s':si=%d" % (esc, burn))
             chain.append("setpts=PTS-STARTPTS")
@@ -728,6 +727,15 @@ def _ensure_watchdog():
 
 def _active():
     return [s for s in list(_sessions.values()) if s.running()]
+
+
+def _filter_path(p):
+    """A file path as the value of a quoted ffmpeg filter option (subtitles=filename='…'). Two parsers read it: the
+    filter graph (inside quotes everything is literal, so an apostrophe must leave the quotes: '\\'') and then the
+    option (which wants \\ before : ' , [ ] ; and itself). Without the apostrophe step a name like "It's…" broke the
+    burn-in, and whoever named the file could add filter options of their own."""
+    return (str(p).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'\\''").replace(",", "\\,")
+            .replace("[", "\\[").replace("]", "\\]").replace(";", "\\;"))
 
 
 def _make_room(me):
