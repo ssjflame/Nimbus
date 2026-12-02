@@ -5,7 +5,8 @@ GitHub runner, same synthetic library, alternating order each round**; numbers a
 percentile in brackets. "Python (v0.2.4)" is the last Python-default release; "Python (main)" is today's Python code
 (2,000-title rows only). TMDB is a local stand-in with fixed delays, so results don't depend on the internet.
 
-- Linux (4 CPUs, x86-64): run 46814562595 at `bf6d0ae` — server API + browser.
+- Linux (4 CPUs, x86-64): run 46814562595 at `bf6d0ae` — server API + browser. Browser rows re-run at `5ea28d1` (run
+  46842214376, after the rust-perf4 round); the honest list below uses those where noted.
 - macOS 15 (3 CPUs, Apple Silicon): run 46816900140 at `bac1cd3` — browser. The macOS server-API job was still running
   when this was written; re-run the workflow (`only=macos-api`) to add it.
 - Albert's Mac, real library: the build loop's read-only shadow run (`tools/shadow_diff.py`).
@@ -25,14 +26,14 @@ limit. It also uses less memory at rest (21 vs 59 MB idle; 417 MB vs 1.6 GB afte
 
 | What | Finding | Why / what to do |
 |---|---|---|
-| Library answer size on the same computer | 1.9 MB vs 87 KB (500 titles), **38 MB vs 1.6 MB** (10,000) | Rust gzips only for other devices; Python gzips for everyone. The Mac app's own window talks over loopback, so it downloads the uncompressed answer every reload. Fast on loopback, but wasteful and it inflates "data downloaded" in the browser rows. **Fix: gzip (and ETag/304) for loopback too.** |
-| Browser "data downloaded" | 2–18× more on Rust, up to 38 MB per reload at 10,000 titles | Same cause as above (library answer uncompressed and not revalidated). |
-| Very first Home, empty caches (Linux bench) | 1229 ms vs 534 ms | Contradicts the dedicated bench (256 vs 582 ms, rust-perf3). Here the Rust round also polled the library ~120 extra times (a bench bug, fixed in this commit), so re-measure before trusting either number. |
-| Streaming one whole 128 MB file over loopback | 5.9 GB/s vs 10.7 GB/s | Irrelevant in practice (your network is 0.1–1 GB/s), but still on the speed list (sendfile). |
-| Memory, peak with 32 viewers at 10,000 titles | 2.4 GB vs 1.8 GB | Peak only; after the load Rust drops to 417 MB while Python stays at 1.6 GB. |
+| ~~Library answer size on the same computer~~ | **Fixed (e4a3a05):** big answers are now gzipped and ETag'd for this computer too | Browser rows at 5ea28d1 (run 46842214376): reload downloads 135 KB vs Python's 2.4 MB at 10,000 titles (17.5× less), 272 KB vs 783 KB at 500. |
+| Browser "data downloaded" on the very first open | 1.1–3.3× more on Rust (first visit only; reloads and repeat visits are 3–17× less) | The first visit fetches more pieces in parallel before the first poster (137 vs 87 requests at 500 titles). |
+| Very first Home, empty caches | Linux: Rust 242–257 ms vs Python 532–583 ms (Bench server-rs runs 46837264406, 46837546862) | The 1229 ms in the earlier compare run was the bench's polling bug plus a 5-deep listen queue in the TMDB stand-in (now 128; 5ea28d1). macOS reads 599 vs 184 ms but isn't cold for Python: it took 36 s to start on the runner and made 748 TMDB calls first. Rust needs ~4 TMDB round trips on macOS vs 2 on Linux: unexplained. |
+| Streaming one whole file over loopback | Linux now same or faster (5.8 vs 5.2 GB/s at 512 MB); macOS 1.7 vs 2.7 GB/s (was 1.1) | Pooled read buffers (22abb65). macOS remains below Python's zero-copy sendfile; irrelevant over a network (0.1–1 GB/s). |
+| Memory, peak with 32 viewers at 10,000 titles | was 2.4 GB vs 1.8 GB | Cached answers are now shared, not copied per request (e4a3a05); the re-run (46842214376) will show the new peak. macOS after a 2,000-title library: 310 MB vs Python 317 MB (was 652 MB). |
 | CPU under heavy load | 1.4–2× more CPU at 32 viewers | Because it serves 8–13× more requests in that time; per request it's far cheaper. |
 | "A fixed evening" wall time | 33.9 s vs 8.4 s | Bench artefact of the same polling bug (Rust used 2× less CPU for it). Re-measure. |
-| Seek at 500 titles in the Linux browser | 1.5–3× slower (noisy p95s on both) | Within noise at other sizes and on macOS (Rust 1.2–5× faster there). |
+| Browser seek to 0:30, "plays as it is" | **2.8–3.2× slower at every size** in run 46842214376 (2.7–4.7 s vs 0.9–1.5 s); was 1.5× at 500 titles only in the earlier run | Regression since bf6d0ae on the web player's MSE stream path (repackaged and converted seeks are 1.2–12× faster). Not yet traced. |
 
 ## Not about speed
 
