@@ -219,6 +219,8 @@ pub struct Tmdb {
     base: String,
     lang: String,
     agent: ureq::Agent,
+    /// same pool settings, but gives up on a TCP connect after 350 ms (see get)
+    quick: ureq::Agent,
     /// answers kept in memory; shared so a hit costs one copy (the caller's), not two
     mem: Mutex<HashMap<String, (f64, Arc<Value>)>>,
     refreshing: Mutex<HashSet<String>>,
@@ -239,6 +241,12 @@ impl Tmdb {
             base: env("TMDB_BASE", "https://api.themoviedb.org/3"),
             lang: env("TMDB_LANG", "en-GB"),
             agent: ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).max_idle_connections(32).max_idle_connections_per_host(24).build(),
+            quick: ureq::AgentBuilder::new()
+                .timeout_connect(Duration::from_millis(350))
+                .timeout(Duration::from_secs(8))
+                .max_idle_connections(32)
+                .max_idle_connections_per_host(24)
+                .build(),
             mem: Mutex::new(HashMap::new()),
             refreshing: Mutex::new(HashSet::new()),
             inflight: Mutex::new(HashMap::new()),
@@ -342,14 +350,23 @@ impl Tmdb {
             ps.push(("api_key".into(), Value::String(key.clone())));
         }
         let url = format!("{}{}?{}", self.base, path, urlencode(&ps));
-        let mut req = self.agent.get(&url).set("Accept", "application/json");
-        if bearer {
-            req = req.set("Authorization", &format!("Bearer {}", key));
-        }
+        let build = |agent: &ureq::Agent| {
+            let mut req = agent.get(&url).set("Accept", "application/json");
+            if bearer {
+                req = req.set("Authorization", &format!("Bearer {}", key));
+            }
+            req
+        };
         let _fg = if is_background() { None } else { Some(foreground()) };
         let _slot = Slot::take(is_background());
         let started = std::time::Instant::now();
-        let answer = req.call();
+        // A burst of new connections can have a SYN dropped (a full listen queue somewhere on the way); the kernel only
+        // tries again after a full second. A connect that hasn't finished in 350 ms is abandoned and made again at
+        // once instead, with the patient agent, so a slow network still gets its normal 8 s.
+        let mut answer = build(&self.quick).call();
+        if matches!(&answer, Err(ureq::Error::Transport(_))) && started.elapsed() < Duration::from_millis(700) {
+            answer = build(&self.agent).call();
+        }
         {
             let ms = started.elapsed().as_secs_f64() * 1000.0;
             let mut t = self.timing.lock().unwrap_or_else(|e| e.into_inner());
