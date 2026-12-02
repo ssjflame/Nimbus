@@ -20,6 +20,10 @@
     <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
     <uses-feature android:name="android.hardware.screen.landscape" android:required="false" />
 
+    <!-- usesCleartextTraffic stays on because Android can't allow plain http for some addresses only by range: the
+         tunnel and "Nimbus on this phone" are http on 127.0.0.1, Tailscale addresses are http inside WireGuard, and
+         servers older than home-network https only speak http. The app itself decides: https with the pinned
+         certificate first, and never plain http again for a server that has answered over https (Failover, Http.client). -->
     <application
         android:name=".NimbusApp"
         android:allowBackup="false"
