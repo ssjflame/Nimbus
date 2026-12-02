@@ -109,8 +109,10 @@ final class AppModel: ObservableObject {
     static var bundledServer: URL? {
         guard let url = Bundle.main.resourceURL?.appendingPathComponent("server", isDirectory: true) else { return nil }
         let script = url.appendingPathComponent("server.py")
-        guard let source = try? String(contentsOf: script, encoding: .utf8), source.contains("NIMBUS_DATA_DIR") else { return nil }
-        return url
+        if let source = try? String(contentsOf: script, encoding: .utf8), source.contains("NIMBUS_DATA_DIR") { return url }
+        // A build without the Python server: the Rust core only needs the web app that sits beside it.
+        let webApp = url.appendingPathComponent("static/index.html")
+        return ServerCore.rustAvailable && FileManager.default.fileExists(atPath: webApp.path) ? url : nil
     }
 
     /// ~/Library/Application Support/Nimbus — profiles, progress, keys, caches. Updates never touch it.
