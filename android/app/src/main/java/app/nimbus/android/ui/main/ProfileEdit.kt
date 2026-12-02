@@ -197,7 +197,7 @@ private fun CropDialog(src: Bitmap, busy: Boolean, error: String?, onUse: (Strin
                 }
                 Spacer(Modifier.height(10.dp))
                 Slider(value = zoom, onValueChange = { zoom = it; clamp() }, valueRange = 1f..5f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Nimbus.Sky))
-                Text("Drag to move. Pinch or slide to zoom.", color = Nimbus.Faint, fontSize = 12.sp)
+                Text("Drag to move. Pinch or slide to zoom.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
                 if (error != null) Text(error, color = Nimbus.Red, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
             }
         },

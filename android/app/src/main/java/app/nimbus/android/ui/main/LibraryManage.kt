@@ -126,7 +126,7 @@ fun LibraryManagePage(data: BrowseData, layout: Layout, onBack: () -> Unit) {
                     if (perms.editLibrary) Group("Where the films live") {
                         Item(Icons.Outlined.VideoLibrary, "Folders", "The folders on the server that make up the library: rescan, tidy, add or remove") { page = "folders" }
                     }
-                    Text("To fix a title's match, edit it or its episodes, open the title and tap Manage.", Modifier.padding(horizontal = 24.dp, vertical = 14.dp), color = Nimbus.Faint, fontSize = 12.sp)
+                    Text("To fix a title's match, edit it or its episodes, open the title and tap Manage.", Modifier.padding(horizontal = 24.dp, vertical = 14.dp), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
                 }
             }
         }
@@ -203,15 +203,15 @@ private fun ReviewStep(g: ReviewGroup, idx: Int, total: Int, busy: Boolean, onBa
     var results by remember(g.key) { mutableStateOf(g.lead.candidates) }
     var picked by remember(g.key) { mutableStateOf(g.lead.candidates.firstOrNull()?.takeIf { (it.score ?: 0.0) >= 0.6 }) }
     Column(Modifier.padding(horizontal = 16.dp)) {
-        Text("${idx + 1} of $total", color = Nimbus.Faint, fontSize = 12.sp)
+        Text("${idx + 1} of $total", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
         Spacer(Modifier.height(4.dp))
         if (many) Text("${g.name.ifBlank { "These files" }} · $n ${if (g.episodes) "episodes" else "files"}", color = Nimbus.Sky, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Text(if (!many) "Which one is this?" else if (g.episodes) "Which show is this?" else "Which film is this?", style = MaterialTheme.typography.titleLarge, color = Nimbus.Text)
         Spacer(Modifier.height(6.dp))
         g.items.take(3).forEach { Text(it.name, color = Nimbus.Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        if (n > 3) Text("and ${n - 3} more", color = Nimbus.Faint, fontSize = 12.sp)
+        if (n > 3) Text("and ${n - 3} more", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
         Spacer(Modifier.height(12.dp))
-        if (results.isEmpty()) Text("Nimbus couldn't find a match${if (g.name.isNotBlank()) " for “${g.name}”" else ""}. Search for it below.", color = Nimbus.Dim, fontSize = 13.sp)
+        if (results.isEmpty()) Text("Nimbus couldn't find a match${if (g.name.isNotBlank()) " for “${g.name}”" else ""}. Search for it below.", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
         else CandidateRow(results, picked) { picked = it }
         Spacer(Modifier.height(10.dp))
         MatchSearch(g.name, if (g.episodes) "show" else "movie") { results = it; picked = null }
@@ -315,7 +315,7 @@ fun ConvertQueuePage(onBack: () -> Unit) {
         if (qq == null) { if (error == null) SkeletonList(3); return@SubPage }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Jobs run one after another and carry on after a restart.", color = Nimbus.Faint, fontSize = 12.sp)
+                Text("Jobs run one after another and carry on after a restart.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
                 if (qq.savedTotal > 0) Text("Space saved so far: ${libSizeText(qq.savedTotal)}", color = Nimbus.Ok, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             if (qq.current != null || qq.queue.isNotEmpty()) TextButton(onClick = { control(if (qq.paused) "resumeAll" else "pauseAll") }) { Text(if (qq.paused) "Resume queue" else "Pause queue", color = Nimbus.Sky) }
@@ -326,7 +326,7 @@ fun ConvertQueuePage(onBack: () -> Unit) {
         }
         Group("Now") {
             val j = qq.current
-            if (j == null) Text(if (qq.queue.isNotEmpty()) "Starting the next job…" else "Nothing shrinking. Open a title, tap Manage, then Shrink.", Modifier.padding(16.dp), color = Nimbus.Dim, fontSize = 13.sp)
+            if (j == null) Text(if (qq.queue.isNotEmpty()) "Starting the next job…" else "Nothing shrinking. Open a title, tap Manage, then Shrink.", Modifier.padding(16.dp), color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
             else JobRow(j, qq.paused, current = true, onPause = { control("pause", j.id) }, onResume = { control("resume", j.id) }, onCancel = { control("cancel", j.id) })
         }
         if (qq.queue.isNotEmpty()) Group("Up next") {
@@ -347,7 +347,7 @@ fun ConvertQueuePage(onBack: () -> Unit) {
                             else -> "Cancelled"
                         }, color = if (j.status == "failed") Nimbus.Red else Nimbus.Faint, fontSize = 12.sp, maxLines = 2)
                     }
-                    TextButton(onClick = { control("remove", j.id) }) { Text("Clear", color = Nimbus.Dim, fontSize = 13.sp) }
+                    TextButton(onClick = { control("remove", j.id) }) { Text("Clear", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp) }
                 }
             }
         }
@@ -405,20 +405,20 @@ fun ShrinkDialog(t: Title, onDismiss: () -> Unit, onQueued: (String) -> Unit) {
                 when {
                     error != null -> Text(error ?: "", color = Nimbus.Red, fontSize = 13.sp)
                     c == null -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                    !c.available -> Text(c.reason ?: "Shrinking isn't available on this server.", color = Nimbus.Dim, fontSize = 13.sp)
+                    !c.available -> Text(c.reason ?: "Shrinking isn't available on this server.", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
                     else -> {
                         Text("The original is kept until the new file has been checked.", color = Nimbus.Dim, fontSize = 12.sp)
                         Spacer(Modifier.height(8.dp))
                         c.presets.filter { it.key != "loved" }.forEach { p ->
                             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { preset = p.key }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 RadioButton(selected = preset == p.key, onClick = { preset = p.key })
-                                Column { Text(p.name, color = Nimbus.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold); Text(p.desc, color = Nimbus.Faint, fontSize = 12.sp) }
+                                Column { Text(p.name, color = Nimbus.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold); Text(p.desc, color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp) }
                             }
                         }
                         if (files.size > 1) {
                             Spacer(Modifier.height(10.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("${chosen.size} of ${files.size} files", Modifier.weight(1f), color = Nimbus.Dim, fontSize = 13.sp)
+                                Text("${chosen.size} of ${files.size} files", Modifier.weight(1f), color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
                                 TextButton(onClick = { if (chosen.size == files.size) chosen.clear() else { chosen.clear(); chosen.addAll(files.map { it.first }) } }) { Text(if (chosen.size == files.size) "Clear" else "Select all", color = Nimbus.Sky) }
                             }
                             files.forEach { (path, label) ->
@@ -510,11 +510,11 @@ fun UploadPage(onBack: () -> Unit, onChanged: () -> Unit, openReview: () -> Unit
     }
     SubPage("Upload", onBack) {
         Column(Modifier.padding(horizontal = 16.dp)) {
-            Text("Pick video files on this device. Each one goes to the server's main library folder, then Nimbus matches it on TMDB and files it (episodes go with their show).", color = Nimbus.Dim, fontSize = 13.sp)
+            Text("Pick video files on this device. Each one goes to the server's main library folder, then Nimbus matches it on TMDB and files it (episodes go with their show).", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
             Spacer(Modifier.height(12.dp))
             WideButton(if (running) "Uploading…" else "Choose files", Icons.Outlined.CloudUpload, true, Modifier.fillMaxWidth(), enabled = !running) { pick.launch(arrayOf("video/*")) }
             Spacer(Modifier.height(6.dp))
-            Text("Keep Nimbus open until the uploads finish.", color = Nimbus.Faint, fontSize = 12.sp)
+            Text("Keep Nimbus open until the uploads finish.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
         }
         if (rows.isNotEmpty()) Group("Files") {
             rows.forEachIndexed { i, r ->
@@ -525,7 +525,7 @@ fun UploadPage(onBack: () -> Unit, onChanged: () -> Unit, openReview: () -> Unit
                         r.error != null -> Text(r.error ?: "", color = Nimbus.Red, fontSize = 12.sp)
                         r.path != null -> Text("Uploaded · ${libSizeText(r.size)}", color = Nimbus.Ok, fontSize = 12.sp)
                         else -> {
-                            Text(if (r.size > 0) "${libSizeText(r.sent)} of ${libSizeText(r.size)}" else "Waiting", color = Nimbus.Faint, fontSize = 12.sp)
+                            Text(if (r.size > 0) "${libSizeText(r.sent)} of ${libSizeText(r.size)}" else "Waiting", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
                             if (r.size > 0) LinearProgressIndicator(progress = { (r.sent.toFloat() / r.size).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().padding(top = 4.dp).height(4.dp).clip(RoundedCornerShape(2.dp)), color = Nimbus.Sky, trackColor = Nimbus.SurfaceHigh)
                         }
                     }
@@ -550,7 +550,7 @@ fun DeletePickPage(data: BrowseData, onBack: () -> Unit, onChanged: () -> Unit) 
         Column(Modifier.padding(horizontal = 16.dp)) {
             OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Filter by title") }, leadingIcon = { Icon(Icons.Outlined.Search, null) })
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (chosen.isEmpty()) "${own.size} titles" else "${chosen.size} selected", Modifier.weight(1f), color = Nimbus.Dim, fontSize = 13.sp)
+                Text(if (chosen.isEmpty()) "${own.size} titles" else "${chosen.size} selected", Modifier.weight(1f), color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
                 val all = shown.isNotEmpty() && shown.all { it.id in chosen }
                 TextButton(onClick = { if (all) chosen.removeAll(shown.map { it.id }.toSet()) else shown.forEach { if (it.id !in chosen) chosen.add(it.id) } }) { Text(if (all) "Clear" else "Select all", color = Nimbus.Sky) }
             }
@@ -564,7 +564,7 @@ fun DeletePickPage(data: BrowseData, onBack: () -> Unit, onChanged: () -> Unit) 
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(t.title, color = Nimbus.Text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(listOfNotNull(t.year?.toString(), if (t.isShow) "${t.episodes.size} episodes" else "Film").joinToString(" · "), color = Nimbus.Faint, fontSize = 12.sp)
+                        Text(listOfNotNull(t.year?.toString(), if (t.isShow) "${t.episodes.size} episodes" else "Film").joinToString(" · "), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
                     }
                 }
             }
@@ -595,14 +595,14 @@ fun DeleteDialog(items: List<DeleteItem>, onDismiss: () -> Unit, onDone: (String
         Column(Modifier.fillMaxWidth(0.94f).widthIn(max = 560.dp).heightIn(max = 640.dp).clip(RoundedCornerShape(18.dp)).background(Nimbus.SurfaceHigh).padding(20.dp)) {
             Text(if (failed != null) "Some things couldn't be deleted" else "Delete from the server?", style = MaterialTheme.typography.titleLarge, color = Nimbus.Text)
             Spacer(Modifier.height(4.dp))
-            Text("Removes it from the server for everyone. Watch history, ratings and lists are kept.", color = Nimbus.Dim, fontSize = 13.sp)
+            Text("Removes it from the server for everyone. Watch history, ratings and lists are kept.", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
             Spacer(Modifier.height(12.dp))
             val p = plan
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 when {
                     failed != null -> failed?.forEach { f -> Text("${f.s("title") ?: ""} ${f.s("path") ?: ""}\n${f.s("error") ?: ""}", color = Nimbus.Red, fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp)) }
                     error != null -> Text(error ?: "", color = Nimbus.Red, fontSize = 13.sp)
-                    p == null -> Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp)); Text("Checking exactly what would be removed…", color = Nimbus.Dim, fontSize = 13.sp) }
+                    p == null -> Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp)); Text("Checking exactly what would be removed…", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp) }
                     else -> {
                         val tot = p["totals"].obj()
                         val bits = listOfNotNull(tot?.get("titles").int()?.takeIf { it > 0 }?.let { "$it title${if (it == 1) "" else "s"}" }, tot?.get("episodes").int()?.takeIf { it > 0 }?.let { "$it episode${if (it == 1) "" else "s"}" },
@@ -621,7 +621,7 @@ fun DeleteDialog(items: List<DeleteItem>, onDismiss: () -> Unit, onDone: (String
                             val where = i["locations"].arr().mapNotNull { it.obj() }.joinToString(", ") { l -> "${l.s("name") ?: ""} · ${if (l.s("mode") == "delete") "deleted for good" else "to the Trash"}" }
                             Column(Modifier.padding(vertical = 5.dp)) {
                                 Text("${i.s("title") ?: ""}${i["year"].int()?.let { " ($it)" } ?: ""}", color = Nimbus.Text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("$what · ${i["files"].int() ?: 0} files · ${libSizeText(i["bytes"].long())}", color = Nimbus.Faint, fontSize = 12.sp)
+                                Text("$what · ${i["files"].int() ?: 0} files · ${libSizeText(i["bytes"].long())}", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
                                 if (where.isNotBlank()) Text(where, color = Nimbus.Faint, fontSize = 12.sp, maxLines = 2)
                             }
                         }
@@ -632,7 +632,7 @@ fun DeleteDialog(items: List<DeleteItem>, onDismiss: () -> Unit, onDone: (String
             if (failed != null) TextButton(onClick = { onDone("Done") }, Modifier.align(Alignment.End)) { Text("Close", color = Nimbus.Sky) }
             else {
                 p?.s("phrase")?.let { phrase ->
-                    Text("Type “$phrase” to confirm", color = Nimbus.Dim, fontSize = 13.sp)
+                    Text("Type “$phrase” to confirm", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
                     OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !busy, placeholder = { Text(phrase) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false))
                 }
@@ -706,7 +706,7 @@ private fun SheetRow(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = if (danger) Nimbus.Red else Nimbus.Dim, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(16.dp))
-        Column { Text(title, color = if (danger) Nimbus.Red else Nimbus.Text, fontSize = 15.sp); Text(hint, color = Nimbus.Faint, fontSize = 12.sp) }
+        Column { Text(title, color = if (danger) Nimbus.Red else Nimbus.Text, fontSize = 15.sp); Text(hint, color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp) }
     }
 }
 
@@ -724,9 +724,9 @@ fun FixMatchDialog(t: Title, onDismiss: () -> Unit, onDone: (String) -> Unit) {
     Dialog(onDismissRequest = { if (!busy) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxWidth(0.94f).widthIn(max = 600.dp).clip(RoundedCornerShape(18.dp)).background(Nimbus.SurfaceHigh).padding(20.dp).verticalScroll(rememberScrollState())) {
             Text("Which ${if (t.isShow) "show" else "film"} is this?", style = MaterialTheme.typography.titleLarge, color = Nimbus.Text)
-            Text("Currently “${t.title}”${t.year?.let { " ($it)" } ?: ""} · ${t.videoFiles().size} file${if (t.videoFiles().size == 1) "" else "s"}", color = Nimbus.Dim, fontSize = 13.sp)
+            Text("Currently “${t.title}”${t.year?.let { " ($it)" } ?: ""} · ${t.videoFiles().size} file${if (t.videoFiles().size == 1) "" else "s"}", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
             Spacer(Modifier.height(12.dp))
-            if (results.isNotEmpty()) CandidateRow(results, picked) { picked = it } else Text("Search for the right one below.", color = Nimbus.Dim, fontSize = 13.sp)
+            if (results.isNotEmpty()) CandidateRow(results, picked) { picked = it } else Text("Search for the right one below.", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
             Spacer(Modifier.height(10.dp))
             MatchSearch(t.title, kind) { results = it; picked = null }
             error?.let { Text(it, color = Nimbus.Red, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
@@ -915,7 +915,7 @@ fun RequestApproverActions(r: JsonObject, onChanged: () -> Unit, onError: (Strin
         TextButton(onClick = { send(false) }, enabled = !busy, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if (busy) "Sending…" else "Download", color = Nimbus.Sky, fontSize = 13.sp) }
     if (status == "approved")
         TextButton(onClick = { busy = true; scope.launch { try { api?.markRequestAvailable(id); onError(null) } catch (e: Exception) { onError(e.message ?: "Couldn't save that") }; busy = false; onChanged() } }, enabled = !busy, contentPadding = PaddingValues(horizontal = 8.dp)) {
-            Text("Mark available", color = Nimbus.Dim, fontSize = 13.sp)
+            Text("Mark available", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
         }
     if (vpnAsk) AlertDialog(onDismissRequest = { vpnAsk = false }, containerColor = Nimbus.SurfaceHigh,
         title = { Text("The server's VPN isn't connected") },

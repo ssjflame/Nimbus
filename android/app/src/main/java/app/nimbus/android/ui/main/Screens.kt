@@ -211,7 +211,7 @@ fun DownloadsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                 Text("This removes the copies on this device only. Nothing is deleted from the server, and your progress is kept.", color = Nimbus.Dim)
                 Spacer(Modifier.height(12.dp))
                 list.filter { it.videoPath in picked }.take(6).forEach { Text("•  ${it.title}${if (it.subtitle.isBlank()) "" else " — ${it.subtitle}"}", color = Nimbus.Text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                if (picked.size > 6) Text("…and ${picked.size - 6} more", color = Nimbus.Dim, fontSize = 13.sp)
+                if (picked.size > 6) Text("…and ${picked.size - 6} more", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(value = typed, onValueChange = { typed = it }, singleLine = true, label = { Text("Type  I am sure  to confirm") }, modifier = Modifier.tvField())
             }
@@ -289,7 +289,7 @@ internal fun DevicesCard() {
                 Spacer(Modifier.height(14.dp))
                 Text(p.s("code") ?: "", color = Nimbus.Text, fontSize = 34.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
                 Spacer(Modifier.height(8.dp))
-                Text("On the new device open Nimbus → Connect to a server, then scan this or type the code. It works once, for 5 minutes.", color = Nimbus.Dim, fontSize = 13.sp)
+                Text("On the new device open Nimbus → Connect to a server, then scan this or type the code. It works once, for 5 minutes.", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
             }
         },
         confirmButton = { TextButton(onClick = { pair = null; scope.launch { load() } }) { Text("Done") } },

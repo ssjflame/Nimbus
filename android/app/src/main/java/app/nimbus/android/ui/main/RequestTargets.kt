@@ -25,7 +25,7 @@ private fun TickRow(label: String, sub: String?, on: Boolean, onToggle: () -> Un
         Checkbox(checked = on, onCheckedChange = { onToggle() })
         Column(Modifier.weight(1f)) {
             Text(label, color = Nimbus.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            if (sub != null) Text(sub, color = Nimbus.Faint, fontSize = 12.sp)
+            if (sub != null) Text(sub, color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
         }
     }
 }
@@ -38,7 +38,7 @@ fun SendToDialog(title: String, targets: List<JsonObject>, onSend: (List<String>
         onDismissRequest = onDismiss, containerColor = Nimbus.SurfaceHigh, title = { Text("Request $title") },
         text = {
             Column {
-                Text("Send to", color = Nimbus.Dim, fontSize = 13.sp)
+                Text("Send to", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
                 Spacer(Modifier.height(4.dp))
                 targets.forEach { t ->
                     val id = t.s("id") ?: return@forEach
@@ -46,7 +46,7 @@ fun SendToDialog(title: String, targets: List<JsonObject>, onSend: (List<String>
                     val sub = when { here -> "This server"; !t["online"].bool() -> "Offline · it'll be sent when it's back"; else -> null }
                     TickRow(t.s("name") ?: "Server", sub, id in picked) { if (id in picked) picked.remove(id) else picked.add(id) }
                 }
-                Text("Only the servers you tick see this request.", color = Nimbus.Faint, fontSize = 12.sp)
+                Text("Only the servers you tick see this request.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
             }
         },
         confirmButton = { TextButton(enabled = picked.isNotEmpty(), onClick = { onSend(picked.toList()) }) { Text("Send request") } },
@@ -63,7 +63,7 @@ fun CancelRequestDialog(row: JsonObject, onCancel: (List<String>?) -> Unit, onDi
         onDismissRequest = onDismiss, containerColor = Nimbus.SurfaceHigh, title = { Text("Cancel your request?") },
         text = {
             Column {
-                Text("“${row.s("title") ?: "This title"}” stops being asked for on the servers you tick.", color = Nimbus.Dim, fontSize = 13.sp)
+                Text("“${row.s("title") ?: "This title"}” stops being asked for on the servers you tick.", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
                 if (open.size > 1) {
                     Spacer(Modifier.height(6.dp))
                     open.forEach { t ->

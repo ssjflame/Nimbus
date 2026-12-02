@@ -57,7 +57,7 @@ internal fun AudioLanguagePage(onBack: () -> Unit) {
     val perShow = (syncPref(app, "perShowAudio") as? JsonObject)?.size ?: 0
     SubPage("Audio language", onBack) {
         Group("Preferred audio, in order") {
-            Text("The first language a file has plays. Tap to add or remove; the number is its place in the order. Switch any time from the player.", Modifier.padding(16.dp), color = Nimbus.Faint, fontSize = 12.sp)
+            Text("The first language a file has plays. Tap to add or remove; the number is its place in the order. Switch any time from the player.", Modifier.padding(16.dp), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
             AUDIO_CHOICES.forEachIndexed { i, (code, name) ->
                 if (i > 0) Hairline()
                 val at = order.indexOf(code)
@@ -76,7 +76,7 @@ internal fun AudioLanguagePage(onBack: () -> Unit) {
             Toggle("Subtitles for other languages", "Turn on subtitles in your language when the audio isn't in it", autoSubs) { setSyncPref(app, "autoSubsForForeignAudio", JsonPrimitive(it)); tick++ }
             if (perShow > 0) { Hairline(); Item(Icons.Filled.Refresh, "Forget per-show choices", "$perShow") { setSyncPref(app, "perShowAudio", JsonObject(emptyMap())); tick++ } }
         }
-        Text("These follow your profile to every device.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp)
+        Text("These follow your profile to every device.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
     }
 }
 
@@ -173,7 +173,7 @@ internal fun HiddenTitlesPage(onBack: () -> Unit) {
         reload++
     }
     SubPage("Hidden from my library", onBack, ready = items != null) {
-        Text("Titles from linked devices you've hidden. Nothing was deleted, and the other device isn't told.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp)
+        Text("Titles from linked devices you've hidden. Nothing was deleted, and the other device isn't told.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
         error?.let { Text(it, Modifier.padding(horizontal = 20.dp), color = Nimbus.Red, fontSize = 13.sp) }
         val list = items
         when {
@@ -186,7 +186,7 @@ internal fun HiddenTitlesPage(onBack: () -> Unit) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(e.s("title") ?: e.s("id") ?: "Title", color = Nimbus.Text, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                e.s("device")?.let { Text(it, color = Nimbus.Faint, fontSize = 12.sp) }
+                                e.s("device")?.let { Text(it, color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp) }
                             }
                             TextButton(onClick = { restore(e) }) { Text("Restore", color = Nimbus.Sky) }
                         }
@@ -272,9 +272,9 @@ internal fun ActivityPage(onBack: () -> Unit) {
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text((e.s("title") ?: e.s("id") ?: "Something") + (e.s("detail")?.let { "  ·  $it" } ?: ""), color = Nimbus.Text, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(listOfNotNull(k, e.s("userName")?.let { "by $it" }, e.s("profile")?.let { names[it] }).joinToString(" · "), color = Nimbus.Faint, fontSize = 12.sp)
+                            Text(listOfNotNull(k, e.s("userName")?.let { "by $it" }, e.s("profile")?.let { names[it] }).joinToString(" · "), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
                         }
-                        ms?.let { Text(java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")), color = Nimbus.Faint, fontSize = 12.sp) }
+                        ms?.let { Text(java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp) }
                     }
                 }
             }

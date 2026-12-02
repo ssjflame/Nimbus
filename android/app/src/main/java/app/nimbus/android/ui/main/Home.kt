@@ -484,7 +484,7 @@ fun SearchScreen(layout: Layout, open: (Title) -> Unit, st: SearchState = rememb
                     }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(52.dp).clip(CircleShape).background(Nimbus.SurfaceHigh)) { AsyncImage(model = app.api?.abs(o.s("photo")), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
                         Spacer(Modifier.width(14.dp))
-                        Column { Text(o.s("name") ?: "", color = Nimbus.Text, fontWeight = FontWeight.SemiBold); o.s("knownFor")?.let { Text(it, color = Nimbus.Dim, fontSize = 13.sp) } }
+                        Column { Text(o.s("name") ?: "", color = Nimbus.Text, fontWeight = FontWeight.SemiBold); o.s("knownFor")?.let { Text(it, color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp) } }
                     }
                 }
             }

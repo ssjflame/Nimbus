@@ -84,7 +84,7 @@ fun FoldersPage(admin: Boolean, onBack: () -> Unit, onChanged: () -> Unit) {
     if (adding) { AddFolderFlow(onBack = { adding = false }, onAdded = { msg -> adding = false; note = msg; bump++; onChanged() }); return }
     SubPage("Folders", onBack, ready = list != null || error != null) {
         error?.let { Text(it, Modifier.padding(20.dp), color = Nimbus.Red, fontSize = 13.sp) }
-        note?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 10.dp), color = Nimbus.Dim, fontSize = 13.sp) }
+        note?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 10.dp), color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp) }
         val l = list
         if (l == null && error == null) SkeletonList(3)
         if (l != null) Group("On the server") {
@@ -132,7 +132,7 @@ fun FoldersPage(admin: Boolean, onBack: () -> Unit, onChanged: () -> Unit) {
         if (l != null && admin) {
             Group { Item(Icons.Outlined.Add, "Add folder", "Browse the server computer's disks") { adding = true } }
         }
-        if (l != null && !admin) Text("Folders are added and removed by the owner or an admin.", Modifier.padding(horizontal = 24.dp, vertical = 14.dp), color = Nimbus.Faint, fontSize = 12.sp)
+        if (l != null && !admin) Text("Folders are added and removed by the owner or an admin.", Modifier.padding(horizontal = 24.dp, vertical = 14.dp), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
     }
     removing?.let { f ->
         AlertDialog(onDismissRequest = { removing = null }, containerColor = Nimbus.SurfaceHigh,
@@ -162,8 +162,7 @@ private fun AddFolderFlow(onBack: () -> Unit, onAdded: (String) -> Unit) {
     LaunchedEffect(Unit) { go(null) }
     val c = cur
     if (step2 && c != null) { FolderDetailsStep(c, onBack = { step2 = false }, onAdded = onAdded); return }
-    BackHandler { val p = c?.parent; if (p != null) go(p) else onBack() }
-    SubPage("Add a folder", onBack, ready = !loading) {
+    SubPage("Add a folder", { val up = c?.parent; if (c != null && up != null && c.path != c.shortcuts.firstOrNull()?.second) go(up) else onBack() }, ready = !loading) {      // Back goes up a folder first
         failed?.let { Text(it, Modifier.padding(20.dp), color = Nimbus.Red, fontSize = 13.sp) }
         if (c != null) {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -212,7 +211,7 @@ private fun FolderDetailsStep(c: BrowseResult, onBack: () -> Unit, onAdded: (Str
                 if (i > 0) Hairline()
                 Row(Modifier.fillMaxWidth().clickable { kind = id }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = kind == id, onClick = { kind = id }, colors = RadioButtonDefaults.colors(selectedColor = Nimbus.Blue))
-                    Column(Modifier.weight(1f).padding(start = 6.dp)) { Text(title, color = Nimbus.Text, fontSize = 15.sp); Text(hint, color = Nimbus.Faint, fontSize = 12.sp) }
+                    Column(Modifier.weight(1f).padding(start = 6.dp)) { Text(title, color = Nimbus.Text, fontSize = 15.sp); Text(hint, color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp) }
                 }
             }
         }

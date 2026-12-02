@@ -111,7 +111,7 @@ internal fun SubPage(title: String, onBack: () -> Unit, scroll: Boolean = true, 
 internal fun Choice(title: String, options: List<Pair<String, String>>, value: String, hint: String? = null, onPick: (String) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(title, color = Nimbus.Text, fontSize = 15.sp)
-        if (hint != null) Text(hint, color = Nimbus.Faint, fontSize = 12.sp)
+        if (hint != null) Text(hint, color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
         Spacer(Modifier.height(10.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             options.forEach { (id, label) ->
@@ -126,7 +126,7 @@ internal fun Choice(title: String, options: List<Pair<String, String>>, value: S
 @Composable
 internal fun Toggle(title: String, hint: String?, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { onChange(!on) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) { Text(title, color = Nimbus.Text, fontSize = 15.sp); if (hint != null) Text(hint, color = Nimbus.Faint, fontSize = 12.sp) }
+        Column(Modifier.weight(1f)) { Text(title, color = Nimbus.Text, fontSize = 15.sp); if (hint != null) Text(hint, color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp) }
         Switch(checked = on, onCheckedChange = if (LocalTv.current) null else onChange,      // TV: the row is the one thing to select
              colors = SwitchDefaults.colors(checkedTrackColor = Nimbus.Blue, checkedThumbColor = Color.White, uncheckedTrackColor = Nimbus.SurfaceHigh, uncheckedBorderColor = Color.Transparent, uncheckedThumbColor = Nimbus.Dim))
     }
@@ -335,7 +335,7 @@ private fun RequestsPage(onBack: () -> Unit) {
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(r.s("title") ?: "Title", color = Nimbus.Text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(listOfNotNull(r["year"].int()?.toString(), r["by"].arr().mapNotNull { it.obj()?.s("name") }.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: r.s("userName")).joinToString("  ·  "), color = Nimbus.Faint, fontSize = 12.sp)
+                        Text(listOfNotNull(r["year"].int()?.toString(), r["by"].arr().mapNotNull { it.obj()?.s("name") }.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: r.s("userName")).joinToString("  ·  "), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
                         r.s("reason")?.let { Text(it, color = Nimbus.Dim, fontSize = 12.sp, maxLines = 2) }
                         // where my request went (this server and / or linked servers), with each one's answer
                         val where = r["targets"].arr().mapNotNull { it.obj() }
@@ -346,11 +346,11 @@ private fun RequestsPage(onBack: () -> Unit) {
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(requestStatusLabel(status), color = colour, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        if (r["mine"].bool() && requestOpen(status)) TextButton(onClick = { cancelling = r }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Cancel", color = Nimbus.Dim, fontSize = 13.sp) }
+                        if (r["mine"].bool() && requestOpen(status)) TextButton(onClick = { cancelling = r }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Cancel", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp) }
                         val rid = r.s("id")
                         if (canApprove && rid != null && !r["remote"].bool()) {
                             if (status == "pending") TextButton(onClick = { answer(rid, "approved") }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Approve", color = Nimbus.Sky, fontSize = 13.sp) }
-                            if (status == "pending" || status == "approved") TextButton(onClick = { answer(rid, "declined") }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Decline", color = Nimbus.Dim, fontSize = 13.sp) }
+                            if (status == "pending" || status == "approved") TextButton(onClick = { answer(rid, "declined") }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Decline", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp) }
                             RequestApproverActions(r, onChanged = { reload++ }, onError = { actionError = it })
                         }
                     }
@@ -401,7 +401,7 @@ private fun AppearancePage(onBack: () -> Unit) {
             Hairline()
             Toggle("Hide titles that aren't released yet", null, s.flag("hideUpcoming", false)) { flag("hideUpcoming", it) }
         }
-        Text("These only change this device. Quality, upscaling and subtitles are under Playback & subtitles.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp)
+        Text("These only change this device. Quality, upscaling and subtitles are under Playback & subtitles.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
     }
 }
 
@@ -473,7 +473,7 @@ private fun DownloadsPage(onBack: () -> Unit) {
             val tvBox = LocalContext.current.isTv()
             Toggle("Don't store downloads on this device", "On by default on TV boxes, which have little storage.", s.flag("noDownloads", tvBox)) { flag("noDownloads", it) }
         }
-        Text("Downloads stay on this device until you remove them. Prowlarr and the VPN check are set up on the server, in Settings → Downloads.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp)
+        Text("Downloads stay on this device until you remove them. Prowlarr and the VPN check are set up on the server, in Settings → Downloads.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
     }
 }
 
@@ -491,10 +491,10 @@ private fun AccountPage(onBack: () -> Unit) {
         Group {
             Column(Modifier.padding(16.dp)) {
                 Text(s.userName ?: "Signed in", color = Nimbus.Text, style = MaterialTheme.typography.titleMedium)
-                Text((s.role ?: "member").replaceFirstChar { it.uppercase() } + " on " + (s.serverName ?: "your server"), color = Nimbus.Dim, fontSize = 13.sp)
+                Text((s.role ?: "member").replaceFirstChar { it.uppercase() } + " on " + (s.serverName ?: "your server"), color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
                 Spacer(Modifier.height(8.dp))
-                Text(s.baseUrl ?: "", color = Nimbus.Faint, fontSize = 12.sp)
-                Text(if (s.fingerprint != null) "Encrypted, and checked against the code you scanned" else "Home network connection", color = Nimbus.Faint, fontSize = 12.sp)
+                Text(s.baseUrl ?: "", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
+                Text(if (s.fingerprint != null) "Encrypted, and checked against the code you scanned" else "Home network connection", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
             }
         }
         Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { ThisDeviceCard(null) }
@@ -504,7 +504,7 @@ private fun AccountPage(onBack: () -> Unit) {
             Hairline()
             Item(Icons.Filled.Close, "Delete my account", danger = true) { delete = true; password = ""; typed = ""; error = null }
         }
-        Text("Signing out keeps your profiles, progress and lists on the server. Deleting your account removes them for good.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp)
+        Text("Signing out keeps your profiles, progress and lists on the server. Deleting your account removes them for good.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
     }
     if (signOut) AlertDialog(
         onDismissRequest = { signOut = false }, containerColor = Nimbus.SurfaceHigh,
@@ -566,7 +566,7 @@ private fun LocalLibraryPage(onBack: () -> Unit) {
             if (folders.isNotEmpty()) Hairline()
             Item(Icons.Filled.Refresh, "Add a folder") { try { pick.launch(null) } catch (e: Exception) { note = "This device has no folder picker." } }
         }
-        Text(if (app.local.scanning) "Looking through your folders…" else "${app.local.titles.size} films and shows found. Removing a folder here never deletes its files.", Modifier.padding(horizontal = 20.dp, vertical = 10.dp), color = Nimbus.Faint, fontSize = 12.sp)
+        Text(if (app.local.scanning) "Looking through your folders…" else "${app.local.titles.size} films and shows found. Removing a folder here never deletes its files.", Modifier.padding(horizontal = 20.dp, vertical = 10.dp), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
         Group {
             Item(Icons.Filled.Refresh, "Scan again", if (app.local.scanning) "Scanning…" else null) { if (!app.local.scanning) app.rescanLocal() }
         }
@@ -590,7 +590,7 @@ private fun LocalLibraryPage(onBack: () -> Unit) {
         Group {
             Item(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Connect to another device instead") { leave = true }
         }
-        Text("Your folders, profiles and progress on this device are kept, and you can come back to them from the first screen.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp)
+        Text("Your folders, profiles and progress on this device are kept, and you can come back to them from the first screen.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
     }
     if (leave) AlertDialog(
         onDismissRequest = { leave = false }, containerColor = Nimbus.SurfaceHigh,

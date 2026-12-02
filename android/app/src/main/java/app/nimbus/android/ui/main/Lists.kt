@@ -145,7 +145,7 @@ internal fun PriorityAskDialog(title: String, list: String, onAnswer: (Boolean) 
         onDismissRequest = { onAnswer(false) }, containerColor = Nimbus.SurfaceHigh,
         icon = { Icon(Icons.Filled.Star, null, tint = Nimbus.Sky) },
         title = { Text("Is $title a priority?") },
-        text = { Text("Priorities in $list count much more for your recommendations.", color = Nimbus.Dim, fontSize = 13.sp) },
+        text = { Text("Priorities in $list count much more for your recommendations.", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp) },
         confirmButton = { TextButton(onClick = { onAnswer(true) }) { Text("Priority") } },
         dismissButton = { TextButton(onClick = { onAnswer(false) }) { Text("Not a priority") } },
     )
@@ -205,7 +205,7 @@ private fun MenuRow(text: String, sub: String? = null, checked: Boolean? = null,
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(text, color = if (danger) Nimbus.Red else Nimbus.Text, fontSize = 15.sp)
-            if (sub != null) Text(sub, color = Nimbus.Faint, fontSize = 12.sp)
+            if (sub != null) Text(sub, color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
         }
         if (checked != null) Switch(checked = checked, onCheckedChange = null)
     }
@@ -221,7 +221,7 @@ private fun ListOptionsDialog(l: UserList, store: UserLists, changed: () -> Unit
         renaming -> ListNameDialog("Rename list", l.title, l.subtitle, "Save", onSave = { name, sub -> store.update(l.id, title = name, subtitle = sub); changed(); renaming = false; onDismiss() }, onDismiss = { renaming = false })
         deleting -> AlertDialog(
             onDismissRequest = { deleting = false }, containerColor = Nimbus.SurfaceHigh, title = { Text("Delete “${l.title}”?") },
-            text = { Text(if (l.items.isEmpty()) "The list is removed from every device you use this profile on." else "The list and the ${l.items.size} " + (if (l.items.size == 1) "title" else "titles") + " saved in it are removed from every device you use this profile on. The films and shows themselves stay.", color = Nimbus.Dim, fontSize = 13.sp) },
+            text = { Text(if (l.items.isEmpty()) "The list is removed from every device you use this profile on." else "The list and the ${l.items.size} " + (if (l.items.size == 1) "title" else "titles") + " saved in it are removed from every device you use this profile on. The films and shows themselves stay.", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp) },
             confirmButton = { TextButton(onClick = { store.delete(l.id); changed(); deleting = false; onDismiss() }) { Text("Delete list", color = Nimbus.Red) } },
             dismissButton = { TextButton(onClick = { deleting = false }) { Text("Keep it") } },
         )
