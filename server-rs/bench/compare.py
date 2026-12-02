@@ -257,22 +257,28 @@ def api_size_round(cfg, lib, size, R, rnd):
         settle(cfg, "/api/library", 60)
         R.add(cfg, K("rss_after_library_mb"), rss_mb(p))
         R.add(cfg, K("library_cached_ms"), budget(lambda: req(cfg, "GET", "/api/library", timeout=900), 20, 12))
+        def wire():   # what a browser on this computer downloads for the library (it always offers gzip)
+            st, d = req(cfg, "GET", "/api/library", raw=True, headers={"Accept-Encoding": "gzip"}, timeout=900)
+            R.add(cfg, K("library_wire_kb"), len(d) / 1024.0)
+        guard(R, cfg, "wire size", wire)
         # a film added on disk: how long until the library answer shows it (both servers reuse a scan for a few seconds)
         def new_title():
+            time.sleep(3.6)
+            st, jj = req(cfg, "GET", "/api/library", timeout=900); before = len(titles_of(jj))
             time.sleep(3.6)
             d = lib / "movies" / ("Zz New Arrival %d %s (2024)" % (rnd, cfg)); d.mkdir(parents=True, exist_ok=True)
             f = d / (d.name.replace(" ", ".") + ".1080p.mkv"); f.write_bytes(b"\0" * 2048)
             t0 = time.perf_counter(); seen = None; first = None
             try:
-                while time.perf_counter() - t0 < 60:
+                while time.perf_counter() - t0 < 30:
                     t1 = time.perf_counter(); st, jj = req(cfg, "GET", "/api/library", timeout=900)
                     if first is None: first = (time.perf_counter() - t1) * 1000
-                    if any("New Arrival %d" % rnd in (x.get("title") or "") for x in titles_of(jj)):
+                    if len(titles_of(jj)) > before:
                         seen = (time.perf_counter() - t0) * 1000; break
                     time.sleep(0.05)
             finally:
                 shutil.rmtree(d, ignore_errors=True)
-            R.add(cfg, K("rescan_call_ms"), first); R.add(cfg, K("new_title_visible_ms"), seen)
+            R.add(cfg, K("rescan_call_ms"), first); R.add(cfg, K("new_title_visible_ms"), seen if seen is not None else 30000.0)
         guard(R, cfg, "rescan", new_title)
         # catalogue with this library behind it
         def cat():
@@ -333,6 +339,8 @@ def api_fixed_round(cfg, lib, R, rnd):
     p, ms = launch(cfg, app, lib)
     try:
         time.sleep(2.0); R.add(cfg, "idle_rss_mb", rss_mb(p))
+        c0 = cpu_s(p); t1 = time.perf_counter(); time.sleep(8)      # nobody has asked for anything yet: truly idle
+        R.add(cfg, "idle_fresh_cpu_pct", 100 * (cpu_s(p) - c0) / (time.perf_counter() - t1))
         st, j = req(cfg, "GET", "/api/library", timeout=600); settle(cfg, "/api/library", 30)
         # ---- sync
         def sync():
@@ -441,7 +449,6 @@ def api_fixed_round(cfg, lib, R, rnd):
         p3, _ = launch(cfg, app, lib)
         try:
             t = time.perf_counter(); req(cfg, "GET", B.CAT["home rows"]); R.add(cfg, "home_cold_first_answer_ms", (time.perf_counter() - t) * 1000)
-            R.add(cfg, "home_cold_settled_s", settle(cfg, B.CAT["home rows"], 90))
         finally:
             B.stop(p3); mock_latency(0)
     guard(R, cfg, "cold home", cold)
@@ -638,8 +645,9 @@ SIZE_ROWS = [
     ("Start-up to first answer", "startup_ms", "ms", True, ""),
     ("First library scan", "scan_first_ms", "ms", True, ""),
     ("Library answer (cached)", "library_cached_ms", "ms", True, ""),
+    ("Library answer: size sent to a browser on this computer", "library_wire_kb", "KB", True, "Python gzips it; Rust only compresses for other devices"),
     ("Library answer after a few idle seconds", "rescan_call_ms", "ms", True, ""),
-    ("New film on disk → visible in the library", "new_title_visible_ms", "ms", True, "polled every 50 ms"),
+    ("New film on disk → visible in the library", "new_title_visible_ms", "ms", True, "polled every 50 ms; stops counting at 30 s"),
     ("Home rows (cached)", "home_rows_ms", "ms", True, ""),
     ("Title details (cached)", "details_ms", "ms", True, ""),
     ("Search as you type, per keystroke", "search_keystroke_ms", "ms", True, "new query each key"),
@@ -650,16 +658,16 @@ SIZE_ROWS = [
     ("32 viewers: time per request", "viewers32_ms", "ms", True, ""),
     ("32 viewers: requests a second", "viewers32_rps", "/s", False, ""),
     ("32 viewers: CPU used", "viewers32_cpu_pct", "%cpu", True, "100% = one core"),
-    ("Idle CPU", "idle_cpu_pct", "%cpu", True, "10 s with nobody connected, 5 s after the load"),
+    ("CPU in the 10 s after the load stops", "idle_cpu_pct", "%cpu", True, "background work (art, tags) still running"),
     ("Memory after the scan", "rss_after_library_mb", "MB", True, ""),
     ("Memory, peak under 32 viewers", "rss_peak_mb", "MB", True, ""),
     ("Memory after the load", "rss_after_load_mb", "MB", True, ""),
 ]
 FIXED_ROWS = [
     ("Memory, idle after start", "idle_rss_mb", "MB", True, ""),
+    ("CPU while idle (just started, nobody connected)", "idle_fresh_cpu_pct", "%cpu", True, "100% = one core"),
     ("Memory with 20,000 sync keys", "rss_after_20k_sync_mb", "MB", True, ""),
     ("Very first Home, empty caches, TMDB at 100 ms: first answer", "home_cold_first_answer_ms", "ms", True, "TMDB-bound"),
-    ("Very first Home: every row filled in (art, tags)", "home_cold_settled_s", "s", True, "TMDB-bound; stops counting at 90 s"),
     ("Save watch progress", "state_write_ms", "ms", True, ""),
     ("Sync: push 4,000 changes", "sync_push_4000_ms", "ms", True, ""),
     ("Sync: push 1 change", "sync_push_1_ms", "ms", True, "20k keys stored"),
