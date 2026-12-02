@@ -205,10 +205,10 @@ impl Drop for Slot {
     }
 }
 
-/// For the log when a request seems stuck: calls on their way to TMDB (of MAX_CONNS) and page answers being built.
+/// For the log when a request seems stuck: calls on their way to TMDB (of FG_CONNS) and page answers being built.
 pub fn gate_state() -> String {
-    let n = *CONNS.lock().unwrap_or_else(|e| e.into_inner());
-    format!("calls {}/{} pageAnswers {}", n, MAX_CONNS, FG.load(Ordering::SeqCst))
+    let n = CONNS.lock().unwrap_or_else(|e| e.into_inner()).0;
+    format!("calls {}/{} pageAnswers {}", n, FG_CONNS, FG.load(Ordering::SeqCst))
 }
 
 type Gate = Arc<(Mutex<Option<Result<Arc<Value>, TmdbError>>>, Condvar)>;
