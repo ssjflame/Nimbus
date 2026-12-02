@@ -64,6 +64,7 @@ edit("server-rs/bench/bench.py", [('PYSERVER = REPO / "server"', 'PYSERVER = REP
 for f in glob.glob(C + "/suites/*.sh"):
     edit(f, [("../../server/tests/", "oracle/tests/")], must=False)
 edit(C + "/oracle/tests/run_all.sh", [("C=../../server-rs/compat", "C=../..")])
+edit(C + "/oracle/tests/test_upgrade.py", [("REPO = HERE.parent.parent\n", "REPO = HERE.parents[3]   # tests -> oracle -> compat -> server-rs -> the repo\n")])
 PY
 
 # 3. bundles: web app only
