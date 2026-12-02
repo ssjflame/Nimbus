@@ -57,6 +57,7 @@ def fetch_raw(port, path, headers=None, method="GET"):
 
 
 RUNS = 5
+LIVE = "python"   # how the running app is labelled; main() changes it when that app runs the Rust core
 
 
 def p50(port, path):
@@ -146,7 +147,12 @@ def main():
         return "%s/%s" % (v.get("version"), v.get("build", "-")) if isinstance(v, dict) else "?"
     build = os.environ.get("SHADOW_BUILD", "debug")
     note = "release build" if build == "release" else "DEBUG build: timings are not representative"
-    print("versions: python %s, rust %s (rust here is a %s)" % (ver(st_py), ver(st_rs), note))
+    # the live side is whatever the installed app runs: label it by what it reports, not "python"
+    global LIVE
+    if isinstance(st_py, dict) and st_py.get("server") == "rust":
+        LIVE = "live-rust"
+    print("versions: %s %s, rust %s (rust here is a %s; the left 'rust' column is this checkout, '%s' is the running app)"
+          % (LIVE, ver(st_py), ver(st_rs), note, LIVE))
     print("timings: first answer, then p50 of %d more (ms)" % RUNS)
     _, prof, _ = fetch(py or rs, "/api/profiles")
     p = first_profile(prof)
@@ -203,7 +209,7 @@ def main():
         sr = shape(vr) if vr is not None else "-"
         line = "%-58s rust %s %6.0f / p50 %6.1fms" % (label, cr, mr, pr)
         if py:
-            line += " | python %s %6.0f / p50 %6.1fms" % (cp, mp, pp)
+            line += " | %s %s %6.0f / p50 %6.1fms" % (LIVE, cp, mp, pp)
             if pr > 0.5 and pp > 0.5 and pr > pp * 1.2:
                 line += "  SLOWER"
         unported = isinstance(vr, dict) and vr.get("unported")
@@ -267,6 +273,7 @@ def main():
         else:
             print("    rust:   " + sr[:300])
     # Pictures, video ranges and subtitle files: status, type and bytes.
+    files_rs = files_py = 0.0
     raw_checks = [(u, None, "picture") for u in imgs[:10]]
     raw_checks += [(v, {"Range": "bytes=0-65535"}, "range") for v in vids[:4]]
     raw_checks += [(v, None, "head") for v in vids[:2]]
@@ -275,8 +282,14 @@ def main():
         method = "HEAD" if kind == "head" else "GET"
         cr, hr, br, mr = fetch_raw(rs, path, hdr, method)
         cp, hp, bp, mp = fetch_raw(py, path, hdr, method)
-        total_rs += mr
-        total_py += mp
+        # one cold read of a file on a cloud mount says little: time three more, live side first then this one
+        tr_, tp_ = [], []
+        for _ in range(3):
+            tp_.append(fetch_raw(py, path, hdr, method)[3])
+            tr_.append(fetch_raw(rs, path, hdr, method)[3])
+        mr, mp = sorted(tr_)[1], sorted(tp_)[1]
+        files_rs += mr
+        files_py += mp
         label = "%s %s" % (kind, path.split("/")[-1][:40])
         ok = cr == cp and hr.get("Content-Type") == hp.get("Content-Type")
         why = ""
@@ -293,7 +306,7 @@ def main():
         else:
             ok = ok and (len(br) > 0) == (len(bp) > 0)
             why = "%d/%d bytes" % (len(bp), len(br))
-        print("%-40s rust %s %6.0fms | python %s %6.0fms" % (label, cr, mr, cp, mp))
+        print("%-40s rust %s %6.1fms | %s %s %6.1fms  (p50 of 3)" % (label, cr, mr, LIVE, cp, mp))
         if ok or (cr == cp and isinstance(cr, int) and cr >= 400):
             same += 1
             continue
@@ -301,7 +314,8 @@ def main():
     if py:
         print("identical (status, shape, titles): %d/%d  (%d not comparable: older Python app / shadow copy)"
               % (same, len(paths) + len(raw_checks) - skipped, skipped))
-        print("total p50 time: rust %.0fms, python %.0fms" % (total_rs, total_py))
+        print("total p50 time: rust %.0fms, %s %.0fms  (pages %.0f / %.0f ms, files %.0f / %.0f ms)"
+              % (total_rs + files_rs, LIVE, total_py + files_py, total_rs, total_py, files_rs, files_py))
 
 
 if __name__ == "__main__":

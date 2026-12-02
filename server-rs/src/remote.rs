@@ -530,12 +530,31 @@ fn tailscale_status(cli: &str) -> Option<String> {
 /// Only in Tailscale mode is the one read-only `tailscale status --json` asked for the MagicDNS name, at most once a
 /// minute. Nimbus never runs anything else of Tailscale's and never opens it or a browser.
 fn tailscale(_fresh: bool) -> Ts {
+    static REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let mode = settings().mode;
-    if let Some((t, m, v)) = &st().ts {
-        if *m == mode && t.elapsed() < Duration::from_secs(60) {
-            return v.clone();
+    let stale = match &st().ts {
+        Some((t, m, v)) if *m == mode => {
+            if t.elapsed() < Duration::from_secs(60) {
+                return v.clone();
+            }
+            Some(v.clone())
         }
+        _ => None,
+    };
+    if let Some(v) = stale {
+        // older than a minute: answer with what we know and ask again off the request (the CLI can take seconds)
+        if !REFRESHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            std::thread::spawn(move || {
+                tailscale_probe(mode);
+                REFRESHING.store(false, std::sync::atomic::Ordering::SeqCst);
+            });
+        }
+        return v;
     }
+    tailscale_probe(mode)
+}
+
+fn tailscale_probe(mode: String) -> Ts {
     let mut out = Ts::default();
     if let Some(cli) = tailscale_cli() {
         out.installed = true;
@@ -1058,6 +1077,7 @@ pub fn start() {
         let mut forced = false;
         loop {
             apply();
+            let _ = tailscale(false); // kept warm here, so /api/remote/status never waits for the Tailscale CLI
             port_mapping(forced);
             forced = match rx.recv_timeout(Duration::from_secs(30)) {
                 Ok(_) => {
