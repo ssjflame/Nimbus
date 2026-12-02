@@ -1717,6 +1717,11 @@ fn lib_cache() -> &'static LibCache {
 /// the meta moved since - a newly cached rating shows a moment later, never a changed file list.
 const META_GRACE: f64 = 1.0;
 
+fn lib_build_lock() -> &'static Mutex<()> {
+    static L: OnceLock<Mutex<()>> = OnceLock::new();
+    L.get_or_init(|| Mutex::new(()))
+}
+
 fn lib_cache_get(k: &LibKey) -> Option<crate::http::Data> {
     let c = lib_cache().lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, _, b)) = c.iter().find(|(kk, _, _)| kk == k) {
@@ -1803,6 +1808,15 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
             // serialised bytes until one of those changes (and at least every 10 s, so missing ratings get queued
             // again). Saves a deep copy, the meta layer and serialising thousands of titles on every request.
             let key = stamp.map(|st| LibKey { stamp: st, meta: app.cat.meta_gen(), pending: app.cat.meta_pending(), slot: (now() / 10.0) as u64, can_manage, can_admin, can_delete });
+            if let Some(k) = &key {
+                if let Some(b) = lib_cache_get(k) {
+                    return Ok(Resp { status: 200, headers: Resp::json(&Value::Null, 200).headers, body: crate::http::Body::Bytes(b) });
+                }
+            }
+            // One build at a time: a miss copies every title (hundreds of MB at 10,000 titles) and serialises tens of
+            // MB, and many viewers missing together each did it (the 32-viewer bench peaked at 2.7 GB on Linux and
+            // 3.4 GB on macOS, against Python's 1.9 / 1.6). Whoever waited usually finds the answer just made.
+            let _one = lib_build_lock().lock().unwrap_or_else(|e| e.into_inner());
             if let Some(k) = &key {
                 if let Some(b) = lib_cache_get(k) {
                     return Ok(Resp { status: 200, headers: Resp::json(&Value::Null, 200).headers, body: crate::http::Body::Bytes(b) });

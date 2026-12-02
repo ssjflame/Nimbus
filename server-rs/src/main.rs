@@ -943,7 +943,19 @@ fn gzip_cached(data: &[u8]) -> Option<http::Data> {
             return z.clone();
         }
     }
-    let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(data.len() / 6), flate2::Compression::fast());
+    // Big answers are compressed once and kept, so they get the Python server's level (5; the fast level sent a
+    // 10,000-title library as 2.8 MB against Python's 1.7 MB), and one at a time: viewers asking for the same new
+    // answer together wait for the first compression instead of each running their own.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = key.map(|_| ONE.lock().unwrap_or_else(|e| e.into_inner()));
+    if let Some(k) = key {
+        let c = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, z)) = c.iter().find(|(kk, _)| *kk == k) {
+            return z.clone();
+        }
+    }
+    let level = if key.is_some() { flate2::Compression::new(5) } else { flate2::Compression::fast() };
+    let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(data.len() / 6), level);
     let z: Option<http::Data> = match enc.write_all(data).ok().and_then(|_| enc.finish().ok()) {
         Some(z) if z.len() < data.len() => Some(z.into()),
         _ => None,
