@@ -1891,6 +1891,19 @@ _PASS_REQ = ("Range", "If-Range", "If-None-Match", "If-Modified-Since")
 _PASS_RES = ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified", "Cache-Control")
 
 
+_SAFE_TYPES = ("video/", "audio/")
+_SAFE_EXACT = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp", "text/vtt",
+               "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "application/octet-stream"}
+
+
+def _safe_ctype(ctype):
+    """A linked server's Content-Type, unless it is something a browser would render with scripts (HTML, SVG, XML...)."""
+    base = (ctype or "").split(";")[0].strip().lower()
+    if base.startswith(_SAFE_TYPES) or base in _SAFE_EXACT:
+        return ctype
+    return "application/octet-stream"
+
+
 def _proxy(h, pid, path, query, method):
     peer = _peer(pid)
     if not peer or peer.get("status") != "active":
@@ -1931,10 +1944,17 @@ def _proxy(h, pid, path, query, method):
                 h.wfile.write(data)
             return True
         h.send_response(r.status)
+        safe = _safe_ctype(ctype)
         for k in _PASS_RES:
             v = r.getheader(k)
+            if k == "Content-Type":
+                v = safe if v else v
             if v:
                 h.send_header(k, v)
+        # another server's bytes on THIS server's origin: never a page that could run scripts as the viewer
+        h.send_header("Content-Security-Policy", "sandbox; default-src 'none'")
+        if safe == "application/octet-stream" and ctype and ctype.split(";")[0].strip().lower() != safe:
+            h.send_header("Content-Disposition", "attachment")
         h.send_header("X-Nimbus-Linked", pid)
         h.end_headers()
         if h.command != "HEAD":

@@ -116,6 +116,9 @@ def main():
         link.symlink_to(outside, target_is_directory=True)
     except OSError:
         pass
+    film_dir = H.ENV / "library" / "movies" / "Test Film (2020)"
+    (film_dir / "readme.html").write_text("<script>fetch('/api/users',{method:'POST'})</script>")
+    (film_dir / "poster.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
     H.start_server(app, env, SP)
     try:
         run(app)
@@ -194,6 +197,15 @@ def run(app):
         text = json.dumps(j)
         ok("static files: %s is not served" % p, not (st == 200 and ("root:" in text or "tmdb_api_key" in text or "tokenHash" in text
                                                                       or "import " in text or "[core]" in text or SECRET in text)), (st, text[:80]))
+
+    for name in ("readme.html", "poster.svg"):
+        st, j, h = req("GET", "/media/movies/Test Film (2020)/" + name, token=M)
+        ct = h.get("content-type", "")
+        ok("an .%s file in the library is never rendered on this server's origin" % name.split(".")[1],
+           st != 200 or ("html" not in ct and "svg" not in ct and "xml" not in ct), (st, ct))
+        ok("  ... and is sandboxed", st != 200 or "sandbox" in h.get("content-security-policy", ""), h.get("content-security-policy"))
+    st, j, h = req("GET", "/media/" + FILM, token=M, headers=dict(LAN, Range="bytes=0-99"))
+    ok("videos still play from /media (206)", st in (200, 206) and h.get("content-type", "").startswith("video/"), (st, h.get("content-type")))
 
     print("== picture proxy (SSRF)")
     for src in ("http://127.0.0.1:%d/api/status" % SP, "http://localhost:%d/" % SP, "http://[::1]:%d/" % SP,

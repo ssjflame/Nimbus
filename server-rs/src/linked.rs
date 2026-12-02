@@ -2841,6 +2841,15 @@ fn forward_post(c: &crate::routes::Ctx) -> Option<Result<Resp, String>> {
 const PASS_REQ: [&str; 4] = ["Range", "If-Range", "If-None-Match", "If-Modified-Since"];
 const PASS_RES: [&str; 7] = ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified", "Cache-Control"];
 
+/// A linked server's Content-Type, unless it is something a browser would render with scripts (HTML, SVG, XML...).
+fn safe_ctype(ctype: &str) -> String {
+    let base = ctype.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let ok = base.starts_with("video/") || base.starts_with("audio/") || matches!(base.as_str(),
+        "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/avif" | "image/bmp" | "text/vtt"
+        | "application/vnd.apple.mpegurl" | "application/x-mpegurl" | "audio/mpegurl" | "application/octet-stream");
+    if ok { ctype.to_string() } else { "application/octet-stream".to_string() }
+}
+
 fn proxy(c: &crate::routes::Ctx, pid: &str, path: &str, query: &str) -> Result<Resp, String> {
     let Some(p) = peer(pid).filter(active) else { return Ok(Resp::error(404, "That server isn't linked any more.")) };
     if !peer_allowed(c.method, path) {
@@ -2872,12 +2881,19 @@ fn proxy(c: &crate::routes::Ctx, pid: &str, path: &str, query: &str) -> Result<R
         return Ok(Resp { status: 200, headers: vec![("Content-Type".into(), ctype), ("Cache-Control".into(), "no-store".into()), ("X-Nimbus-Linked".into(), pid.to_string())], body: Body::Bytes(data.into_bytes()) });
     }
     let mut headers: Vec<(String, String)> = vec![];
+    let safe = safe_ctype(&ctype);
     for k in PASS_RES {
         if let Some(v) = r.header(k) {
             if !v.is_empty() {
-                headers.push((k.to_string(), v.to_string()));
+                let v = if k == "Content-Type" { safe.clone() } else { v.to_string() };
+                headers.push((k.to_string(), v));
             }
         }
+    }
+    // another server's bytes on THIS server's origin: never a page that could run scripts as the viewer
+    headers.push(("Content-Security-Policy".into(), "sandbox; default-src 'none'".into()));
+    if safe == "application/octet-stream" && !ctype.is_empty() && ctype.split(';').next().unwrap_or("").trim().to_ascii_lowercase() != safe {
+        headers.push(("Content-Disposition".into(), "attachment".into()));
     }
     headers.push(("X-Nimbus-Linked".into(), pid.to_string()));
     let reader: Box<dyn Read + Send> = Box::new(r.into_reader());
