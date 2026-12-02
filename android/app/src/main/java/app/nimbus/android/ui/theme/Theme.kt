@@ -44,14 +44,28 @@ object Nimbus {
     val Ok = Color(0xFF4CD98A)
     val Accent: Brush get() = Brush.linearGradient(listOf(Sky, Blue, Violet))
 
-    fun apply(accent: String, background: String) {
+    /** Transparent appearance is on (Settings → Appearance; GlassWindow.kt makes the window see-through). */
+    var Glass by mutableStateOf(false)
+
+    /** [glass] = the Transparent appearance's background opacity (0.4–0.85), or null when it is off. On a TV there is
+     *  no wallpaper behind the app, so only panels turn translucent there (frosted over the artwork) — [pageToo]=false. */
+    fun apply(accent: String, background: String, glass: Float? = null, pageToo: Boolean = true) {
         val a = Accents.firstOrNull { it.first == accent } ?: Accents[0]
         Sky = a.third[0]; Blue = a.third[1]; Violet = a.third[2]
+        var bg: Color; var surface: Color; var high: Color
         when (background) {
-            "black" -> { Bg = Color(0xFF000000); Surface = Color(0xFF101114); SurfaceHigh = Color(0xFF1A1C21) }
-            "graphite" -> { Bg = Color(0xFF121212); Surface = Color(0xFF1B1B1D); SurfaceHigh = Color(0xFF26262A) }
-            else -> { Bg = Color(0xFF0C0F14); Surface = Color(0xFF151920); SurfaceHigh = Color(0xFF1D222B) }
+            "black" -> { bg = Color(0xFF000000); surface = Color(0xFF101114); high = Color(0xFF1A1C21) }
+            "graphite" -> { bg = Color(0xFF121212); surface = Color(0xFF1B1B1D); high = Color(0xFF26262A) }
+            else -> { bg = Color(0xFF0C0F14); surface = Color(0xFF151920); high = Color(0xFF1D222B) }
         }
+        Glass = glass != null
+        if (glass != null) {
+            val g = glass.coerceIn(0.4f, 0.85f)
+            if (pageToo) bg = bg.copy(alpha = g)
+            surface = surface.copy(alpha = (g + 0.15f).coerceAtMost(0.92f))
+            high = high.copy(alpha = (g + 0.22f).coerceAtMost(0.95f))
+        }
+        Bg = bg; Surface = surface; SurfaceHigh = high
     }
 }
 
