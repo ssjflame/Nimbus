@@ -110,6 +110,11 @@ class Events(threading.Thread):
         return None
 
 
+def shot(name):
+    # the x11 output can't screenshot its own window with the controls: grab the screen instead
+    subprocess.run(["import", "-window", "root", "-crop", "1280x720+0+0", os.path.join(SHOTS, name)], check=False)
+
+
 def wait_until(f, t=10):
     end = time.time() + t
     while time.time() < end:
@@ -192,12 +197,12 @@ def main():
         time.sleep(0.6)
         cmd.cmd("mouse", 640, 600)   # show the controls for the screenshot
         time.sleep(0.4)
-        cmd.cmd("screenshot-to-file", os.path.join(SHOTS, "desktop_player_linux.png"), "window")
+        shot("desktop_player_linux.png")
         cmd.cmd("keypress", "ENTER")
         check(wait_until(lambda: (cmd.get("time-pos") or 0) >= 8.5, 5), "ENTER on Skip intro jumps past the intro")
         cmd.cmd("seek", 35, "absolute")
         time.sleep(0.8)
-        cmd.cmd("screenshot-to-file", os.path.join(SHOTS, "desktop_player_next_linux.png"), "window")
+        shot("desktop_player_next_linux.png")
         m = ev.wait("ended", 12)
         check(m is not None, "the end of the file is reported (nimbus-ended)")
         # the Quality menu, for the screenshot (last: an open menu takes the keys)
@@ -205,7 +210,7 @@ def main():
         wait_until(lambda: (cmd.get("time-pos") or 0) > 0.5, 10)
         cmd.cmd("script-message-to", "nimbus", "quality-menu")
         time.sleep(1.2)
-        cmd.cmd("screenshot-to-file", os.path.join(SHOTS, "desktop_player_menu_linux.png"), "window")
+        shot("desktop_player_menu_linux.png")
         print("  script messages left over:", ev.msgs)
         cmd.cmd("quit")
         try:
@@ -217,6 +222,8 @@ def main():
         text = open(os.path.join(d, "mpv-full.log"), errors="replace").read()
         bad = [l for l in text.splitlines() if "nimbus" in l.lower() and ("error" in l.lower() or "stack traceback" in l.lower())]
         check(not bad, "no Lua errors from nimbus.lua")
+        print("---- mpv log (last lines) ----")
+        print("\n".join(text.splitlines()[-40:]))
         print("---- mpv log (script, warnings, errors) ----")
         keep = [l for l in text.splitlines() if "[nimbus]" in l or "[uosc]" in l or "[ipc" in l or " e]" in l.lower() or "[e]" in l.lower() or " w]" in l.lower()]
         print("\n".join(keep[-150:]))
