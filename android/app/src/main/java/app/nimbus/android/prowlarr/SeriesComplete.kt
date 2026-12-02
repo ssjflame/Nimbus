@@ -350,7 +350,7 @@ fun SeriesCompleteScreen(t: Title, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun Filters(ui: SeriesUi, onChange: (SeriesFilter) -> Unit) {
+internal fun Filters(ui: SeriesUi, onChange: (SeriesFilter) -> Unit) {
     val f = ui.filter
     // quick choices; the chips fine-tune them. Each chip is a preference: the best available at or below it.
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -453,7 +453,7 @@ private fun Progress(ui: SeriesUi, stop: String, onStop: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PlanView(ui: SeriesUi, onFix: () -> Unit, onSearchMore: () -> Unit, onSkip: (JsonArray) -> Unit = {}, onFilter: (SeriesFilter) -> Unit = {}) {
+internal fun PlanView(ui: SeriesUi, onFix: () -> Unit, onSearchMore: () -> Unit, onSkip: (JsonArray) -> Unit = {}, onFilter: (SeriesFilter) -> Unit = {}) {
     val st = ui.state ?: return
     val plan = st["plan"].obj() ?: return
     val counts = plan["counts"].obj()
@@ -577,7 +577,7 @@ private fun Tag(text: String, strong: Boolean = false) {
 }
 
 @Composable
-private fun Footer(ui: SeriesUi, st: JsonObject, onSend: () -> Unit, onAgain: () -> Unit, onDone: () -> Unit) {
+internal fun Footer(ui: SeriesUi, st: JsonObject, onSend: () -> Unit, onAgain: () -> Unit, onDone: () -> Unit) {
     val plan = st["plan"].obj()
     val n = plan?.get("torrents").int() ?: 0
     val qbt = st["qbt"].obj()?.get("ready").bool()
