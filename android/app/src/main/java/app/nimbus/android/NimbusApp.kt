@@ -3,6 +3,7 @@ package app.nimbus.android
 import android.app.Application
 import android.os.Build
 import app.nimbus.android.data.Anywhere
+import app.nimbus.android.data.ConnHealth
 import app.nimbus.android.data.Failover
 import app.nimbus.android.data.Http
 import app.nimbus.android.data.NimbusApi
@@ -325,6 +326,7 @@ class NimbusApp : Application(), ImageLoaderFactory {
         get() {
             val s: Session = session.current
             val base = s.baseUrl ?: return null
+            ConnHealth.setActive(base)
             val key = base to s.fingerprint
             if (apiFor != key || cachedApi == null) {
                 cachedApi = clientFor(base, s.fingerprint, secure = { session.current.secure }) { session.current.token }

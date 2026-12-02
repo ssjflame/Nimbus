@@ -1,5 +1,6 @@
 package app.nimbus.android.ui.player
 
+import app.nimbus.android.data.ConnHealth
 import app.nimbus.android.data.AudioLang
 
 import kotlinx.coroutines.async
@@ -355,6 +356,7 @@ class PlayerActivity : ComponentActivity() {
         ui.buffered = engine.bufferedMs / 1000.0
         ui.duration = (engine.durationMs / 1000.0).takeIf { it > 0 } ?: knownDuration
         ui.playing = engine.isPlaying; ui.buffering = engine.isBuffering || ui.switching; ui.hasNext = queue.isNotEmpty()
+        ConnHealth.mediaFlowing = engine.isPlaying && !engine.isBuffering     // video arriving fine: the server is reachable
         watchStalls()
         watchConverted()
         upscaler?.evaluate(videoPath)
@@ -1008,6 +1010,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        ConnHealth.mediaFlowing = false
         upscaler?.stop()
         hlsSession?.let { sid -> (application as NimbusApp).let { app -> app.scope.launch(kotlinx.coroutines.Dispatchers.IO) { app.api?.streamStop(sid) } } }
         if (this::engine.isInitialized) engine.release()
