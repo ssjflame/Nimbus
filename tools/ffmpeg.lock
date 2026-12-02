@@ -1,0 +1,32 @@
+# ffmpeg / ffprobe that ship inside the Nimbus apps (sourced by tools/build-ffmpeg-mac.sh and tools/fetch-ffmpeg.sh).
+#
+# Upgrading: change a tag, empty its *_COMMIT, run the "Toolchain: ffmpeg" workflow with a new revision, copy the
+# "PIN" lines and the SHA-256 lines it prints back here.
+
+# --- sources of the Mac build (tag + exact commit; the build fails if a tag moves)
+FFMPEG_TAG=n7.1.1
+FFMPEG_COMMIT=
+X264_REF=stable
+X264_COMMIT=
+X265_TAG=4.1
+X265_COMMIT=
+OPUS_TAG=v1.5.2
+OPUS_COMMIT=
+DAV1D_TAG=1.5.1
+DAV1D_COMMIT=
+ZIMG_TAG=release-3.0.5
+ZIMG_COMMIT=
+FREETYPE_TAG=VER-2-13-3
+FREETYPE_COMMIT=
+FRIBIDI_TAG=v1.0.16
+FRIBIDI_COMMIT=
+HARFBUZZ_TAG=10.1.0
+HARFBUZZ_COMMIT=
+LIBASS_TAG=0.17.3
+LIBASS_COMMIT=
+
+# --- the published bundles the app builds download (GitHub release on this repo, prerelease, never an app release)
+TOOLCHAIN_TAG=toolchain-ffmpeg-r1
+SHA256_MAC=
+SHA256_WIN64=
+SHA256_LINUX64=
