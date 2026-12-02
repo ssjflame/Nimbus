@@ -1219,7 +1219,7 @@ pub fn filter_resp(app: &App, ctx: &Ctx, resp: Resp) -> Resp {
     match parsed {
         Some(v) => {
             let out = filter_json(app, &ctx.layers, v);
-            Resp { status: resp.status, headers: resp.headers, body: Body::Bytes(serde_json::to_vec(&out).unwrap_or_else(|_| b"{}".to_vec())) }
+            Resp { status: resp.status, headers: resp.headers, body: Body::Bytes(serde_json::to_vec(&out).unwrap_or_else(|_| b"{}".to_vec()).into()) }
         }
         // fail closed: something that says it is JSON but isn't must never leak a filtered title
         None => {

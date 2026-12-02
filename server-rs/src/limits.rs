@@ -488,7 +488,7 @@ pub fn filter_profiles(req: &Req, a: &Auth, resp: Resp) -> Resp {
         .filter(|p| p.is_object() && lim.allowed.as_ref().map(|al| al.contains(&pid_of(p))).unwrap_or(true) && (!lim.kids || is_kids(p)))
         .collect();
     v["profiles"] = Value::Array(keep);
-    Resp { status: resp.status, headers: resp.headers, body: crate::http::Body::Bytes(serde_json::to_vec(&v).unwrap_or_default()) }
+    Resp { status: resp.status, headers: resp.headers, body: crate::http::Body::Bytes(serde_json::to_vec(&v).unwrap_or_default().into()) }
 }
 
 // ------------------------------------------------------------------ the pre-gate

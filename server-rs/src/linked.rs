@@ -2273,7 +2273,7 @@ pub fn after(req: &Req, a: &Auth, resp: Resp) -> Resp {
         }
     }
     let out = walk(v, 0, &hs);
-    Resp { status: resp.status, headers: resp.headers, body: Body::Bytes(serde_json::to_vec(&out).unwrap_or_default()) }
+    Resp { status: resp.status, headers: resp.headers, body: Body::Bytes(serde_json::to_vec(&out).unwrap_or_default().into()) }
 }
 
 // ---------------------------------------------------------------- downloading onto another linked device
@@ -2754,7 +2754,7 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
     }
     if let Some(after) = path.strip_prefix(URL_PREFIX) {
         if c.a.active && c.a.user.is_none() && !c.a.local {
-            return Some(Resp { status: 401, headers: vec![("WWW-Authenticate".into(), "Bearer realm=\"nimbus\"".into())], body: Body::Bytes(vec![]) });
+            return Some(Resp { status: 401, headers: vec![("WWW-Authenticate".into(), "Bearer realm=\"nimbus\"".into())], body: Body::Bytes(Default::default()) });
         }
         let (pid, rest) = after.split_once('/').unwrap_or((after, ""));
         let rest = format!("/{}", rest);
@@ -2878,7 +2878,7 @@ fn proxy(c: &crate::routes::Ctx, pid: &str, path: &str, query: &str) -> Result<R
         let data = text.split('\n').map(|ln| {
             if !ln.trim().is_empty() && !ln.starts_with('#') { format!("{}{}{}", ln, if ln.contains('?') { "&" } else { "?" }, add) } else { ln.to_string() }
         }).collect::<Vec<_>>().join("\n");
-        return Ok(Resp { status: 200, headers: vec![("Content-Type".into(), ctype), ("Cache-Control".into(), "no-store".into()), ("X-Nimbus-Linked".into(), pid.to_string())], body: Body::Bytes(data.into_bytes()) });
+        return Ok(Resp { status: 200, headers: vec![("Content-Type".into(), ctype), ("Cache-Control".into(), "no-store".into()), ("X-Nimbus-Linked".into(), pid.to_string())], body: Body::Bytes(data.into_bytes().into()) });
     }
     let mut headers: Vec<(String, String)> = vec![];
     let safe = safe_ctype(&ctype);

@@ -1706,7 +1706,7 @@ struct LibKey {
     can_delete: bool,
 }
 
-type LibCache = Mutex<Vec<(LibKey, f64, Arc<Vec<u8>>)>>;
+type LibCache = Mutex<Vec<(LibKey, f64, crate::http::Data)>>;
 
 fn lib_cache() -> &'static LibCache {
     static C: OnceLock<LibCache> = OnceLock::new();
@@ -1719,7 +1719,7 @@ fn lib_cache() -> &'static LibCache {
 /// the meta moved since - a newly cached rating shows a moment later, never a changed file list.
 const META_GRACE: f64 = 1.0;
 
-fn lib_cache_get(k: &LibKey) -> Option<Arc<Vec<u8>>> {
+fn lib_cache_get(k: &LibKey) -> Option<crate::http::Data> {
     let c = lib_cache().lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, _, b)) = c.iter().find(|(kk, _, _)| kk == k) {
         return Some(b.clone());
@@ -1731,7 +1731,7 @@ fn lib_cache_get(k: &LibKey) -> Option<Arc<Vec<u8>>> {
         .map(|(_, _, b)| b.clone())
 }
 
-fn lib_cache_put(k: LibKey, b: Vec<u8>) {
+fn lib_cache_put(k: LibKey, b: crate::http::Data) {
     let mut c = lib_cache().lock().unwrap_or_else(|e| e.into_inner());
     // only answers for the current scan are worth keeping (recent ones of another meta serve the grace above)
     let t = now();
@@ -1748,16 +1748,16 @@ fn lib_cache_put(k: LibKey, b: Vec<u8>) {
     }
     keep.reverse();
     *c = keep;
-    c.push((k, t, Arc::new(b)));
+    c.push((k, t, b));
 }
 
 /// /api/library/sizes answer and when it was made (generation, time, bytes); see the endpoint.
-fn sizes_cache() -> &'static Mutex<(u64, f64, Option<Vec<u8>>)> {
-    static C: OnceLock<Mutex<(u64, f64, Option<Vec<u8>>)>> = OnceLock::new();
+fn sizes_cache() -> &'static Mutex<(u64, f64, Option<crate::http::Data>)> {
+    static C: OnceLock<Mutex<(u64, f64, Option<crate::http::Data>)>> = OnceLock::new();
     C.get_or_init(|| Mutex::new((0, 0.0, None)))
 }
 
-fn sizes_cache_get() -> Option<Vec<u8>> {
+fn sizes_cache_get() -> Option<crate::http::Data> {
     let c = sizes_cache().lock().unwrap_or_else(|e| e.into_inner());
     if now() - c.1 < 20.0 {
         c.2.clone()
@@ -1766,7 +1766,7 @@ fn sizes_cache_get() -> Option<Vec<u8>> {
     }
 }
 
-fn sizes_cache_put(b: Vec<u8>) {
+fn sizes_cache_put(b: crate::http::Data) {
     let mut c = sizes_cache().lock().unwrap_or_else(|e| e.into_inner());
     c.1 = now();
     c.2 = Some(b);
@@ -1807,7 +1807,7 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
             let key = stamp.map(|st| LibKey { stamp: st, meta: app.cat.meta_gen(), pending: app.cat.meta_pending(), slot: (now() / 10.0) as u64, can_manage, can_admin, can_delete });
             if let Some(k) = &key {
                 if let Some(b) = lib_cache_get(k) {
-                    return Ok(Resp { status: 200, headers: Resp::json(&Value::Null, 200).headers, body: crate::http::Body::Bytes((*b).clone()) });
+                    return Ok(Resp { status: 200, headers: Resp::json(&Value::Null, 200).headers, body: crate::http::Body::Bytes(b) });
                 }
             }
             let mut lib = (*scan).clone();

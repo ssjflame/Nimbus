@@ -499,7 +499,7 @@ fn file_chunks(file: std::fs::File, start: u64, length: u64) -> AxBody {
     }
 }
 
-fn plain(status: u16, headers: Vec<(String, String)>, data: Vec<u8>, head: bool) -> Response {
+fn plain(status: u16, headers: Vec<(String, String)>, data: http::Data, head: bool) -> Response {
     let mut b = Response::builder().status(status).header("Content-Length", data.len().to_string());
     for (k, v) in headers {
         b = b.header(k, v);
@@ -511,7 +511,7 @@ fn plain_error(status: u16, msg: &str, head: bool) -> Response {
     let r = Resp::error(status, msg);
     match r.body {
         Body::Bytes(d) => plain(r.status, r.headers, d, head),
-        Body::File { .. } | Body::Stream(_) => plain(500, vec![], vec![], head),
+        Body::File { .. } | Body::Stream(_) => plain(500, vec![], Default::default(), head),
     }
 }
 
@@ -705,11 +705,11 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
         Body::File { path, cache } => send_file(path, cache, range, head, resp.headers).await,
         Body::Bytes(data) => {
             let status = resp.status;
-            let local = peer_ip.starts_with("127.") || peer_ip == "::1";
             match etag_ask.as_deref() {
-                // this computer has nothing to save on the wire: no hashing unless it asks with a tag
-                Some(asked) if status == 200 && !head && !(local && asked.is_empty()) => {
-                    let tag = etag_for(&data);
+                // this computer too: the Mac app's own window loads over loopback, and a 304 skips building the
+                // page's copy of a multi-MB library as well as sending it
+                Some(asked) if status == 200 && !head => {
+                    let tag = etag_shared(&data);
                     if asked.split(',').any(|t| t.trim() == tag || t.trim() == "*") {
                         // the client already holds exactly this answer: nothing to send
                         let mut b = Response::builder().status(304).header("ETag", tag.as_str());
@@ -782,12 +782,14 @@ fn security_headers(headers: &mut Vec<(String, String)>, token_in_url: bool, htm
     }
 }
 
-/// Big text answers (the library, catalogue rows) are gzipped for clients on other devices that accept it: a
-/// 2,000-title library is several MB of JSON and a tenth of that compressed. Never on this computer (loopback has no
-/// bandwidth to save), never twice, never for small answers. The body the client reads is unchanged.
-fn maybe_gzip(status: u16, mut headers: Vec<(String, String)>, data: Vec<u8>, head: bool, accept: &str, peer: &str) -> (Vec<(String, String)>, Vec<u8>) {
+/// Big text answers (the library, catalogue rows) are gzipped for any client that accepts it, this computer included
+/// (as the Python server does): a 10,000-title library is ~38 MB of JSON and ~1.6 MB compressed, and the Mac app's own
+/// window reads it over loopback on every reload. Never twice, never for small answers; the compressed copies of the
+/// last few big answers are kept, so an unchanged library costs a hash, not a compression. The body is unchanged.
+fn maybe_gzip(status: u16, mut headers: Vec<(String, String)>, data: http::Data, head: bool, accept: &str, peer: &str) -> (Vec<(String, String)>, http::Data) {
     const MIN: usize = 32 * 1024;
-    if head || status != 200 || data.len() < MIN || peer.starts_with("127.") || peer == "::1" {
+    let _ = peer;
+    if head || status != 200 || data.len() < MIN {
         return (headers, data);
     }
     let gz_ok = accept.split(',').any(|p| {
@@ -812,7 +814,7 @@ fn maybe_gzip(status: u16, mut headers: Vec<(String, String)>, data: Vec<u8>, he
     if !textual {
         return (headers, data);
     }
-    match gzip_cached(&data) {
+    match gzip_shared(&data) {
         Some(z) => {
             headers.push(("Content-Encoding".into(), "gzip".into()));
             headers.push(("Vary".into(), "Accept-Encoding".into()));
@@ -822,14 +824,62 @@ fn maybe_gzip(status: u16, mut headers: Vec<(String, String)>, data: Vec<u8>, he
     }
 }
 
+/// The same big answer (the library from its cache) reaches many callers as one shared buffer: its tag and its
+/// compressed copy are looked up by that buffer's identity, so a 10,000-title library (tens of MB) is hashed once,
+/// not twice per request. Each entry holds a reference to its buffer, so its address can't be reused by another answer
+/// while the entry exists; two entries each, so at most a couple of old answers are held past their time.
+const SHARED_FROM: usize = 256 * 1024;
+
+fn same_buf(a: &http::Data, b: &http::Data) -> bool {
+    a.len() == b.len() && a.as_ptr() == b.as_ptr()
+}
+
+fn etag_shared(data: &http::Data) -> String {
+    type C = std::sync::Mutex<Vec<(http::Data, String)>>;
+    static CACHE: std::sync::OnceLock<C> = std::sync::OnceLock::new();
+    if data.len() < SHARED_FROM {
+        return etag_for(data);
+    }
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+    if let Some((_, t)) = cache.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(d, _)| same_buf(d, data)) {
+        return t.clone();
+    }
+    let tag = etag_for(data);
+    let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if c.len() >= 2 {
+        c.remove(0);
+    }
+    c.push((data.clone(), tag.clone()));
+    tag
+}
+
+fn gzip_shared(data: &http::Data) -> Option<http::Data> {
+    type C = std::sync::Mutex<Vec<(http::Data, Option<http::Data>)>>;
+    static CACHE: std::sync::OnceLock<C> = std::sync::OnceLock::new();
+    if data.len() < SHARED_FROM {
+        return gzip_cached(data);
+    }
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+    if let Some((_, z)) = cache.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(d, _)| same_buf(d, data)) {
+        return z.clone();
+    }
+    let z = gzip_cached(data);
+    let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if c.len() >= 2 {
+        c.remove(0);
+    }
+    c.push((data.clone(), z.clone()));
+    z
+}
+
 /// gzip `data`; None when it doesn't get smaller. Big answers (the library, catalogue rows) are asked for again and
 /// again unchanged by phones and other computers, so the compressed copies of the last few are kept: hashing a few MB
 /// is several times cheaper than compressing them again.
-fn gzip_cached(data: &[u8]) -> Option<Vec<u8>> {
+fn gzip_cached(data: &[u8]) -> Option<http::Data> {
     use std::hash::{BuildHasher, Hash, Hasher};
     use std::io::Write;
     const KEEP_FROM: usize = 256 * 1024;
-    type GzCache = std::sync::Mutex<Vec<((u64, usize), Option<Arc<Vec<u8>>>)>>;
+    type GzCache = std::sync::Mutex<Vec<((u64, usize), Option<http::Data>)>>;
     static CACHE: std::sync::OnceLock<GzCache> = std::sync::OnceLock::new();
     // keyed per process (random SipHash keys), so nobody can line up two different answers on one entry
     static KEYS: std::sync::OnceLock<std::collections::hash_map::RandomState> = std::sync::OnceLock::new();
@@ -844,12 +894,12 @@ fn gzip_cached(data: &[u8]) -> Option<Vec<u8>> {
     if let Some(k) = key {
         let c = cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, z)) = c.iter().find(|(kk, _)| *kk == k) {
-            return z.as_ref().map(|z| (**z).clone());
+            return z.clone();
         }
     }
     let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(data.len() / 6), flate2::Compression::fast());
-    let z = match enc.write_all(data).ok().and_then(|_| enc.finish().ok()) {
-        Some(z) if z.len() < data.len() => Some(z),
+    let z: Option<http::Data> = match enc.write_all(data).ok().and_then(|_| enc.finish().ok()) {
+        Some(z) if z.len() < data.len() => Some(z.into()),
         _ => None,
     };
     if let Some(k) = key {
@@ -858,7 +908,7 @@ fn gzip_cached(data: &[u8]) -> Option<Vec<u8>> {
             if c.len() >= 6 {
                 c.remove(0);
             }
-            c.push((k, z.as_ref().map(|z| Arc::new(z.clone()))));
+            c.push((k, z.clone()));
         }
     }
     z
@@ -1115,37 +1165,38 @@ mod tests {
         let mut b = a.clone();
         b[100] = b'X';
         for _ in 0..2 {
-            assert_eq!(unz(&gzip_cached(&a).unwrap()), a);
-            assert_eq!(unz(&gzip_cached(&b).unwrap()), b);
+            assert_eq!(unz(&gzip_cached(&a).unwrap()[..]), a);
+            assert_eq!(unz(&gzip_cached(&b).unwrap()[..]), b);
         }
         // something that doesn't shrink stays uncompressed, cached or not
         let noise: Vec<u8> = (0..300_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
         for _ in 0..2 {
             if let Some(z) = gzip_cached(&noise) {
                 assert!(z.len() < noise.len());
-                assert_eq!(unz(&z), noise);
+                assert_eq!(unz(&z[..]), noise);
             }
         }
     }
 
     #[test]
-    fn gzip_only_big_text_for_other_devices() {
+    fn gzip_only_big_text() {
         let json_h = || vec![("Content-Type".to_string(), "application/json; charset=utf-8".to_string())];
         let big: Vec<u8> = format!("[{}]", vec!["{\"title\":\"Night Orbit\"}"; 4000].join(",")).into_bytes();
-        let (h, z) = maybe_gzip(200, json_h(), big.clone(), false, "gzip, deflate, br", "192.168.1.20");
+        let (h, z) = maybe_gzip(200, json_h(), big.clone().into(), false, "gzip, deflate, br", "192.168.1.20");
         assert!(h.iter().any(|(k, v)| k == "Content-Encoding" && v == "gzip"));
         assert!(z.len() < big.len() / 5);
         use std::io::Read;
         let mut back = vec![];
         flate2::read::GzDecoder::new(&z[..]).read_to_end(&mut back).unwrap();
         assert_eq!(back, big);
-        // this computer, small answers, no gzip in Accept-Encoding, gzip;q=0, not text, HEAD: unchanged
-        assert_eq!(maybe_gzip(200, json_h(), big.clone(), false, "gzip", "127.0.0.1").1, big);
-        assert_eq!(maybe_gzip(200, json_h(), b"{}".to_vec(), false, "gzip", "10.0.0.2").1, b"{}".to_vec());
-        assert_eq!(maybe_gzip(200, json_h(), big.clone(), false, "br", "10.0.0.2").1, big);
-        assert_eq!(maybe_gzip(200, json_h(), big.clone(), false, "gzip;q=0", "10.0.0.2").1, big);
-        assert_eq!(maybe_gzip(200, vec![("Content-Type".into(), "video/mp4".into())], big.clone(), false, "gzip", "10.0.0.2").1, big);
-        assert_eq!(maybe_gzip(200, json_h(), big.clone(), true, "gzip", "10.0.0.2").1, big);
+        // this computer gets it too (the Mac app's window reads the library over loopback)
+        assert!(maybe_gzip(200, json_h(), big.clone().into(), false, "gzip", "127.0.0.1").0.iter().any(|(k, v)| k == "Content-Encoding" && v == "gzip"));
+        // small answers, no gzip in Accept-Encoding, gzip;q=0, not text, HEAD: unchanged
+        assert_eq!(maybe_gzip(200, json_h(), b"{}".to_vec().into(), false, "gzip", "10.0.0.2").1, b"{}".to_vec());
+        assert_eq!(maybe_gzip(200, json_h(), big.clone().into(), false, "br", "10.0.0.2").1, big);
+        assert_eq!(maybe_gzip(200, json_h(), big.clone().into(), false, "gzip;q=0", "10.0.0.2").1, big);
+        assert_eq!(maybe_gzip(200, vec![("Content-Type".into(), "video/mp4".into())], big.clone().into(), false, "gzip", "10.0.0.2").1, big);
+        assert_eq!(maybe_gzip(200, json_h(), big.clone().into(), true, "gzip", "10.0.0.2").1, big);
     }
 }
 
