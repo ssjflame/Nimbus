@@ -10,14 +10,46 @@ window.NimbusProwlarr = (() => {
     language: { "English": /\b(?:eng|english)\b/i, "French": /\b(?:fre|fra|french|vf[2fq]?)\b/i, "Spanish": /\b(?:spa|spanish|latino|castellano)\b/i, "Italian": /\b(?:ita|italian)\b/i, "German": /\b(?:ger|deu|german)\b/i, "Japanese": /\b(?:jpn|jap|japanese)\b/i, "Multilingual": /\b(?:dual|multi|multilingual)\b/i },
   };
   const remux = /\b(?:(?:bd[ ._-]?)?remux|bdrmx)\b/i;
+  // Series releases: what one download covers. Read from the name like the other tags.
+  const PACKS = ["Season pack", "Single episodes", "Complete series"];
+  const EP_RX = /\bS\d{1,3}[ ._-]?E\d{1,4}\b|\b\d{1,2}x\d{2,3}\b/i;
+  const SEASON_RX = /\bS\d{1,3}\b|\bseason[ ._-]?\d{1,3}\b/i;
+  const COMPLETE_RX = /\b(?:complete[ ._-]?series|the[ ._-]?complete|all[ ._-]?seasons|S\d{1,3}[ ._-]*(?:-|to)[ ._-]*S\d{1,3}|seasons?[ ._-]*\d{1,3}[ ._-]*(?:-|to)[ ._-]*\d{1,3})\b/i;
+  function packOf(name) {
+    const t = String(name || "").replace(/_/g, ".");
+    if (COMPLETE_RX.test(t)) return "Complete series";
+    if (EP_RX.test(t)) return "Single episodes";
+    if (SEASON_RX.test(t)) return "Season pack";
+    return /\bcomplete\b/i.test(t) ? "Complete series" : "";
+  }
+  const ORDER = {
+    seeds: (a, b) => (b.seeders ?? -1) - (a.seeders ?? -1),
+    newest: (a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0),
+    smallest: (a, b) => (a.size ?? Infinity) - (b.size ?? Infinity),
+    largest: (a, b) => (b.size ?? -1) - (a.size ?? -1),
+  };
+
+  // What a release name says: the Rust core sends it parsed (row.tags); otherwise read it here with the same rules.
+  function tagsOf(row) {
+    if (row.tags && typeof row.tags === "object") return row.tags;
+    if (row._tags) return row._tags;
+    const title = String(row.title || "").replace(/_/g, ".");
+    const t = {};
+    for (const key of Object.keys(tags)) t[key] = Object.entries(tags[key]).filter(([, rule]) => rule.test(title)).map(([label]) => label);
+    t.remux = remux.test(title);
+    t.pack = packOf(title);
+    Object.defineProperty(row, "_tags", { value: t, enumerable: false });
+    return t;
+  }
 
   function matches(row, filter) {
-    const title = row.title.replace(/_/g, ".");
-    const lower = title.toLowerCase();
-    const includes = filter.include.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    const excludes = filter.exclude.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    return Object.keys(tags).every((key) => !filter[key] || tags[key][filter[key]]?.test(title))
-      && (!filter.remux || remux.test(title) === (filter.remux === "only"))
+    const lower = String(row.title || "").replace(/_/g, ".").toLowerCase();
+    const t = tagsOf(row);
+    const includes = (filter.include || "").toLowerCase().trim().split(/\s+/).filter(Boolean);
+    const excludes = (filter.exclude || "").toLowerCase().trim().split(/\s+/).filter(Boolean);
+    return Object.keys(tags).every((key) => !filter[key] || (t[key] || []).includes(filter[key]))
+      && (!filter.remux || !!t.remux === (filter.remux === "only"))
+      && (!filter.pack || t.pack === filter.pack)
       && (!filter.indexer || filter.indexer === row.indexer)
       && (!filter.protocol || filter.protocol === row.protocol)
       && (!filter.minSize || (row.size != null && row.size >= Number(filter.minSize) * 1e9))
@@ -60,10 +92,84 @@ window.NimbusProwlarr = (() => {
     return body;
   }
 
+  // One filter bar for every Prowlarr result list (title search, missing episodes, season packs, complete series).
+  // Choices are remembered per profile on this device; the indexer list follows whatever results are on screen.
+  const saveKey = () => "nimbus.prowlarr.filters." + (typeof PROFILE !== "undefined" && PROFILE ? PROFILE.id : "_");
+  function savedFilters() { try { return JSON.parse(localStorage.getItem(saveKey()) || "{}") || {}; } catch { return {}; } }
+  function filterBar(opts = {}) {
+    const series = !!opts.series;
+    const form = h(`<form class="prow-filters">
+        <div class="prow-pills">
+          ${pill("resolution", "Resolution", Object.keys(tags.resolution))}
+          ${pill("source", "Source", Object.keys(tags.source))}
+          ${pill("range", "HDR", Object.keys(tags.range))}
+          ${pill("audio", "Audio", Object.keys(tags.audio))}
+          ${series ? pill("pack", "Pack", PACKS) : ""}
+          <label class="prow-pill"><span class="prow-pill-k">Sort</span><span class="prow-pill-v">Most seeders</span><select name="sort" aria-label="Sort"><option value="seeds">Most seeders</option><option value="newest">Newest</option><option value="smallest">Smallest</option><option value="largest">Largest</option><option value="indexer">Indexer order</option></select>${I.down}</label>
+          <button class="prow-pill prow-more-f" type="button" aria-expanded="false">More filters ${I.down}</button>
+          <button class="prow-reset" type="reset" hidden>Reset</button>
+        </div>
+        <div class="prow-grid" hidden>
+          ${select("codec", "Video codec", Object.keys(tags.codec))}
+          ${select("channels", "Audio channels", Object.keys(tags.channels))}
+          ${select("language", "Language tag", Object.keys(tags.language))}
+          <label class="field"><span>Remux</span><select name="remux"><option value="">Include</option><option value="only">Only remux</option><option value="no">Exclude remux</option></select></label>
+          ${select("indexer", "Result indexer", [])}
+          ${select("protocol", "Protocol", ["torrent", "usenet"])}
+          ${number("minSize", "Min GB", 0.1)}
+          ${number("maxSize", "Max GB", 0.1)}
+          ${number("minSeeders", "Min seeders")}
+          <label class="field"><span>Contains</span><input name="include" placeholder="e.g. IMAX"></label>
+          <label class="field"><span>Excludes</span><input name="exclude" placeholder="e.g. CAM"></label>
+          <p class="prow-hint">Media and language tags come from release names.</p>
+        </div>
+      </form>`);
+    const moreF = form.querySelector(".prow-more-f"), grid = form.querySelector(".prow-grid"), reset = form.querySelector(".prow-reset");
+    moreF.onclick = () => { grid.hidden = !grid.hidden; moreF.setAttribute("aria-expanded", String(!grid.hidden)); moreF.classList.toggle("on", !grid.hidden); };
+    for (const [k, v] of Object.entries(savedFilters())) {
+      const el = form.elements[k];
+      if (!el || v == null || k === "indexer") continue;
+      if (el.tagName === "SELECT" && ![...el.options].some((o) => o.value === v)) continue;
+      el.value = v;
+    }
+    const listeners = [];
+    const value = () => Object.fromEntries(new FormData(form));
+    const count = () => {
+      const n = Object.entries(value()).filter(([k, v]) => k !== "sort" && v).length;
+      reset.hidden = !n;
+      moreF.dataset.n = [...grid.querySelectorAll("select, input")].filter((el) => el.value).length || "";
+    };
+    const save = () => { const f = value(); delete f.indexer; try { localStorage.setItem(saveKey(), JSON.stringify(f)); } catch {} };
+    const changed = () => { count(); save(); syncPills(form); listeners.forEach((fn) => fn()); };
+    form.addEventListener("input", changed);
+    form.addEventListener("reset", () => requestAnimationFrame(changed));
+    form.addEventListener("submit", (e) => e.preventDefault());
+    requestAnimationFrame(() => { syncPills(form); count(); });
+    const seen = new Set();
+    return {
+      form, value, count,
+      onChange: (fn) => listeners.push(fn),
+      apply(rows) {
+        const f = value();
+        const found = rows.filter((row) => matches(row, f));
+        if (ORDER[f.sort]) found.sort(ORDER[f.sort]);
+        return found;
+      },
+      // Offer every indexer seen so far (adding as more groups load); keep the current pick.
+      addIndexers(rows, replace) {
+        if (replace) seen.clear();
+        rows.forEach((r) => r.indexer && seen.add(r.indexer));
+        const sel = form.elements.indexer, prev = sel.value;
+        sel.replaceChildren(new Option("Any", ""), ...[...seen].sort().map((n) => new Option(n, n)));
+        if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+      },
+    };
+  }
+
   function resultRow(row, chip) {
-        const badges = ["resolution", "source", "codec"].flatMap((key) =>
-          Object.entries(tags[key]).filter(([, rule]) => rule.test(row.title.replace(/_/g, "."))).map(([label]) => label));
-        if (remux.test(row.title.replace(/_/g, "."))) badges.push("Remux");
+        const t = tagsOf(row);
+        const badges = ["resolution", "source", "codec"].flatMap((key) => t[key] || []);
+        if (t.remux) badges.push("Remux");
         const date = row.date && !Number.isNaN(Date.parse(row.date)) ? new Date(row.date).toLocaleDateString() : "";
         const peers = row.leechers != null ? `${row.leechers} peers` : "";
         return h(`<article class="prow-result">
@@ -104,31 +210,7 @@ window.NimbusProwlarr = (() => {
         <label class="prow-pill"><span class="prow-pill-k">Search indexer</span><span class="prow-pill-v">Settings default</span><select aria-label="Search indexer">
           <option value="">Settings default</option></select>${I.down}</label>
       </div>
-      <form class="prow-filters" hidden>
-        <div class="prow-pills">
-          ${pill("resolution", "Resolution", Object.keys(tags.resolution))}
-          ${pill("source", "Source", Object.keys(tags.source))}
-          ${pill("range", "HDR", Object.keys(tags.range))}
-          ${pill("audio", "Audio", Object.keys(tags.audio))}
-          <label class="prow-pill"><span class="prow-pill-k">Sort</span><span class="prow-pill-v">Most seeders</span><select name="sort" aria-label="Sort"><option value="seeds">Most seeders</option><option value="newest">Newest</option><option value="smallest">Smallest</option><option value="largest">Largest</option><option value="indexer">Indexer order</option></select>${I.down}</label>
-          <button class="prow-pill prow-more-f" type="button" aria-expanded="false">More filters ${I.down}</button>
-          <button class="prow-reset" type="reset" hidden>Reset</button>
-        </div>
-        <div class="prow-grid" hidden>
-          ${select("codec", "Video codec", Object.keys(tags.codec))}
-          ${select("channels", "Audio channels", Object.keys(tags.channels))}
-          ${select("language", "Language tag", Object.keys(tags.language))}
-          <label class="field"><span>Remux</span><select name="remux"><option value="">Include</option><option value="only">Only remux</option><option value="no">Exclude remux</option></select></label>
-          ${select("indexer", "Result indexer", [])}
-          ${select("protocol", "Protocol", ["torrent", "usenet"])}
-          ${number("minSize", "Min GB", 0.1)}
-          ${number("maxSize", "Max GB", 0.1)}
-          ${number("minSeeders", "Min seeders")}
-          <label class="field"><span>Contains</span><input name="include" placeholder="e.g. IMAX"></label>
-          <label class="field"><span>Excludes</span><input name="exclude" placeholder="e.g. CAM"></label>
-          <p class="prow-hint">Media and language tags come from release names.</p>
-        </div>
-      </form>
+      <div class="prow-filters-slot"></div>
     </div>
     <div class="prow-body">
       <p class="prow-status" role="status"></p>
@@ -139,7 +221,10 @@ window.NimbusProwlarr = (() => {
     const close = wrap.querySelector("[data-x]");
     const setup = wrap.querySelector(".prow-setup");
     const query = wrap.querySelector(".prow-query");
-    const filters = wrap.querySelector(".prow-filters");
+    const fb = filterBar({ series: isShow });
+    const filters = fb.form;
+    filters.hidden = true;
+    wrap.querySelector(".prow-filters-slot").replaceWith(filters);
     const status = wrap.querySelector(".prow-status");
     const list = wrap.querySelector(".prow-results");
     const more = wrap.querySelector(".prow-more");
@@ -162,8 +247,6 @@ window.NimbusProwlarr = (() => {
       event.preventDefault();
       (event.shiftKey ? controls[controls.length - 1] : controls[0])?.focus();
     });
-    const moreF = wrap.querySelector(".prow-more-f"), grid = wrap.querySelector(".prow-grid");
-    moreF.onclick = () => { grid.hidden = !grid.hidden; moreF.setAttribute("aria-expanded", String(!grid.hidden)); moreF.classList.toggle("on", !grid.hidden); };
     wrap.addEventListener("keydown", (event) => {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close.click(); }
     });
@@ -177,27 +260,13 @@ window.NimbusProwlarr = (() => {
     };
     const skeleton = () => list.replaceChildren(...Array.from({ length: 6 }, () => h(`<div class="prow-result prow-sk" aria-hidden="true">
       <div class="prow-main"><i class="sk-l"></i><i class="sk-s"></i></div><i class="sk-c"></i><i class="sk-c"></i><i class="sk-c"></i></div>`)));
-    const activeCount = () => {
-      const f = Object.fromEntries(new FormData(filters));
-      const n = Object.entries(f).filter(([k, v]) => k !== "sort" && v).length;
-      wrap.querySelector(".prow-reset").hidden = !n;
-      moreF.dataset.n = [...grid.querySelectorAll("select, input")].filter((el) => el.value).length || "";
-    };
 
     function render() {
-      activeCount();
+      fb.count();
       list.replaceChildren();
       more.hidden = true;
       if (!searched) return;
-      const filter = Object.fromEntries(new FormData(filters));
-      const order = {
-        seeds: (a, b) => (b.seeders ?? -1) - (a.seeders ?? -1),
-        newest: (a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0),
-        smallest: (a, b) => (a.size ?? Infinity) - (b.size ?? Infinity),
-        largest: (a, b) => (b.size ?? -1) - (a.size ?? -1),
-      };
-      const found = items.filter((row) => matches(row, filter));
-      if (order[filter.sort]) found.sort(order[filter.sort]);
+      const found = fb.apply(items);
       more.hidden = found.length <= limit;
       if (!items.length) setState("empty", `No results for “${activeQuery}”. Try a shorter title or check your Prowlarr indexers.`);
       else if (!found.length) setState("empty", `None of the ${items.length} results match these filters. Clear a filter to see more.`);
@@ -232,11 +301,7 @@ window.NimbusProwlarr = (() => {
         if (run.signal.aborted) return;
         activeQuery = answer.query || term;
         items = answer.results;
-        const indexer = filters.elements.indexer;
-        const previous = indexer.value;
-        indexer.replaceChildren(new Option("Any", ""), ...[...new Set(items.map((row) => row.indexer).filter(Boolean))].sort()
-          .map((name) => new Option(name, name)));
-        if ([...indexer.options].some((option) => option.value === previous)) indexer.value = previous;
+        fb.addIndexers(items, true);
         searched = true;
         limit = 50;
         render();
@@ -247,8 +312,7 @@ window.NimbusProwlarr = (() => {
 
     query.onsubmit = (event) => { event.preventDefault(); search(); };
     searchIndexer.onchange = search;
-    filters.oninput = () => { limit = 50; render(); };
-    filters.onreset = () => requestAnimationFrame(() => { limit = 50; syncPills(wrap); render(); });
+    fb.onChange(() => { limit = 50; render(); });
     wrap.addEventListener("change", (e) => { if (e.target && e.target.closest && e.target.closest(".prow-pill")) syncPills(wrap); });
     new MutationObserver(() => syncPills(wrap)).observe(searchSource.querySelector("select"), { childList: true });   // options load later
     more.onclick = () => { limit += 50; render(); };
@@ -369,10 +433,17 @@ window.NimbusProwlarr = (() => {
           <button type="button" class="prow-pill" role="tab" data-mode="episodes">${inLib ? "Missing episodes" : "Episodes"}</button>
           <button type="button" class="prow-pill" role="tab" data-mode="complete">Complete seasons</button>
         </div>
+        <div class="prow-filters-slot"></div>
       </div>
       <div class="prow-body"><p class="prow-status" role="status"></p><div class="prow-groups"></div></div>
     </section></div>`);
     const close = wrap.querySelector("[data-x]"), status = wrap.querySelector(".prow-status"), groups = wrap.querySelector(".prow-groups");
+    // Same filters as the title search; every group below is filtered and sorted by them.
+    const fb = filterBar({ series: true });
+    wrap.querySelector(".prow-filters-slot").replaceWith(fb.form);
+    const painted = new Set();
+    fb.onChange(() => painted.forEach((g) => g.isConnected && g.repaint()));
+    wrap.addEventListener("change", (e) => { if (e.target?.closest?.(".prow-pill")) syncPills(wrap); });
     const ctl = new AbortController();
     let run = 0;
     close.onclick = () => { ctl.abort(); wrap.remove(); sourceButton?.focus(); };
@@ -380,7 +451,7 @@ window.NimbusProwlarr = (() => {
     wrap.addEventListener("keydown", (e) => {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close.click(); return; }
       if (e.key !== "Tab") return;
-      const c = [...wrap.querySelectorAll("button, a[href]")].filter((el) => !el.disabled && el.getClientRects().length);
+      const c = [...wrap.querySelectorAll("button, input, select, a[href]")].filter((el) => !el.disabled && el.getClientRects().length);
       const edge = e.shiftKey ? c[0] : c[c.length - 1];
       if (document.activeElement !== edge) return;
       e.preventDefault(); (e.shiftKey ? c[c.length - 1] : c[0])?.focus();
@@ -399,14 +470,22 @@ window.NimbusProwlarr = (() => {
       const g = h(`<section class="prow-group"><header class="prow-ghead"><div><h3>${titleHtml}</h3>${sub ? `<p>${sub}</p>` : ""}</div>${chipClass ? `<span class="prow-gchip ${chipClass}"></span>` : ""}</header>
         <div class="prow-glist"></div><button type="button" class="small-btn ghost prow-gmore" hidden></button></section>`);
       const list = g.querySelector(".prow-glist"), more = g.querySelector(".prow-gmore");
-      let rows = [], shown = 3, chipOf = null;
+      let rows = [], shown = 3, chipOf = null, emptyText = "";
       const paint = () => {
-        list.replaceChildren(...rows.slice(0, shown).map((r) => resultRow(r, chipOf ? chipOf(r) : "")));
-        more.hidden = rows.length <= shown;
-        more.textContent = `Show ${Math.min(rows.length - shown, 10)} more of ${rows.length - shown}`;
+        const kept = fb.apply(rows);
+        if (!rows.length) { list.innerHTML = `<p class="prow-gempty">${esc(emptyText || "No matching releases found.")}</p>`; more.hidden = true; return; }
+        if (!kept.length) {
+          list.innerHTML = `<p class="prow-gempty">${esc(`${rows.length} release${rows.length === 1 ? "" : "s"} hidden by your filters.`)} <button type="button" class="prow-reset prow-greset">Reset filters</button></p>`;
+          list.querySelector(".prow-greset").onclick = () => fb.form.reset();
+          more.hidden = true; return;
+        }
+        list.replaceChildren(...kept.slice(0, shown).map((r) => resultRow(r, chipOf ? chipOf(r) : "")));
+        more.hidden = kept.length <= shown;
+        more.textContent = `Show ${Math.min(kept.length - shown, 10)} more of ${kept.length - shown}`;
       };
       more.onclick = () => { shown += 10; paint(); };
-      g.fill = (r, opts = {}) => { rows = r; shown = opts.shown || 3; chipOf = opts.chip || null; if (!rows.length) list.innerHTML = `<p class="prow-gempty">${esc(opts.empty || "No matching releases found.")}</p>`; else paint(); };
+      g.repaint = paint;
+      g.fill = (r, opts = {}) => { rows = r || []; shown = opts.shown || 3; chipOf = opts.chip || null; emptyText = opts.empty || ""; fb.addIndexers(rows); painted.add(g); paint(); };
       g.loading = () => { list.innerHTML = sk(2); more.hidden = true; };
       g.fail = (msg) => { list.innerHTML = `<p class="prow-gempty is-error">${I.info}<span>${esc(msg)}</span></p>`; };
       g.idle = (label, fn) => {

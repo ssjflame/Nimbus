@@ -402,6 +402,8 @@ fn result(row: &Value) -> Option<Row> {
     v.insert("date".into(), row.get("publishDate").cloned().unwrap_or(Value::Null));
     v.insert("details".into(), if is_web(details) { details.cloned().unwrap_or(json!("")) } else { json!("") });
     v.insert("magnet".into(), json!(magnet));
+    // parsed once here so every client and the series planner filter releases the same way
+    v.insert("tags".into(), crate::reltags::tags(title));
     let torrent = protocol.is_null() || protocol.as_str() == Some("torrent");
     let dl = if magnet.is_empty() && torrent { row.get("downloadUrl").and_then(|x| x.as_str()).map(|s| s.to_string()) } else { None };
     Some(Row { v, dl })
@@ -1175,7 +1177,8 @@ mod tests {
 
     #[test]
     fn rows() {
-        let r = result(&json!({"title": "A.Film.2020", "indexer": "Idx", "protocol": "torrent", "size": 5, "seeders": -1, "leechers": true, "downloadUrl": "http://x/1/download", "infoUrl": "nope", "commentUrl": "https://c.example/1"})).unwrap();
+        let mut r = result(&json!({"title": "A.Film.2020", "indexer": "Idx", "protocol": "torrent", "size": 5, "seeders": -1, "leechers": true, "downloadUrl": "http://x/1/download", "infoUrl": "nope", "commentUrl": "https://c.example/1"})).unwrap();
+        assert_eq!(r.v.remove("tags").map(|t| t["pack"].clone()), Some(json!("")));
         assert_eq!(Value::Object(r.v.clone()), json!({"title": "A.Film.2020", "indexer": "Idx", "protocol": "torrent", "size": 5, "seeders": null, "leechers": null, "date": null, "details": "https://c.example/1", "magnet": ""}));
         assert_eq!(r.dl.as_deref(), Some("http://x/1/download"));
         let r = result(&json!({"title": "B", "protocol": "usenet", "downloadUrl": "http://x/1/download"})).unwrap();

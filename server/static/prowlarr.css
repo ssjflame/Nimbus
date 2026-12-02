@@ -173,3 +173,11 @@
 .prow-season > summary:hover { background: rgba(var(--surface-rgb),.5); }
 .prow-season-body { padding: 4px 16px 12px; }
 .prow-season-body .prow-group { margin-top: 8px; }
+/* Shared filter bar: on phones the pills scroll sideways in one row instead of stacking four rows deep */
+.prow-gempty .prow-greset { white-space: nowrap; margin-left: 6px; }
+@media (max-width: 600px) {
+  .prow-filters .prow-pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); }
+  .prow-filters .prow-pills::-webkit-scrollbar { display: none; }
+  .prow-filters .prow-pill, .prow-filters .prow-reset { flex: none; }
+}
