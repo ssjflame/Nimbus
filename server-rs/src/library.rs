@@ -112,7 +112,7 @@ pub fn is_video(p: &Path) -> bool {
     if parent == "sample" || parent == "samples" {
         return false;
     }
-    p.is_file()
+    is_file_fast(p)
 }
 
 fn undot(s: &str) -> String {
@@ -381,8 +381,69 @@ fn fsize(p: &Path) -> u64 {
     p.metadata().map(|m| m.len()).unwrap_or(0)
 }
 
+thread_local! {
+    /// While a scan runs on this thread: each listed entry's type as the directory read reported it (d_type), so
+    /// telling files from folders costs no stat() per entry. Stats are much dearer on macOS (APFS) than on Linux -
+    /// they made the first scan of a 2,000-title library 1.8x slower than server.py's os.scandir there.
+    static ENTRY_TYPES: std::cell::RefCell<Option<HashMap<PathBuf, std::fs::FileType>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Turns the entry-type cache on for the current scan; it is cleared when the guard drops.
+struct EntryTypes;
+impl EntryTypes {
+    fn start() -> EntryTypes {
+        ENTRY_TYPES.with(|c| *c.borrow_mut() = Some(HashMap::new()));
+        EntryTypes
+    }
+}
+impl Drop for EntryTypes {
+    fn drop(&mut self) {
+        ENTRY_TYPES.with(|c| *c.borrow_mut() = None);
+    }
+}
+
 fn list_dir(d: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(d).map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).collect()).unwrap_or_default()
+    let Ok(rd) = std::fs::read_dir(d) else { return vec![] };
+    ENTRY_TYPES.with(|c| {
+        let mut c = c.borrow_mut();
+        let mut out = vec![];
+        for e in rd.flatten() {
+            let p = e.path();
+            if let (Some(map), Ok(ft)) = (c.as_mut(), e.file_type()) {
+                map.insert(p.clone(), ft);
+            }
+            out.push(p);
+        }
+        out
+    })
+}
+
+fn cached_type(p: &Path) -> Option<std::fs::FileType> {
+    ENTRY_TYPES.with(|c| c.borrow().as_ref().and_then(|m| m.get(p).copied()))
+}
+
+/// Path::is_dir (follows symlinks), from the scan's entry types when known.
+fn is_dir_fast(p: &Path) -> bool {
+    match cached_type(p) {
+        Some(ft) if !ft.is_symlink() => ft.is_dir(),
+        _ => p.is_dir(),
+    }
+}
+
+/// Path::is_file (follows symlinks), from the scan's entry types when known.
+fn is_file_fast(p: &Path) -> bool {
+    match cached_type(p) {
+        Some(ft) if !ft.is_symlink() => ft.is_file(),
+        _ => p.is_file(),
+    }
+}
+
+/// A real folder, not a symlink to one (symlink_metadata().is_dir()), from the scan's entry types when known.
+fn is_real_dir_fast(p: &Path) -> bool {
+    match cached_type(p) {
+        Some(ft) => ft.is_dir(),
+        None => p.symlink_metadata().map(|m| m.is_dir()).unwrap_or(false),
+    }
 }
 
 /// "Movie - CD2" -> ("movie", 2): a film split into parts (part_of in server.py).
@@ -414,7 +475,7 @@ fn videos_in(d: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         if n.starts_with('.') {
             continue;
         }
-        let real_dir = p.symlink_metadata().map(|m| m.is_dir()).unwrap_or(false);
+        let real_dir = is_real_dir_fast(&p);
         if real_dir {
             if depth > 1 && !matches!(n.to_lowercase().as_str(), "sample" | "samples" | "extras" | "featurettes" | "subs" | "subtitles") {
                 videos_in(&p, depth - 1, out);
@@ -430,7 +491,7 @@ fn rglob_videos(d: &Path, out: &mut Vec<PathBuf>) {
     for p in list_dir(d) {
         if is_video(&p) {
             out.push(p);
-        } else if p.symlink_metadata().map(|m| m.is_dir()).unwrap_or(false) {
+        } else if is_real_dir_fast(&p) {
             rglob_videos(&p, out);
         }
     }
@@ -613,6 +674,7 @@ impl Inner {
             let _ = std::fs::create_dir_all(&movies);
             let _ = std::fs::create_dir_all(&shows);
         }
+        let _types = EntryTypes::start();
         let mut sc = self.new_scan();
         let roots = sc.roots.clone();
         let mut titles: Vec<Value> = vec![];
@@ -622,7 +684,7 @@ impl Inner {
             if name_of(&e).starts_with('.') {
                 continue;
             }
-            let t = if e.is_dir() {
+            let t = if is_dir_fast(&e) {
                 sc.scan_movie_folder(&e, false, false)
             } else if is_video(&e) {
                 sc.scan_loose_movie(&e, false)
@@ -634,7 +696,7 @@ impl Inner {
         let mut ents = list_dir(&shows);
         ents.sort();
         for e in ents {
-            if e.is_dir() && !name_of(&e).starts_with('.') {
+            if is_dir_fast(&e) && !name_of(&e).starts_with('.') {
                 titles.push(sc.scan_show(&e, None, None, None, false));
             }
         }
@@ -961,7 +1023,7 @@ impl<'a> Scan<'a> {
         if let Some(v) = self.dirs.get(folder) {
             return v.clone();
         }
-        let names: Vec<String> = list_dir(folder).into_iter().filter(|p| p.is_file()).map(|p| name_of(&p)).collect();
+        let names: Vec<String> = list_dir(folder).into_iter().filter(|p| is_file_fast(p)).map(|p| name_of(&p)).collect();
         let rc = Rc::new(names);
         self.dirs.insert(folder.to_path_buf(), rc.clone());
         rc
@@ -1072,7 +1134,7 @@ impl<'a> Scan<'a> {
         let key = key.map(|k| k.to_string()).unwrap_or_else(|| self.rel(node));
         let mut info = Map::new();
         if !is_virtual(&key) {
-            let real = if node.is_dir() { node.join("info.json") } else { node.with_file_name(format!("{}.json", stem_of(node))) };
+            let real = if is_dir_fast(node) { node.join("info.json") } else { node.with_file_name(format!("{}.json", stem_of(node))) };
             if real.exists() {
                 if let Value::Object(o) = read_json(&real) {
                     info = o;
@@ -1384,7 +1446,7 @@ impl<'a> Scan<'a> {
     }
 
     fn movie_entry(&mut self, e: &Path, titles: &mut Vec<Value>) {
-        let t = if e.is_dir() {
+        let t = if is_dir_fast(&e) {
             self.scan_movie_folder(e, true, true)
         } else if is_video(e) {
             self.scan_loose_movie(e, true)
@@ -1399,7 +1461,7 @@ impl<'a> Scan<'a> {
             if name_of(&e).starts_with('.') {
                 continue;
             }
-            if e.is_dir() {
+            if is_dir_fast(&e) {
                 let t = self.scan_show(&e, None, None, None, true);
                 if t["episodes"].as_array().map(|a| !a.is_empty()).unwrap_or(false) || truthy(t.get("tmdbId")) {
                     titles.push(t);
@@ -1411,7 +1473,7 @@ impl<'a> Scan<'a> {
     }
 
     fn classify(&mut self, e: &Path, titles: &mut Vec<Value>, loose: &mut Vec<PathBuf>) {
-        if e.is_dir() {
+        if is_dir_fast(&e) {
             let n = name_of(e);
             if matches!(n.to_lowercase().as_str(), "sample" | "samples" | "extras" | "featurettes") {
                 return;
@@ -1424,7 +1486,7 @@ impl<'a> Scan<'a> {
                 }
                 return;
             }
-            let season_dir = list_dir(e).iter().any(|x| x.is_dir() && is_match(re!(r"(?i)^\s*(season|series|s)[\s._-]*\d{1,2}\b"), &name_of(x)));
+            let season_dir = list_dir(e).iter().any(|x| is_dir_fast(x) && is_match(re!(r"(?i)^\s*(season|series|s)[\s._-]*\d{1,2}\b"), &name_of(x)));
             let ep_named = vids.iter().any(|v| {
                 let s = stem_of(v);
                 is_match(ep_re(), &s) || season_ep().iter().any(|rx| is_match(rx, &s))
@@ -1451,7 +1513,10 @@ impl<'a> Scan<'a> {
             return (vec![], json!({"status": "missing", "count": 0, "error": "Not connected - the folder isn't there (is the drive mounted?)"}));
         }
         let entries = match std::fs::read_dir(&p) {
-            Ok(rd) => sorted_ci(rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|x| !name_of(x).starts_with('.')).collect()),
+            Ok(rd) => {
+                drop(rd);
+                sorted_ci(list_dir(&p).into_iter().filter(|x| !name_of(x).starts_with('.')).collect())
+            }
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                 return (vec![], json!({"status": "denied", "count": 0, "error": "macOS needs to allow Terminal to access this folder - click Allow on the prompt, or open System Settings → Privacy & Security → Files and Folders (or Full Disk Access) and turn on Terminal."}));
             }
