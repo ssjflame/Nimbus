@@ -4904,7 +4904,7 @@ function renderManage(app, tab) {
   if (CAN_ADMIN) window.NimbusEncode?.mountDefaults(body);   // Settings → Shrinking · languages & subtitles (encode.js)
   if (CAN_MANAGE) window.NimbusVPN?.mountSettings(body, MANAGE_PARAMS.get("section") === "vpn");   // Settings → Downloads · VPN (vpnguard.js)
   window.NimbusAccount?.mountSettings(body);   // first card: Settings → Account · Devices · People (account.js)
-  const foot = h(`<p class="set-foot"><button type="button" class="link-btn">Keyboard shortcuts</button> · press <kbd>?</kbd> anywhere</p>`);
+  const foot = h(`<p class="set-foot"><button type="button" class="link-btn">Keyboard shortcuts</button> · press <kbd>?</kbd> anywhere · <a class="link-btn" href="/about.html" target="_blank" rel="noopener">About, licences &amp; privacy</a></p>`);
   foot.querySelector("button").onclick = () => showShortcuts();
   body.append(foot);
   window.NimbusSetNav?.mount(page, body, MANAGE_PARAMS);   // group the cards under headings + sticky jump bar (setnav.js)
