@@ -55,16 +55,20 @@ def up(port, deadline=60):
 
 def start_mock(latency_ms):
     env = dict(os.environ, MOCK_PORT=str(MOCK_PORT), MOCK_LATENCY=str(latency_ms))
-    p = subprocess.Popen([sys.executable, str(MOCK)], env=env, cwd=str(MOCK.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    WORK.mkdir(parents=True, exist_ok=True)
+    log = open(WORK / "mock.log", "ab")
+    p = subprocess.Popen([sys.executable, str(MOCK)], env=env, cwd=str(MOCK.parent), stdout=log, stderr=log)
     PROCS.append(p)
-    end = time.time() + 20
+    end = time.time() + 90   # a cold macOS runner can take a while to start Python the first time
     while time.time() < end:
         try:
             if req(MOCK_PORT, "GET", "/__stats", timeout=2)[0] == 200:
                 return p
         except Exception:
             time.sleep(0.05)
-    raise RuntimeError("mock never came up")
+    try: print((WORK / "mock.log").read_text()[-2000:], flush=True)
+    except Exception: pass
+    raise RuntimeError("mock never came up (exit %s)" % p.poll())
 
 
 def stop(p):
@@ -225,7 +229,7 @@ def bench_server(kind, libs, R):
         cold = (time.perf_counter() - t) * 1000
         res["titles_" + label] = len(j.get("titles", j.get("items", []))) if isinstance(j, dict) else -1
         res["library_cold_ms_" + label] = cold
-        warm = timed(lambda: req(port, "GET", "/api/library", timeout=300), 10 if QUICK else 40)
+        warm = timed(lambda: req(port, "GET", "/api/library", timeout=900), 10 if (QUICK or res["titles_" + label] > 3000) else 40)
         res["library_warm_ms_" + label] = stat(warm)
         # a real rescan: both servers reuse a scan for about 3 s, so wait that out
         re = []
@@ -237,7 +241,9 @@ def bench_server(kind, libs, R):
             t = time.perf_counter(); req(port, "GET", "/api/library/sizes", timeout=300)
             res["sizes_first_ms_big"] = (time.perf_counter() - t) * 1000
             res["sizes_ms_big"] = stat(timed(lambda: req(port, "GET", "/api/library/sizes", timeout=300), 10 if QUICK else 40))
-            ts, rps = conc(lambda: req(port, "GET", "/api/library", timeout=300), 32, 64 if QUICK else 320)
+            # a huge library (BENCH_BIG) makes the Python server take seconds per answer: fewer rounds, longer patience
+            huge = res.get("titles_big", 0) > 3000
+            ts, rps = conc(lambda: req(port, "GET", "/api/library", timeout=1800 if huge else 300), 32, 64 if (QUICK or huge) else 320)
             res["library_warm_32_ms_big"] = stat(ts); res["library_warm_32_rps_big"] = rps
             res["rss_after_big_library_mb"] = rss_mb(p)
         stop(p)
