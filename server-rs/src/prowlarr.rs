@@ -899,10 +899,11 @@ fn show_context(app: &App, tid: &str, tmdb: &str) -> Result<(Value, Option<Value
         Some(t) if t.get("type").and_then(|v| v.as_str()) == Some("show") => t,
         _ => return val("Nimbus couldn't find this show. Refresh the page and try again."),
     };
+    // a double episode ("episodeEnd") counts for every number it covers, like server.py
     let local: Vec<(i64, i64)> = t.get("episodes").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|e| match (e.get("season").filter(|v| is_int(v)).and_then(|v| v.as_i64()), e.get("episode").filter(|v| is_int(v)).and_then(|v| v.as_i64())) {
-        (Some(s), Some(n)) => Some((s, n)),
+        (Some(s), Some(n)) => Some((s, n, e.get("episodeEnd").and_then(|v| v.as_i64()).unwrap_or(n).max(n))),
         _ => None,
-    }).collect()).unwrap_or_default();
+    }).flat_map(|(s, n, end)| (n..=end).map(move |k| (s, k))).collect()).unwrap_or_default();
     let id = tmdb_of(&t);
     if id.is_empty() {
         return Ok((t, None, local));

@@ -114,7 +114,15 @@ pub fn make_thumb(ffmpeg: &Path, ffprobe: Option<&Path>, data: &Path, f: &Path, 
     let mut cmd = Command::new(ffmpeg);
     cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", &format!("{:.2}", t), "-i"]).arg(f);
     cmd.args(["-vf", &format!("thumbnail=40,scale={}:-2", width), "-frames:v", "1", "-q:v", "4", "-y"]).arg(&tmp);
-    let ok = run(cmd, Duration::from_secs(120)).map(|r| r.0).unwrap_or(false);
+    let mut ok = run(cmd, Duration::from_secs(120)).map(|r| r.0).unwrap_or(false);
+    if !ok || !tmp.exists() {
+        // no picture at that point (a subtitle/audio track longer than the video, or a .ts that won't decode
+        // after a seek): take one from the start instead, like server.py
+        let mut cmd = Command::new(ffmpeg);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-i"]).arg(f);
+        cmd.args(["-vf", &format!("thumbnail=10,scale={}:-2", width), "-frames:v", "1", "-q:v", "4", "-y"]).arg(&tmp);
+        ok = run(cmd, Duration::from_secs(120)).map(|r| r.0).unwrap_or(false);
+    }
     if !ok || !tmp.exists() {
         let _ = std::fs::remove_file(&tmp);
         return None;
@@ -216,7 +224,8 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
             return Ok(match app.lib.resolve(rel) {
                 Some(f) if f.is_file() => {
                     let raw = std::fs::read(&f).map_err(|e| e.to_string())?;
-                    let mut text = String::from_utf8_lossy(&raw).into_owned();
+                    // older .srt files are often Windows-1252 / UTF-16, not UTF-8 (server.py decode_sub)
+                    let mut text = crate::subs::decode_sub(&raw).replace("\r\n", "\n").replace('\r', "\n");
                     if let Some(sc) = app.lib.sub_scale(rel.trim_start_matches('/')) {
                         text = scale_text(&text, sc);   // frame-rate fix from auto-sync (the offset is applied by the player)
                     }
