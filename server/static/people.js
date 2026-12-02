@@ -381,6 +381,17 @@ window.NimbusPeople = (() => {
     box.querySelector('[data-a="fresh"]').onclick = () => { box.classList.add("out"); setTimeout(() => box.remove(), 180); grid.querySelector(".profile.add")?.click(); };
     h1.textContent = "Welcome";
     h1.after(box);
+    // Someone signing in for the first time has no other device to approve from: lead with "Start fresh" and drop that option.
+    api("GET", "/api/devices").then((r) => {
+      const list = r.ok ? (Array.isArray(r.j) ? r.j : (r.j && r.j.devices) || []) : null;
+      if (!list || list.length > 1 || !box.isConnected) return;
+      const opts = box.querySelector(".ppl-start-opts"), fresh = box.querySelector('[data-a="fresh"]');
+      box.querySelector("p").textContent = "Make your profile to start watching.";
+      box.querySelector('[data-a="device"]').remove();
+      fresh.querySelector("span").textContent = "Pick a name and a picture. It takes a few seconds.";
+      opts.prepend(fresh);
+      box.querySelector('[data-a="file"] b').textContent = "I have a profile on another Nimbus server";
+    }).catch(() => {});
   }
   new MutationObserver((muts) => {
     for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1 && n.id === "gate") setTimeout(() => onboard(n), 0);
