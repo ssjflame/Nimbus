@@ -14,6 +14,21 @@ struct PlayerView: View {
     private var shrinkForEpisodes: Bool { model.showEpisodes && width >= 1400 }
 
     var body: some View {
+        // The player always takes exactly the space it's given. Nothing inside may make it report a bigger size:
+        // that used to happen with the loading art (a "fill" image reports the filled size), and the whole window
+        // was then laid out wider than the screen — title and buttons cut off on both sides.
+        GeometryReader { g in
+            content
+                .frame(width: g.size.width, height: g.size.height)
+                .clipped()
+                .onAppear { width = g.size.width }
+                .onChange(of: g.size.width) { _, w in width = w }
+        }
+        .preferredColorScheme(.dark)
+        .ignoresSafeArea()
+    }
+
+    private var content: some View {
         ZStack {
             Color.black
             // The controls are overlays and never shrink the picture (Fit stays centred) — except the Episodes panel
@@ -31,7 +46,7 @@ struct PlayerView: View {
                                title: model.request.title, subtitle: model.item.subtitle, stage: model.loadStage)
                     .transition(.opacity)
                     .allowsHitTesting(false)
-            } else if model.buffering && model.errorText == nil {
+            } else if model.buffering && !model.switching && model.errorText == nil {
                 VStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.large)
@@ -165,13 +180,6 @@ struct PlayerView: View {
         .onContinuousHover { phase in
             if case .active = phase { model.poke() }
         }
-        .background(GeometryReader { g in
-            Color.clear
-                .onAppear { width = g.size.width }
-                .onChange(of: g.size.width) { _, w in width = w }
-        })
-        .preferredColorScheme(.dark)
-        .ignoresSafeArea()
     }
 }
 
@@ -237,6 +245,7 @@ private struct BottomArea: View {
         VStack(spacing: 14) {
             HStack(spacing: 14) {
                 Scrubber(position: model.position, duration: model.duration, cached: model.cachedUntil,
+                         shown: model.controlsVisible,
                          onScrub: { t in model.scrub(to: t) }) { t in
                     model.seek(to: t)
                 }
@@ -319,6 +328,9 @@ private struct Scrubber: View {
     let position: Double
     let duration: Double
     let cached: Double
+    /// false while the controls are faded out: a hover that never got its "ended" (the bar stopped taking the
+    /// mouse when it faded) must not leave the time bubble / big knob stuck on screen.
+    var shown: Bool = true
     var onScrub: ((Double) -> Void)? = nil
     let onSeek: (Double) -> Void
     @ObservedObject private var theme = ThemeStore.shared
@@ -373,6 +385,9 @@ private struct Scrubber: View {
             .animation(.easeOut(duration: 0.12), value: active)
         }
         .frame(height: 22)
+        .onChange(of: shown) { _, now in
+            if !now { hoverFraction = nil; dragFraction = nil }
+        }
     }
 }
 
@@ -1029,15 +1044,21 @@ private struct LoadingOverlay: View {
         ZStack {
             Color.black
             if let art {
-                AsyncImage(url: art) { phase in
-                    if let image = phase.image {
-                        image.resizable().aspectRatio(contentMode: .fill)
-                    } else {
-                        Color.black
+                // Color.clear sets the size (exactly the space given); the art fills it as an overlay and is clipped.
+                // A bare `.aspectRatio(contentMode: .fill)` image reports the *filled* size instead, which made the
+                // whole player (and window content) wider than the window.
+                Color.clear
+                    .overlay {
+                        AsyncImage(url: art) { phase in
+                            if let image = phase.image {
+                                image.resizable().aspectRatio(contentMode: .fill)
+                            } else {
+                                Color.black
+                            }
+                        }
                     }
-                }
-                .overlay(LinearGradient(colors: [.black.opacity(0.45), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom))
-                .clipped()
+                    .overlay(LinearGradient(colors: [.black.opacity(0.45), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom))
+                    .clipped()
             }
             VStack(spacing: 14) {
                 Text(title).font(.system(size: 30, weight: .bold)).multilineTextAlignment(.center)

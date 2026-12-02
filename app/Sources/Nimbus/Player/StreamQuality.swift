@@ -147,6 +147,59 @@ enum StreamAPI {
         return (out, nil)
     }
 
+    /// true once the stream's playlist lists its first piece (for a master playlist: its first variant's), so mpv can
+    /// start it without waiting. Polls every half second; false after `timeout` seconds.
+    static func waitReady(_ url: URL, timeout: Double, preferBandwidth: Int? = nil) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        var playlist = url
+        while Date() < deadline {
+            if Task.isCancelled { return false }
+            var req = URLRequest(url: playlist)
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            req.timeoutInterval = 10
+            RemoteAuth.authorize(&req)
+            if let got = try? await session.data(for: req),
+               (got.1 as? HTTPURLResponse)?.statusCode == 200,
+               let text = String(data: got.0, encoding: .utf8) {
+                if text.contains("#EXTINF") { return true }
+                if text.contains("#EXT-X-STREAM-INF"),
+                   let variant = pickVariant(text, preferBandwidth: preferBandwidth),
+                   let next = URL(string: variant, relativeTo: playlist)?.absoluteURL {
+                    // master playlist: wait for the variant mpv will open first
+                    playlist = next
+                    continue
+                }
+                // not a playlist at all (e.g. a progressive file): nothing to wait for
+                if !text.hasPrefix("#EXTM3U") { return true }
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        return false
+    }
+
+    /// The variant URI in a master playlist whose BANDWIDTH is nearest `preferBandwidth` (else the first).
+    static func pickVariant(_ master: String, preferBandwidth: Int?) -> String? {
+        let lines = master.split(whereSeparator: \.isNewline).map { String($0).trimmingCharacters(in: .whitespaces) }
+        var best: (uri: String, diff: Int)? = nil
+        var pendingBW: Int? = nil
+        var sawInf = false
+        for line in lines {
+            if line.hasPrefix("#EXT-X-STREAM-INF") {
+                sawInf = true
+                pendingBW = nil
+                if let r = line.range(of: "BANDWIDTH=") {
+                    let digits = line[r.upperBound...].prefix { $0.isNumber }
+                    pendingBW = Int(digits)
+                }
+            } else if sawInf, !line.isEmpty, !line.hasPrefix("#") {
+                let diff = (preferBandwidth != nil && pendingBW != nil) ? abs(pendingBW! - preferBandwidth!) : Int.max
+                if best == nil || diff < best!.diff { best = (line, diff) }
+                sawInf = false
+            }
+        }
+        return best?.uri
+    }
+
     static func stop(baseURL: URL, session id: String) {
         guard let url = URL(string: "api/stream/stop", relativeTo: baseURL) else { return }
         Task { _ = await post(url, ["session": id]) }
