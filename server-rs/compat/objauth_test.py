@@ -209,6 +209,36 @@ def main():
         else:
             ok("member can make a request", False, (st, j))
 
+        print("== device limits and per-device grants")
+        st, j = req("POST", "/api/profiles", {"action": "create", "name": "M2kids", "color": 2, "face": 2}, token=M2)
+        p_kids = j["profiles"][-1]["id"]
+        st, j = req("POST", "/api/auth/login", {"name": "Mem2", "password": "password Mem2", "deviceName": "family-tv", "platform": "android"})
+        tv_tok, tv_dev = j["token"], j["device"]["id"]
+        st, j = req("POST", "/api/limits/device", {"device": tv_dev, "allowedProfiles": [p_kids]}, token=O)
+        ok("owner limits Mem2's TV to one profile", st == 200, (st, j))
+        st, j = req("GET", "/api/profiles", token=tv_tok)
+        ok("limited TV lists only the allowed profile", [p.get("id") for p in (j.get("profiles") or [])] == [p_kids], (st, j))
+        for meth, path in (("GET", "/api/state?p="), ("GET", "/api/sync?p="), ("POST", "/api/state?p="), ("GET", "/api/profiles/export?p="), ("GET", "/api/lists?p=")):
+            st, j = req(meth, path + pids["mem2"], {} if meth == "POST" else None, token=tv_tok)
+            ok("limited TV can't use the other profile via %s %s" % (meth, path), st in DENY, (st, str(j)[:120]))
+        st, j = req("POST", "/api/profiles", {"action": "create", "name": "Sneak", "color": 1, "face": 1}, token=tv_tok)
+        st2, j2 = req("GET", "/api/profiles", token=tv_tok)
+        ok("limited TV can't add a profile to escape the limit", "Sneak" not in [p.get("name") for p in (j2.get("profiles") or [])], (st, j, j2))
+        st, j = req("POST", "/api/limits/device", {"device": tv_dev, "allowedProfiles": None}, token=tv_tok)
+        ok("limited TV can't lift its own limit", st in DENY, (st, j))
+        st, j = req("POST", "/api/handoff/request", {"profile": pids["mem2"]}, token=tv_tok)
+        hid = j.get("id") if isinstance(j, dict) else None
+        if hid:
+            st, j = req("POST", "/api/handoff/approve", {"id": hid, "profile": pids["mem2"]}, token=M2)
+            st2, j2 = req("GET", "/api/profiles", token=tv_tok)
+            ok("a hand-off can't widen an owner-set device limit", [p.get("id") for p in (j2.get("profiles") or [])] == [p_kids], (st, j, j2))
+        st, j = local("PATCH", "/api/users/" + uids["mem2"], {"grants": {"download": [devs["mem2"]]}})
+        ok("owner grants download to one of Mem2's devices", st == 200, (st, j))
+        st, j = req("POST", "/api/prowlarr/grab", {"id": "x", "target": "local"}, token=tv_tok)
+        ok("download granted on another device doesn't apply on this one", st == 403, (st, j))
+        st, j = req("POST", "/api/prowlarr/grab", {"id": "x", "target": "local"}, token=M2)
+        ok("...but does on the granted device (not refused for rights)", st != 403 or "right" not in str(j).lower() and "permission" not in str(j).lower(), (st, j))
+
         print("== deleting a person / revoking a device while they stream")
         st, j = req("POST", "/api/auth/login", {"name": "Mem", "password": "password Mem", "deviceName": "mem-stream", "platform": "web"})
         st_tok = j["token"]; st_dev = j["device"]["id"]
