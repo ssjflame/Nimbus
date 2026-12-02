@@ -4601,7 +4601,7 @@ function peopleOf(t, d, x) {
 const personHref = (p) => (p.id ? `#/person/${encodeURIComponent(p.id)}` : `#/person/name:${encodeURIComponent(p.name)}`);
 // people without a TMDB id (e.g. typed into a library title's details) are shown as plain text, not dead links
 const personLink = (p) => (p.id ? `<a class="person-link" href="${personHref(p)}">${esc(p.name)}</a>` : esc(p.name));
-const personChip = (p) => { const tag = p.id ? "a" : "span"; return `<${tag} class="md-person${p.id ? "" : " no-link"}"${p.id ? ` href="${personHref(p)}"` : ""}><span class="mp-ph">${p.photo ? `<img loading="lazy" src="${esc(p.photo)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('i'),{textContent:'?'}))">` : `<i>?</i>`}</span><span class="mp-tx"><b>${esc(p.name)}</b>${p.character ? `<small>${esc(p.character)}</small>` : ""}</span></${tag}>`; };
+const personChip = (p) => { const tag = p.id ? "a" : "span"; return `<${tag} class="md-person${p.id ? "" : " no-link"}"${p.id ? ` href="${personHref(p)}"` : ""}><span class="mp-ph">${p.photo ? `<img loading="lazy" src="${esc(p.photo)}" alt="" data-fallback="?">` : `<i>?</i>`}</span><span class="mp-tx"><b>${esc(p.name)}</b>${p.character ? `<small>${esc(p.character)}</small>` : ""}</span></${tag}>`; };
 // clicking a person inside the details modal remembers it so Back reopens it where you were
 document.addEventListener("click", (e) => {
   const a = e.target.closest?.('a[href^="#/person/"]'); if (!a || e.metaKey || e.ctrlKey) return;
@@ -6460,3 +6460,17 @@ async function openArtPicker(t) {
     } catch { toast("Couldn't reset the artwork"); }
   };
 }
+
+// Late-bound globals for scripts that load before or alongside this one (encode.js); no eval needed, so a strict CSP works.
+window.__nimbusGlobals = {
+  get BYID() { return BYID; }, get I() { return I; }, get esc() { return esc; },
+  get mediaInfo() { return mediaInfo; }, get qualityBadges() { return qualityBadges; }, get toast() { return toast; },
+};
+
+// Broken person photos fall back to "?" (an inline onerror would be blocked by the CSP).
+document.addEventListener("error", (e) => {
+  const img = e.target;
+  if (img && img.tagName === "IMG" && img.dataset && img.dataset.fallback) {
+    img.replaceWith(Object.assign(document.createElement("i"), { textContent: img.dataset.fallback }));
+  }
+}, true);

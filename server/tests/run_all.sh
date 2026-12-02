@@ -21,6 +21,7 @@ run "$PY" test_write_json_race.py
 run "$PY" test_intros_unit.py
 run "$PY" test_catalog_tv.py
 run "$PY" test_awkward_names.py   # Plex/Jellyfin names, release names, double episodes, Windows-1252 subs, odd thumbnails
+run "$PY" test_csp.py   # the web app needs no inline script, so its Content-Security-Policy holds
 run "$PY" test_redteam.py   # hostile member: IDOR, escalation, traversal, floods, 10,000 random requests
 run "$PY" test_robustness.py   # corrupt / truncated state, no ffmpeg, unplugged drives, read-only data: starts, answers, never reopens setup
 run "$PY" test_upgrade.py   # data from every release since v0.1.4 (git archive) still works here; needs the tags
