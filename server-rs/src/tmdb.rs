@@ -159,29 +159,49 @@ pub fn wait_quiet() {
     }
 }
 
-/// At most MAX_CONNS calls on their way to TMDB at once (TMDB rate-limits bursts, and a burst of brand-new
-/// connections can overflow a small listen backlog: each dropped SYN costs a 1 s retransmit).
-const MAX_CONNS: usize = 6;
-static CONNS: Mutex<usize> = Mutex::new(0);
+/// Calls on their way to TMDB at once. A page somebody is waiting for may use FG_CONNS (a cold home page is ~30 list
+/// calls: at 6 at a time it waited five round trips, now under two); background warming keeps to BG_CONNS so it never
+/// looks like a burst to TMDB. A burst of brand-new connections can overflow a small listen backlog (each dropped SYN
+/// costs a 1 s retransmit), so past BURST calls in flight the next ones start STAGGER apart instead of all at once.
+const FG_CONNS: usize = 24;
+const BG_CONNS: usize = 6;
+const BURST: usize = 6;
+const STAGGER: Duration = Duration::from_millis(3);
+/// (calls in flight, earliest moment the next call past BURST may start)
+static CONNS: Mutex<(usize, Option<std::time::Instant>)> = Mutex::new((0, None));
 static CONNS_CV: Condvar = Condvar::new();
 
 struct Slot;
 
 impl Slot {
-    fn take() -> Slot {
-        let mut n = CONNS.lock().unwrap_or_else(|e| e.into_inner());
-        while *n >= MAX_CONNS {
-            n = CONNS_CV.wait(n).unwrap_or_else(|e| e.into_inner());
+    fn take(background: bool) -> Slot {
+        let cap = if background { BG_CONNS } else { FG_CONNS };
+        let wait = {
+            let mut n = CONNS.lock().unwrap_or_else(|e| e.into_inner());
+            while n.0 >= cap {
+                n = CONNS_CV.wait(n).unwrap_or_else(|e| e.into_inner());
+            }
+            n.0 += 1;
+            let now = std::time::Instant::now();
+            if n.0 > BURST {
+                let at = n.1.filter(|t| *t > now).unwrap_or(now);
+                n.1 = Some(at + STAGGER);
+                at.saturating_duration_since(now)
+            } else {
+                Duration::ZERO
+            }
+        };
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
         }
-        *n += 1;
         Slot
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        *CONNS.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
-        CONNS_CV.notify_one();
+        CONNS.lock().unwrap_or_else(|e| e.into_inner()).0 -= 1;
+        CONNS_CV.notify_all();
     }
 }
 
@@ -212,7 +232,7 @@ impl Tmdb {
             config,
             base: env("TMDB_BASE", "https://api.themoviedb.org/3"),
             lang: env("TMDB_LANG", "en-GB"),
-            agent: ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).max_idle_connections(32).max_idle_connections_per_host(16).build(),
+            agent: ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).max_idle_connections(32).max_idle_connections_per_host(24).build(),
             mem: Mutex::new(HashMap::new()),
             refreshing: Mutex::new(HashSet::new()),
             inflight: Mutex::new(HashMap::new()),
@@ -321,7 +341,7 @@ impl Tmdb {
             req = req.set("Authorization", &format!("Bearer {}", key));
         }
         let _fg = if is_background() { None } else { Some(foreground()) };
-        let _slot = Slot::take();
+        let _slot = Slot::take(is_background());
         let started = std::time::Instant::now();
         let answer = req.call();
         {
