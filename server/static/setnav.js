@@ -39,6 +39,7 @@ window.NimbusSetNav = (() => {
     { key: "fanart", g: "library", is: (n) => n.matches("section.set-card") && /^Artwork/.test(title(n)), words: "fanart artwork thumbnails logos api key" },
     { key: "matching", g: "library", is: (n) => n.matches("section.set-card") && /^Matching/.test(title(n)), words: "matching renaming rename tidy organise organize identify files" },
     { key: "subtitles", g: "library", is: (n) => n.matches("section.set-card") && /^Subtitles/.test(title(n)), words: "subtitles subs captions opensubtitles subdl download languages srt auto-download" },
+    { key: "storage", g: "library", is: (n) => n.matches(".st-settings"), words: "storage copy move cloud google drive onedrive dropbox box pcloud mega s3 nas external drive usb rclone free up space backup transfer upload" },
     { key: "shrink", g: "library", is: (n) => n.matches(".enc-defaults"), words: "shrink shrinking compress encode re-encode convert smaller files space hevc x265 audio subtitles keep" },
     { key: "prowlarr", g: "downloads", is: (n) => n.matches("#prowlarrSettings"), words: "prowlarr indexers torrents search find releases api key" },
     { key: "getting", g: "downloads", is: (n) => n.matches(".eg-settings"), words: "get episode episodes season download choices three 3 quick best match automatic torrent missing not downloaded" },

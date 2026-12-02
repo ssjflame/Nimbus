@@ -319,7 +319,7 @@ fn exe_file(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
 /// A command-line tool: the app's own ffmpeg/ffprobe first, then PATH (with .exe on Windows), then the usual
 /// Homebrew / system folders that an app started from Finder doesn't have on its PATH.
 pub fn find_tool(name: &str) -> Option<std::path::PathBuf> {
-    if name == "ffmpeg" || name == "ffprobe" {
+    if name == "ffmpeg" || name == "ffprobe" || name == "rclone" {
         if let Some(p) = bundled_tool_dirs().iter().find_map(|d| exe_file(d, name)) {
             return Some(p);
         }

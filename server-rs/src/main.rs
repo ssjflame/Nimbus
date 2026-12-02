@@ -51,6 +51,7 @@ mod selfcheck;
 mod sercomp;
 mod sercomp_plan;
 mod state;
+mod storage;
 mod subs;
 mod subsync;
 mod sync;
@@ -1072,6 +1073,7 @@ async fn async_main() {
     linked::start(app.clone());
     encode::start(app.clone());
     sercomp::start(app.clone());
+    storage::start(app.clone());
     if !util::readonly() {
         backup::start_scheduler(data.clone(), config.clone(), APP_VERSION);
     } else {

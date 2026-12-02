@@ -3088,6 +3088,7 @@ function mdToolsMenu(t) {
     }
     if (t.tmdbId) items.push(`<button type="button" data-a="artpick">${I.artpick}<span>Change artwork</span></button>`);
     if (t.available && window.NimbusEncode && CAN_ADMIN) items.push(`<button type="button" data-a="shrink">${I.shrink}<span>Shrink file size</span></button>`);
+    if (CAN_ADMIN && window.NimbusStorage?.menuItem(t)) items.push(NimbusStorage.menuItem(t));   // Copy or move to… (storage.js)
     const rp = titleRevealPath(t);
     if (rp && ON_HOST) items.push(`<button type="button" class="reveal-btn" data-reveal="${esc(rp)}">${I.finder}<span>Show in Finder</span></button>`);
   }
@@ -3155,6 +3156,7 @@ function openModal(t, keepScroll, scrollTo) {
     if (a === "sercomp") window.NimbusSeries?.open(t, moreWrap?.querySelector(".md-more-btn"));
     if (a === "artpick") openArtPicker(t);
     if (a === "shrink") window.NimbusEncode?.openShrink(t);
+    if (a === "storage") window.NimbusStorage?.openCopy({ title: t });
     if (a === "list") listBtn(t, btn, (on) => { btn.innerHTML = on ? I.check : I.plus; });
     if (a === "like") btn.innerHTML = toggleLike(t.id) ? I.thumbOn : I.thumb;
     if (a === "rate") window.NimbusRecs?.openRate(t, btn);   // 1-10 rating popup (recs.js)
@@ -5148,6 +5150,7 @@ function renderManage(app, tab) {
   window.NimbusQuality?.mountSettings(body);   // Settings → Playback · quality: everyone's own default; the server's conversion settings for admins (quality.js)
   window.NimbusUpscale?.mountSettings(body);   // Settings → Playback · upscaling: this device only (upscale.js)
   if (CAN_ADMIN) window.NimbusEncode?.mountDefaults(body);   // Settings → Shrinking · languages & subtitles (encode.js)
+  if (CAN_ADMIN) window.NimbusStorage?.mountSettings(body);   // Settings → Library → Storage (storage.js)
   if (CAN_MANAGE) window.NimbusVPN?.mountSettings(body, MANAGE_PARAMS.get("section") === "vpn");   // Settings → Downloads · VPN (vpnguard.js)
   window.NimbusEpGet?.mountSettings(body);   // Settings → Downloads · getting episodes: 3 choices or straight to the confirmation (epget.js)
   window.NimbusAccount?.mountSettings(body);   // first card: Settings → Account · Devices · People (account.js)
