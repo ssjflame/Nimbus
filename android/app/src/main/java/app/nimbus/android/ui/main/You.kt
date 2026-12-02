@@ -269,6 +269,10 @@ private fun RequestsPage(onBack: () -> Unit) {
     var reload by remember { mutableStateOf(0) }
     var actionError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    // people who may add to the server answer requests here too (Approve / Decline), as on the web's Requests page
+    var canApprove by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { canApprove = try { app.api?.get("/api/requests")?.get("canApprove").bool() == true } catch (e: Exception) { false } }
+    fun answer(id: String, status: String) { actionError = null; scope.launch { try { app.api?.post("/api/requests/" + enc(id), buildJsonObject { put("status", status) }) } catch (e: Exception) { actionError = e.message ?: "Couldn't save that answer." }; reload++ } }
     LaunchedEffect(reload) { try { list = app.api?.requests() ?: emptyList(); error = null } catch (e: Exception) { list = emptyList(); error = if ((e as? ApiException)?.code == 404) "This server doesn't take requests yet. Update Nimbus on the server." else e.message } }
     cancelling?.let { row ->
         CancelRequestDialog(row, onCancel = { which ->
@@ -305,6 +309,11 @@ private fun RequestsPage(onBack: () -> Unit) {
                     Column(horizontalAlignment = Alignment.End) {
                         Text(requestStatusLabel(status), color = colour, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         if (r["mine"].bool() && requestOpen(status)) TextButton(onClick = { cancelling = r }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Cancel", color = Nimbus.Dim, fontSize = 13.sp) }
+                        val rid = r.s("id")
+                        if (canApprove && rid != null && !r["remote"].bool()) {
+                            if (status == "pending") TextButton(onClick = { answer(rid, "approved") }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Approve", color = Nimbus.Sky, fontSize = 13.sp) }
+                            if (status == "pending" || status == "approved") TextButton(onClick = { answer(rid, "declined") }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Decline", color = Nimbus.Dim, fontSize = 13.sp) }
+                        }
                     }
                 }
             }
