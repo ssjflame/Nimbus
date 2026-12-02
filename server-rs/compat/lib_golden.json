@@ -842,7 +842,8 @@
      "video": "/media/shows/Fool%20Night/Fool.Night.S01E02-E03.Two.Parter.720p.HDTV.mkv",
      "videoPath": "shows/Fool Night/Fool.Night.S01E02-E03.Two.Parter.720p.HDTV.mkv",
      "subtitles": [],
-     "added": 0
+     "added": 0,
+     "episodeEnd": 3
     },
     {
      "id": "shows/Fool Night/Fool.Night.S01E04.The.End.mkv",
@@ -981,7 +982,7 @@
   {
    "id": "shows/Show.Name.S02.1080p.WEB",
    "type": "show",
-   "title": "Show Name S02 1080p WEB",
+   "title": "Show Name",
    "year": null,
    "description": "",
    "genres": [],
