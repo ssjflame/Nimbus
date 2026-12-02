@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Checks the desktop player's mpv side (mpv/scripts/nimbus.lua + config) with a real mpv, the way the app drives it.
+
+Run on Linux with mpv, ffmpeg and an X display (CI: Xvfb):  python3 mpv_script_test.py [shots_dir]
+- nimbus.lua says it's ready and answers init/item
+- an adaptive ladder (2 HLS variants): a Quality pick inside the ladder is an mpv `vid` switch — no reload request
+- "Original file" from the ladder asks the app for a reload (nimbus-load)
+- Skip intro: ENTER while the button shows seeks to the end of the intro
+- the end of a file sends nimbus-ended
+- a screenshot with the controls (shots/desktop_player_linux.png)
+"""
+import http.server, json, os, shutil, socket, socketserver, subprocess, sys, tempfile, threading, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONF = os.path.normpath(os.path.join(HERE, "..", "mpv"))
+SHOTS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "shots")
+ok = fail = 0
+
+
+def check(cond, what):
+    global ok, fail
+    if cond:
+        ok += 1
+        print("  ok  ", what)
+    else:
+        fail += 1
+        print("  FAIL", what)
+
+
+def make_media(d):
+    v = os.path.join(d, "film.mkv")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24", "-f", "lavfi", "-i",
+                    "sine=frequency=440", "-t", "20", "-c:v", "libx264", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "aac", v], check=True)
+    hls = os.path.join(d, "hls")
+    os.makedirs(hls)
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", v,
+                    "-filter_complex", "[0:v]split=2[a][b];[a]scale=1280:720[v1];[b]scale=854:480[v2]",
+                    "-map", "[v1]", "-map", "0:a", "-map", "[v2]", "-map", "0:a",
+                    "-c:v", "libx264", "-g", "48", "-keyint_min", "48", "-sc_threshold", "0", "-c:a", "aac",
+                    "-b:v:0", "2000k", "-b:v:1", "800k",
+                    "-f", "hls", "-hls_time", "4", "-hls_playlist_type", "vod", "-master_pl_name", "master.m3u8",
+                    "-var_stream_map", "v:0,a:0 v:1,a:1", os.path.join(hls, "v%v.m3u8")], check=True)
+    return v, os.path.join(hls, "master.m3u8")
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+class Ipc:
+    def __init__(self, path):
+        self.s = socket.socket(socket.AF_UNIX)
+        for _ in range(100):
+            try:
+                self.s.connect(path)
+                break
+            except OSError:
+                time.sleep(0.1)
+        self.f = self.s.makefile("rwb")
+        self.n = 0
+        self.events = []
+
+    def cmd(self, *args):
+        self.n += 1
+        self.f.write((json.dumps({"command": list(args), "request_id": self.n}) + "\n").encode())
+        self.f.flush()
+        while True:
+            line = self.f.readline()
+            if not line:
+                return None
+            v = json.loads(line)
+            if v.get("request_id") == self.n:
+                return v
+            self.events.append(v)
+
+    def get(self, prop):
+        r = self.cmd("get_property", prop)
+        return r and r.get("data")
+
+
+class Events(threading.Thread):
+    def __init__(self, path):
+        super().__init__(daemon=True)
+        self.ipc = Ipc(path)
+        self.msgs = []
+
+    def run(self):
+        while True:
+            line = self.ipc.f.readline()
+            if not line:
+                return
+            v = json.loads(line)
+            if v.get("event") == "client-message" and v["args"] and v["args"][0].startswith("nimbus-"):
+                self.msgs.append((v["args"][0][7:], json.loads(v["args"][1]) if len(v["args"]) > 1 and v["args"][1] else None))
+
+    def wait(self, name, t=10):
+        end = time.time() + t
+        while time.time() < end:
+            for m in self.msgs:
+                if m[0] == name:
+                    self.msgs.remove(m)
+                    return m
+            time.sleep(0.05)
+        return None
+
+
+def wait_until(f, t=10):
+    end = time.time() + t
+    while time.time() < end:
+        try:
+            if f():
+                return True
+        except Exception:
+            pass
+        time.sleep(0.1)
+    return False
+
+
+def main():
+    d = tempfile.mkdtemp()
+    try:
+        film, master = make_media(d)
+        os.chdir(d)
+        srv = socketserver.TCPServer(("127.0.0.1", 0), Quiet)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{port}"
+        sock = os.path.join(d, "mpv.sock")
+        uosc = os.path.isfile(os.path.join(CONF, "scripts", "uosc", "main.lua"))
+        args = ["mpv", f"--input-ipc-server={sock}", f"--config-dir={CONF}", "--config=yes", "--idle=yes", "--keep-open=no",
+                "--no-terminal", "--vo=x11", "--hwdec=no", "--ao=null", "--geometry=1280x720+0+0", "--msg-level=all=warn,nimbus=info"]
+        if not uosc:
+            args.append("--osc=yes")
+        log = open(os.path.join(d, "mpv.log"), "w")
+        mpv = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT)
+        print("mpv config:", CONF, "uosc:", uosc)
+        cmd = Ipc(sock)
+        ev = Events(sock)
+        ev.start()
+        check(ev.wait("ready", 8) is not None, "nimbus.lua says it's ready")
+        items = [{"title": "Test", "subtitle": "S1:E1"}, {"title": "Test", "subtitle": "S1:E2"}]
+        cmd.cmd("script-message-to", "nimbus", "init", json.dumps({"items": items, "index": 0, "type": "show", "quality": "auto", "uosc": uosc,
+                                                                  "subStyle": {"size": 100, "bg": "box"}, "upscale": {"mode": "off"}}))
+        # --- the adaptive ladder
+        rend = [{"id": "720p", "label": "720p", "height": 720, "kbps": 2000}, {"id": "480p", "label": "480p", "height": 480, "kbps": 800}]
+        cmd.cmd("script-message-to", "nimbus", "item", json.dumps({"index": 0, "mode": "ladder", "renditions": rend, "current": "720p", "quality": "auto"}))
+        cmd.cmd("loadfile", base + "/hls/master.m3u8", "replace")
+        check(wait_until(lambda: (cmd.get("time-pos") or 0) > 0.5, 15), "the ladder plays")
+        tracks = [t for t in (cmd.get("track-list") or []) if t.get("type") == "video"]
+        print("  video tracks:", [(t.get("id"), t.get("hls-bitrate"), t.get("demux-h")) for t in tracks])
+        check(len(tracks) >= 2, "mpv lists both variants as video tracks")
+        low = min(tracks, key=lambda t: t.get("hls-bitrate") or 0) if tracks else {}
+        cmd.cmd("script-message-to", "nimbus", "quality", "480p")
+        check(wait_until(lambda: cmd.get("vid") == low.get("id"), 5), "Quality 480p switches the variant (vid %s)" % low.get("id"))
+        time.sleep(0.5)
+        check(not any(m[0] == "load" for m in ev.msgs), "…without asking for a reload")
+        pos_before = cmd.get("time-pos") or 0
+        time.sleep(1.5)
+        check((cmd.get("time-pos") or 0) > pos_before, "…and keeps playing")
+        os.makedirs(SHOTS, exist_ok=True)
+        cmd.cmd("script-message-to", "nimbus", "quality-menu")
+        time.sleep(1.2)
+        cmd.cmd("screenshot-to-file", os.path.join(SHOTS, "desktop_player_menu_linux.png"), "window")
+        if uosc:
+            cmd.cmd("script-message-to", "uosc", "close-menu")
+        cmd.cmd("script-message-to", "nimbus", "quality", "original")
+        m = ev.wait("load", 5)
+        check(m is not None and m[1].get("quality") == "original", "Original file from the ladder asks the app to reload")
+        # --- the file itself, Skip intro, Next episode, end of file
+        cmd.cmd("script-message-to", "nimbus", "item", json.dumps({"index": 0, "mode": "direct", "quality": "auto",
+                                                                  "markers": {"intro": {"start": 0, "end": 9}}}))
+        cmd.cmd("loadfile", base + "/film.mkv", "replace")
+        check(wait_until(lambda: (cmd.get("time-pos") or 0) > 1.0, 10), "the file plays")
+        time.sleep(0.6)
+        cmd.cmd("mouse", 640, 600)   # show the controls for the screenshot
+        time.sleep(0.4)
+        cmd.cmd("screenshot-to-file", os.path.join(SHOTS, "desktop_player_linux.png"), "window")
+        cmd.cmd("keypress", "ENTER")
+        check(wait_until(lambda: (cmd.get("time-pos") or 0) >= 8.5, 5), "ENTER on Skip intro jumps past the intro")
+        cmd.cmd("seek", 15, "absolute")
+        time.sleep(0.8)
+        cmd.cmd("screenshot-to-file", os.path.join(SHOTS, "desktop_player_next_linux.png"), "window")
+        m = ev.wait("ended", 12)
+        check(m is not None, "the end of the file is reported (nimbus-ended)")
+        cmd.cmd("quit")
+        mpv.wait(10)
+        log.close()
+        text = open(os.path.join(d, "mpv.log")).read()
+        bad = [l for l in text.splitlines() if "nimbus" in l.lower() and ("error" in l.lower() or "stack traceback" in l.lower())]
+        check(not bad, "no Lua errors from nimbus.lua")
+        if bad or fail:
+            print(text[-4000:])
+    finally:
+        os.chdir("/")
+        shutil.rmtree(d, ignore_errors=True)
+    print(f"\n{ok} passed, {fail} failed")
+    sys.exit(1 if fail else 0)
+
+
+if __name__ == "__main__":
+    main()

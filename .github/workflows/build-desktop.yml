@@ -70,9 +70,19 @@ jobs:
           cargo tauri --version 2>/dev/null || cargo binstall --no-confirm "tauri-cli@^2" || cargo install tauri-cli --version "^2" --locked
           cargo tauri --version
 
+      - name: Bundle the player's controls (uosc)
+        run: bash tools/fetch-uosc.sh
+
       - name: Unit tests (bridge rules, play requests, mpv command line)
         working-directory: desktop/src-tauri
         run: cargo test --release
+
+      - name: Player test (real mpv + nimbus.lua - quality switch without reload, Skip intro, end of file)
+        run: |
+          sudo apt-get install -y -q mpv ffmpeg
+          Xvfb :98 -screen 0 1440x900x24 >/dev/null 2>&1 &
+          sleep 2
+          DISPLAY=:98 python3 desktop/src-tauri/tests/mpv_script_test.py "$GITHUB_WORKSPACE/shots"
 
       - name: Build the app (.deb + AppImage)
         working-directory: desktop/src-tauri
@@ -211,6 +221,20 @@ jobs:
           $hash = (Get-FileHash desktop\src-tauri\bin\mpv\mpv.exe -Algorithm SHA256).Hash
           "mpv.exe from the Chocolatey package 'mpv' at build time. SHA-256 $hash. Licence: GPL-2.0-or-later (https://mpv.io)." | Set-Content desktop\src-tauri\bin\mpv\README.txt
           Write-Host "bundled $($m.FullName) ($hash)"
+
+      - name: Bundle the player's controls (uosc)
+        shell: bash
+        run: bash tools/fetch-uosc.sh
+
+      - name: Player check (the bundled mpv loads nimbus.lua and the config)
+        if: hashFiles('desktop/src-tauri/bin/mpv/mpv.exe') != ''
+        shell: bash
+        run: |
+          ./desktop/src-tauri/bin/mpv/mpv.exe --version | head -1
+          ./desktop/src-tauri/bin/mpv/mpv.exe --config-dir="$(pwd)/desktop/src-tauri/mpv" --config=yes --idle=no --force-window=no --vo=null --ao=null \
+            --msg-level=all=warn,nimbus=info --frames=48 "av://lavfi:testsrc=duration=3" > mpv-check.log 2>&1 || { cat mpv-check.log; exit 1; }
+          cat mpv-check.log
+          if grep -iE "nimbus.*(error|traceback)|option.*not found|error parsing" mpv-check.log; then echo "::error::mpv complained about the Nimbus player config"; exit 1; fi
 
       - name: Tauri CLI
         shell: bash

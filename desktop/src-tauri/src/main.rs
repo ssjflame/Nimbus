@@ -316,6 +316,27 @@ fn switch_to(shared: &Shared, window: &WebviewWindow, link_id: &str, new: Active
     go(window, &format!("{}/#{}", new.base, frag));
 }
 
+/// The saved connection, looked for in the background while the "Connecting to …" screen shows: its home address
+/// when one answers (2.5 s), else the tunnel. Found → the library loads; not found → the screen offers Try again /
+/// Choose another server, and `watch_connection` keeps looking every 15 s.
+fn connect_saved(app: AppHandle) {
+    std::thread::spawn(move || {
+        let Some(window) = app.get_webview_window("main") else { return };
+        let shared = app.state::<Shared>();
+        let Some(link) = shared.inner.lock().ok().and_then(|i| i.link.clone()) else { return };
+        match resolve(&link, Duration::from_millis(2500)) {
+            Some(a) => {
+                carry_token(&window, &link.url, &a.base);
+                switch_to(&shared, &window, &link.id, a);
+            }
+            None => {
+                server::log(&shared.data, "connection: the connected device didn't answer at startup; trying again every 15 s");
+                eval(&window, "window.__nimbusConnectFailed&&window.__nimbusConnectFailed()".into());
+            }
+        }
+    });
+}
+
 /// Every 15 s while connected to another device: if the current way in stopped answering, find another (a home
 /// address, else the tunnel); while on the tunnel, go back to a home address as soon as one answers. The tunnel
 /// itself is left running, so a film already playing through it carries on.
@@ -554,6 +575,11 @@ fn bridge(app: AppHandle, window: WebviewWindow, msg: Value) -> Value {
             None => json!({"ok": false, "error": "That isn't a Nimbus pairing link", "event": "nimbus:connect-failed"}),
         },
         "switchServer" => disconnect(shared, &window, false),
+        // the "Connecting to …" screen: look again now
+        "retryConnect" if bundled => {
+            connect_saved(app.clone());
+            json!({"ok": true})
+        }
         "signOutDevice" => disconnect(shared, &window, true),
         "alsoServe" => {
             let on = msg.get("on").and_then(|x| x.as_bool()).unwrap_or(false);
@@ -700,22 +726,19 @@ fn main() {
                 if inner.link.is_none() || inner.also_serve {
                     ensure_local_server(&shared, &mut inner);
                 }
-                // a saved connection: its home address when one answers, else the tunnel (from anywhere)
-                if let Some(l) = inner.link.clone() {
-                    inner.active = resolve(&l, Duration::from_millis(2500));
-                    if inner.active.is_none() {
-                        server::log(&shared.data, "connection: the connected device didn't answer at startup; trying again every 15 s");
-                    }
-                }
+                // a saved connection is looked for AFTER the window is up (it can take up to ~35 s through the
+                // tunnel): the window opens at once on the "Connecting to …" screen (ui/index.html?connecting=1)
                 write_state_file(&shared, &inner);
                 let target = match &inner.link {
-                    Some(l) => Some(format!("{}/", inner.active.as_ref().map(|a| a.base.clone()).unwrap_or_else(|| l.url.clone()))),
+                    Some(_) => None,
                     None => local_origin(&inner).map(|o| format!("{}/", o)),
                 };
                 (init_script(&shared, &inner), target)
             };
+            let connecting = shared.inner.lock().map(|i| i.link.is_some()).unwrap_or(false);
             let url = match target.as_deref().and_then(|t| tauri::Url::parse(t).ok()) {
                 Some(u) => WebviewUrl::External(u),
+                None if connecting => WebviewUrl::App("index.html?connecting=1".into()),
                 None => WebviewUrl::App("index.html".into()),
             };
             app.manage(shared);
@@ -778,6 +801,9 @@ fn main() {
                 std::thread::sleep(Duration::from_secs(2));
                 handle_args(&h3, &startup_args);
             });
+            if connecting {
+                connect_saved(handle.clone());
+            }
             watch_connection(handle.clone());
             check_updates(handle, false);
             Ok(())

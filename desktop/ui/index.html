@@ -21,11 +21,30 @@
   button.ghost { background: none; color: #b9c0d0; border: 1px solid #2a3142; }
   #msg { min-height: 24px; color: #ff9c9c; margin-top: 14px; font-size: 14px; }
   small { display: block; margin-top: 26px; color: #7f879a; }
+  #connecting { display: none; }
+  body.connecting #connecting { display: block; }
+  body.connecting #fallback { display: none; }
+  .spin { width: 34px; height: 34px; margin: 6px auto 18px; border-radius: 50%; border: 3px solid rgba(255,255,255,.14); border-top-color: #6a8dff; animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  #steps { color: #7f879a; font-size: 14px; margin: -12px 0 22px; }
+  body.failed .spin { display: none; }
 </style>
 </head>
 <body>
 <main>
   <h1>nimbus</h1>
+  <section id="connecting" aria-live="polite">
+    <div class="spin" aria-hidden="true"></div>
+    <p id="ctitle">Connecting…</p>
+    <div id="steps">Trying home, then anywhere</div>
+    <div class="row">
+      <button type="button" class="ghost" id="cancel">Cancel</button>
+      <button type="button" id="other">Choose another server</button>
+    </div>
+  </section>
+  <section id="fallback">
   <p id="lead">Nimbus couldn't start its own library on this computer. You can still watch from another Nimbus device.</p>
   <form id="f">
     <input id="addr" placeholder="Address of your Nimbus device, e.g. 192.168.1.20:8080" autocomplete="off" spellcheck="false" autofocus>
@@ -34,10 +53,41 @@
   </form>
   <div id="msg" role="alert"></div>
   <small>Tip: on the other device open Settings → People &amp; devices → Add one of my devices, and paste the link it shows here.</small>
+  </section>
 </main>
 <script>
   const post = (m) => (window.__TAURI_INTERNALS__ || window.__TAURI__.core).invoke("bridge", { msg: m });
   const msg = document.getElementById("msg");
+  // Opened while the app looks for the device it's connected to (home address first, then the tunnel)
+  if (new URLSearchParams(location.search).get("connecting")) {
+    document.body.classList.add("connecting");
+    const c = (window.NimbusApp && window.NimbusApp.client) || {};
+    const name = c.server || "your Nimbus device";
+    document.getElementById("ctitle").textContent = "Connecting to " + name + "…";
+    const steps = document.getElementById("steps");
+    const t0 = Date.now();
+    const tick = setInterval(() => {
+      if (document.body.classList.contains("failed")) return;
+      steps.textContent = Date.now() - t0 < 3000 ? "Trying home, then anywhere" : "Not at home — trying from anywhere…";
+    }, 500);
+    window.__nimbusConnectFailed = () => {
+      document.body.classList.add("failed");
+      document.getElementById("ctitle").textContent = "Couldn't reach " + name;
+      steps.textContent = "Nimbus keeps trying in the background. Is it open on that device?";
+      const b = document.getElementById("cancel");
+      b.textContent = "Try again";
+      b.onclick = () => { document.body.classList.remove("failed"); document.getElementById("ctitle").textContent = "Connecting to " + name + "…"; post({ action: "retryConnect" }).catch(() => {}); };
+    };
+    // Cancel / Choose another server: nothing is forgotten until another device (or this computer) is picked
+    const choose = (lead) => {
+      clearInterval(tick);
+      document.body.classList.remove("connecting");
+      document.getElementById("lead").textContent = lead;
+      document.getElementById("retry").textContent = "Use this computer's library";
+    };
+    document.getElementById("cancel").onclick = () => choose("Stopped connecting to " + name + ". Connect to another Nimbus device, or use this computer's own library.");
+    document.getElementById("other").onclick = () => choose("Connect to another Nimbus device, or use this computer's own library.");
+  }
   document.getElementById("f").addEventListener("submit", async (e) => {
     e.preventDefault();
     const v = document.getElementById("addr").value.trim();
