@@ -96,6 +96,8 @@ pub struct PairLink {
     pub code: String,
     pub server: String,
     pub fingerprint: String,
+    /// The server's zero-setup remote-access id (iroh), when it has one: enough to connect from anywhere.
+    pub p2p: String,
 }
 
 pub fn parse_pair_link(link: &str) -> Option<PairLink> {
@@ -107,20 +109,42 @@ pub fn parse_pair_link(link: &str) -> Option<PairLink> {
     if !is_pair {
         return None;
     }
-    let mut out = PairLink { urls: vec![], code: String::new(), server: String::new(), fingerprint: String::new() };
+    let mut out = PairLink { urls: vec![], code: String::new(), server: String::new(), fingerprint: String::new(), p2p: String::new() };
     for (k, v) in url.query_pairs() {
         match k.as_ref() {
             "u" => out.urls = v.split(',').filter_map(server_base).collect(),
             "c" => out.code = v.chars().filter(|c| c.is_ascii_digit()).take(6).collect(),
             "s" => out.server = v.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect(),
             "f" => out.fingerprint = v.chars().filter(|c| c.is_ascii_hexdigit()).take(64).collect(),
+            "n" => out.p2p = clean_p2p_id(&v),
             _ => {}
         }
     }
-    if out.urls.is_empty() {
+    if out.urls.is_empty() && out.p2p.is_empty() {
         return None;
     }
     Some(out)
+}
+
+/// A remote-access id as it may be used: letters and digits only (iroh ids are 52 base32 or 64 hex characters).
+pub fn clean_p2p_id(v: &str) -> String {
+    let t: String = v.trim().chars().filter(|c| c.is_ascii_alphanumeric()).take(80).collect();
+    if t.len() >= 32 {
+        t
+    } else {
+        String::new()
+    }
+}
+
+/// The local port for the tunnel to one server: the same every time (so the sign-in cookie for
+/// `http://127.0.0.1:<port>` stays valid between runs), in 47100–47899.
+pub fn tunnel_port(p2p: &str) -> u16 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in p2p.bytes() {
+        h ^= b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    47100 + (h % 800) as u16
 }
 
 /// Is release tag `latest` (e.g. "v0.3.1") newer than `current` ("0.3.0")?
@@ -210,6 +234,17 @@ mod tests {
         assert!(parse_pair_link("nimbus://pair?c=123456").is_none());
         assert!(parse_pair_link("https://pair?u=http://x").is_none());
         assert!(parse_pair_link("nimbus://other?u=http://x").is_none());
+        assert_eq!(p.p2p, "");
+        // a link with only the remote-access id (the phone's QR when no address is reachable) still works
+        let id = "b6qrnkvbrxkxjwtkx3arqx3o4qcnkrsz7bfetb6vgbrmvvcghtgq";
+        let q = parse_pair_link(&format!("nimbus://pair?c=123456&n={}", id)).unwrap();
+        assert!(q.urls.is_empty());
+        assert_eq!(q.p2p, id);
+        assert_eq!(clean_p2p_id("short"), "");
+        assert_eq!(clean_p2p_id(&format!(" {}\"<x> ", id)), format!("{}x", id));
+        let port = tunnel_port(id);
+        assert!((47100..47900).contains(&port));
+        assert_eq!(port, tunnel_port(id));
     }
 
     #[test]
