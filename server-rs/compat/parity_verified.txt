@@ -92,3 +92,16 @@
 /api/profiles/export	handoff
 /api/profiles/import	handoff (incl. the other server's bundle)
 /api/profiles/find	handoff
+/api/titles	titles
+/api/titles/update	titles
+/api/episodes	titles
+/api/upload	titles
+/api/media-info	rest
+/api/selfcheck	rest
+/api/tidy/config	rest
+/api/tidy/search	rest
+/api/tmdb	rest
+/api/episodes/tmdb	rest
+/api/autothumb	rest
+/api/reveal	rest
+/api/profiles/	rest (profile pictures) + handoff (export / import / find)
