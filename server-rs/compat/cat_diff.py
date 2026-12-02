@@ -430,6 +430,41 @@ def main():
         else:
             passed += 1
             print(f"  PASS {path}  (status {py_st}, {size} bytes equal)")
+    # "View more" walks a row page after page (the phone app does exactly this): ten pages in a row on each server,
+    # then eight different pages at once, every answer inside a time limit. A page that hangs (a shared TMDB call that
+    # never finishes, background work holding every TMDB slot) fails here instead of on someone's phone.
+    def walk(port, paths, limit):
+        out = []
+        for p_ in paths:
+            t0 = time.time(); st, j = get(port, p_); dt = time.time() - t0
+            out.append((p_, st, [x.get("id") for x in (j or {}).get("results", [])] if isinstance(j, dict) else None, (j or {}).get("total_pages") if isinstance(j, dict) else None, dt))
+        return out
+    for key in ("genre-movie-28", "popular-movie", "genre-tv-18", "trending-movie"):
+        paths = [f"/api/catalog/row?key={key}&page={n}" for n in range(1, 11)]
+        py, rs = walk(PORT_PY, paths, 10), walk(PORT_RS, paths, 10)
+        bad = [f"{a[0]}: rust {b[1]} {b[2]} total {b[3]} / python {a[1]} {a[2]} total {a[3]}" for a, b in zip(py, rs) if a[1:4] != b[1:4]]
+        slow = [f"{b[0]}: rust took {b[4]:.1f}s" for b in rs if b[4] > 10] + [f"{a[0]}: python took {a[4]:.1f}s" for a in py if a[4] > 10]
+        if bad or slow:
+            failed += 1
+            print(f"  FAIL ten pages of {key} in a row")
+            for line in (bad + slow)[:10]:
+                print("       " + line[:300])
+        else:
+            passed += 1
+            print(f"  PASS ten pages of {key} in a row  (slowest: rust {max(b[4] for b in rs):.2f}s, python {max(a[4] for a in py):.2f}s)")
+    from concurrent.futures import ThreadPoolExecutor
+    burst = [f"/api/catalog/row?key={k}&page={n}" for k in ("genre-movie-35", "genre-tv-10765", "top-movie", "popular-tv") for n in (1, 2)]
+    for name, port in (("python", PORT_PY), ("rust", PORT_RS)):
+        t0 = time.time()
+        with ThreadPoolExecutor(8) as ex:
+            got = list(ex.map(lambda p_: get(port, p_)[0], burst))
+        dt = time.time() - t0
+        if any(st != 200 for st in got) or dt > 20:
+            failed += 1
+            print(f"  FAIL eight row pages at once on {name}: statuses {got}, {dt:.1f}s")
+        else:
+            passed += 1
+            print(f"  PASS eight row pages at once on {name}  ({dt:.2f}s)")
     print(f"\n{passed} passed, {failed} failed")
     return 1 if failed else 0
 
