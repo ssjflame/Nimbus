@@ -3,7 +3,7 @@ name: Build Nimbus Android
 on:
   push:
     branches: [main]
-    paths: ['android/**', '.github/workflows/build-android.yml']
+    paths: ['android/**', 'server-rs/**', '.github/workflows/build-android.yml']
   pull_request:
     paths: ['android/**']
   workflow_dispatch:
@@ -21,7 +21,7 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: android
@@ -53,22 +53,50 @@ jobs:
           path: Nimbus-android.apk
 
       # The app's API layer is tested against the real server from this repo (accounts on), not only against fakes.
-      - name: Start a Nimbus server for the integration tests
+      # The Rust core is the server every app runs by default, so the full run talks to it; the Python server is
+      # checked with the integration tests only while it still ships as the fallback (delete that step with Python).
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: server-rs
+          cache-on-failure: true
+      - name: Build the Rust core (the server the integration tests talk to)
+        working-directory: server-rs
+        run: cargo build --release --bin nimbus-server
+
+      - name: Start a Nimbus server (Rust core) for the integration tests
         working-directory: ${{ github.workspace }}
         run: |
-          it=/tmp/nimbus-it; mkdir -p "$it/lib/movies" "$it/lib/shows/Fool Night/Season 1" "$it/data"
-          head -c 200000 /dev/urandom > "$it/lib/movies/Dune (2021).mkv"
-          head -c 100000 /dev/urandom > "$it/lib/shows/Fool Night/Season 1/Fool Night S01E01.mkv"
-          head -c 100000 /dev/urandom > "$it/lib/shows/Fool Night/Season 1/Fool Night S01E02.mkv"
-          NIMBUS_DATA_DIR="$it/data" NIMBUS_CONFIG="$it/config.json" NIMBUS_LIBRARY="$it/lib" PORT=18931 nohup python3 server/server.py --no-browser > "$it/server.log" 2>&1 &
+          mkit() { mkdir -p "$1/lib/movies" "$1/lib/shows/Fool Night/Season 1" "$1/data"
+            head -c 200000 /dev/urandom > "$1/lib/movies/Dune (2021).mkv"
+            head -c 100000 /dev/urandom > "$1/lib/shows/Fool Night/Season 1/Fool Night S01E01.mkv"
+            head -c 100000 /dev/urandom > "$1/lib/shows/Fool Night/Season 1/Fool Night S01E02.mkv"; }
+          it=/tmp/nimbus-it; mkit "$it"
+          NIMBUS_DATA_DIR="$it/data" NIMBUS_CONFIG="$it/config.json" NIMBUS_LIBRARY="$it/lib" NIMBUS_STATIC="$GITHUB_WORKSPACE/server/static" NIMBUS_P2P=0 PORT=18931 \
+            nohup server-rs/target/release/nimbus-server > "$it/server.log" 2>&1 &
           for i in $(seq 1 40); do curl -sf http://127.0.0.1:18931/api/status > /dev/null && break; sleep 1; done
-          curl -sf http://127.0.0.1:18931/api/status > /dev/null && echo "NIMBUS_IT_URL=http://127.0.0.1:18931" >> "$GITHUB_ENV" || { echo "::warning::The Nimbus server did not start; integration tests will be skipped"; tail -30 "$it/server.log"; }
+          curl -sf http://127.0.0.1:18931/api/status | grep -q '"server":"rust"' || { echo "::error::The Rust core did not start for the integration tests"; tail -30 "$it/server.log"; exit 1; }
+          echo "NIMBUS_IT_URL=http://127.0.0.1:18931" >> "$GITHUB_ENV"
+          # the Python fallback, for its own integration run below
+          py=/tmp/nimbus-it-py; mkit "$py"
+          NIMBUS_DATA_DIR="$py/data" NIMBUS_CONFIG="$py/config.json" NIMBUS_LIBRARY="$py/lib" PORT=18932 nohup python3 server/server.py --no-browser > "$py/server.log" 2>&1 &
+          for i in $(seq 1 40); do curl -sf http://127.0.0.1:18932/api/status > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:18932/api/status > /dev/null && echo "NIMBUS_IT_URL_PY=http://127.0.0.1:18932" >> "$GITHUB_ENV" || { echo "::warning::The Python fallback server did not start"; tail -30 "$py/server.log"; }
 
       - name: Unit tests + integration tests against the real server
         run: |
           set -o pipefail
           ./gradlew --no-daemon --stacktrace testDebugUnitTest -PnoShots 2>&1 | tee test.log | grep -E '^e: |FAILED|BUILD|Test.*FAILED|AssertionError|Exception|    at app\.nimbus|> Task :app:test' || true
           grep -q 'BUILD SUCCESSFUL' test.log || { echo "::error::Android tests failed"; grep -E 'FAILED|AssertionError|ApiException' test.log | head -40 | while read -r l; do echo "::error::$l"; done; grep -h -A4 -E '<failure|<error' app/build/test-results/testDebugUnitTest/*.xml | cut -c1-600 | head -80 || true; tail -30 /tmp/nimbus-it/server.log || true; exit 1; }
+
+      - name: Integration tests against the Python fallback (only while it still ships)
+        if: env.NIMBUS_IT_URL_PY != ''
+        run: |
+          set -o pipefail
+          NIMBUS_IT_URL="$NIMBUS_IT_URL_PY" ./gradlew --no-daemon --stacktrace testDebugUnitTest --rerun -PnoShots --tests 'app.nimbus.android.it.*' 2>&1 | tee test-py.log | grep -E 'FAILED|BUILD|AssertionError|> Task :app:test' || true
+          grep -q 'BUILD SUCCESSFUL' test-py.log || { echo "::error::Android integration tests failed against the Python fallback"; grep -h -A4 -E '<failure|<error' app/build/test-results/testDebugUnitTest/*.xml | cut -c1-600 | head -60 || true; tail -30 /tmp/nimbus-it-py/server.log || true; exit 1; }
 
       - name: Render screenshots of the real screens (Robolectric + Roborazzi)
         if: always()
