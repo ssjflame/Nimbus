@@ -34,6 +34,11 @@ interface PlayerEngine {
     val bufferedMs: Long get() = 0L
     /** Height of the picture being shown right now (0 = not known yet): with Auto it follows the step the player picked. */
     val videoHeight: Int get() = 0
+    val videoWidth: Int get() = 0
+    /** Frames the decoder dropped since this video started (for the upscaling backoff). */
+    val droppedFrames: Int get() = 0
+    /** Live upscaling pass (Upscaler.kt); null takes it out. Returns false if this engine can't do it. */
+    fun setUpscale(state: UpscaleState?): Boolean = false
     var onEnded: (() -> Unit)?
     var onError: ((String) -> Unit)?
     /** The device can't decode the file as it is. Return true if you handled it (e.g. asked the server to convert). */
@@ -154,7 +159,11 @@ class ExoEngine(context: Context, http: OkHttpClient) : PlayerEngine {
     }
     override fun setZoom(fill: Boolean) { view?.resizeMode = if (fill) androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT }
 
+    /** Called just before each video is prepared (the upscaling pass goes in here). */
+    var onBeforeLoad: (() -> Unit)? = null
+
     override fun load(url: String, startMs: Long, subs: List<SideSub>) {
+        onBeforeLoad?.invoke()
         wantedStep = null; player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).build()
         val item = MediaItem.Builder().setUri(url).setSubtitleConfigurations(subs.map {
             MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(it.url)).setMimeType(androidx.media3.common.MimeTypes.TEXT_VTT)
@@ -172,6 +181,12 @@ class ExoEngine(context: Context, http: OkHttpClient) : PlayerEngine {
     override val positionMs get() = player.currentPosition
     override val bufferedMs get() = player.bufferedPosition
     override val videoHeight get() = player.videoSize.height
+    override val videoWidth get() = player.videoSize.width
+    override val droppedFrames get() = player.videoDecoderCounters?.droppedBufferCount ?: 0
+    override fun setUpscale(state: UpscaleState?): Boolean = try {
+        player.setVideoEffects(if (state == null) emptyList() else listOf(UpscaleEffect(state)))
+        state != null
+    } catch (e: Throwable) { android.util.Log.w("Nimbus", "upscaling unavailable: $e"); false }
     override val durationMs get() = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
     override fun release() { player.release() }
 }

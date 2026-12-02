@@ -361,10 +361,10 @@ class TvRemoteTest {
         assertEquals(listOf("seekBy 10", "seekBy 10", "seekBy -10"), act.log); act.log.clear()
         at("Play", tv.down())                                   // Down from the bar always lands on Play/Pause
         tv.right(2)
-        at("Episodes", tv.right()); at("Next episode", tv.right()); at("Subtitles", tv.right()); at("Audio", tv.right())
-        at("Quality", tv.right()); at("Fit", tv.right()); at("Fit", tv.right())      // the end of the line: stays
-        tv.ok(); assertEquals(listOf("fill true"), act.log); act.log.clear()
-        tv.left(4); at("Next episode"); tv.ok(); assertEquals(listOf("next"), act.log); act.log.clear()
+        at("Fit", tv.right()); at("Quality", tv.right()); at("Subtitles", tv.right()); at("Audio", tv.right())
+        at("Episodes", tv.right()); at("Next episode", tv.right()); at("Next episode", tv.right())      // series: Next episode ends the line, Episodes just before it
+        tv.ok(); assertEquals(listOf("next"), act.log); act.log.clear()
+        tv.left(5); at("Fit"); tv.ok(); assertEquals(listOf("fill true"), act.log); act.log.clear()
         at("seek", tv.up()); at("Back", tv.up()); at("Back", tv.up())
         tv.ok(); assertEquals(listOf("back"), act.log)
         at("seek", tv.down())
@@ -390,7 +390,7 @@ class TvRemoteTest {
         assertEquals(listOf("audio 1:0"), act.log); act.log.clear()
         ui.sheet = ""; tv.settle(3); at("Audio")
 
-        tv.left(3); at("Episodes"); tv.ok()
+        tv.right(); at("Episodes"); tv.ok()
         assertTrue("the Episodes panel opens on the episode that is playing", tv.focused().startsWith("Chapter 3"))
         assertTrue(tv.up().startsWith("Chapter 2")); assertTrue(tv.up().startsWith("Chapter 1")); at("Season 1", tv.up())
         tv.down(2); assertTrue(tv.focused().startsWith("Chapter 2")); tv.ok()

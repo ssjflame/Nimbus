@@ -327,6 +327,18 @@ private fun AdvancedPage(onBack: () -> Unit) {
                 s.pref("streamQuality", s.pref("quality", "original").takeIf { it != "original" } ?: "auto"),
                 "Auto moves between qualities as your connection changes, without pausing. Change it any time from the Quality button while watching.") { set("streamQuality", it) }
             Hairline()
+            // live upscaling (ui/player/Upscaler.kt) — this device only; the same choices are in the player's Quality menu
+            val upTv = LocalContext.current.isTv()
+            Choice("Upscaling", listOf("auto" to "Auto (low-resolution videos)", "always" to "Always", "off" to "Off"), s.pref("upscale.mode", "auto"),
+                "Sharpens videos that are smaller than the screen, on this device's graphics chip. Change it any time from the Quality button while watching.") { set("upscale.mode", it) }
+            if (s.pref("upscale.mode", "auto") != "off") {
+                Hairline()
+                Choice("Upscaling style", listOf("auto" to "Auto (Animation for cartoons and anime)", "natural" to "Natural", "sharp" to "Sharp (lightest)", "animation" to "Animation"), s.pref("upscale.preset", "auto").let { if (it == "apple") "auto" else it }) { set("upscale.preset", it) }
+                Hairline()
+                Choice("Upscale when", listOf("charging" to "Only when charging", "always" to "On battery too"), s.pref("upscale.when", if (upTv) "always" else "charging"),
+                    "Upscaling uses a little more battery. It steps back by itself if the video starts dropping frames or the device gets warm.") { set("upscale.when", it) }
+            }
+            Hairline()
             Toggle("Swipe for brightness and volume", null, s.flag("gestures", true)) { flag("gestures", it) }
         }
         Group("Subtitles") {
