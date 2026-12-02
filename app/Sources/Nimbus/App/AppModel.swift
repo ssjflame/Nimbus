@@ -150,7 +150,7 @@ final class AppModel: ObservableObject {
         } else if let chosen = NimbusFolder.choose() {
             useFolder(chosen)
         } else {
-            serverState = .failed("Choose your Nimbus folder (the one with server.py) to get started.")
+            serverState = .failed("Choose your Nimbus folder (the one with the static and data folders) to get started.")
         }
     }
 
@@ -280,16 +280,18 @@ final class AppModel: ObservableObject {
         }
         usingBundledServer = true
         folder = dataDir
-        // The Rust core can't copy data over from an old Nimbus folder yet: that first start always uses Python.
-        let core: ServerCore = env["NIMBUS_MIGRATE_FROM"] != nil ? .python : ServerCore.preferred
+        // Both cores copy data over from an old Nimbus folder on this first start (server-rs/src/migrate.rs).
+        let core: ServerCore = ServerCore.preferred
         startServer(ServerController(folder: serverDir, dataDir: dataDir, extraEnvironment: env, core: core))
     }
 
+    /// Developer option: run on an external Nimbus folder's data (its data/, config.json and web app). The bundled
+    /// Rust core serves it like any other data folder; Python only as the usual fallback.
     private func useFolder(_ url: URL) {
         NimbusFolder.saved = url
         usingBundledServer = false
         folder = url
-        startServer(ServerController(folder: url))
+        startServer(ServerController(folder: url, core: ServerCore.preferred))
     }
 
     private func startServer(_ controller: ServerController) {

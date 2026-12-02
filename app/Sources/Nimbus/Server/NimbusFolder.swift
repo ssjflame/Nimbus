@@ -1,12 +1,17 @@
 import AppKit
 
-/// Where the Nimbus folder (server.py, static/, data/) lives. Your profiles, progress and keys stay in its data/ folder.
+/// Where an external Nimbus folder (static/, data/, config.json; older ones also server.py) lives. Your profiles, progress and keys stay in its data/ folder.
 enum NimbusFolder {
     private static let key = "nimbusFolderPath"
 
+    /// A Nimbus folder has the web app (static/) plus either the old Python server (server.py) or Nimbus data
+    /// (data/ or config.json). The Rust core runs on any of them.
     static func isValid(_ url: URL) -> Bool {
-        FileManager.default.fileExists(atPath: url.appendingPathComponent("server.py").path)
-            && FileManager.default.fileExists(atPath: url.appendingPathComponent("static").path)
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.appendingPathComponent("static").path) else { return false }
+        return fm.fileExists(atPath: url.appendingPathComponent("server.py").path)
+            || fm.fileExists(atPath: url.appendingPathComponent("data").path)
+            || fm.fileExists(atPath: url.appendingPathComponent("config.json").path)
     }
 
     static var saved: URL? {
@@ -35,12 +40,12 @@ enum NimbusFolder {
         return candidates.first(where: isValid)
     }
 
-    /// Asks the user to pick the Nimbus folder (the one containing server.py).
+    /// Asks the user to pick a Nimbus folder.
     @MainActor
     static func choose() -> URL? {
         let panel = NSOpenPanel()
         panel.title = "Choose your Nimbus folder"
-        panel.message = "Pick the Nimbus folder — the one that contains server.py and the data folder."
+        panel.message = "Pick the Nimbus folder — the one that contains the static and data folders."
         panel.prompt = "Use This Folder"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -52,7 +57,7 @@ enum NimbusFolder {
         if isValid(url.appendingPathComponent("Nimbus")) { return url.appendingPathComponent("Nimbus") }
         let alert = NSAlert()
         alert.messageText = "That isn't a Nimbus folder"
-        alert.informativeText = "Choose the folder that contains server.py (where you unzipped Nimbus)."
+        alert.informativeText = "Choose the folder that contains the static and data folders (where you unzipped Nimbus)."
         alert.runModal()
         return nil
     }
