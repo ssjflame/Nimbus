@@ -6,6 +6,8 @@ plugins {
 }
 
 android {
+    // the comments embed page is the server's own (server/static/embed/comments.tmpl), bundled so the app can load it itself
+    sourceSets { getByName("main") { assets.srcDir("../../server/static/embed") } }
     namespace = "app.nimbus.android"
     compileSdk = 35
 
