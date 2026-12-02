@@ -9607,7 +9607,23 @@ def bind_or_hand_off(host):
     return None, EXIT_NO_PORT
 
 
+class _QuietStream:
+    """stdout/stderr that never raise: a log file on a full disk (ENOSPC) or a closed pipe must not stop the server."""
+    def __init__(self, f): self._f = f
+    def write(self, s):
+        try: return self._f.write(s)
+        except (OSError, ValueError): return len(s)
+    def flush(self):
+        try: self._f.flush()
+        except (OSError, ValueError): pass
+    def __getattr__(self, k): return getattr(self._f, k)
+
+
 def main():
+    for _n in ("stdout", "stderr"):
+        _f = getattr(sys, _n, None)
+        if _f is not None and not isinstance(_f, _QuietStream):
+            setattr(sys, _n, _QuietStream(_f))
     start_net_monitor()
     start_backup_scheduler()
     detect_encoders()

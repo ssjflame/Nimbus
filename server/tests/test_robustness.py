@@ -8,6 +8,8 @@ Scenarios, each on a fresh copy of a real data folder (owner + profile + some st
   noffmpeg   ffmpeg/ffprobe not on PATH -> status, library and play answer (no 500s)
   unplugged  a library folder / Drive mount that doesn't exist or can't be read
   readonly   the data folder can't be written (a full or read-only disk) -> reads keep working
+  diskfull   the data folder is on a really full disk (a small tmpfs, Linux + root/sudo only; skipped elsewhere):
+             saves fail without a crash, no saved file is emptied or cut off, and saving works again once space is back
 In every case: /api/status answers 200, the process is still alive after a few seconds, no "Traceback" for the
 request paths we hit, and a damaged accounts file never reopens first-run setup (that would let anyone claim owner).
 """
@@ -16,6 +18,7 @@ from pathlib import Path
 
 SRV = Path(os.environ.get("NIMBUS_SRC", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 PY = shutil.which(os.environ.get("QA_PY", sys.executable)) or os.environ.get("QA_PY", sys.executable)   # absolute: the no-ffmpeg case runs with a bare PATH
+RUST = os.environ.get("NIMBUS_SERVER_BIN")    # set: every scenario runs the Rust server on data the Python server made
 ROOT = Path(tempfile.mkdtemp(prefix="robust-"))
 ok = bad = 0
 
@@ -34,7 +37,7 @@ def free_port():
 
 
 class Server:
-    def __init__(self, base, lib, extra_env=None, path=None):
+    def __init__(self, base, lib, extra_env=None, path=None, log=None, python=False):
         self.base, self.port = base, free_port()
         env = dict(os.environ, PORT=str(self.port), NIMBUS_LIBRARY=str(lib), NIMBUS_DATA_DIR=str(base / "data"),
                    NIMBUS_CONFIG=str(base / "config.json"), NIMBUS_TRASH_DIR=str(base / "trash"),
@@ -42,9 +45,12 @@ class Server:
         if path is not None:
             env["PATH"] = path
         env.update(extra_env or {})
-        self.log = base / "log.txt"
-        self.proc = subprocess.Popen([PY, str(SRV / "server.py"), "--no-browser"], cwd=str(SRV), env=env,
-                                     stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
+        self.log = log or (base / "log.txt")
+        argv = [PY, str(SRV / "server.py"), "--no-browser"]
+        if RUST and not python:   # same environment variables as the Python server (server-rs/compat/harness.py)
+            env.update(NIMBUS_P2P="0", NIMBUS_STATIC=str(SRV / "static"))
+            argv = [str(Path(RUST).resolve())]
+        self.proc = subprocess.Popen(argv, cwd=str(SRV), env=env, stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
         self.up = False
         for _ in range(150):
             if self.proc.poll() is not None:
@@ -82,7 +88,7 @@ class Server:
             except subprocess.TimeoutExpired: self.proc.kill()
 
     def text(self):
-        try: return self.log.read_text(errors="replace")
+        try: return self.log.read_text(errors="replace").replace("panicked at", "Traceback: panicked at")   # a Rust panic counts like a traceback
         except OSError: return ""
 
 
@@ -100,7 +106,7 @@ def seed():
     base = ROOT / "seed"; (base / "data").mkdir(parents=True); (base / "trash").mkdir()
     lib = ROOT / "library"; make_library(lib)
     (base / "config.json").write_text(json.dumps({"tmdb_api_key": ""}))
-    s = Server(base, lib)
+    s = Server(base, lib, python=True)
     assert s.up, "seed server didn't start:\n" + s.text()[-2000:]
     st, r = s.req("POST", "/api/auth/setup", {"name": "owner", "password": "correct horse battery", "serverName": "Test"})
     assert st == 200, (st, r)
@@ -272,6 +278,84 @@ def main():
         try: os.chmod(str(p), 0o755 if p.is_dir() else 0o644)
         except OSError: pass
 
+    print("== disk full (real ENOSPC on a small tmpfs)")
+    mnt = ROOT / "fullmnt"; mnt.mkdir()
+    sudo = [] if os.geteuid() == 0 else (["sudo", "-n"] if shutil.which("sudo") else None)
+    mounted = False
+    if sys.platform.startswith("linux") and sudo is not None:
+        opts = "size=3m,mode=0777" if os.geteuid() == 0 else "size=3m,uid=%d,gid=%d" % (os.getuid(), os.getgid())
+        mounted = subprocess.call(sudo + ["mount", "-t", "tmpfs", "-o", opts, "tmpfs", str(mnt)],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+    if not mounted:
+        print("  SKIP (needs Linux and root/sudo to mount a tmpfs)")
+    else:
+        try:
+            b = mnt / "base"
+            shutil.copytree(str(seedbase), str(b))
+            try: (b / "log.txt").unlink()
+            except OSError: pass
+            before = {}
+            for jp in json_files(b):
+                try: before[jp] = json.loads(jp.read_text())
+                except (OSError, ValueError): pass
+            filler = mnt / "filler.bin"
+            try:
+                with open(str(filler), "wb") as f:      # fill every free block
+                    while True:
+                        f.write(b"\0" * 65536); f.flush()
+            except OSError:
+                pass
+            for chunk in (4096, 512, 1):                # and the last partial ones
+                try:
+                    with open(str(filler), "ab") as f:
+                        while True:
+                            f.write(b"\0" * chunk); f.flush()
+                except OSError:
+                    pass
+            # a log file on the full disk itself: prints fail with ENOSPC, the server must not die of that
+            s = Server(b, lib, log=mnt / "server-log.txt")
+            check("diskfull: starts with its log on the full disk", s.up, s.text()[-800:])
+            if s.up:
+                for _ in range(3):
+                    s.req("GET", "/api/library", token=SEED_TOKEN)
+                time.sleep(1.5)
+                check("diskfull: still running with an unwritable log", s.proc.poll() is None)
+            s.stop()
+            # the log goes outside the full disk, so "no traceback" is about the server, not about a log it couldn't write
+            s = Server(b, lib, log=ROOT / "diskfull-log.txt")
+            common(s, "diskfull")
+            if s.up:
+                st, _ = s.req("GET", "/api/library", token=SEED_TOKEN)
+                check("diskfull: library answers (200, or 401 if the session couldn't be kept)", st in (200, 401), st)
+                for i in range(5):
+                    st, r = s.req("POST", "/api/state?p=" + urllib.parse.quote(SEED_PID or ""), {"progress": {"full%d" % i: 1}}, SEED_TOKEN)
+                    check("diskfull: save %d answers (no hang)" % i, st != 0, (st, r))
+                signin(s)                               # a sign-in wants to write a session too
+                time.sleep(1.5)
+                check("diskfull: still running after failed saves", s.proc.poll() is None, s.text()[-1500:])
+                emptied = []
+                for jp, old in before.items():
+                    try:
+                        raw = jp.read_text()
+                        if not raw.strip(): emptied.append(jp.name + " (empty)")
+                        else: json.loads(raw)
+                    except ValueError: emptied.append(jp.name + " (cut off)")
+                    except OSError: emptied.append(jp.name + " (gone)")
+                check("diskfull: no saved file emptied, cut off or lost", not emptied, emptied)
+                try: filler.unlink()
+                except OSError: pass
+                check("diskfull: owner signs in once space is back", bool(signin(s)), s.text()[-800:])
+                if SEED_PID:    # the device that made the data (a brand-new sign-in starts with no profiles)
+                    tok = SEED_TOKEN
+                    st, r = s.req("POST", "/api/state?p=" + urllib.parse.quote(SEED_PID), {"progress": {"after": 1}}, tok)
+                    check("diskfull: saving works again once space is back", st == 200, (st, r))
+                    st, r = s.req("GET", "/api/state?p=" + urllib.parse.quote(SEED_PID), token=tok)
+                    prog = (r or {}).get("progress", {}) if isinstance(r, dict) else {}
+                    check("diskfull: progress from before the full disk is still there", "x" in prog, sorted(prog)[:8])
+            s.stop()
+        finally:
+            subprocess.call((sudo or []) + ["umount", "-l", str(mnt)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
     print("== clock jumps (system clock a year behind / ahead of the saved data)")
     shim = ROOT / "clockshim"
     shim.mkdir(exist_ok=True)
@@ -281,7 +365,9 @@ def main():
         "_t, _tn = time.time, time.time_ns\n"
         "time.time = lambda: _t() + _off\n"
         "time.time_ns = lambda: _tn() + int(_off * 1e9)\n")
-    for label, off in (("clock-behind", -365 * 86400), ("clock-ahead", 365 * 86400)):
+    if RUST:
+        print("  SKIP (the clock shim is a Python sitecustomize; link clock skew on Rust is covered by the linked suite)")
+    for label, off in (() if RUST else (("clock-behind", -365 * 86400), ("clock-ahead", 365 * 86400))):
         b = copy_seed(seedbase, label)
         pp = str(shim) + (os.pathsep + os.environ["PYTHONPATH"] if os.environ.get("PYTHONPATH") else "")
         s = Server(b, lib, extra_env={"PYTHONPATH": pp, "NIMBUS_TEST_CLOCK_OFFSET": str(off)})

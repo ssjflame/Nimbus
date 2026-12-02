@@ -10,6 +10,12 @@ on:
       tag:
         description: 'Version to release, e.g. v0.2.0 (push the tag first if this release changes .github/workflows; otherwise it is created)'
         required: true
+      mac_default_core:
+        description: 'Server core the main Mac download (Nimbus.app.zip) starts with: python (today) or rust. Empty = the repository variable NIMBUS_MAC_DEFAULT_CORE, else python.'
+        required: false
+        default: ''
+        type: choice
+        options: ['', python, rust]
 
 permissions:
   contents: write
@@ -24,6 +30,11 @@ jobs:
     timeout-minutes: 70
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      # Which core Nimbus.app.zip starts with. The "Run workflow" choice wins; otherwise the repository variable
+      # NIMBUS_MAC_DEFAULT_CORE (Settings → Secrets and variables → Actions → Variables) so tag pushes follow it too;
+      # otherwise python. Flipping this to rust is the whole "Rust is the default" switch for the Mac release:
+      # both cores stay inside every app (Settings → Advanced switches; the app falls back by itself).
+      MAC_DEFAULT_CORE: ${{ github.event.inputs.mac_default_core || vars.NIMBUS_MAC_DEFAULT_CORE || 'python' }}
     steps:
       # Manual runs build the branch you pick in "Run workflow" (usually main); the release step
       # creates the tag on that commit if it doesn't exist yet. Tag pushes build the tag itself.
@@ -126,7 +137,9 @@ jobs:
 
       - name: Rust core status
         if: steps.rust.outcome != 'success'
-        run: echo "::warning::The Rust core wasn't bundled in this build (Python only)."
+        run: |
+          echo "::warning::The Rust core wasn't bundled in this build (Python only)."
+          if [ "$MAC_DEFAULT_CORE" = rust ]; then echo "::error::This release is meant to start with the Rust core, but it didn't build or start."; exit 1; fi
 
       # Zero-setup remote access for the Python core: the iroh helper (server-rs/p2p-client/src/gateway.rs), universal
       # (Apple Silicon + Intel). server/remote.py finds it at Resources/p2p/. Without it the app still works, only
@@ -168,32 +181,43 @@ jobs:
         if: steps.p2pgw.outcome != 'success'
         run: echo "::warning::The remote-access helper wasn't bundled in this build (no zero-setup remote access)."
 
-      - name: Ad-hoc sign
-        working-directory: app
+      # Licence texts travel inside the app (GPL-3.0 for Nimbus, notices for mpv, FFmpeg, iroh, the shaders, …).
+      - name: Bundle licence texts
         run: |
-          codesign --force --deep --sign - build/Build/Products/Release/Nimbus.app
-          codesign --verify --deep --strict --verbose=2 build/Build/Products/Release/Nimbus.app
+          L="app/build/Build/Products/Release/Nimbus.app/Contents/Resources/licenses"
+          mkdir -p "$L" && cp LICENSE THIRD_PARTY_NOTICES.md PRIVACY.md "$L/"
 
-      - name: Zip
-        working-directory: app/build/Build/Products/Release
-        run: ditto -c -k --keepParent Nimbus.app "$GITHUB_WORKSPACE/Nimbus.app.zip"
-
-      # Same app, Rust core by default (Settings → Advanced still switches back; it falls back to Python by itself).
-      - name: Zip the Rust flavour
-        if: steps.rust.outcome == 'success'
+      # Two flavours of the same app, differing only in Resources/server-core-default (what a fresh install starts
+      # with): Nimbus-python.app.zip and Nimbus-rust.app.zip. Nimbus.app.zip is whichever MAC_DEFAULT_CORE names.
+      # The updater keeps an install on its own flavour (Updater.pickAsset); versions that only know Nimbus.app.zip
+      # follow the main download.
+      - name: Sign and zip (Python and Rust flavours)
         working-directory: app/build/Build/Products/Release
         run: |
-          mkdir -p rust && rm -rf rust/Nimbus.app && ditto Nimbus.app rust/Nimbus.app
-          echo rust > rust/Nimbus.app/Contents/Resources/server-core-default
-          codesign --force --deep --sign - rust/Nimbus.app
-          codesign --verify --deep --strict rust/Nimbus.app
-          ditto -c -k --keepParent rust/Nimbus.app "$GITHUB_WORKSPACE/Nimbus-rust.app.zip"
+          set -e
+          flavour() {   # flavour <core> <zip>
+            rm -rf "f-$1" && mkdir -p "f-$1" && ditto Nimbus.app "f-$1/Nimbus.app"
+            if [ "$1" = rust ]; then echo rust > "f-$1/Nimbus.app/Contents/Resources/server-core-default"; else rm -f "f-$1/Nimbus.app/Contents/Resources/server-core-default"; fi
+            codesign --force --deep --sign - "f-$1/Nimbus.app"
+            codesign --verify --deep --strict --verbose=2 "f-$1/Nimbus.app"
+            ditto -c -k --keepParent "f-$1/Nimbus.app" "$GITHUB_WORKSPACE/$2"
+          }
+          flavour python Nimbus-python.app.zip
+          if [ "${{ steps.rust.outcome }}" = success ]; then flavour rust Nimbus-rust.app.zip; fi
+          cd "$GITHUB_WORKSPACE"
+          if [ "$MAC_DEFAULT_CORE" = rust ]; then
+            cp Nimbus-rust.app.zip Nimbus.app.zip          # Rust is the main download; Python stays available by name
+          else
+            mv Nimbus-python.app.zip Nimbus.app.zip        # today's names: Nimbus.app.zip (Python) + Nimbus-rust.app.zip
+          fi
+          echo "main download starts with: $MAC_DEFAULT_CORE"; ls -lh Nimbus*.app.zip
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          FILES="Nimbus.app.zip"; [ -f Nimbus-rust.app.zip ] && FILES="$FILES Nimbus-rust.app.zip"
+          FILES="Nimbus.app.zip"
+          for f in Nimbus-rust.app.zip Nimbus-python.app.zip; do [ -f "$f" ] && FILES="$FILES $f"; done
           python3 tools/release-notes.py "$TAG" > release-notes.md || echo "Nimbus $TAG" > release-notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $FILES --clobber
