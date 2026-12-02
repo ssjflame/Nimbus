@@ -27,7 +27,9 @@ object AboutInfo {
         val name = serverName?.ifBlank { null } ?: "This server"
         if (status == null) return Lines(app, if (pending) null else "$name · can't be reached right now", null)
         val rel = status.s("release")
-        val core = if (status.s("server") == "rust") "Rust core" else "Python core"
+        // Rust is the default core; a Python server that reports "fallback" only runs because Rust couldn't start
+        val fallback = if (status.s("server") != "rust") status.s("fallback")?.ifBlank { null } else null
+        val core = if (status.s("server") == "rust") "Rust core" else if (fallback != null) "Python core (fallback: $fallback)" else "Python core"
         val relTxt = when { rel == "dev" -> "development build"; rel != null -> "Nimbus $rel"; else -> "an older Nimbus" }
         val dev = appVersion == null || appVersion.contains("dev")
         val g = if (dev) 0 else if (rel == null) -1 else if (rel == "dev") 0 else gap(rel, appVersion)
