@@ -197,6 +197,25 @@ struct Ladder {
     last: Mutex<f64>,
 }
 
+/// Whose conversion gives way when every slot is being watched: among the people other than `mine` who hold more than
+/// one, the one holding the most (first such), and of theirs the least recently used. None when nobody is greedy.
+fn greedy_victim(others: &[(String, f64)], mine: &str) -> Option<usize> {
+    let mut held: Vec<(&str, Vec<usize>)> = Vec::new();
+    for (i, (owner, _)) in others.iter().enumerate() {
+        match held.iter_mut().find(|(k, _)| *k == owner.as_str()) {
+            Some((_, v)) => v.push(i),
+            None => held.push((owner.as_str(), vec![i])),
+        }
+    }
+    let mut best: Option<&Vec<usize>> = None;
+    for (k, v) in &held {
+        if *k != mine && v.len() > 1 && best.map(|b| v.len() > b.len()).unwrap_or(true) {
+            best = Some(v);
+        }
+    }
+    best.and_then(|v| v.iter().copied().min_by(|a, b| others[*a].1.partial_cmp(&others[*b].1).unwrap_or(std::cmp::Ordering::Equal)))
+}
+
 /// What the reaper, the concurrency cap and the status list count as one conversion.
 #[derive(Clone)]
 enum Unit {
@@ -862,11 +881,20 @@ impl Transcoder {
     }
 
     /// Keep at most maxConcurrent ffmpegs: stop one nobody is watching, else refuse.
-    fn make_room(&self, me: &str) -> Result<(), String> {
+    fn make_room(&self, me: &str, mine: &str) -> Result<(), String> {
         let limit = self.max_concurrent();
         let mut others: Vec<Unit> = self.units().into_iter().filter(|u| u.id() != me && u.running()).collect();
-        while others.len() >= limit {
+        while !others.is_empty() && others.len() >= limit {
             others.sort_by(|a, b| a.last().partial_cmp(&b.last()).unwrap_or(std::cmp::Ordering::Equal));
+            if now() - others[0].last() < 12.0 {
+                // fairness: one person must not hold every slot. If somebody else owns more than one running
+                // conversion, their least recently used one makes room for this viewer.
+                let held: Vec<(String, f64)> = others.iter().map(|u| (u.owner().to_string(), u.last())).collect();
+                if let Some(i) = greedy_victim(&held, mine) {
+                    others.remove(i).stop_proc();
+                    continue;
+                }
+            }
             let idle = others.remove(0);
             if now() - idle.last() < 12.0 {
                 let n = others.len() + 1;
@@ -881,7 +909,7 @@ impl Transcoder {
     fn start_at(&self, s: &Arc<Session>, n: i64) -> Result<(), String> {
         let _one = lock(&self.starting);
         s.stop_proc();
-        self.make_room(&s.id)?; // the steps of a ladder share its id: together they are one conversion
+        self.make_room(&s.id, &s.owner)?; // the steps of a ladder share its id: together they are one conversion
         self.ensure_watchdog();
         if let Ok(rd) = std::fs::read_dir(&s.dir) {
             for e in rd.flatten() {
@@ -1639,6 +1667,20 @@ pub fn route_post(tc: &Transcoder, lib: &crate::library::Library, path: &str, bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn make_room_one_person_cant_hold_every_slot() {
+        let o = |v: &[(&str, f64)]| -> Vec<(String, f64)> { v.iter().map(|(a, b)| (a.to_string(), *b)).collect() };
+        // Mallory holds both slots: her least recently used one makes room for the victim
+        assert_eq!(greedy_victim(&o(&[("u:mallory", 9.0), ("u:mallory", 10.0)]), "u:victim"), Some(0));
+        assert_eq!(greedy_victim(&o(&[("u:mallory", 10.0), ("u:mallory", 9.0)]), "u:victim"), Some(1));
+        // two different people watching: nobody is evicted (the caller is told it's busy)
+        assert_eq!(greedy_victim(&o(&[("u:mallory", 10.0), ("u:jordan", 10.0)]), "u:victim"), None);
+        // her own third conversion doesn't evict anyone
+        assert_eq!(greedy_victim(&o(&[("u:mallory", 10.0), ("u:mallory", 10.0)]), "u:mallory"), None);
+        // whoever holds the most gives way
+        assert_eq!(greedy_victim(&o(&[("a", 1.0), ("a", 2.0), ("b", 0.5), ("b", 3.0), ("b", 4.0)]), "c"), Some(2));
+    }
 
     #[test]
     fn peers() {

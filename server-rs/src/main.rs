@@ -14,6 +14,7 @@ mod catalog;
 mod encode;
 mod episodes;
 mod features;
+mod guard;
 mod handoff;
 mod keyshare;
 mod http;
@@ -318,6 +319,12 @@ fn handle_sync(app: &App, req: &Req) -> Resp {
             Gate::Pass(a) => a,
         }
     };
+    if !peer_req {
+        // floods from signed-in guests (guard.rs): 600 writes and 30 activity entries a minute per person
+        if let Some(r) = guard::check(req, &a) {
+            return r;
+        }
+    }
     presence::note(app, req, &a);
     // parental controls, title requests, avatars... (features.rs): may answer here, and scrubs the final answer
     let (ctx, early) = features::before(app, req, &a);
@@ -529,9 +536,18 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
     } else {
         // a backup to restore is the one large upload
         let limit = if parts.uri.path() == "/api/backup/import" { backup::MAX_ZIP + 1024 * 1024 } else { MAX_BODY };
+        // refused before it is read: a declared size over the limit never costs memory or time
+        let too_big = |head: bool| {
+            let mut r = plain_error(413, "That's too large to send.", head);
+            r.headers_mut().insert("connection", axum::http::HeaderValue::from_static("close"));
+            r
+        };
+        if headers.get("content-length").and_then(|v| v.trim().parse::<u64>().ok()).map(|n| n > limit as u64).unwrap_or(false) {
+            return too_big(head);
+        }
         match axum::body::to_bytes(body, limit).await {
             Ok(b) => b.to_vec(),
-            Err(_) => return plain_error(400, "Request too large.", head),
+            Err(_) => return too_big(head),
         }
     };
     let range = headers.get("range").cloned();
