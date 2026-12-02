@@ -20,6 +20,7 @@ run "$PY" test_libdelete.py
 run "$PY" test_write_json_race.py
 run "$PY" test_intros_unit.py
 run "$PY" test_catalog_tv.py
+run "$PY" test_awkward_names.py   # Plex/Jellyfin names, release names, double episodes, Windows-1252 subs, odd thumbnails
 run "$PY" test_redteam.py   # hostile member: IDOR, escalation, traversal, floods, 10,000 random requests
 C=../../server-rs/compat
 if [ -d "$C" ]; then   # HTTP suites shared with the Rust port; without NIMBUS_SERVER_BIN they drive this Python server

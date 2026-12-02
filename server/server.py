@@ -472,13 +472,22 @@ def _undot(s):
     return re.sub(r"\s{2,}", " ", s).strip()
 
 
+ID_TAG = re.compile(r"\s*(?:\{(?:tmdb|tmdbid|imdb|imdbid|tvdb|tvdbid|edition)[-=][^}]*\}|\[(?:tmdb|tmdbid|imdb|imdbid|tvdb|tvdbid)[-=][^\]]*\])", re.I)
+
+
 def split_title_year(name):
+    # Plex / Jellyfin names: "Dune (2021) {tmdb-438631}", "Heat [1995] [imdbid-tt0113277]", "{edition-Director's Cut}"
+    name = ID_TAG.sub("", name).strip() or name
     m = re.match(r"^(.*?)[\s._-]*[(\[]((?:19|20)\d{2})[)\]]\s*$", name)
     if m:
         return _undot(m.group(1)), int(m.group(2))
     m = re.match(r"^(.*?)[\s._-]+((?:19|20)\d{2})$", name)
     if m:
         return _undot(m.group(1)), int(m.group(2))
+    # "Old.Movie.1999.DVDRip" / "Title (2015) [1080p]": a year followed only by release words
+    m = re.match(r"^(.+?)[\s._-]*[(\[]?((?:19|20)\d{2})[)\]]?[\s._-]+(.+)$", name)
+    if m and _undot(m.group(1)) and JUNK.match(re.sub(r"^[\s._\-(\[]+", "", m.group(3))):
+        return _undot(m.group(1)).strip(" -"), int(m.group(2))
     return _undot(name), None
 
 
@@ -701,6 +710,18 @@ def _ep_title(stem, m, am, number):
 
 
 EP_RE = re.compile(r"[Ss](\d{1,2})[\s._-]*[Ee](\d{1,3})|(\d{1,2})x(\d{1,3})")
+MULTI_EP = re.compile(r"^(?:[\s._-]*[Ee](\d{1,3}))+")   # what follows "S01E16" in a double episode: "-E17", "E17E18"
+
+
+def _episode_end(stem, m, number):
+    """Last episode a multi-episode file covers ("S01E16-E17" -> 17), or None for a single episode."""
+    if not m or not m.group(1):
+        return None
+    mm = MULTI_EP.match(stem[m.end():])
+    if not mm:
+        return None
+    end = int(mm.group(1))
+    return end if number < end <= number + 5 else None
 
 
 def scan_show(d, files=None, key=None, name=None, pretty=False):
@@ -738,9 +759,11 @@ def scan_show(d, files=None, key=None, name=None, pretty=False):
             number = int(nm.group(1)) if nm else len(episodes) + 1
         # episode title = text after "S01E01 - " (or the whole name), minus "-E03" and release junk
         ep_title = _ep_title(f.stem, m, am, number)
+        ep_end = _episode_end(f.stem, m, number)
         if ov.get("season") is not None:
             season = int(ov["season"])
         if ov.get("episode") is not None:
+            ep_end = None if int(ov["episode"]) != number else ep_end
             number = int(ov["episode"])
         key = f"S{season:02d}E{number:02d}"
         em = meta.get(key, {})
@@ -765,6 +788,8 @@ def scan_show(d, files=None, key=None, name=None, pretty=False):
             "subtitles": subtitles_for(f),
             "added": mtime(f),
         })
+        if ep_end:
+            episodes[-1]["episodeEnd"] = ep_end   # a double episode: the file also covers number+1..ep_end
     episodes.sort(key=lambda e: (e["season"], e["episode"], e["id"]))
     if name:
         title, year = name, None
@@ -4555,8 +4580,9 @@ def _show_context(tid, tmdb=None):
             return stand_in, show, []
     if not t or t.get("type") != "show":
         raise ValueError("Nimbus couldn't find this show. Refresh the page and try again.")
-    local = [(e["season"], e["episode"]) for e in t.get("episodes") or []
-             if type(e.get("season")) is int and type(e.get("episode")) is int]
+    local = [(e["season"], n) for e in t.get("episodes") or []
+             if type(e.get("season")) is int and type(e.get("episode")) is int
+             for n in range(e["episode"], max(e["episode"], int(e.get("episodeEnd") or 0)) + 1)]   # double episodes count twice
     if not t.get("tmdbId"):
         return t, None, local
     show = tmdb_cached(f"/tv/{int(t['tmdbId'])}", ttl=6 * 3600)
@@ -5195,7 +5221,7 @@ def _sub_text(video, sp):
     f = lib_path(sp)
     if not inside_lib(f) or f.suffix.lower() not in SUB_EXT or not f.is_file():
         raise ValueError("Unknown subtitle file")
-    return f.read_text("utf-8", errors="replace")
+    return decode_sub(f.read_bytes()).replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _video_for_id(vid):
@@ -5597,6 +5623,12 @@ def make_thumb(video_rel, width=640):
         r = subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", f"{t:.2f}", "-i", str(f),
                             "-vf", f"thumbnail=40,scale={width}:-2", "-frames:v", "1", "-q:v", "4", "-y", str(tmp)],
                            capture_output=True, timeout=120)
+        if r.returncode != 0 or not tmp.exists():
+            # no picture at that point: a subtitle/audio track longer than the video (the "duration" is past the
+            # last frame), or a .ts that won't decode after a seek - take one from the start instead
+            r = subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(f),
+                                "-vf", f"thumbnail=10,scale={width}:-2", "-frames:v", "1", "-q:v", "4", "-y", str(tmp)],
+                               capture_output=True, timeout=120)
         if r.returncode != 0 or not tmp.exists():
             return None
         tmp.replace(out)
@@ -8780,7 +8812,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 f = lib_path(path[len("/subs/"):])
                 if not inside_lib(f) or not f.is_file():
                     return self.send_error_json(404, "Not found")
-                text = f.read_text("utf-8", errors="replace")
+                text = decode_sub(f.read_bytes()).replace("\r\n", "\n").replace("\r", "\n")   # older .srt files: Windows-1252 / UTF-16
                 sc = sub_scales().get(rel(f))
                 if sc and abs(sc - 1) > 1e-6:   # frame-rate fix from auto-sync (the offset is applied by the player)
                     import subsync
