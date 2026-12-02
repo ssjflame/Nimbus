@@ -187,6 +187,44 @@ fn install_bin(resources: &Path, data: &Path, build_id: &str, name: &str) -> Opt
     Some(dst)
 }
 
+/// The ffmpeg + ffprobe shipped in `bin/ffmpeg/` (conversion, thumbnails, intro detection with nothing installed).
+/// Used where they are when they can run from there (Windows, or exec bits kept); otherwise copied into the data
+/// folder once per build, like the server binary. The server finds them through NIMBUS_FFMPEG_DIR and PATH.
+fn ffmpeg_dir(resources: &Path, data: &Path, build_id: &str) -> Option<PathBuf> {
+    let src = resources.join("bin").join("ffmpeg");
+    let tools = [exe_name("ffmpeg"), exe_name("ffprobe")];
+    if !src.join(&tools[0]).is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let runnable = |p: &Path| fs::metadata(p).map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false);
+        if tools.iter().all(|t| runnable(&src.join(t))) {
+            return Some(src);
+        }
+        let dst = data.join("bin").join("ffmpeg");
+        let _ = fs::create_dir_all(&dst);
+        let stamp = dst.join("ffmpeg.build");
+        let want = format!("{} {}", build_id, fs::metadata(src.join(&tools[0])).map(|m| m.len()).unwrap_or(0));
+        if fs::read_to_string(&stamp).unwrap_or_default().trim() != want || !tools.iter().all(|t| dst.join(t).is_file()) {
+            for t in &tools {
+                if src.join(t).is_file() && fs::copy(src.join(t), dst.join(t)).is_err() {
+                    return None;
+                }
+                let _ = fs::set_permissions(dst.join(t), fs::Permissions::from_mode(0o755));
+            }
+            let _ = fs::write(&stamp, &want);
+        }
+        return Some(dst);
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (data, build_id);
+        return Some(src);
+    }
+}
+
 fn library_default(data: &Path) -> Option<PathBuf> {
     // only when the user hasn't chosen a library folder in Settings (config.json wins otherwise)
     let cfg = fs::read_to_string(data.join("config.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
@@ -222,6 +260,7 @@ pub fn start(resources: &Path, data: &Path, build_id: &str) -> Option<Running> {
     // zero-setup remote access: the Rust server has it built in; the Python server runs this helper (remote.py
     // gateway_bin) once an owner account exists, the same as on the Mac
     let gateway = install_bin(resources, data, build_id, "nimbus-p2p-gateway");
+    let ffmpeg = ffmpeg_dir(resources, data, build_id);
     let order: Vec<Kind> = match wanted_kind() {
         Some(Kind::Rust) => vec![Kind::Rust, Kind::Python],
         Some(Kind::Python) => vec![Kind::Python, Kind::Rust],
@@ -264,6 +303,15 @@ pub fn start(resources: &Path, data: &Path, build_id: &str) -> Option<Running> {
             .stdin(Stdio::null());
         if let Some(lib) = library_default(data) {
             cmd.env("NIMBUS_LIBRARY", lib);
+        }
+        if let Some(d) = &ffmpeg {
+            // the app's own ffmpeg wins over anything installed on the computer
+            let mut paths = vec![d.clone()];
+            paths.extend(std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default());
+            if let Ok(joined) = std::env::join_paths(paths) {
+                cmd.env("PATH", joined);
+            }
+            cmd.env("NIMBUS_FFMPEG_DIR", d);
         }
         if let (Kind::Python, Some(g)) = (kind, &gateway) {
             cmd.env("NIMBUS_P2P_GATEWAY", g);
