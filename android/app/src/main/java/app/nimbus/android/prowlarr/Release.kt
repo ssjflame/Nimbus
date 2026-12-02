@@ -125,38 +125,67 @@ fun packOf(name: String): String {
     }
 }
 
-enum class ReleaseSort(val label: String) { Seeders("Most seeders"), Largest("Largest"), Smallest("Smallest"), Newest("Newest") }
+enum class ReleaseSort(val label: String) { Best("Best match"), Seeders("Most seeders"), Largest("Largest"), Smallest("Smallest"), Newest("Newest") }
 
 /** The filter chips over a result list. `null` = Any. */
 data class ReleaseFilters(
     val resolution: String? = null, val source: String? = null, val hdr: String? = null, val audio: String? = null,
-    val sort: ReleaseSort = ReleaseSort.Seeders, val minSeeders: Int = 0, val maxGb: Int = 0, val indexer: String? = null,
+    val sort: ReleaseSort = ReleaseSort.Best, val minSeeders: Int = 0, val maxGb: Int = 0, val indexer: String? = null,
     /** Series only: "Season pack", "Single episodes" or "Complete series". */
     val pack: String? = null, val codec: String? = null,
+    /** Quality filters are preferences (best available at or below what you picked); the keys here must match exactly. */
+    val strict: Set<String> = emptySet(),
 ) {
+    /** Ranks per quality key, smaller = better, or null when a strict filter rules the release out. Nothing picked = best first. */
+    fun quality(t: ReleaseTags): List<Int>? = RankKeys.map { k -> rank(k, t) ?: return null }
+
+    fun rank(key: String, t: ReleaseTags): Int? {
+        val want = when (key) { "resolution" -> resolution; "source" -> source; "hdr" -> hdr; "audio" -> audio; else -> codec }
+        val have: List<String> = when (key) {
+            "resolution" -> listOfNotNull(t.resolution); "source" -> listOfNotNull(t.source)
+            "hdr" -> t.hdr.ifEmpty { listOf("SDR") }; "audio" -> t.audio; else -> listOfNotNull(t.codec)
+        }
+        val order = Order[key].orEmpty()
+        val n = order.size
+        val best = have.map { order.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: n
+        if (want == null) return if (n > 0) best else 0
+        if (want in have || (key == "hdr" && want == "HDR" && have.any { it != "SDR" })) return 0
+        if (key in strict) return null
+        if (n == 0) return 1
+        val p = order.indexOf(want).coerceAtLeast(0)
+        return if (best > p) best - p else n + 1 + (p - best)
+    }
+
+    /** The picture filters this release falls short of (shown as a "Next best" badge). */
+    fun shortOf(t: ReleaseTags): List<String> = listOf("resolution", "source", "hdr").filter { k -> (rank(k, t) ?: 0) in 1..Order.getValue(k).size && when (k) { "resolution" -> resolution; "source" -> source; else -> hdr } != null }
+
+    /** Which preset these filters are, if any. */
+    val preset: ReleasePreset? get() = ReleasePreset.values().firstOrNull { it.apply(ReleaseFilters(sort = sort, minSeeders = minSeeders, indexer = indexer, pack = pack)) == copy(strict = strictSet) }
+
     /** How many of the "More filters" are set (shown on the button). */
-    val moreCount: Int get() = (if (minSeeders > 0) 1 else 0) + (if (maxGb > 0) 1 else 0) + (if (indexer != null) 1 else 0) + (if (codec != null) 1 else 0)
+    val moreCount: Int get() = (if (minSeeders > 0) 1 else 0) + (if (maxGb > 0) 1 else 0) + (if (indexer != null) 1 else 0) + (if (codec != null) 1 else 0) + (if (strictSet.isNotEmpty()) 1 else 0)
+    /** The "must match exactly" keys that still have something picked. */
+    val strictSet: Set<String> get() = strict.filter { k -> when (k) { "resolution" -> resolution; "source" -> source; "hdr" -> hdr; "audio" -> audio; else -> codec } != null }.toSet()
     val any: Boolean get() = resolution != null || source != null || hdr != null || audio != null || pack != null || moreCount > 0
 
     /** Saved per profile on this device (the indexer isn't: it depends on what's on screen). */
     fun encode(): String = listOf("resolution" to resolution, "source" to source, "hdr" to hdr, "audio" to audio, "pack" to pack, "codec" to codec,
-        "sort" to sort.name, "minSeeders" to minSeeders.takeIf { it > 0 }?.toString(), "maxGb" to maxGb.takeIf { it > 0 }?.toString())
+        "sort" to sort.name, "minSeeders" to minSeeders.takeIf { it > 0 }?.toString(), "maxGb" to maxGb.takeIf { it > 0 }?.toString(), "strict" to strictSet.sorted().joinToString(",").ifEmpty { null })
         .filter { it.second != null }.joinToString(";") { it.first + "=" + it.second!!.replace(";", "") }
 
     fun apply(list: List<Release>): List<Release> {
         val kept = list.filter { r ->
-            val t = r.tags
-            (resolution == null || t.resolution == resolution) &&
-                (source == null || t.source == source) &&
-                (hdr == null || when (hdr) { "SDR" -> t.hdr.isEmpty(); "DV" -> "DV" in t.hdr; else -> t.hdr.isNotEmpty() }) &&
-                (audio == null || audio in t.audio) &&
+            quality(r.tags) != null &&
                 (minSeeders <= 0 || (r.seeders ?: 0) >= minSeeders) &&
                 (maxGb <= 0 || (r.size ?: 0L) <= maxGb * 1_000_000_000L) &&
                 (indexer == null || r.indexer == indexer) &&
-                (pack == null || r.pack == pack) &&
-                (codec == null || t.codec == codec)
+                (pack == null || r.pack == pack)
         }
         return when (sort) {
+            ReleaseSort.Best -> {
+                val q = kept.associateWith { quality(it.tags)!! }
+                kept.sortedWith { a, b -> q.getValue(a).zip(q.getValue(b)).firstOrNull { it.first != it.second }?.let { it.first - it.second } ?: ((b.seeders ?: -1) - (a.seeders ?: -1)) }
+            }
             ReleaseSort.Seeders -> kept.sortedByDescending { it.seeders ?: -1 }
             ReleaseSort.Largest -> kept.sortedByDescending { it.size ?: -1L }
             ReleaseSort.Smallest -> kept.sortedBy { it.size ?: Long.MAX_VALUE }
@@ -171,8 +200,9 @@ data class ReleaseFilters(
             fun pick(k: String, allowed: List<String>) = m[k]?.takeIf { it in allowed }
             return ReleaseFilters(
                 resolution = pick("resolution", Resolutions), source = pick("source", Sources), hdr = pick("hdr", Hdrs), audio = pick("audio", Audios),
-                pack = pick("pack", Packs), codec = pick("codec", Codecs), sort = ReleaseSort.values().firstOrNull { it.name == m["sort"] } ?: ReleaseSort.Seeders,
+                pack = pick("pack", Packs), codec = pick("codec", Codecs), sort = ReleaseSort.values().firstOrNull { it.name == m["sort"] } ?: ReleaseSort.Best,
                 minSeeders = m["minSeeders"]?.toIntOrNull() ?: 0, maxGb = m["maxGb"]?.toIntOrNull() ?: 0,
+                strict = m["strict"].orEmpty().split(',').filter { it in RankKeys }.toSet(),
             )
         }
         val Packs = listOf("Season pack", "Single episodes", "Complete series")
@@ -181,6 +211,31 @@ data class ReleaseFilters(
         val Sources = listOf("Remux", "BluRay", "WEB-DL", "WEBRip", "HDTV")
         val Hdrs = listOf("HDR", "DV", "SDR")
         val Audios = listOf("Atmos", "TrueHD", "DTS-HD", "DD+", "AAC")
+        val RankKeys = listOf("resolution", "source", "hdr", "audio", "codec")
+        /** Best first, so "nothing picked" means the highest quality there is. */
+        val Order = mapOf(
+            "resolution" to Resolutions,
+            "source" to listOf("Remux", "BluRay", "WEB-DL", "WEBRip", "WEB", "HDTV", "DVD", "CAM"),
+            "hdr" to listOf("DV", "HDR10+", "HDR", "SDR"),
+            "audio" to listOf("Atmos", "TrueHD", "DTS-HD", "DTS", "DD+", "DD", "FLAC", "AAC"),
+        )
+    }
+}
+
+/** Quick choices over the filter bar, the same three as the web app. */
+enum class ReleasePreset(val label: String, val hint: String) {
+    Best("Best quality", "The highest quality there is"),
+    Balanced("Balanced", "1080p, up to 4 GB a file"),
+    Save("Save space", "720p, small HEVC files");
+
+    /** These filters with the preset's quality choices (keeps sort, seeders, indexer and pack). */
+    fun apply(f: ReleaseFilters): ReleaseFilters {
+        val base = f.copy(resolution = null, source = null, hdr = null, audio = null, codec = null, maxGb = 0, strict = emptySet())
+        return when (this) {
+            Best -> base
+            Balanced -> base.copy(resolution = "1080p", maxGb = 4)
+            Save -> base.copy(resolution = "720p", codec = "HEVC", maxGb = 2)
+        }
     }
 }
 
