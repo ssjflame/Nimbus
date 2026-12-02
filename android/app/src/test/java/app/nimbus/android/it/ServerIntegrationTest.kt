@@ -211,6 +211,35 @@ class ServerIntegrationTest {
         assertTrue(other.keys("item/mylist/").contains("item/mylist/${film.id}"))
     }
 
+    @Test fun t07b_named_lists_round_trip(): Unit = runBlocking<Unit> {
+        val films = phone.library().filter { !it.isShow }.take(2)
+        var saved: String? = null
+        val eng = SyncEngine(object : SyncPersistence { override fun read() = saved; override fun write(text: String) { saved = text } }, "android-it-lists")
+        val transport = object : SyncTransport {
+            override suspend fun pull(since: String?) = phone.syncPull(profile, since)
+            override suspend fun push(body: JsonObject) = phone.syncPush(profile, body)
+        }
+        eng.sync(transport)
+        val lists = app.nimbus.android.data.UserLists(eng)
+        val id = lists.create("Phone list", "made on the phone")!!
+        films.forEach { lists.add(id, it) }
+        lists.update(id, showOnHome = true)
+        lists.setPrio(id, films.first().id, true)
+        assertTrue(eng.sync(transport))
+        val l = phone.state(profile)["lists"].arr().mapNotNull { it.obj() }.firstOrNull { it.s("id") == id }
+        assertTrue("the list reached the server: ${phone.state(profile)["lists"]}", l != null)
+        assertEquals("Phone list", l!!.s("title")); assertEquals("made on the phone", l.s("subtitle")); assertTrue(l["showOnHome"].bool())
+        assertEquals("newest first, as on the phone", films.reversed().map { it.id }, l["items"].arr().mapNotNull { it.obj()?.s("key") })
+        assertTrue("priority kept", l["items"].arr().any { it.obj()?.s("key") == films.first().id && it.obj()!!["prio"].bool() })
+        // the web's own endpoint sees the same list, and what it changes comes back to the phone
+        phone.listAction(profile, buildJsonObject { put("action", "update"); put("id", id); put("title", "Renamed on the web") })
+        eng.sync(transport)
+        assertEquals("Renamed on the web", lists.get(id)!!.title)
+        lists.delete(id)
+        assertTrue(eng.sync(transport))
+        assertTrue("deleted on the server too", phone.state(profile)["lists"].arr().none { it.obj()?.s("id") == id })
+    }
+
     @Test fun t08_requests(): Unit = runBlocking<Unit> {
         val mine = try { phone.requests() } catch (e: ApiException) { Assume.assumeTrue("requests not on this server yet (${e.code})", false); emptyList() }
         assertTrue(mine.isEmpty() || mine[0].s("status") != null)

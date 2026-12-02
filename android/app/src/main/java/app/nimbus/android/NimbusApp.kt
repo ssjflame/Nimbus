@@ -347,6 +347,9 @@ class NimbusApp : Application(), ImageLoaderFactory {
             return eng
         }
 
+    /** The profile's named lists (My List and the ones the person made), on top of [sync]. */
+    val lists: app.nimbus.android.data.UserLists? get() = sync?.let { app.nimbus.android.data.UserLists(it) }
+
     fun syncNow() {
         if (session.current.standalone) return       // one device, nothing to sync with: the local copy is the truth
         val api = api ?: return
