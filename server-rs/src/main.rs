@@ -11,6 +11,7 @@ mod backup;
 mod bars;
 mod browse;
 mod catalog;
+mod encode;
 mod episodes;
 mod features;
 mod handoff;
@@ -625,6 +626,7 @@ async fn async_main() {
     handoff::init(&data);
     handoff::migrate(&app.accounts);
     linked::start(app.clone());
+    encode::start(app.clone());
     if !util::readonly() {
         backup::start_scheduler(data.clone(), config.clone(), APP_VERSION);
     } else {
