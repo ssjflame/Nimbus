@@ -8236,10 +8236,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.close_connection is True and getattr(self, "request_version", "") == "HTTP/1.1" \
                 and not any(h.lower().startswith(b"connection:") for h in getattr(self, "_headers_buffer", [])):
             self.send_header("Connection", "close")
-        if b"Content-Type: text/html" in b"".join(getattr(self, "_headers_buffer", None) or []):
+        _sent = b"".join(getattr(self, "_headers_buffer", None) or [])
+        if b"Content-Type: text/html" in _sent:
             # the web app: never inside another site's frame (clickjacking), no <base>/plugin/form-target tricks.
-            # Scripts and pictures are left alone (YouTube trailers, TMDB art); the origin still goes with them.
-            self.send_header("Content-Security-Policy", HTML_CSP)
+            # index.html already carries the full policy (webcache.CSP); any other HTML answer gets this floor.
+            if b"Content-Security-Policy:" not in _sent:
+                self.send_header("Content-Security-Policy", HTML_CSP)
             self.send_header("X-Frame-Options", "SAMEORIGIN")
             if not _TOKEN_IN_URL.search(getattr(self, "path", "") or ""):
                 self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
