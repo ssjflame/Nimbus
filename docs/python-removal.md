@@ -8,11 +8,11 @@ Written 2 Dec 2026 by the rust-default agent. Where this stands: Rust answers 18
 | Where | What depends on Python | After stage 2 (on main) | In `python-free` |
 |---|---|---|---|
 | **Mac app** `app/Sources/Nimbus/Server/ServerController.swift`, `ServerCore.swift` | Started `python3 server.py` by default; Rust only in Nimbus-rust.app or when picked in Settings | Rust is the default (no `server-core-default` file = Rust). Python only when Rust isn't bundled, won't start, doesn't answer in 20 s, or stops twice. Reason shown in Settings and kept in `data/core-fallback.log` | Python launch code, `PythonLocator`, the "Python 3 isn't installed" state and the core picker go |
-| Mac: first start with an old Nimbus folder (`NIMBUS_MIGRATE_FROM`, `AppModel.swift`) | That first start is forced onto Python, because only server.py copies data over from an old folder | unchanged (still Python for that one start) | **Blocker:** Rust must do this copy (or the app does it in Swift) before Python can go |
-| Mac: "Use a Nimbus folder" (external folder, `useFolder`) | Always runs that folder's own `server.py` | unchanged | Needs a decision: drop the feature, or run the Rust core on that folder's data |
+| Mac: first start with an old Nimbus folder (`NIMBUS_MIGRATE_FROM`, `AppModel.swift`) | ~~Forced onto Python~~ **Done:** the Rust core does the copy (`server-rs/src/migrate.rs`, same rules and `.migrated.json` as server.py); `test_upgrade.py` checks it for every release on both cores | runs the preferred (Rust) core | nothing left |
+| Mac: "Use a Nimbus folder" (external folder, `useFolder`) | **Decided:** a developer option (Developer menu + the failed-start screen). It now runs the bundled Rust core on that folder's data/, config.json and web app; a folder no longer needs server.py | Rust, Python only as the usual fallback | nothing left |
 | Mac: stale-server check (`bundledBuild`, `differentCode`) | The build id is a hash of the Python files | unchanged (only used when Python runs) | Replace with the Rust binary's build id (`/api/status.build`) |
 | Mac: bundle step (`app/project.yml` "Bundle Nimbus server") | Copies `server/*.py` + `server/static` into `Resources/server` | unchanged | Copy only the web app (`web/` → `Resources/web`), no `.py` |
-| Mac: `Resources/p2p/nimbus-p2p-gateway` | Helper only the Python server needs for remote access (Rust has it built in) | unchanged | Not built, not bundled. `nimbus-p2p-proxy` (client side) stays |
+| Mac: `Resources/p2p/nimbus-p2p-gateway` | Helper only the Python server needs for remote access (Rust has it built in) | Kept for the fallback only. It quits with its server on every OS (`--exit-on-stdin-eof`), and the Rust core stops a leftover one on its data folder before its own endpoint starts, so the same id is never online twice | Not built, not bundled. `nimbus-p2p-proxy` (client side) stays |
 | Mac system Python (3.9 on LibreSSL) | The whole "Server tests (Mac system Python)" workflow and the LibreSSL shim exist for it | unchanged | Workflow and shim deleted |
 | **Windows/Linux** `desktop/src-tauri/src/server.rs` | Linux preferred Python when the computer had 3.9+; Windows was always Rust | Rust first everywhere; Python only as the fallback on Linux, told why (`NIMBUS_CORE_FALLBACK`) | `Kind::Python`, `find_python`, the bundled `server/` folder and the gateway helper go |
 | Desktop bundles | `.deb`/AppImage/Windows zip ship `server/*.py` (about 1.3 MB) | unchanged | Only the web app is shipped |
@@ -20,7 +20,7 @@ Written 2 Dec 2026 by the rust-default agent. Where this stands: Rust answers 18
 | **Web app** `server/static` (2.6 MB) | Lives inside the Python folder; Rust serves it via `NIMBUS_STATIC` | unchanged | Stays at `server/static` for now (three apps and ~40 test scripts know that path); the Python files around it leave. Renaming it to `web/` is a later, separate change |
 | **Tests** `server/tests/*.py` (16 files) | 7 import Python modules directly (sync, parental, portmap/TOTP, vpn, remote, intros, write_json); 9 drive a server over HTTP, of which 3 already also run against Rust (awkward, catalog_tv, upgrade) | unchanged | See "Coverage" below |
 | **Compat suites** `server-rs/compat` (39 suites) | 28 scripts start a Python server as the *oracle* and diff Rust against it; 29 need no Python server | unchanged | Python is frozen as a test-only oracle (`server-rs/compat/oracle/`), never shipped |
-| **CI** | `test-server.yml` (Python-only), build-app's "bundled Python server starts" smoke check, py_compile; **Android's integration tests start `python3 server/server.py`** as the server the app talks to | unchanged, plus: desktop smoke test now requires the default server to be Rust | `test-server.yml` removed; Mac smoke checks start the Rust core only and fail the build if it isn't bundled; Android's tests use the oracle copy until that job builds the Rust core |
+| **CI** | `test-server.yml` (Python-only), build-app's "bundled Python server starts" smoke check, py_compile | Android's full unit + integration run talks to the Rust core (built in that job); the Python fallback gets a separate integration-only step. Desktop smoke test requires the default server to be Rust | `test-server.yml` removed; Mac smoke checks start the Rust core only and fail the build if it isn't bundled; Android's Python step removed |
 | **Tooling** | `tools/shadow_diff.py` + `tools/mac-buildloop.sh` shadow run compare against the installed Python app; `server/nimbus.sh`, `start.command`, `start.bat`, `host.command` start server.py | unchanged | Shadow run retired (nothing to compare with); launch scripts start `nimbus-server` |
 | **Docs** | README "run it: `python3 server.py`", `server/README.md`, CONTRIBUTING (Python 3.9 rules), `app/README.md`, `desktop/README.md` | desktop + app README updated | Rewritten for the Rust core |
 
@@ -57,8 +57,21 @@ apps build and start on the Rust core; Android builds and passes its tests. Chec
 (`test_sync_unit` 44/0, `test_csp` 77/0, `sec_tests` 30/0 against the oracle).
 
 Not done by the script (hand work, in the checklist): deleting the Python launch code from the Mac and desktop
-apps (it is inert once no `server.py` is bundled), the old-folder migration, the `nimbus-p2p-gateway` helper (still
-built and bundled; only Python used it), and turning oracle suites into recorded answers so the oracle can go too.
+apps (it is inert once no `server.py` is bundled), not building/bundling the `nimbus-p2p-gateway` helper, and
+recording the remaining oracle suites (below) so the oracle can go too.
+
+### Recorded answers (`server-rs/compat/oracle.py`, `compat/goldens/`)
+
+A diff suite's "py" side can be the live Python server, a recording proxy (`NIMBUS_ORACLE=record`) or a replay server
+(`NIMBUS_ORACLE=replay`) that answers from `goldens/<suite>.<n>.json.gz` and re-applies the files Python wrote after
+each exchange (so file comparisons still hold). Re-record with `tools/record-goldens.sh` while Python exists.
+
+| Recorded and replay-checked against Python (same result as the live reference) | Still need the live oracle |
+|---|---|
+| misc, awake, handoff, img, keyshare, markers, rest, subs, subs_online, encode | play (stream/ffmpeg process checks, 13 MB of media), cat, lib (has its own golden), media, state, sync, titles, and the "same test against either server" scripts that only need Python when run without `NIMBUS_SERVER_BIN` (those need nothing once Python is gone) |
+
+The recorded suites run in replay against the Rust core in CI now, beside their live run; `tools/python-free.sh`
+keeps only the replay line.
 
 ### Coverage: where each Python-only test goes
 
@@ -109,8 +122,9 @@ All must be true on the commit being merged:
    memory ≤ Python on Linux and measured on macOS.
 8. **A week on Rust as the default** (stage 2) with no fallback reported: `data/core-fallback.log` empty on Albert's
    Mac, no "Tell us why" issues.
-9. **No Python-only path left in the apps:** old-folder migration works without Python; "Use a Nimbus folder" decided;
-   Mac build id check uses the Rust build; release workflow fails (not warns) when the Rust core doesn't build.
+9. **No Python-only path left in the apps:** ~~old-folder migration works without Python~~ (done); ~~"Use a Nimbus
+   folder" decided~~ (done: runs Rust); Mac build id check uses the Rust build; release workflow fails (not warns)
+   when the Rust core doesn't build.
 10. **Platforms:** Mac (universal), Windows, Linux `.deb` + AppImage all start the Rust core on a machine with no
     Python; Android unaffected.
 11. **One release ships with Rust default + Python fallback first** (v0.3.0), and the python-free build is the one
