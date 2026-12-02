@@ -101,6 +101,8 @@ class RecsState {
     /** "View more" pages by section, and the one that is open: kept here so a title opened from one comes back to it. */
     val pages = HashMap<String, PagedRow>()
     var open by mutableStateOf<String?>(null)
+    /** Set once a finger has dragged the page: until then the page stays at its top while sections arrive above and below. */
+    var touched = false
     private val ids = HashSet<String>()
     var loaded by mutableStateOf(false); private set
     var loading by mutableStateOf(false); private set
@@ -128,7 +130,7 @@ class RecsState {
             groupByReason(fresh(forYou), cols).forEach { (title, items) -> out.add(RecSection("for:$title", title, items)) }
             fresh(trending).takeIf { it.isNotEmpty() }?.let { out.add(RecSection("trending", "Trending for you", it, "trending")) }
             fresh(popular).takeIf { it.isNotEmpty() }?.let { out.add(RecSection("popular", "Popular with your taste", it, "popular")) }
-            sections.clear(); sections.addAll(out); more.clear(); pages.clear(); open = null
+            sections.clear(); sections.addAll(out); more.clear(); pages.clear(); open = null; touched = false
             done = out.isEmpty(); failed = false; loaded = true
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = e.message ?: "Couldn't load recommendations"; if (!loaded) done = true }
@@ -195,6 +197,10 @@ fun RecommendedScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
     }
     val page = st.open?.let { st.pages[it] }
     // the page stays alive under "View more" (not drawn), so Back returns to the same place
+    // sections arrive in any order (your library, then the server's picks): a lazy grid keeps its first visible tile in
+    // place when something is inserted above it, which would open the page part-way down. Stay at the top until touched.
+    LaunchedEffect(st) { st.grid.interactionSource.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Start) st.touched = true } }
+    LaunchedEffect(mine.isNotEmpty(), st.loaded, st.sections.size) { if (!st.touched) st.grid.scrollToItem(0) }
     Column(Modifier.fillMaxSize().keepAlive(page == null)) {
         PageTitle("For You", layout)
         PullToRefreshBox(isRefreshing = st.refreshing, onRefresh = { if (api != null && profile != null) scope.launch { st.load(api, profile, cols, refresh = true) } }, modifier = Modifier.fillMaxSize()) {
