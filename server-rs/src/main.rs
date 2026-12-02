@@ -533,6 +533,7 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
         }
     };
     let range = headers.get("range").cloned();
+    let token_in_url = parts.uri.query().map(|q| q.split('&').any(|p| p.starts_with("t="))).unwrap_or(false);
     let accept_enc = headers.get("accept-encoding").cloned().unwrap_or_default();
     let peer_ip = peer.clone();
     let req = Req {
@@ -559,6 +560,8 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
     if public && resp.status >= 500 {
         resp = Resp::error(resp.status, "Something went wrong on the server."); // no file paths / internals to internet visitors
     }
+    let html_file = matches!(&resp.body, Body::File { path, .. } if path.extension().map(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm")).unwrap_or(false));
+    security_headers(&mut resp.headers, token_in_url, html_file);
     if tls {
         for (k, v) in resp.headers.iter_mut() {
             if k.eq_ignore_ascii_case("set-cookie") && !v.contains("Secure") {
@@ -583,6 +586,33 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
             plain(status, headers, data, head)
         }
         Body::Stream(reader) => send_stream(resp.status, resp.headers, reader, head),
+    }
+}
+
+const HTML_CSP: &str = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'";
+
+/// On every answer: a file is only ever what its Content-Type says (nosniff); a media URL carrying the device token
+/// (?t=) is never forwarded as a Referer; the web app's HTML can't be framed by another site (clickjacking) and gets
+/// no <base>/plugin/form-target tricks. Scripts and pictures are left alone (YouTube trailers, TMDB art).
+fn security_headers(headers: &mut Vec<(String, String)>, token_in_url: bool, html_file: bool) {
+    let has = |h: &Vec<(String, String)>, name: &str| h.iter().any(|(k, _)| k.eq_ignore_ascii_case(name));
+    if !has(headers, "x-content-type-options") {
+        headers.push(("X-Content-Type-Options".into(), "nosniff".into()));
+    }
+    if token_in_url && !has(headers, "referrer-policy") {
+        headers.push(("Referrer-Policy".into(), "no-referrer".into()));
+    }
+    let html = html_file || headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v.to_ascii_lowercase().starts_with("text/html"));
+    if html {
+        if !has(headers, "content-security-policy") {
+            headers.push(("Content-Security-Policy".into(), HTML_CSP.into()));
+        }
+        if !has(headers, "x-frame-options") {
+            headers.push(("X-Frame-Options".into(), "SAMEORIGIN".into()));
+        }
+        if !has(headers, "referrer-policy") {
+            headers.push(("Referrer-Policy".into(), "strict-origin-when-cross-origin".into()));
+        }
     }
 }
 
@@ -719,6 +749,16 @@ async fn async_main() {
     };
     if let Some(c) = env_path("NIMBUS_CONFIG") {
         config = c;
+    }
+    #[cfg(unix)]
+    {
+        // an existing config.json from an older version may be readable by everyone on this computer
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(md) = std::fs::metadata(&config) {
+            if md.is_file() && md.permissions().mode() & 0o077 != 0 {
+                let _ = std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600));
+            }
+        }
     }
     let lib_arg = args.iter().position(|a| a == "--library").and_then(|i| args.get(i + 1)).map(|s| expand_home(s));
     let lib = lib_arg

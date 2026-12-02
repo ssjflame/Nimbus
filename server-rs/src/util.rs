@@ -242,6 +242,14 @@ pub fn write_json(path: &Path, v: &Value) -> std::io::Result<()> {
     let tmp = path.with_file_name(name);
     let text = serde_json::to_string_pretty(v).unwrap_or_else(|_| "{}".to_string());
     std::fs::write(&tmp, text)?;
+    #[cfg(unix)]
+    {
+        // API keys (TMDB, OpenSubtitles, Prowlarr, fanart) live in config.json: readable by this user only
+        use std::os::unix::fs::PermissionsExt;
+        if path.file_name().map(|n| n == "config.json").unwrap_or(false) {
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        }
+    }
     json_cache().lock().unwrap_or_else(|e| e.into_inner()).remove(path);
     let r = std::fs::rename(&tmp, path);
     JSON_WRITES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
