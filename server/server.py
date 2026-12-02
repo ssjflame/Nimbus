@@ -8166,6 +8166,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if _TOKEN_IN_URL.search(getattr(self, "path", "") or ""):
             self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")   # a file is only ever what its Content-Type says
+        # answering without reading the request body: say the connection ends here, so the client doesn't send its
+        # next request down it (those unread bytes would be parsed as that request)
+        if self.close_connection is True and getattr(self, "request_version", "") == "HTTP/1.1" \
+                and not any(h.lower().startswith(b"connection:") for h in getattr(self, "_headers_buffer", [])):
+            self.send_header("Connection", "close")
         super().end_headers()
 
     # ---- remote access (remote.py): header deadline for non-local peers, then who may come in from where
@@ -8430,6 +8435,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         if titlerequests.handles(url.path):   # PATCH = approve / decline, DELETE = withdraw
             return self.title_requests(url)
+        self.close_connection = True   # a body sent with it was never read
         self.send_error_json(404, "Unknown endpoint")
 
     def title_requests(self, url):
@@ -9369,6 +9375,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     except urllib.error.HTTPError:
                         pass
                 return self.send_json({"ok": True})
+            self.close_connection = True   # the body was never read: on a kept-alive connection it would be taken for the next request (a 501)
             self.send_error_json(404, "Unknown endpoint")
         except Exception as e:
             if not isinstance(e, (ValueError, KeyError, PermissionError, FileNotFoundError, BrokenPipeError, ConnectionResetError,
