@@ -27,3 +27,6 @@ android/app/src/main/jniLibs/
 # copied from shaders/upscale by tools/fetch-uosc.sh
 desktop/src-tauri/mpv/shaders/*
 !desktop/src-tauri/mpv/shaders/README.md
+
+# agents testing on the build Mac
+.agentwork/
