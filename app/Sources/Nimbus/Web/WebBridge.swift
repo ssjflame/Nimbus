@@ -47,7 +47,12 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         case "theme":
             // theme.js: the active colour scheme → native player, panels, window background
             ThemeStore.shared.update(from: msg)
-            webView?.underPageBackgroundColor = Theme.nsBackground
+            webView?.underPageBackgroundColor = GlassStore.shared.on ? .clear : Theme.nsBackground
+        case "glass":
+            // glass.js: the Transparent appearance (this Mac only) → see-through window + system blur behind it
+            GlassStore.shared.update(from: msg)
+            GlassStore.shared.apply(to: webView)
+            evaluate("document.dispatchEvent(new CustomEvent('nimbus:glass', {detail: \(GlassStore.shared.hostInfoJSON)}));")
         case "connectServer":
             // account.js "Connect to a server": {url, hash, fingerprint?, urls?} → this Mac becomes a client of it.
             guard let address = msg["url"] as? String else { return }
