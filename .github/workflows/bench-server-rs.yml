@@ -17,7 +17,7 @@ on:
         type: string
         default: ""
       runner:
-        description: "Runner (ubuntu-22.04 or macos-14 for Apple Silicon)"
+        description: "Runner (ubuntu-22.04, or macos-15 for Apple Silicon)"
         type: string
         default: "ubuntu-22.04"
       mem_only:
