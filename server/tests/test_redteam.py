@@ -6,14 +6,21 @@ reach files outside the library, flood the server, and finally sends RT_N (defau
 every endpoint the server has. After all of it the library files, the server's settings and everybody else's state must
 be byte-for-byte what they were.
 
-Run: python3 test_redteam.py     (ports QA_PORT / default 8361; RT_N=2000 for a quicker pass; RT_SEED to replay)
+Run: python3 test_redteam.py     (port QA_PORT / default a free one; RT_N=2000 for a quicker pass; RT_SEED to replay)
 Only ever talks to the server it starts itself on 127.0.0.1."""
 import base64, errno, glob, hashlib, http.client, json, os, random, re, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.parse
 SRV = os.environ.get("NIMBUS_SERVER_DIR", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PY = os.environ.get("QA_PY", sys.executable)
-PORT = int(os.environ.get("QA_PORT", "8361"))
+def _free_port():
+    import socket
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        return so.getsockname()[1]
+
+
+PORT = int(os.environ.get("QA_PORT") or _free_port())   # a fixed port can land on another test's server
 N = int(os.environ.get("RT_N", "10000"))
-SEED = int(os.environ.get("RT_SEED", str(int(time.time()))))
+SEED = int(os.environ.get("RT_SEED", "20261202"))   # fixed by default so CI runs are repeatable; set RT_SEED to explore others
 LAN = {"Host": "192.168.1.50:%d" % PORT}
 FILM = "movies/Test Film (2010)/Test Film (2010).mp4"
 SRT = "movies/Test Film (2010)/Test Film (2010).en.srt"
@@ -105,6 +112,8 @@ def start(extra_env=None):
     env.update(extra_env or {})
     proc = subprocess.Popen([PY, "server.py", "--no-browser"], cwd=SRV, env=env, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(150):
+        if proc.poll() is not None:   # ours died (e.g. the port was taken): never test someone else's server
+            raise SystemExit("server exited at start: see " + tmp + "/server.log")
         try:
             if req("GET", "/api/status")[0] == 200:
                 return
@@ -433,9 +442,20 @@ try:
             hd["X-Nimbus-Profile"] = R.choice([vp, op])
         if R.random() < 0.05:
             hd.update({"X-Forwarded-For": "127.0.0.1", "Origin": "http://localhost:%d" % PORT})
+        if w["mal_dev"] in path and method in ("DELETE", "POST", "PATCH", "PUT"):
+            return None   # removing her own device signs Mallory out for the rest of the run (like /api/auth/logout)
         return method, path + ("?" + urllib.parse.urlencode(q) if q else ""), body, hd
     hist, t0, sent, died, crashes, why = {}, time.time(), 0, 0, [], {}
+    control = {"sent": 0, "ok": 0, "bad": []}
     for i in range(N):
+        if i % 100 == 50:   # control probes: reads a member is allowed to make must keep working throughout the fuzz
+            for cp in ("/api/profiles", "/api/state?p=" + mp, "/api/library"):
+                cs = req("GET", cp, token=MAL, headers=LAN)[0]
+                control["sent"] += 1
+                if cs == 200:
+                    control["ok"] += 1
+                elif len(control["bad"]) < 8:
+                    control["bad"].append((i, cp, cs))
         r1 = one()
         if not r1:
             continue
@@ -450,15 +470,23 @@ try:
         if s == 500 and len(crashes) < 8:
             crashes.append((r1[0], r1[1][:200], json.dumps(r1[2])[:300], str(j)[:200]))
         sent += 1
+        if os.environ.get("RT_DEBUG") and req("GET", "/api/profiles", token=MAL, headers=LAN)[0] == 401:
+            print("   DEBUG out right after", s, r1[0], r1[1][:160], json.dumps(r1[2])[:300])
         if s == 401 and req("GET", "/api/profiles", token=MAL, headers=LAN)[0] == 401:   # she signed herself out: sign in again
+            print("   signed out by", r1[0], r1[1][:160], json.dumps(r1[2])[:200])
             s2, j2, _ = req("POST", "/api/auth/login", {"name": "Mallory", "password": "mallory password", "deviceName": "again"}, headers=LAN)
             if s2 == 200:
                 MAL = j2["token"]
+            else:
+                print("   relogin failed after", r1[0], r1[1][:120], "->", s2, str(j2)[:160])
         if i % 2000 == 1999:
             print("   ...%d sent, %.0fs, statuses %s" % (sent, time.time() - t0, dict(sorted(hist.items()))))
     print("   statuses:", dict(sorted(hist.items())), "in %.0fs" % (time.time() - t0))
     print("   refusals:", sorted(why.items(), key=lambda kv: -kv[1])[:6])
-    check("the fuzz really got in (plenty of 200s as a signed-in member)", hist.get(200, 0) > sent * 0.03, hist)
+    # The fuzz's own 200 share depends on timing (write rate limits), so the "she really got in" proof is the control
+    # probes (every allowed read keeps answering 200) plus a floor of real 200s from the random requests themselves.
+    check("the fuzz really got in (member reads keep working throughout)", control["sent"] > 0 and control["ok"] == control["sent"], control)
+    check("the fuzz really got in (random requests reached real handlers)", hist.get(200, 0) >= min(50, sent // 100), hist)
     check("no request crashed the server (no 500s)", hist.get(500, 0) == 0, crashes)
     check("the server is still up and serving the others", proc.poll() is None and req("GET", "/api/library", token=VIC, headers=LAN)[0] == 200
           and req("GET", "/api/users")[0] == 200)

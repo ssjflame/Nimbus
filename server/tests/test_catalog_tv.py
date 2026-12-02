@@ -5,7 +5,14 @@ import http.client, http.server, json, os, shutil, subprocess, sys, tempfile, th
 SRV = os.environ.get("NIMBUS_SERVER_DIR", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # NIMBUS_SERVER_BIN=<rust binary> runs the same checks against the Rust port (server-rs/compat/suites/catalog_tv.sh)
 PY = os.environ.get("QA_PY", sys.executable)
-PORT = int(os.environ.get("QA_PORT", "8371")); TPORT = PORT + 1
+def _free_port():
+    import socket
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        return so.getsockname()[1]
+
+
+PORT = int(os.environ.get("QA_PORT") or _free_port()); TPORT = int(os.environ.get("QA_TPORT") or _free_port())   # fixed ports collided with other tests
 ok = bad = 0
 
 
