@@ -230,6 +230,9 @@ fn json_cache_put(path: &Path, m: &std::fs::Metadata, len: usize, v: &Value) {
 }
 
 /// Same shape the Python server writes (indent 2, non-ASCII kept), via a temp file + rename.
+/// Bumped by every write_json, so caches derived from JSON files (library folders) can tell a same-second rewrite.
+pub static JSON_WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub fn write_json(path: &Path, v: &Value) -> std::io::Result<()> {
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
@@ -240,7 +243,9 @@ pub fn write_json(path: &Path, v: &Value) -> std::io::Result<()> {
     let text = serde_json::to_string_pretty(v).unwrap_or_else(|_| "{}".to_string());
     std::fs::write(&tmp, text)?;
     json_cache().lock().unwrap_or_else(|e| e.into_inner()).remove(path);
-    std::fs::rename(&tmp, path)
+    let r = std::fs::rename(&tmp, path);
+    JSON_WRITES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    r
 }
 
 /// Python truthiness for a JSON value.
