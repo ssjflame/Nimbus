@@ -5,7 +5,7 @@ name: Build Nimbus desktop (Windows + Linux)
 on:
   push:
     branches: [main]
-    paths: ["desktop/**", "server-rs/**", "tools/ffmpeg.lock", "tools/fetch-ffmpeg.sh", ".github/workflows/build-desktop.yml"]
+    paths: ["desktop/**", "server-rs/**", "tools/ffmpeg.lock", "tools/fetch-ffmpeg.sh", "tools/nopython-smoke.sh", ".github/workflows/build-desktop.yml"]
   workflow_dispatch:
     inputs:
       release_tag:
@@ -168,6 +168,46 @@ jobs:
           run_once python python
           grep -q '"server": *"python"' "$RUNNER_TEMP/nimbus-python/status.json" || { echo "::error::NIMBUS_DESKTOP_SERVER=python did not start the Python server"; exit 1; }
           grep -q '"fallback"' "$RUNNER_TEMP/nimbus-python/status.json" && { echo "::error::a Python server that was asked for must not call itself a fallback"; exit 1; } || true
+
+      # Go/no-go item 10 (docs/python-removal.md): the installed app starts its Rust core on a machine with NO Python.
+      # A bare ubuntu:22.04 container has none; the .deb's dependencies must not pull one in (recommends left out,
+      # as a normal user's apt would still install them, but nothing Nimbus needs may depend on Python).
+      - name: Starts with no Python (.deb and AppImage in a bare ubuntu:22.04)
+        if: steps.ffmpeg.outcome == 'success'
+        run: |
+          set -e
+          cat > "$RUNNER_TEMP/nopy.sh" <<'SH'
+          set -e
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends xvfb dbus-x11 curl ca-certificates xauth >/dev/null
+          if [ "$1" = deb ]; then
+            apt-get install -y -qq --no-install-recommends /out/Nimbus-linux.deb >/dev/null
+            BIN=$(dpkg -L nimbus | grep '^/usr/bin/.' | head -1)
+            FF=$(dpkg -L nimbus | grep '/ffmpeg$' | head -1)
+          else
+            cd /tmp && cp /out/Nimbus-linux.AppImage . && chmod +x Nimbus-linux.AppImage && ./Nimbus-linux.AppImage --appimage-extract >/dev/null
+            BIN=/tmp/squashfs-root/AppRun
+            FF=$(find /tmp/squashfs-root -name ffmpeg -type f | head -1)
+          fi
+          if command -v python3 >/dev/null || command -v python >/dev/null || ls /usr/bin/python* >/dev/null 2>&1; then
+            echo "::error::$1: installing Nimbus brought Python in:"; ls -la /usr/bin/python* || true
+            for f in /usr/bin/python*; do dpkg -S "$f" 2>/dev/null || true; done
+            apt-cache rdepends --installed python3 2>/dev/null | head -20 || true
+            exit 1
+          fi
+          echo "binary: $BIN  ffmpeg: $FF"
+          Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
+          sleep 2
+          export DISPLAY=:99 WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 NIMBUS_DESKTOP_DEBUG=1
+          export NIMBUS_DATA_DIR=/tmp/data-$1
+          LABEL=$1 DATA=$NIMBUS_DATA_DIR LIB=/root/Videos/Nimbus PORT_FILE=$NIMBUS_DATA_DIR/desktop-state.json FFMPEG="$FF" \
+            bash /tools/nopython-smoke.sh dbus-run-session -- "$BIN"
+          SH
+          for kind in deb appimage; do
+            docker run --rm -v "$PWD/out:/out:ro" -v "$PWD/tools:/tools:ro" -v "$RUNNER_TEMP/nopy.sh:/nopy.sh:ro" \
+              ubuntu:22.04 bash /nopy.sh "$kind"
+          done
 
       - name: Publish the screenshots to the ci/desktop-screenshots branch
         if: always()
@@ -380,6 +420,64 @@ jobs:
           if (-not (Select-String -Path "$d\logs\desktop.log" -Pattern "bridge: hello from http://127.0.0.1" -Quiet)) { Write-Host "::error::the page never reached the app's bridge"; Get-Content "$d\logs\desktop.log"; Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; exit 1 }
           Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
           Get-Process nimbus-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+      # Go/no-go item 10: the portable app starts its Rust core with NO Python on the machine. The runner's Python is
+      # taken off PATH and the py launcher removed, so nothing can find one.
+      - name: Starts with no Python (portable app)
+        if: steps.ffmpeg.outcome == 'success' && steps.server.outcome == 'success'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Get-Process nimbus-server, Nimbus -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Remove-Item C:\Windows\py.exe, C:\Windows\pyw.exe -Force -ErrorAction SilentlyContinue
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and $_ -notmatch '(?i)python|WindowsApps|\\Scripts\\?$' }) -join ';'
+          $found = Get-Command python, python3, py -ErrorAction SilentlyContinue
+          if ($found) { Write-Host "::error::Python can still be found: $($found.Source -join ', ')"; exit 1 }
+          Write-Host "  PASS no python on PATH"
+          $ff = (Resolve-Path "portable\Nimbus\bin\ffmpeg\ffmpeg.exe").Path
+          $lib = Join-Path $env:USERPROFILE "Videos\Nimbus\movies\Clip (2020)"
+          New-Item -ItemType Directory -Force $lib | Out-Null
+          & $ff -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=24:duration=6 -f lavfi -i sine=f=440:d=6 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac (Join-Path $lib "Clip (2020).mkv")
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::the bundled ffmpeg couldn't make a clip"; exit 1 }
+          $d = Join-Path $env:RUNNER_TEMP "nimbus-nopy"
+          Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $d | Out-Null
+          $env:NIMBUS_DATA_DIR = $d
+          $env:NIMBUS_DESKTOP_DEBUG = "1"
+          $app = Start-Process -FilePath "portable\Nimbus\Nimbus.exe" -PassThru
+          function Fail($m) { Write-Host "::error::$m"; foreach ($f in "$d\logs\desktop.log", "$d\logs\server.out.log") { if (Test-Path $f) { Get-Content $f -Tail 40 } }; Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; exit 1 }
+          $port = $null
+          foreach ($i in 1..90) {
+            Start-Sleep -Seconds 1
+            if ($app.HasExited) { Fail "the app exited (code $($app.ExitCode))" }
+            if (Test-Path "$d\desktop-state.json") { try { $s = Get-Content "$d\desktop-state.json" -Raw | ConvertFrom-Json; if ($s.port) { $port = $s.port } } catch {} }
+            if ($port) { try { $st = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/api/status" -TimeoutSec 5).Content; break } catch {} }
+          }
+          if (-not $st) { Fail "the app's server never answered" }
+          Write-Host $st
+          $sj = $st | ConvertFrom-Json
+          if ($sj.server -ne "rust") { Fail "the server is not the Rust core" }
+          if ($sj.fallback) { Fail "the server says it is a fallback" }
+          Write-Host "  PASS the app started the Rust core on port $port"
+          $page = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/" -TimeoutSec 15).Content
+          if ($page -notmatch '(?i)<html' -or $page -notmatch '(?i)nimbus') { Fail "the web app's page didn't load" }
+          Write-Host "  PASS the web app loads"
+          $vid = "movies/Clip (2020)/Clip (2020).mkv"
+          $seen = $false
+          foreach ($i in 1..30) { $lj = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/api/library" -TimeoutSec 30).Content; if ($lj -match [regex]::Escape("Clip (2020).mkv")) { $seen = $true; break }; Start-Sleep -Seconds 1 }
+          if (-not $seen) { Fail "the clip never showed up in the library" }
+          $body = @{ video = $vid; quality = "480p"; client = "nopython" } | ConvertTo-Json -Compress
+          $start = (Invoke-WebRequest -UseBasicParsing -Method Post -ContentType "application/json" -Body $body "http://127.0.0.1:$port/api/stream/start" -TimeoutSec 60).Content | ConvertFrom-Json
+          if (-not $start.session) { Fail "no stream session" }
+          $seg = Join-Path $d "seg0.ts"
+          Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/api/stream/$($start.session)/seg-0.ts" -OutFile $seg -TimeoutSec 180
+          if ((Get-Item $seg).Length -lt 10000) { Fail "the first HLS segment is suspiciously small" }
+          $codec = & (Resolve-Path "portable\Nimbus\bin\ffmpeg\ffprobe.exe").Path -v error -show_entries stream=codec_name -of csv=p=0 $seg
+          if (-not ($codec -match "h264")) { Fail "the segment isn't h264 video: $codec" }
+          Write-Host "  PASS a clip converts to HLS with the bundled ffmpeg"
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Get-Process nimbus-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Write-Host "windows: all checks passed"
 
       - name: Publish the screenshot to the ci/desktop-screenshots-windows branch
         if: always()

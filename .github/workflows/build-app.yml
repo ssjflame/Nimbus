@@ -3,7 +3,7 @@ name: Build Nimbus.app
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'server/**', 'server-rs/**', 'tools/ffmpeg.lock', 'tools/fetch-ffmpeg.sh', '.github/workflows/build-app.yml']
+    paths: ['app/**', 'server/**', 'server-rs/**', 'tools/ffmpeg.lock', 'tools/fetch-ffmpeg.sh', 'tools/nopython-smoke.sh', '.github/workflows/build-app.yml']
   pull_request:
   workflow_dispatch:
 
@@ -208,6 +208,23 @@ jobs:
           for b in build/Build/Products/Release/Nimbus.app/Contents/Resources/ffmpeg/ff*; do [ -f "$b" ] && codesign --force --sign - "$b"; done
           codesign --force --deep --sign - build/Build/Products/Release/Nimbus.app
           codesign --verify --deep --strict --verbose=2 build/Build/Products/Release/Nimbus.app
+
+      # Go/no-go item 10 (docs/python-removal.md): the app starts its Rust core on a Mac with NO Python. macOS always
+      # has /usr/bin/python3 (a stub), so the app runs under a sandbox profile that refuses to start any python; it
+      # and everything it starts inherit it.
+      - name: Starts with no Python (Nimbus.app under a no-python sandbox)
+        if: steps.rust.outcome == 'success' && steps.ffmpeg.outcome == 'success'
+        run: |
+          APP="$PWD/build/Build/Products/Release/Nimbus.app"
+          printf '%s\n' '(version 1)' '(allow default)' \
+            '(deny process-exec (regex #"/python[0-9.]*$") (regex #"/Python$") (regex #"/Python\.app/") (regex #"/pythonw?[0-9.]*$"))' > "$RUNNER_TEMP/nopython.sb"
+          D="$HOME/Library/Application Support/Nimbus"
+          rm -rf "$D"; mkdir -p "$D"
+          LABEL=mac DATA="$D" LIB="$D/library" PORT_FILE="$D/run.json" FFMPEG="$APP/Contents/Resources/ffmpeg/ffmpeg" \
+            PATH=/usr/bin:/bin:/usr/sbin:/sbin sandbox-exec -f "$RUNNER_TEMP/nopython.sb" \
+            bash "$GITHUB_WORKSPACE/tools/nopython-smoke.sh" "$APP/Contents/MacOS/Nimbus"
+          test ! -s "$D/core-fallback.log" || { echo "::error::the app fell back to Python:"; cat "$D/core-fallback.log"; exit 1; }
+          pkill -x Nimbus || true; pkill -x nimbus-server || true
 
       - name: Zip app
         run: |
