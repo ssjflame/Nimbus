@@ -13,9 +13,10 @@ concurrency:
 jobs:
   linux-shim:
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }   # test_upgrade.py runs every earlier release from its tag
       - uses: actions/setup-python@v5
         with: { python-version: '3.9' }
       - name: Python 3.9 syntax
@@ -24,9 +25,10 @@ jobs:
         run: QA_PY=python server/tests/run_all.sh --shim
   mac-system-python:
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }   # test_upgrade.py runs every earlier release from its tag
       - name: Interpreter
         run: |
           /usr/bin/python3 -c "import ssl,sys,hashlib;print(sys.version, ssl.OPENSSL_VERSION, hasattr(hashlib,'scrypt'))"
