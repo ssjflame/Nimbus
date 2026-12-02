@@ -241,14 +241,46 @@ def is_public(handler):
         return True
 
 
+_hdr_deadlines = {}            # socket -> time by which its request line + headers must be in (remote peers)
+_hdr_lock = threading.Lock()
+_hdr_watch = []
+
+
+def _hdr_watchdog():
+    while True:
+        time.sleep(1.0)
+        now = time.monotonic()
+        with _hdr_lock:
+            late = [s for s, t in _hdr_deadlines.items() if t <= now]
+            for s in late:
+                _hdr_deadlines.pop(s, None)
+        for s in late:   # a client still dribbling its headers: cut it off (the idle timeout alone resets per byte)
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
 def pre_request(handler):
     """Before the request line is read: remote peers get a deadline for their headers (loopback keeps none,
-    so a paused local player never loses its stream)."""
+    so a paused local player never loses its stream). The socket timeout catches a silent client; the deadline
+    catches one that sends a byte every few seconds forever (slowloris)."""
     try:
         if classify(peer_ip(handler)) != "loopback":
             handler.connection.settimeout(HEADER_TIMEOUT)
+            with _hdr_lock:
+                _hdr_deadlines[handler.connection] = time.monotonic() + HEADER_TIMEOUT
+                if not _hdr_watch:
+                    t = threading.Thread(target=_hdr_watchdog, name="header-deadline", daemon=True)
+                    _hdr_watch.append(t)
+                    t.start()
     except Exception:
         pass
+
+
+def headers_done(handler):
+    with _hdr_lock:
+        _hdr_deadlines.pop(getattr(handler, "connection", None), None)
 
 
 def via_p2p(handler):
@@ -258,6 +290,7 @@ def via_p2p(handler):
 
 def gate(handler):
     """None to carry on, or (http status, message) to refuse. Called once the headers are parsed."""
+    headers_done(handler)
     if via_p2p(handler):
         try:
             handler.connection.settimeout(REMOTE_IO_TIMEOUT)

@@ -665,8 +665,28 @@ def _clear(kind, key):
         _fails.pop((kind, key), None)
 
 
+_known_ips = {}   # name key -> addresses this person signed in from successfully (newest last, at most 16)
+
+
+def _known(name, ip):
+    with _lock:
+        return ip in _known_ips.get(_name_key(name), ())
+
+
+def _remember_ip(name, ip):
+    with _lock:
+        k = _name_key(name)
+        lst = [x for x in _known_ips.get(k, []) if x != ip] + [ip]
+        _known_ips[k] = lst[-16:]
+        if len(_known_ips) > 5000:
+            _known_ips.pop(next(iter(_known_ips)))
+
+
 def _guard(ip, name=None):
-    wait = max(_limited("ip", ip), _limited("user", _name_key(name)) if name else 0)
+    # The per-name limit stops guessing one person's password from many addresses. It doesn't apply where that
+    # person has signed in before, so a stranger hammering "Owner" can't lock the owner out of their own devices.
+    by_name = _limited("user", _name_key(name)) if name and not _known(name, ip) else 0
+    wait = max(_limited("ip", ip), by_name)
     if wait:
         raise AuthError(429, "Too many attempts. Try again in a few minutes.", retry=wait)
 
@@ -685,6 +705,24 @@ def _request_token(h, url):
         if t and t[0]:
             return t[0]
     return ""
+
+
+def _cross_site_cookie(h):
+    """A browser request that carries the sign-in cookie but comes from another page: another site, or another app
+    on this same machine / network address (SameSite=Lax treats a different port as the same site). Native apps
+    send a bearer token and no Origin, so they are never affected."""
+    a = h.headers.get("Authorization") or ""
+    if a[:7].lower() == "bearer " and a[7:].strip():
+        return False
+    if not any(p.strip().partition("=")[0] == TOKEN_COOKIE for p in (h.headers.get("Cookie") or "").split(";")):
+        return False
+    origin = (h.headers.get("Origin") or "").strip().lower()
+    host = (h.headers.get("Host") or "").strip().lower()
+    if origin and origin != "null":
+        return origin not in ("http://" + host, "https://" + host)
+    if origin == "null":
+        return True
+    return (h.headers.get("Sec-Fetch-Site") or "").strip().lower() in ("cross-site", "same-site")
 
 
 def is_loopback(h):
@@ -869,6 +907,10 @@ def gate(h):
         h.auth = Auth()
     a = h.auth
     try:
+        if h.command not in ("GET", "HEAD", "OPTIONS") and _cross_site_cookie(h):
+            _drain(h)
+            _send(h, {"error": "Cross-site request refused."}, 403)
+            return True
         sec = _security()
         if sec is not None and sec.handles(path):   # two-factor + sign-in notices (security.py)
             sec.route(h, a, url, path)
@@ -1226,6 +1268,7 @@ def _route(h, a, url, path):
             except Exception:
                 raise AuthError(500, "Two-factor sign-in couldn't be checked. Try again.")
         _clear("user", _name_key(name))
+        _remember_ip(name, ip)
         with _lock:
             d = _load()
             user = _find_user(d, uid=user["id"])

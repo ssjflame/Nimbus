@@ -111,6 +111,11 @@ def _data_paths():
 
 
 DATA, CONFIG_FILE = _data_paths()
+try:   # an existing config.json from an older version may be readable by everyone on this computer
+    if CONFIG_FILE.is_file() and os.name != "nt" and CONFIG_FILE.stat().st_mode & 0o077:
+        os.chmod(str(CONFIG_FILE), 0o600)
+except OSError:
+    pass
 MIGRATE_MARKER = DATA / ".migrated.json"
 # small state worth copying first when moving an old install to a new data folder (caches come after, in the background)
 _STATE_NAMES = ("profiles.json", "accounts.json", "state", "artchoice.json", "sub_offsets.json", "sub_scales.json", "markers",
@@ -261,6 +266,11 @@ def write_json(path, data):
     tmp = path.with_name("%s.tmp%d-%d" % (path.name, os.getpid(), threading.get_ident()))
     try:
         tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), "utf-8")
+        if path.name == "config.json":   # API keys (TMDB, OpenSubtitles, Prowlarr, fanart): this user only
+            try:
+                os.chmod(str(tmp), 0o600)
+            except OSError:
+                pass
         tmp.replace(path)
     except BaseException:
         try:
@@ -8117,6 +8127,7 @@ nimbus_parental.wire(
     users=lambda: [{"id": u["id"], "name": u["name"], "role": u["role"]} for u in accounts.list_users()], verify_password=_acct_check_pw,
     activity=nimbus_activity, online=lambda: net_online() and bool(clean_key(load_config().get("tmdb_api_key", ""))))
 _TOKEN_IN_URL = re.compile(r"([?&])t=[^&\s\"']+")
+HTML_CSP = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'"
 
 # POST routes that change server settings (not the library): owner / co-owner only once accounts are set up
 ADMIN_POSTS = ("/api/folders", "/api/tidy/config", "/api/subs/config", "/api/fanart/config", "/api/config")
@@ -8177,6 +8188,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.close_connection is True and getattr(self, "request_version", "") == "HTTP/1.1" \
                 and not any(h.lower().startswith(b"connection:") for h in getattr(self, "_headers_buffer", [])):
             self.send_header("Connection", "close")
+        if b"Content-Type: text/html" in b"".join(getattr(self, "_headers_buffer", None) or []):
+            # the web app: never inside another site's frame (clickjacking), no <base>/plugin/form-target tricks.
+            # Scripts and pictures are left alone (YouTube trailers, TMDB art); the origin still goes with them.
+            self.send_header("Content-Security-Policy", HTML_CSP)
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            if not _TOKEN_IN_URL.search(getattr(self, "path", "") or ""):
+                self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         super().end_headers()
 
     # ---- remote access (remote.py): header deadline for non-local peers, then who may come in from where
@@ -8186,6 +8204,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def parse_request(self):
         if not super().parse_request():
+            nimbus_remote.headers_done(self)
             return False
         deny = nimbus_remote.gate(self)
         if deny:

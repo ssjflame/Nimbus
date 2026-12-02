@@ -29,7 +29,7 @@ run "$PY" test_robustness.py   # corrupt / truncated state, no ffmpeg, unplugged
 run "$PY" test_upgrade.py   # data from every release since v0.1.4 (git archive) still works here; needs the tags
 C=../../server-rs/compat
 if [ -d "$C" ]; then   # HTTP suites shared with the Rust port; without NIMBUS_SERVER_BIN they drive this Python server
-  for t in acct_tests.py sync_http.py sec_tests.py req_test.py parental_http.py av_test.py ${WITH_FFMPEG:+stream_test.py}; do
+  for t in acct_tests.py sync_http.py sec_tests.py sec_audit_test.py req_test.py parental_http.py av_test.py ${WITH_FFMPEG:+stream_test.py}; do
     [ -f "$C/$t" ] || continue
     if [ "$t" = av_test.py ] && ! "$PY" -c "import PIL" 2>/dev/null; then echo "=== skip av_test.py (no Pillow)"; continue; fi
     cd "$C" && run "$PY" "$t"; cd - > /dev/null
