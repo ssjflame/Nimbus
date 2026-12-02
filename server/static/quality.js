@@ -209,6 +209,7 @@
       rows = `<div class="q-note">${plan && plan.mode === "direct" ? "This file plays as it is in this browser." : "Install ffmpeg on the server to change quality while streaming."}</div>`;
     }
     menu.innerHTML = verHtml + `<h4>${verHtml ? "Convert to" : "Quality"}</h4>` + rows
+      + `<h4>Upscaling</h4><div class="q-note">Available in the Mac, Windows, Linux and Android apps</div>`
       + `<div class="q-foot"><a href="#" class="q-dev" data-dev>Default in Settings: ${esc((CHOICES.find((c) => c[0] === deviceDefault()) || CHOICES[0])[1])} ›</a></div>`;
     menu.onclick = (e) => {
       if (e.target.closest("[data-dev]")) { e.preventDefault(); return goSettings(); }

@@ -82,6 +82,9 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             // Only this Mac's own pages choose which core runs this Mac's server.
             guard !RemoteAuth.isClient, let s = msg["core"] as? String, let core = ServerCore(rawValue: s) else { return }
             AppModel.shared.setServerCore(core)
+        case "upscale":
+            // Settings → Playback · upscaling changed: an open player follows straight away (upscale.js).
+            if let s = msg["settings"] as? [String: Any] { PlayerWindowManager.shared.applyUpscale(s) }
         case "log":
             NSLog("Nimbus page: %@", String(describing: msg["message"] ?? ""))
         default:

@@ -131,6 +131,8 @@ enum BridgeScripts {
                  backdrop: abs(t.backdrop || null), logo: abs(t.logo || null), subStyle: subStyleNow(),
                  audioPrefs: (window.NimbusLang && window.NimbusLang.bridgePrefs(t)) || null,
                  themeAccent: (window.NimbusTheme && window.NimbusTheme.accentHex) || null,
+                 upscale: (window.NimbusUpscale && window.NimbusUpscale.settings()) || null,
+                 animated: !!(window.NimbusUpscale && window.NimbusUpscale.isAnimated(t)),
                  quality: (window.NimbusQuality && window.NimbusQuality.deviceDefault && window.NimbusQuality.deviceDefault()) || null,
                  versions: t.type === "movie" ? (t.versions || []).filter(function (v) { return v && v.videoPath && v.online !== false; })
                    .map(function (v) { return { path: v.videoPath, label: v.label || v.quality || "Version", selected: v.videoPath === t.videoPath }; }) : [] };

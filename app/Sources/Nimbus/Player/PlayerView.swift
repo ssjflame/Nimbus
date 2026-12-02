@@ -1382,6 +1382,8 @@ private struct QualityMenu: View {
             QualityRow(title: "Data saver", detail: "360p · ~0.7 Mbit/s", selected: model.streamQuality == .saver,
                        accent: model.accent) { pick(.saver) }
 
+            UpscaleSection(upscaler: model.upscaler, accent: model.accent)
+
             Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1).padding(.top, 6)
             Button { model.openQualitySettings() } label: {
                 HStack(spacing: 4) {
@@ -1455,5 +1457,73 @@ struct IconButtonStyle: ButtonStyle {
             .opacity(configuration.isPressed ? 0.6 : 1)
             .scaleEffect(configuration.isPressed ? 0.94 : 1)
             .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+    }
+}
+
+/// "Upscaling" in the Quality menu: Off / Auto / Always and the style, applied live (Upscaler.swift).
+private struct UpscaleSection: View {
+    @ObservedObject var upscaler: Upscaler
+    let accent: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text("UPSCALING").font(.system(size: 10.5, weight: .heavy)).kerning(0.8)
+                    .foregroundStyle(.white.opacity(0.5))
+                if upscaler.active != nil {
+                    Text("✦ \(upscaler.active?.label ?? "")").font(.system(size: 10.5, weight: .bold)).foregroundStyle(accent)
+                }
+            }
+            .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 5)
+
+            segmented(Upscaler.Mode.allCases.map { ($0.rawValue, label($0)) }, selected: upscaler.mode.rawValue) { id in
+                if let m = Upscaler.Mode(rawValue: id) { upscaler.update(mode: m) }
+            }
+            if upscaler.mode != .off {
+                segmented(Upscaler.Preset.choices.map { ($0.rawValue, $0.label) }, selected: upscaler.preset.rawValue) { id in
+                    if let p = Upscaler.Preset(rawValue: id) { upscaler.update(preset: p) }
+                }
+                .padding(.top, 6)
+                Button {
+                    upscaler.update(when: upscaler.when == .always ? .charging : .always)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: upscaler.when == .charging ? "checkmark.square.fill" : "square")
+                            .foregroundStyle(upscaler.when == .charging ? accent : .white.opacity(0.5))
+                        Text("Only when charging").font(.system(size: 12.5))
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 8).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            if let why = upscaler.reason {
+                Text(why).font(.system(size: 11)).foregroundStyle(.white.opacity(0.5))
+                    .padding(.horizontal, 16).padding(.bottom, 4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func label(_ m: Upscaler.Mode) -> String {
+        switch m { case .off: return "Off"; case .auto: return "Auto"; case .always: return "Always" }
+    }
+
+    private func segmented(_ items: [(String, String)], selected: String, pick: @escaping (String) -> Void) -> some View {
+        HStack(spacing: 4) {
+            ForEach(items, id: \.0) { item in
+                Button { pick(item.0) } label: {
+                    Text(item.1)
+                        .font(.system(size: 12, weight: item.0 == selected ? .semibold : .regular))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity).frame(height: 28)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(item.0 == selected ? accent.opacity(0.28) : Color.white.opacity(0.06)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(IconButtonStyle())
+            }
+        }
+        .padding(.horizontal, 12)
     }
 }

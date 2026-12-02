@@ -1,0 +1,7 @@
+{
+  "_comment": "Nimbus live upscaling presets (see API_NOTES 'Upscaling settings schema'). Files are applied in order as mpv glsl-shaders (Mac, Windows, Linux) and ported to GLES on Android. 'lite' is the step-down used when a device drops frames.",
+  "natural":   { "label": "Natural",   "shaders": ["ravu-lite-ar-r4.hook"], "lite": "sharp" },
+  "sharp":     { "label": "Sharp",     "shaders": ["ravu-lite-ar-r3.hook", "nimbus-adaptive-sharpen.glsl"], "lite": "off" },
+  "animation": { "label": "Animation", "shaders": ["Anime4K_Clamp_Highlights.glsl", "Anime4K_Restore_CNN_M.glsl", "Anime4K_Upscale_CNN_x2_M.glsl", "Anime4K_AutoDownscalePre_x2.glsl", "Anime4K_AutoDownscalePre_x4.glsl", "Anime4K_Upscale_CNN_x2_S.glsl"], "lite": "animation-lite" },
+  "animation-lite": { "label": "Animation (light)", "shaders": ["Anime4K_Clamp_Highlights.glsl", "Anime4K_Restore_CNN_S.glsl", "Anime4K_Upscale_CNN_x2_S.glsl"], "lite": "sharp" }
+}

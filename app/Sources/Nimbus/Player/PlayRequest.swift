@@ -60,6 +60,9 @@ struct PlayRequest {
     var versions: [VersionOption] = []
     /// Settings → Playback → "Quality on this device" (the page's localStorage): auto | max | 1080p | 720p | 480p | saver.
     var deviceQuality: String?
+    /// Settings → Playback · upscaling on this device ({mode, preset, when}; upscale.js) and whether the title is animated.
+    var upscale: [String: Any]?
+    var animated = false
 
     init?(message m: [String: Any], baseURL: URL) {
         func url(_ any: Any?) -> URL? {
@@ -136,5 +139,7 @@ struct PlayRequest {
         }
         self.versions = parsed.count > 1 ? parsed : []
         self.deviceQuality = m["quality"] as? String
+        self.upscale = m["upscale"] as? [String: Any]
+        self.animated = (m["animated"] as? Bool) ?? false
     }
 }
