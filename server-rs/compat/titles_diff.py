@@ -103,7 +103,9 @@ def main():
                 shutil.rmtree(lib)
             harness.make_app("titlesdiff_seed", mport)   # makes sure the shared fixture library exists
             shutil.copytree(harness.ENV / "library", lib)
+            harness.REFERENCE = name == "py"
             harness.start_server(app, env, port, library=lib)
+            harness.REFERENCE = False
             ports[name], libs[name] = port, lib
         bad = 0
         for method, path, body, hdr in STEPS:

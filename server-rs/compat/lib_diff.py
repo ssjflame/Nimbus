@@ -8,6 +8,7 @@ extra keys are listed but not counted. Every key the scanner itself produces mus
 import json, os, shutil, signal, subprocess, sys, time, urllib.request
 from pathlib import Path
 import lib_fixture
+import oracle   # the 'py' side: the Python server, or its recorded answers (NIMBUS_ORACLE)
 
 Q = Path(__file__).resolve().parent
 ENV = Q / "env" / "libdiff"
@@ -71,7 +72,7 @@ def main():
     scan_keys = {t["id"]: set(t) for t in golden["titles"]}
     out, extra = [], set()
     try:
-        start([PY, "server.py", "--no-browser"], SERVER_DIR, fx_py, PORT_PY)
+        start(oracle.py_cmd(SERVER_DIR / "server.py", PY), SERVER_DIR, fx_py, PORT_PY)
         start([str(Path(BIN).resolve())], fx_rs, fx_rs, PORT_RS)
         py, rs = library(PORT_PY, fx_py), library(PORT_RS, fx_rs)
     finally:

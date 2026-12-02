@@ -6,6 +6,7 @@ Rust server (each on its own fresh data folder) and every answer must match.
 Ids made by the server (lists "l…", profiles "p…") are compared by order of appearance; clock values are ignored."""
 import json, os, re, shutil, signal, subprocess, sys, time, urllib.request, urllib.error
 from pathlib import Path
+import oracle   # the 'py' side: the Python server, or its recorded answers (NIMBUS_ORACLE)
 
 Q = Path(__file__).resolve().parent
 ENV = Q / "env" / "statediff"
@@ -198,7 +199,7 @@ def main():
     seed(d_py); seed(d_rs)
     bad = 0
     try:
-        start([PY, "server.py", "--no-browser"], SERVER_DIR, d_py, PORT)
+        start(oracle.py_cmd(SERVER_DIR / "server.py", PY), SERVER_DIR, d_py, PORT)
         start([str(Path(BIN).resolve())], d_rs, d_rs, PORT + 1)
         py, rs = Run(PORT), Run(PORT + 1)
         for i, step in enumerate(STEPS):

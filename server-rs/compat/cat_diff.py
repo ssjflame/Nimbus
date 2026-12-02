@@ -8,6 +8,7 @@ servers say nothing is pending, then the settled answers are compared key by key
 Not compared: the pending counters. Artwork is compared once both servers have finished looking it up."""
 import json, os, shutil, signal, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
+import oracle   # the 'py' side: the Python server, or its recorded answers (NIMBUS_ORACLE)
 
 Q = Path(__file__).resolve().parent
 ENV = Q / "env" / "catdiff"
@@ -105,6 +106,31 @@ def strip(v):
     if isinstance(v, list):
         return [strip(x) for x in v]
     return v
+
+
+def settle(a, b):
+    """Fields that only say how far a background job had got when the answer was built, compared as equal:
+    a title's tags while either side still fetches them (tagsPending), and the order and exact second of the
+    "recent" activity lines (several ratings made within the same few seconds)."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        if a.get("tagsPending") or b.get("tagsPending"):
+            a = {k: v for k, v in a.items() if k not in ("tags", "tagsPending")}
+            b = {k: v for k, v in b.items() if k not in ("tags", "tagsPending")}
+        out_a, out_b = dict(a), dict(b)
+        for k in set(a) & set(b):
+            out_a[k], out_b[k] = settle(a[k], b[k])
+        for key in ("recent",):
+            ra, rb = out_a.get(key), out_b.get(key)
+            if isinstance(ra, list) and isinstance(rb, list) and all(isinstance(x, dict) and "at" in x for x in ra + rb):
+                ts = [x["at"] for x in ra + rb if isinstance(x.get("at"), (int, float))]
+                if ts and max(ts) - min(ts) <= 1800:
+                    norm = lambda l: sorted(({k: v for k, v in x.items() if k != "at"} for x in l), key=lambda x: json.dumps(x, sort_keys=True))
+                    out_a[key], out_b[key] = norm(ra), norm(rb)
+        return out_a, out_b
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        pairs = [settle(x, y) for x, y in zip(a, b)]
+        return [x for x, _ in pairs], [y for _, y in pairs]
+    return a, b
 
 
 def diff(path, a, b, out):
@@ -356,7 +382,7 @@ def main():
     wait(f"http://127.0.0.1:{PORT_MOCK}/__stats")
     (Q / "mock" / "img").mkdir(exist_ok=True)       # one picture for the /img checks
     (Q / "mock" / "img" / "zz.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 8)
-    start([PY, "server.py", "--no-browser"], SERVER_DIR, "py", PORT_PY)
+    start(oracle.py_cmd(SERVER_DIR / "server.py", PY), SERVER_DIR, "py", PORT_PY)
     if BIN == "python":      # harness self-check: the Python server against itself
         start([PY, "server.py", "--no-browser"], SERVER_DIR, "rs", PORT_RS)
     else:
@@ -388,7 +414,7 @@ def main():
             out = [f"status: rust {rs_st} / python {py_st}"] if rs_st != py_st else []
             SKIP.clear()
             SKIP.update({"error"} if rs_st == py_st == 400 and "settings" in path else set())   # Python's own wording for a bad number
-            diff("", strip(rs), strip(py), out)
+            diff("", *settle(strip(rs), strip(py)), out)
             label = f"POST {path} {json.dumps(body)[:70]}"
             if out:
                 failed += 1
@@ -419,7 +445,7 @@ def main():
         out = []
         if rs_st != py_st:
             out.append(f"status: rust {rs_st} / python {py_st}")
-        diff("", strip(rs), strip(py), out)
+        diff("", *settle(strip(rs), strip(py)), out)
         size = len(json.dumps(py)) if py is not None else 0
         if out:
             failed += 1
