@@ -580,8 +580,9 @@ class PlayerActivity : ComponentActivity() {
             if (wanted != "original") ui.qualityId = wanted
             loadJob = lifecycleScope.launch { try {
                 // subtitle files next to the video have to be known before loading; don't hold playback up for a slow answer.
+                // (subtitleFilesTimed: each file's saved timing fix is already applied)
                 // Asked for at the same time as the stream (they used to go one after the other, adding up to 1.5 s to Play).
-                val subsQ = async { kotlinx.coroutines.withTimeoutOrNull(1500) { try { api.subtitleFilesTimed(path, cacheDir) } catch (e: Exception) { emptyList() }      // with each file's saved timing fix applied } }
+                val subsQ = async { kotlinx.coroutines.withTimeoutOrNull(1500) { try { api.subtitleFilesTimed(path, cacheDir) } catch (e: Exception) { emptyList() } } }
                 // Auto says "this phone can play the file": at home the server may send it untouched, and we move to the ladder on stalls
                 val rQ = async { if (wanted == "original") null else try { api.streamStart(path, "auto", startMs / 1000.0, clientId(), direct = wanted == "auto") } catch (e: Exception) { null } }
                 sideSubs = subsQ.await()?.map { (u, label, lang) -> SideSub(u, label, lang) } ?: emptyList()

@@ -358,7 +358,7 @@ fun ListsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                     IconButton(onClick = { naming = true }) { Icon(Icons.Filled.Add, "New list", tint = Nimbus.Text) }
                     TextButton(onClick = { settings = true }) { Text("Lists", color = Nimbus.Dim) }
                 }
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp + LocalBarInset.current)) {      // clear of the floating bar
                     items(lists, key = { it.id }) { l ->
                         val shown = titlesOf(l, data).map { it.second }.distinctBy { it.id }.ifEmpty { l.items.mapNotNull { known[it.key] }.distinctBy { it.id } }
                         Column(Modifier.padding(top = 14.dp)) {
