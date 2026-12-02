@@ -7804,9 +7804,9 @@ def backup_export(include_keys):
     return nimbus_backup.make_backup(DATA, CONFIG_FILE, include_keys=include_keys, app_version=APP_VERSION)
 
 
-def backup_import(blob):
+def backup_import(blob, owner=True):
     with STATE_LOCK:
-        res = nimbus_backup.restore_backup(DATA, CONFIG_FILE, blob, app_version=APP_VERSION)
+        res = nimbus_backup.restore_backup(DATA, CONFIG_FILE, blob, app_version=APP_VERSION, owner=owner)
     _reset_state_caches()
     try:
         accounts.reload()   # restored accounts take effect now; profiles nobody owns go to the owner
@@ -8433,6 +8433,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def can_delete(self):
         return accounts.can_delete(self, self._can_manage_legacy())
 
+    def is_owner(self):
+        """The server's owner (or, before accounts exist, whoever may manage it)."""
+        a = getattr(self, "auth", None)
+        if a is None or not a.active:
+            return self.can_admin()
+        return bool(a.user and a.user.get("role") == "owner")
+
     def _can_manage_legacy(self):
         if nimbus_remote.is_public(self):   # internet visitors never manage through this legacy switch
             return False
@@ -8609,7 +8616,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path == "/api/backup":   # download a backup zip (host only; keys only when asked)
                 if not self.can_admin():
                     return self.send_error_json(403, "Only the host can export a backup")
-                blob = backup_export(qs_get(url, "keys") in ("1", "true", "yes"))
+                # keys and accounts (password hashes, paired devices): the owner only, never an admin
+                blob = backup_export(qs_get(url, "keys") in ("1", "true", "yes") and self.is_owner())
                 self.send_response(200)
                 self.send_header("Content-Type", "application/zip")
                 self.send_header("Content-Disposition", 'attachment; filename="%s"' % nimbus_backup.backup_filename())
@@ -9184,7 +9192,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if ctype.startswith("multipart/form-data"):
                     body = _multipart_file(body, ctype)
                 try:
-                    return self.send_json(backup_import(body))
+                    return self.send_json(backup_import(body, owner=self.is_owner()))
                 except nimbus_backup.BackupError as e:
                     return self.send_error_json(400, str(e))
             if path in ("/api/recs/rate", "/api/recs/settings", "/api/recs/feedback"):

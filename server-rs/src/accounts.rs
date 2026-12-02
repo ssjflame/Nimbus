@@ -1177,11 +1177,38 @@ impl Accounts {
         matches!(req.header("sec-fetch-site").trim().to_ascii_lowercase().as_str(), "cross-site" | "same-site")
     }
 
+    /// A Host header we answer before accounts exist: an IP address, localhost, this computer's own name, a .local /
+    /// .localhost / Tailscale name. Anything else is a web page whose domain was pointed at this computer (DNS
+    /// rebinding) to read the library and settings from the visitor's browser.
+    fn host_ok(host: &str) -> bool {
+        let host = host.trim().to_ascii_lowercase();
+        if host.starts_with('[') {
+            return true; // IPv6 literal
+        }
+        let name = if host.matches(':').count() == 1 { host.rsplit_once(':').map(|x| x.0).unwrap_or("").to_string() } else { host.clone() };
+        if name.is_empty() || name.bytes().all(|c| c.is_ascii_digit() || c == b'.') {
+            return true;
+        }
+        if name == "localhost" || name.ends_with(".localhost") || name.ends_with(".local") || name.ends_with(".ts.net") {
+            return true;
+        }
+        static ME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let me = ME.get_or_init(|| crate::remote::hostname().to_ascii_lowercase());
+        if me.is_empty() {
+            return false;
+        }
+        let short = me.split('.').next().unwrap_or("");
+        name == *me || name == short || name == format!("{}.local", short)
+    }
+
     pub fn gate(&self, req: &Req) -> Gate {
         if !matches!(req.method.as_str(), "GET" | "HEAD" | "OPTIONS") && Self::cross_site_cookie(req) {
             return Gate::Done(Resp::error(403, "Cross-site request refused."));
         }
         let a = self.identify(req);
+        if !a.active && req.header("x-nimbus-via") != "p2p" && !Self::host_ok(req.header("host")) {
+            return Gate::Done(Resp::error(421, &format!("Open {} at http://localhost or this computer's network address.", self.brand)));
+        }
         crate::remote::set_caller(&req.peer, req.header("x-nimbus-via") == "p2p", a.user.is_some());
         let path = req.path.as_str();
         if path.starts_with("/api/auth/") || path.starts_with("/api/pair/") || path == "/api/users" || path.starts_with("/api/users/") || path == "/api/devices" || path.starts_with("/api/devices/") {

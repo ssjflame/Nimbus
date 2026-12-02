@@ -707,6 +707,31 @@ def _request_token(h, url):
     return ""
 
 
+def _host_ok(host):
+    """A Host header we answer before accounts exist: an IP address, localhost, this computer's own name, a .local /
+    .localhost / Tailscale name. Anything else is a web page whose domain was pointed at this computer (DNS
+    rebinding) to read the library and settings from the visitor's browser."""
+    host = (host or "").strip().lower()
+    if host.startswith("["):
+        return True                       # IPv6 literal
+    name = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    if not name:
+        return True                       # HTTP/1.0 without a Host: nothing a browser would send
+    if re.fullmatch(r"[0-9.]+", name):
+        return True
+    if name == "localhost" or name.endswith((".localhost", ".local", ".ts.net")):
+        return True
+    try:
+        me = socket.gethostname().lower()
+    except Exception:
+        me = ""
+    return bool(me) and name in (me, me.split(".")[0], me.split(".")[0] + ".local")
+
+
+def _rebound_host(h):
+    return not _host_ok(h.headers.get("Host"))
+
+
 def _cross_site_cookie(h):
     """A browser request that carries the sign-in cookie but comes from another page: another site, or another app
     on this same machine / network address (SameSite=Lax treats a different port as the same site). Native apps
@@ -907,6 +932,11 @@ def gate(h):
         h.auth = Auth()
     a = h.auth
     try:
+        if not a.active and _rebound_host(h):
+            _drain(h)
+            _send(h, {"error": "Open " + str(_deps.get("brand") or "Nimbus") + " at http://localhost or this computer's "
+                      "network address."}, 421)
+            return True
         if h.command not in ("GET", "HEAD", "OPTIONS") and _cross_site_cookie(h):
             _drain(h)
             _send(h, {"error": "Cross-site request refused."}, 403)

@@ -132,6 +132,18 @@ def main():
 
 
 def run(app):
+    print("== DNS rebinding before accounts exist")
+    # a web page whose domain now resolves to 127.0.0.1: the browser sends Host: <that domain>, from loopback
+    reb = {"Host": "rebind.evil.example:%d" % SP, "Origin": "http://rebind.evil.example:%d" % SP}
+    for method, path, body in (("GET", "/api/browse", None), ("GET", "/api/library", None), ("GET", "/media/" + urllib.parse.quote(FILM), None),
+                               ("POST", "/api/folders", {"action": "add", "path": "/"}), ("GET", "/api/backup", None),
+                               ("POST", "/api/auth/setup", {"name": "Evil", "password": "evil password", "serverName": "x"})):
+        st, j, _ = raw(method, urllib.parse.quote(path, safe="/?&=%"), body, headers=dict(reb))
+        ok("a rebound domain can't use the server before setup: %s %s" % (method, path), st in (403, 421), (st, str(j)[:100]))
+    st, j, _ = raw("GET", "/api/library", headers={"Host": "127.0.0.1:%d" % SP})
+    ok("this computer still opens the library before setup", st == 200, st)
+    st, j, _ = raw("GET", "/api/library", headers={"Host": "localhost:%d" % SP})
+    ok("localhost still works before setup", st == 200, st)
     st, j, _ = local("POST", "/api/auth/setup", {"name": "Owner", "password": "correct horse", "serverName": "QA"})
     assert st == 200, (st, j)
 
@@ -273,6 +285,30 @@ def run(app):
     ok("cross-site POST /api/auth/logout with the cookie doesn't sign anyone out", st2 == 200, (st, st2))
     M = A   # Mal was removed; the admin's token stands in for "a signed-in person" below
 
+    print("== PIN guessing across many devices")
+    local("POST", "/api/handoff/settings", {"newDevices": "all"})
+    P, pid_u, _ = invite("Pinny", "member", "password pinny")
+    st, j, _ = req("POST", "/api/profiles", {"action": "create", "name": "Pinny", "color": 1, "face": 1}, token=P)
+    ppid = j["profiles"][-1]["id"] if st == 200 else None
+    st, j, _ = req("POST", "/api/limits/pin", {"profile": ppid, "pin": "4826", "password": "password pinny"}, token=P)
+    ok("member sets a PIN on their profile", st == 200, (st, j))
+    got429, tries = False, 0
+    for d in range(6):    # every new sign-in is a new device with its own five tries
+        st, j, _ = req("POST", "/api/auth/login", {"name": "Pinny", "password": "password pinny", "deviceName": "pin%d" % d,
+                                                    "platform": "web"})
+        t = j.get("token") if isinstance(j, dict) else None
+        if not t:
+            break
+        for g in range(5):
+            st, j, _ = req("POST", "/api/limits/open", {"profile": ppid, "pin": "%04d" % (1000 + tries)}, token=t)
+            tries += 1
+            if st == 429:
+                got429 = True
+                break
+        if got429:
+            break
+    ok("one profile's PIN can't be guessed endlessly by signing in again and again (limit across devices)", got429 and tries <= 26, (got429, tries))
+
     print("== brute force")
     lan_owner = not LANIP.startswith("127.")
     if lan_owner:   # the owner signs in from their own device (another address) before a stranger starts guessing
@@ -348,6 +384,57 @@ def run(app):
     ok("a client dribbling headers forever is cut off within 35 s", closed or LANIP.startswith("127."), (LANIP, round(time.time() - t0, 1)))
     st, j, _ = local("GET", "/api/status")
     ok("the server is still up after all of that", st == 200, st)
+
+    print("== backups")
+    st, blob, h = raw("GET", "/api/backup", headers={})
+    blob_bytes = None
+    if st == 200:
+        c = http.client.HTTPConnection("127.0.0.1", SP, timeout=30)
+        c.request("GET", "/api/backup")
+        blob_bytes = c.getresponse().read()
+        c.close()
+    ok("the owner can export a backup", st == 200 and blob_bytes and blob_bytes[:2] == b"PK", (st, str(blob)[:80]))
+    if blob_bytes:
+        st, j, _ = raw("POST", "/api/backup/import", blob_bytes, headers={"Content-Type": "application/zip"})
+        ok("the owner can restore that backup", st == 200 and isinstance(j, dict) and j.get("ok"), (st, str(j)[:160]))
+        import io, zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("nimbus-backup.json", json.dumps({"app": "Nimbus", "format": 1}))
+            z.writestr("data/../../escaped.json", "{}")
+            z.writestr("/tmp/abs-escaped.json", "{}")
+            z.writestr("data/state/../../../escaped2.json", "{}")
+        st, j, _ = raw("POST", "/api/backup/import", buf.getvalue(), headers={"Content-Type": "application/zip"})
+        esc = [p for p in (app.parent / "escaped.json", app / "escaped.json", app.parent / "escaped2.json", app / "escaped2.json",
+                           __import__("pathlib").Path("/tmp/abs-escaped.json")) if p.exists()]
+        ok("a backup with ../ or absolute names writes nothing outside the data folder", not esc, (st, esc, str(j)[:120]))
+        # an admin (M is the admin's token here): no password hashes / keys in their export, and a crafted backup
+        # can't replace the accounts file (make themselves owner, sign the owner out) or open remote access
+        c = http.client.HTTPConnection("127.0.0.1", SP, timeout=30)
+        c.request("GET", "/api/backup?keys=1", headers=dict(LAN, Authorization="Bearer " + M))
+        r = c.getresponse()
+        ab = r.read()
+        c.close()
+        names = []
+        try:
+            names = zipfile.ZipFile(io.BytesIO(ab)).namelist()
+            cfgj = json.loads(zipfile.ZipFile(io.BytesIO(ab)).read("config.json"))
+        except Exception:
+            cfgj = {}
+        ok("an admin's backup export carries no accounts or API keys", r.status in (200, 403) and "data/accounts.json" not in names
+           and SECRET not in json.dumps(cfgj), (r.status, names))
+        acc_before = (app / "data" / "accounts.json").read_bytes()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("nimbus-backup.json", json.dumps({"app": "Nimbus", "format": 1}))
+            z.writestr("data/accounts.json", json.dumps({"users": [{"id": "uevil00000", "name": "Evil", "role": "owner"}], "devices": []}))
+            z.writestr("config.json", json.dumps({"remote": {"mode": "portforward"}, "allow_remote_manage": True}))
+        st, j, _ = raw("POST", "/api/backup/import", buf.getvalue(), headers=dict(LAN, Authorization="Bearer " + M, **{"Content-Type": "application/zip"}))
+        acc_after = (app / "data" / "accounts.json").read_bytes()
+        cfg_now = json.loads((app / "config.json").read_text())
+        ok("an admin's restore can't replace the accounts file", acc_before == acc_after, (st, str(j)[:120]))
+        ok("an admin's restore can't turn on remote access or legacy remote management",
+           not cfg_now.get("allow_remote_manage") and (cfg_now.get("remote") or {}).get("mode") != "portforward", (st, cfg_now.get("remote")))
 
     print("== files on disk")
     data = app / "data"
