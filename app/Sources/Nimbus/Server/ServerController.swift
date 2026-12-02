@@ -141,12 +141,13 @@ final class ServerController: @unchecked Sendable {
             } ?? false)
             // The exact code check: the running server reports a hash of the files it loaded; ours is the hash of the
             // files in this app. Any difference (or a server too old to report one) means it is not this version.
-            let bundledBuild = Self.buildID(in: folder)
+            // Python: a hash of the bundled *.py files; Rust: what the bundled binary says (`nimbus-server --build-id`).
+            let bundledBuild = core == .rust ? Self.rustBuildID() : Self.buildID(in: folder)
             let runningCore: ServerCore = status.server == "rust" ? .rust : .python
             // The other core is running (you just switched in Settings → Advanced): stop it and start this one.
             let otherCore = status.answered && runningCore != core
-            // The build hash is a hash of the Python files: it only says something about a running Python server.
-            let differentCode = core == .python && runningCore == .python && bundledBuild != nil && status.answered && status.build != bundledBuild
+            // Same core but other code (an update installed while the old one kept running): replace it.
+            let differentCode = runningCore == core && bundledBuild != nil && status.answered && status.build != bundledBuild
             let older = (bundled != nil && running != nil && running! < bundled!)
             if older || stale || differentCode || otherCore {
                 // Another version is still answering — typically left behind by an update, a crash or a force quit.
@@ -457,6 +458,15 @@ final class ServerController: @unchecked Sendable {
         guard let url = URL(string: "http://127.0.0.1:\(port)/api/status"),
               let obj = HTTP.getJSONBlocking(url, timeout: 2.5) else { return (false, nil, nil, nil) }
         return (true, (obj["version"] as? NSNumber)?.intValue, obj["build"] as? String, obj["server"] as? String)
+    }
+
+    /// The bundled Rust core's build id (a hash of its sources, baked in at compile time); nil when there is no
+    /// binary or it is too old to know the flag (it would then start a server, so it is killed after the timeout).
+    static func rustBuildID() -> String? {
+        guard let bin = ServerCore.rustBinary else { return nil }
+        let r = Shell.run(bin.path, ["--build-id"], timeout: 3)
+        let out = r.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return r.ok && out.hasPrefix("rust-") && !out.contains(" ") && out.count <= 40 ? out : nil
     }
 
     /// Same recipe as server/diag.py build_id(): SHA-256 over every *.py in the server folder, sorted by name,

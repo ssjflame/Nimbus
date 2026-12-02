@@ -120,9 +120,13 @@ jobs:
           if cargo build --release --bin nimbus-server --target aarch64-apple-darwin && cargo build --release --bin nimbus-server --target x86_64-apple-darwin; then
             lipo -create -output target/release/nimbus-server target/aarch64-apple-darwin/release/nimbus-server target/x86_64-apple-darwin/release/nimbus-server
           else
+            # Intel Macs would silently fall back to Python on a Rust-default release: not acceptable there
+            if [ "$MAC_DEFAULT_CORE" = rust ]; then echo "::error::the Intel slice of the Rust core didn't build (Rust-default release)"; exit 1; fi
             echo "::warning::the Rust core is Apple Silicon only in this build (the Intel slice didn't build)"
           fi
           lipo -info target/release/nimbus-server || true
+          # the build id the Mac app compares with a running core must be baked in
+          ./target/release/nimbus-server --build-id | grep -q '^rust-[0-9a-f]\{16\}$' || { echo "::error::nimbus-server --build-id gave no build id"; exit 1; }
           APP="$GITHUB_WORKSPACE/app/build/Build/Products/Release/Nimbus.app"
           mkdir -p "$APP/Contents/Resources/server-rs"
           cp target/release/nimbus-server "$APP/Contents/Resources/server-rs/nimbus-server"
