@@ -386,9 +386,11 @@ async fn send_file(path: PathBuf, cache: bool, range: Option<String>, head: bool
         }
     }
     let length = if size == 0 { 0 } else { end - start + 1 };
+    let given = extra.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.clone());
+    let extra: Vec<(String, String)> = extra.into_iter().filter(|(k, _)| !k.eq_ignore_ascii_case("content-type")).collect();
     let mut b = Response::builder()
         .status(status)
-        .header("Content-Type", mime_for(&path))
+        .header("Content-Type", given.unwrap_or_else(|| mime_for(&path).to_string()))
         .header("Accept-Ranges", "bytes")
         .header("Content-Length", length.to_string())
         .header("Cache-Control", if cache { "max-age=3600" } else { "no-cache" });

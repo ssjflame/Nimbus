@@ -231,6 +231,7 @@ VIDEO_EXT = {".mp4", ".m4v", ".webm", ".mkv", ".mov", ".ogv", ".avi", ".wmv", ".
 NATIVE_EXT = {".mp4", ".m4v", ".webm", ".mov"}   # browsers can usually open these directly
 IMAGE_EXT = [".jpg", ".jpeg", ".png", ".webp"]
 SUB_EXT = {".vtt", ".srt"}
+SAFE_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp"}   # no SVG (scripts)
 
 mimetypes.add_type("video/mp4", ".m4v")
 mimetypes.add_type("video/webm", ".webm")
@@ -8252,9 +8253,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
-    def send_file(self, path, cache=True):
+    def send_file(self, path, cache=True, untrusted=False):
         size = path.stat().st_size
         ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        if untrusted and not (ctype.startswith(("video/", "audio/")) or ctype in SAFE_IMAGE_TYPES):
+            # a library file that isn't a video / sound / plain picture (an .html or .svg that came with a download):
+            # never rendered on this server's origin, where its scripts would act as whoever opened the link
+            ctype = "application/octet-stream"
         start, end = 0, size - 1
         rng = self.headers.get("Range")
         status = 200
@@ -8283,6 +8288,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.send_header("Cache-Control", "max-age=3600" if cache else "no-cache")
+        if untrusted:
+            self.send_header("Content-Security-Policy", "sandbox; default-src 'none'")
+            if ctype == "application/octet-stream":
+                self.send_header("Content-Disposition", "attachment")
         self.end_headers()
         if self.command == "HEAD":
             return
@@ -8965,7 +8974,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 f = lib_path(path[len("/media/"):])
                 if not inside_lib(f) or not f.is_file():
                     return self.send_error_json(404, "Not found")
-                return self.send_file(f, cache=f.suffix.lower() in VIDEO_EXT)
+                return self.send_file(f, cache=f.suffix.lower() in VIDEO_EXT, untrusted=True)
             if path.startswith("/subs/"):
                 f = lib_path(path[len("/subs/"):])
                 if not inside_lib(f) or not f.is_file():

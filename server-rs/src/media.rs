@@ -215,7 +215,12 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
             return Ok(match app.lib.resolve(rel) {
                 Some(f) if f.is_file() => {
                     let cache = crate::library::is_video_ext(&f);
-                    Resp::file(f, cache)
+                    let ext = f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+                    // a library file that isn't a video / sound / plain picture (an .html or .svg that came with a
+                    // download) is never rendered on this server's origin, where its scripts would act as the viewer
+                    let shown = cache || matches!(ext.as_str(), "mp3" | "m4a" | "aac" | "flac" | "ogg" | "opus" | "wav" | "jpg" | "jpeg" | "png" | "webp" | "gif" | "avif" | "bmp");
+                    let r = Resp::file(f, cache).with_header("Content-Security-Policy", "sandbox; default-src 'none'");
+                    if shown { r } else { r.with_header("Content-Type", "application/octet-stream").with_header("Content-Disposition", "attachment") }
                 }
                 _ => Resp::error(404, "Not found"),
             });
