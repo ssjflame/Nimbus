@@ -285,6 +285,11 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
 
     /** The source's height in pixels (0 = unknown) and the steps the server can convert to. */
     suspend fun qualityInfo(videoPath: String): Pair<Int, List<QualityOption>> {
+        @Suppress("UNCHECKED_CAST") val kept = warmed.take("q:$videoPath") as? Pair<Int, List<QualityOption>>
+        if (kept != null) return kept
+        return qualityInfoNow(videoPath)
+    }
+    private suspend fun qualityInfoNow(videoPath: String): Pair<Int, List<QualityOption>> {
         val r = get("/api/stream/qualities?video=${enc(videoPath)}")
         return (r["height"].int() ?: 0) to r["options"].arr().mapNotNull {
             val o = it.obj() ?: return@mapNotNull null
@@ -325,7 +330,27 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
     }
 
     /** Subtitle files saved next to a video on the server: (absolute WebVTT url, label, language). */
-    suspend fun subtitleFiles(videoPath: String): List<Triple<String, String, String?>> = get("/api/subs/list?video=${enc(videoPath)}")["subtitles"].arr().mapNotNull {
+    suspend fun subtitleFiles(videoPath: String): List<Triple<String, String, String?>> {
+        @Suppress("UNCHECKED_CAST") val kept = warmed.take("s:$videoPath") as? List<Triple<String, String, String?>>
+        if (kept != null) return kept
+        return subtitleFilesNow(videoPath)
+    }
+
+    /**
+     * Near the end of an episode: fetch what the next one asks for before it can start (its subtitle files, which Play
+     * otherwise waits up to 1.5 s for, and its quality steps) and ask for its markers so the server has Skip intro worked
+     * out by the time it plays. Each answer is used once, by the next start of that file, and only for three minutes.
+     */
+    fun warmPlay(videoPath: String) {
+        if (warmed.fresh("w:$videoPath") != null) return
+        warmed.put("w:$videoPath", true)
+        prefetchScope.launch { try { warmed.put("s:$videoPath", subtitleFilesNow(videoPath)) } catch (_: Exception) {} }
+        prefetchScope.launch { try { warmed.put("q:$videoPath", qualityInfoNow(videoPath)) } catch (_: Exception) {} }
+        prefetchScope.launch { try { get("/api/markers?id=" + enc(videoPath)) } catch (_: Exception) {} }
+    }
+    private val warmed = TtlCache<Any>(12, 3 * 60_000L)
+
+    private suspend fun subtitleFilesNow(videoPath: String): List<Triple<String, String, String?>> = get("/api/subs/list?video=${enc(videoPath)}")["subtitles"].arr().mapNotNull {
         val o = it.obj() ?: return@mapNotNull null
         Triple(abs(o.s("url")) ?: return@mapNotNull null, o.s("label") ?: o.s("lang") ?: "Subtitles", o.s("lang"))
     }
@@ -346,5 +371,7 @@ class TtlCache<V>(private val max: Int, private val ttlMs: Long) {
     }
     @Synchronized fun fresh(k: String): V? = map[k]?.let { (at, v) -> if (System.currentTimeMillis() - at < ttlMs) v else { map.remove(k); null } }
     @Synchronized fun put(k: String, v: V) { map[k] = System.currentTimeMillis() to v }
+    /** `fresh`, and forget it: for answers that should be used once. */
+    @Synchronized fun take(k: String): V? = fresh(k)?.also { map.remove(k) }
     @Synchronized fun clear() = map.clear()
 }

@@ -119,4 +119,19 @@ class SyncEngineTest {
         val e = engine(disk)
         assertEquals(0, e.values.size); assertNull(e.cursor)
     }
+
+    @Test fun anUnsentSaveIsCountedUntilTheServerTakesIt() = runTest {
+        val server = FakeServer(); val e = engine(MemoryPersistence())
+        server.down = true
+        e.set("list/a", JsonPrimitive(1))
+        assertFalse(e.sync(server)); assertEquals(1, e.pendingCount())       // kept, so the app knows to try again
+        server.down = false
+        assertTrue(e.sync(server)); assertEquals(0, e.pendingCount())
+    }
+
+    @Test fun retriesStartAtThreeSecondsAndStopGrowingAtAMinute() {
+        var d = 0L; val seen = ArrayList<Long>()
+        repeat(7) { d = app.nimbus.android.sync.SyncRetry.next(d); seen.add(d) }
+        assertEquals(listOf(3_000L, 6_000L, 12_000L, 24_000L, 48_000L, 60_000L, 60_000L), seen)
+    }
 }

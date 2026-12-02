@@ -102,6 +102,8 @@ class SyncEngine(private val store: SyncPersistence, private val deviceId: Strin
     }
 
     @Synchronized private fun pending(): List<Change> = queue.toList()
+    /** Local edits the server hasn't taken yet. */
+    @Synchronized fun pendingCount(): Int = queue.size
 
     /** Push then pull. Returns false (and keeps the queue) when the server couldn't be reached. */
     suspend fun sync(transport: SyncTransport): Boolean {
@@ -148,4 +150,9 @@ class SyncEngine(private val store: SyncPersistence, private val deviceId: Strin
             return false
         }
     }
+}
+
+/** How long to wait before sending unsent changes again: 3 s, then doubling, never more than a minute. */
+object SyncRetry {
+    fun next(previousMs: Long): Long = if (previousMs <= 0) 3_000L else (previousMs * 2).coerceAtMost(60_000L)
 }
