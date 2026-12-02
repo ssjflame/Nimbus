@@ -13,6 +13,11 @@ What it measures (all wall-clock, from the browser's point of view):
   title_open      click a card -> the title window shows its title
   play_direct     press play on an H.264 MP4 -> the <video> clock is moving
   play_convert    press play on a 10-bit HEVC MKV the browser can't play -> the <video> clock is moving
+  tap_list        title window "+" (My List) -> the button shows its new state
+  tap_close       Escape in the title window -> the window is gone
+  nav_page        click the "Movies" link -> the first real card of that page is on screen
+  back_home       browser Back from Movies to a scrolled Home -> Home's cards are back at the same scroll position
+  back_scroll_ok  1 when Back put Home back where you left it (scroll within 40 px), else 0
 Needs: playwright (pip) + its chromium, ffmpeg (for the two playable files and for converting).
 """
 import asyncio, json, os, shutil, statistics, subprocess, sys, time, urllib.request
@@ -118,13 +123,54 @@ async def video_moving(pg, timeout=60):
     return None
 
 
+async def tap(pg, click_js, cond_js, timeout=15):
+    """Seconds from the click to the first animation frame where cond_js is true, timed inside the page
+    (the click runs in the same promise, so render work the click triggers is counted). None on timeout."""
+    return await pg.evaluate("""([c,js,ms])=>new Promise(res=>{const f=new Function('return ('+js+')');const t0=performance.now();
+      try{(new Function(c))()}catch(e){return res(null)}
+      const tick=()=>{let ok=false;try{ok=f()}catch(e){}; if(ok) return res((performance.now()-t0)/1000);
+      if(performance.now()-t0>ms) return res(null); requestAnimationFrame(tick)}; requestAnimationFrame(tick)})""",
+                             [click_js, cond_js, timeout * 1000])
+
+
+async def interactions(pg, R):
+    """Click-to-visible-change for the everyday taps."""
+    sel = "#modalWrap.open .md-actions [data-a=list]"
+    await pg.wait_for_timeout(400)
+    before = await pg.evaluate("(()=>{const b=document.querySelector(%s);return b?b.innerHTML:null})()" % json.dumps(sel))
+    if before is None:
+        R["tap_list"].append(None)
+    else:
+        R["tap_list"].append(await tap(pg, "document.querySelector(%s).click()" % json.dumps(sel),
+                                       "document.querySelector('.ls-pop') || document.querySelector(%s).innerHTML!==%s" % (json.dumps(sel), json.dumps(before))))
+        await pg.wait_for_timeout(300)
+        await pg.evaluate("(()=>{const p=document.querySelector('.ls-pop'); if(p){document.body.click(); p.remove()} else document.querySelector(%s)?.click()})()" % json.dumps(sel))
+        await pg.wait_for_timeout(300)
+    R["tap_close"].append(await tap(pg, "document.querySelector('#modalWrap.open .md-close').click()",
+                                    "!document.querySelector('#modalWrap.visible')"))
+    await pg.wait_for_timeout(500)
+    await pg.evaluate("scrollTo(0, Math.min(1400, document.documentElement.scrollHeight - innerHeight))")
+    await pg.wait_for_timeout(400)
+    y0 = await pg.evaluate("scrollY")
+    R["nav_page"].append(await tap(pg, "(document.querySelector('.links a[data-route=movies]')||{click(){location.hash='#/movies'}}).click()",
+                                   "location.hash.startsWith('#/movies') && document.querySelector('#app .card:not(.sk)')"))
+    await pg.wait_for_timeout(600)
+    t = await tap(pg, "history.back()", "(location.hash==='#/'||location.hash===''||location.hash==='#') && document.querySelector('#app .track .card:not(.sk)')")
+    R["back_home"].append(t)
+    await pg.wait_for_timeout(1500)   # give any scroll restore its chance
+    y1 = await pg.evaluate("scrollY")
+    R["back_scroll_ok"].append(1.0 if abs(y1 - y0) < 40 else 0.0)
+    await pg.wait_for_timeout(200)
+
+
 async def run_kind(kind, port):
     from playwright.async_api import async_playwright
     pid = profile(port)
     direct = title_id(port, "Direct Play Film"); conv = title_id(port, "Convert Me Film")
     base = "http://127.0.0.1:%d" % port
     R = {k: [] for k in ("home_cold_row", "home_cold_img", "home_cold_n", "home_cold_kb", "home_warm_row", "home_warm_img",
-                         "home_warm_n", "home_warm_kb", "title_open", "play_direct", "play_convert")}
+                         "home_warm_n", "home_warm_kb", "title_open", "tap_list", "tap_close", "nav_page", "back_home",
+                         "back_scroll_ok", "play_direct", "play_convert")}
     async with async_playwright() as p:
         b = await p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
         for i in range(RUNS):
@@ -140,13 +186,9 @@ async def run_kind(kind, port):
                 R["home_%s_n" % k].append(v["n"]); R["home_%s_kb" % k].append(v["kb"])
             # title window: click the first real card
             await pg.wait_for_timeout(300)
-            t0 = time.perf_counter()   # a plain click (Playwright's own click waits for hover animations to settle)
-            await pg.evaluate("(()=>{const c=[...document.querySelectorAll('.track .card:not(.sk)')].find(e=>{const r=e.getBoundingClientRect();return r.width&&r.top>=0&&r.top<innerHeight-60&&r.left>=0&&r.left<innerWidth-60});c.click()})()")
-            try:
-                await pg.wait_for_selector("#modalWrap.open .md-title", timeout=15000)
-                R["title_open"].append(time.perf_counter() - t0)
-            except Exception:
-                R["title_open"].append(None)
+            R["title_open"].append(await tap(pg, "[...document.querySelectorAll('.track .card:not(.sk)')].find(e=>{const r=e.getBoundingClientRect();return r.width&&r.top>=0&&r.top<innerHeight-60&&r.left>=0&&r.left<innerWidth-60}).click()",
+                                             "document.querySelector('#modalWrap.open .md-title')"))
+            await interactions(pg, R)
             # playback straight from the watch route (what the Play button opens)
             for key, tid in (("play_direct", direct), ("play_convert", conv)):
                 await pg.goto(base + "/#/")
@@ -169,6 +211,7 @@ def med(v):
 def fmt(key, v):
     if v is None: return "n/a"
     if key.endswith("_n"): return "%d" % v
+    if key.endswith("_ok"): return "yes" if v >= 0.5 else "no"
     if key.endswith("_kb"): return "%.0f KB" % v
     return "%.0f ms" % (v * 1000)
 

@@ -388,7 +388,7 @@ fun SearchScreen(layout: Layout, open: (Title) -> Unit, st: SearchState = rememb
             }
             people.isEmpty() -> Text("No people found for “${q.trim()}”.", Modifier.padding(layout.gutter), color = Nimbus.Dim)
             else -> LazyColumn(contentPadding = PaddingValues(horizontal = layout.gutter, vertical = 8.dp)) {
-                items(people) { o ->
+                items(people, key = { it["id"].int() ?: it.hashCode() }) { o ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
                         val id = o["id"].int() ?: return@clickable
                         scope.launch { person = try { app.api?.person(id) } catch (e: Exception) { null } }
