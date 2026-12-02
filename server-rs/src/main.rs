@@ -564,8 +564,18 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
     match resp.body {
         Body::File { path, cache } => send_file(path, cache, range, head, resp.headers).await,
         Body::Bytes(data) => {
-            let (headers, data) = maybe_gzip(resp.status, resp.headers, data, head, &accept_enc, &peer_ip);
-            plain(resp.status, headers, data, head)
+            let status = resp.status;
+            let (headers, data) = if data.len() >= 256 * 1024 && !head {
+                // compressing a few MB takes milliseconds: off the async threads, so other requests aren't held up
+                let h = resp.headers;
+                match tokio::task::spawn_blocking(move || maybe_gzip(status, h, data, head, &accept_enc, &peer_ip)).await {
+                    Ok(x) => x,
+                    Err(_) => return plain_error(500, "Something went wrong on the server.", head),
+                }
+            } else {
+                maybe_gzip(status, resp.headers, data, head, &accept_enc, &peer_ip)
+            };
+            plain(status, headers, data, head)
         }
         Body::Stream(reader) => send_stream(resp.status, resp.headers, reader, head),
     }
@@ -601,19 +611,56 @@ fn maybe_gzip(status: u16, mut headers: Vec<(String, String)>, data: Vec<u8>, he
     if !textual {
         return (headers, data);
     }
-    use std::io::Write;
-    let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(data.len() / 6), flate2::Compression::fast());
-    if enc.write_all(&data).is_err() {
-        return (headers, data);
-    }
-    match enc.finish() {
-        Ok(z) if z.len() < data.len() => {
+    match gzip_cached(&data) {
+        Some(z) => {
             headers.push(("Content-Encoding".into(), "gzip".into()));
             headers.push(("Vary".into(), "Accept-Encoding".into()));
             (headers, z)
         }
-        _ => (headers, data),
+        None => (headers, data),
     }
+}
+
+/// gzip `data`; None when it doesn't get smaller. Big answers (the library, catalogue rows) are asked for again and
+/// again unchanged by phones and other computers, so the compressed copies of the last few are kept: hashing a few MB
+/// is several times cheaper than compressing them again.
+fn gzip_cached(data: &[u8]) -> Option<Vec<u8>> {
+    use std::hash::{BuildHasher, Hash, Hasher};
+    use std::io::Write;
+    const KEEP_FROM: usize = 256 * 1024;
+    type GzCache = std::sync::Mutex<Vec<((u64, usize), Option<Arc<Vec<u8>>>)>>;
+    static CACHE: std::sync::OnceLock<GzCache> = std::sync::OnceLock::new();
+    // keyed per process (random SipHash keys), so nobody can line up two different answers on one entry
+    static KEYS: std::sync::OnceLock<std::collections::hash_map::RandomState> = std::sync::OnceLock::new();
+    let key = if data.len() >= KEEP_FROM {
+        let mut h = KEYS.get_or_init(std::collections::hash_map::RandomState::new).build_hasher();
+        data.hash(&mut h);
+        Some((h.finish(), data.len()))
+    } else {
+        None
+    };
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+    if let Some(k) = key {
+        let c = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, z)) = c.iter().find(|(kk, _)| *kk == k) {
+            return z.as_ref().map(|z| (**z).clone());
+        }
+    }
+    let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(data.len() / 6), flate2::Compression::fast());
+    let z = match enc.write_all(data).ok().and_then(|_| enc.finish().ok()) {
+        Some(z) if z.len() < data.len() => Some(z),
+        _ => None,
+    };
+    if let Some(k) = key {
+        let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if !c.iter().any(|(kk, _)| *kk == k) {
+            if c.len() >= 6 {
+                c.remove(0);
+            }
+            c.push((k, z.as_ref().map(|z| Arc::new(z.clone()))));
+        }
+    }
+    z
 }
 
 /// A body that is produced as we go. A blocking thread reads the source and writes into a 1 MB in-memory pipe; the
@@ -832,6 +879,32 @@ mod tests {
         assert_eq!(parse_range("bytes=0-5000", 1000), Ok(Some((0, 999))));
         assert_eq!(parse_range("bytes=1000-", 1000), Err(()));
         assert_eq!(parse_range("items=0-1", 1000), Ok(None));
+    }
+
+    #[test]
+    fn gzip_cache_keeps_big_answers_apart() {
+        use std::io::Read;
+        let unz = |z: &[u8]| {
+            let mut back = vec![];
+            flate2::read::GzDecoder::new(z).read_to_end(&mut back).unwrap();
+            back
+        };
+        // two big answers that differ in one byte, each asked for twice: every copy decompresses to its own answer
+        let a: Vec<u8> = format!("[{}]", vec!["{\"title\":\"Night Orbit\"}"; 20000].join(",")).into_bytes();
+        let mut b = a.clone();
+        b[100] = b'X';
+        for _ in 0..2 {
+            assert_eq!(unz(&gzip_cached(&a).unwrap()), a);
+            assert_eq!(unz(&gzip_cached(&b).unwrap()), b);
+        }
+        // something that doesn't shrink stays uncompressed, cached or not
+        let noise: Vec<u8> = (0..300_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+        for _ in 0..2 {
+            if let Some(z) = gzip_cached(&noise) {
+                assert!(z.len() < noise.len());
+                assert_eq!(unz(&z), noise);
+            }
+        }
     }
 
     #[test]
