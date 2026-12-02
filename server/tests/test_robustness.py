@@ -11,7 +11,7 @@ Scenarios, each on a fresh copy of a real data folder (owner + profile + some st
 In every case: /api/status answers 200, the process is still alive after a few seconds, no "Traceback" for the
 request paths we hit, and a damaged accounts file never reopens first-run setup (that would let anyone claim owner).
 """
-import json, os, shutil, signal, socket, stat, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import json, os, shutil, signal, socket, stat, subprocess, sys, tempfile, time, urllib.error, urllib.request, urllib.parse
 from pathlib import Path
 
 SRV = Path(os.environ.get("NIMBUS_SRC", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -92,6 +92,9 @@ def make_library(lib):
         p = lib / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(b"x" * n)
 
 
+SEED_TOKEN = SEED_PID = None
+
+
 def seed():
     """A real data folder: the server makes it (owner account, a profile, some state)."""
     base = ROOT / "seed"; (base / "data").mkdir(parents=True); (base / "trash").mkdir()
@@ -102,9 +105,15 @@ def seed():
     st, r = s.req("POST", "/api/auth/setup", {"name": "owner", "password": "correct horse battery", "serverName": "Test"})
     assert st == 200, (st, r)
     tok = r["token"]
-    s.req("POST", "/api/profiles", {"name": "Owner"}, tok)
+    st, pr = s.req("POST", "/api/profiles", {"action": "create", "name": "Owner"}, tok)
+    assert st == 200, (st, pr)
+    st, pl = s.req("GET", "/api/profiles", token=tok)
+    plist = pl.get("profiles", []) if isinstance(pl, dict) else (pl or [])
+    global SEED_TOKEN, SEED_PID
+    SEED_TOKEN, SEED_PID = tok, (plist[0]["id"] if plist else None)
     s.req("GET", "/api/library", token=tok)
-    s.req("POST", "/api/state", {"progress": {"x": 1}}, tok)
+    if SEED_PID:
+        s.req("POST", "/api/state?p=" + urllib.parse.quote(SEED_PID), {"progress": {"x": 1}}, tok)
     time.sleep(1.0)
     s.stop()
     return base, lib
@@ -262,6 +271,36 @@ def main():
     for p in [b / "data"] + list((b / "data").rglob("*")):
         try: os.chmod(str(p), 0o755 if p.is_dir() else 0o644)
         except OSError: pass
+
+    print("== clock jumps (system clock a year behind / ahead of the saved data)")
+    shim = ROOT / "clockshim"
+    shim.mkdir(exist_ok=True)
+    (shim / "sitecustomize.py").write_text(
+        "import os, time\n"
+        "_off = float(os.environ.get('NIMBUS_TEST_CLOCK_OFFSET', '0'))\n"
+        "_t, _tn = time.time, time.time_ns\n"
+        "time.time = lambda: _t() + _off\n"
+        "time.time_ns = lambda: _tn() + int(_off * 1e9)\n")
+    for label, off in (("clock-behind", -365 * 86400), ("clock-ahead", 365 * 86400)):
+        b = copy_seed(seedbase, label)
+        pp = str(shim) + (os.pathsep + os.environ["PYTHONPATH"] if os.environ.get("PYTHONPATH") else "")
+        s = Server(b, lib, extra_env={"PYTHONPATH": pp, "NIMBUS_TEST_CLOCK_OFFSET": str(off)})
+        common(s, label)
+        if s.up:
+            tok = signin(s)
+            check(label + ": owner signs in", bool(tok))
+            if tok:
+                st, _ = s.req("GET", "/api/library", token=tok)
+                check(label + ": library 200", st == 200, st)
+                st, _ = s.req("GET", "/api/profiles", token=tok)
+                check(label + ": profiles answer", st == 200, st)
+            # the device that saved the data keeps saving, or (clock far ahead) is asked to sign in again — never a crash
+            check(label + ": seed profile known", bool(SEED_PID))
+            if SEED_PID:
+                st, r = s.req("POST", "/api/state?p=" + urllib.parse.quote(SEED_PID), {"progress": {"clock": 1}}, SEED_TOKEN)
+                check(label + ": the old device saves or must sign in again", st in (200, 401), (st, r))
+            check(label + ": still running", s.proc.poll() is None, s.text()[-1500:])
+        s.stop()
 
     print("\n%d passed, %d failed" % (ok, bad))
     return bad

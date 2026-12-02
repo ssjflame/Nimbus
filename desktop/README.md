@@ -46,9 +46,9 @@ run on this computer.
 
 `desktop-state.json` in the data folder says (`"server": "python" | "rust" | null`). With the Rust server the app
 shows a one-time note: *"Preview: this computer runs Nimbus on the new Rust core"* and what is missing. The full,
-tested list is `../server-rs/COMPAT.md`; today the Rust server has no Prowlarr search, online subtitles, shrinking,
-tidy/review, backups, bulk delete, linked devices or remote-access setup. On Linux with Python you get everything
-the Mac app's server does.
+tested list is `../server-rs/COMPAT.md`: the Rust server now answers every route the Python server has (183/183),
+with a few deliberate, stricter security differences listed there. On Linux with Python you get the same server
+the Mac app runs.
 
 ### Connecting to another device (client mode)
 
@@ -92,7 +92,7 @@ holds a system sleep lock: `SetThreadExecutionState` on Windows, a `systemd-inhi
 (without `systemd-inhibit` Nimbus leaves sleep alone). The display is never kept on. It is wired with one
 `awake::start(..)` call in `main.rs` and shares no state with the rest of the app. The settings UI is the server's own
 page (`server/static/awake.js`), shown when `window.NimbusApp.native` / `.desktop` is set or `window.__TAURI__` exists.
-With the Rust core (`server-rs`) `/api/awake` is not ported yet, so the lock is never held there.
+The Rust core (`server-rs`) answers `/api/awake` too (in `presence.rs`), so the lock works with either core.
 
 ## Connecting from anywhere
 
