@@ -20,11 +20,16 @@ data class SaveTarget(val id: String, val name: String, val here: Boolean, val f
 
 data class SaveTargets(val targets: List<SaveTarget>, val default: String)
 
-suspend fun NimbusApi.prowlarrAccess(): ProwlarrAccess = try {
-    val o = get("/api/prowlarr/config")
-    ProwlarrAccess(true, o["configured"].bool())
-} catch (e: ApiException) {
-    ProwlarrAccess(false, false, if (e.code == 403 || e.code == 401) null else e.message)
+suspend fun NimbusApi.prowlarrAccess(): ProwlarrAccess {
+    (memo.fresh("prowlarrAccess") as? ProwlarrAccess)?.let { return it }     // asked on every title page: remember it for a few minutes
+    val a = try {
+        val o = get("/api/prowlarr/config")
+        ProwlarrAccess(true, o["configured"].bool())
+    } catch (e: ApiException) {
+        ProwlarrAccess(false, false, if (e.code == 403 || e.code == 401) null else e.message)
+    }
+    if (a.message == null) memo.put("prowlarrAccess", a)                    // don't remember a network error
+    return a
 }
 
 private fun showRef(t: Title): String = "id=${enc(t.id)}" + (t.tmdbId?.let { "&tmdb=$it" } ?: "")

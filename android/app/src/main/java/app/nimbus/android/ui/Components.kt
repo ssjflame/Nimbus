@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -142,6 +143,10 @@ fun TitleCard(t: Title, width: Dp, rank: Int? = null, progress: Float? = null, p
     val api = app().api
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
+    val pressed by src.collectIsPressedAsState()
+    // warm the title's details the moment a finger lands on the card or the remote's focus reaches it, so its page opens filled in
+    val warm = focused || pressed
+    LaunchedEffect(warm, t.id) { if (warm) api?.prefetchDetails(t.type, t.tmdbId) }
     val usePoster = poster && t.poster != null
     val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }     // the details page grows out of this card
     Column((if (fill) Modifier.fillMaxWidth() else Modifier.width(width)).scale(if (focused) 1.06f else 1f)) {
@@ -185,6 +190,28 @@ fun RowSection(row: MediaRow, cardWidth: Dp, gutter: Dp, progressOf: (Title) -> 
                 TitleCard(t, cardWidth, rank = if (row.top10) i + 1 else null, progress = progressOf(t)) { onOpen(t) }
             }
         }
+    }
+}
+
+/** Grey cards in the shape of the grid that is about to arrive, so nothing jumps when it does. */
+@Composable
+fun SkeletonGrid(columns: Int, gutter: Dp, poster: Boolean, rows: Int = 3) {
+    Column(Modifier.fillMaxWidth().padding(start = gutter, end = gutter, top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        repeat(rows) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(columns.coerceAtLeast(1)) {
+                    Box(Modifier.weight(1f).aspectRatio(if (poster) 2f / 3f else 16f / 9f).clip(RoundedCornerShape(8.dp)).background(Nimbus.SurfaceHigh).shimmer())
+                }
+            }
+        }
+    }
+}
+
+/** Grey lines in the shape of a list that is loading. */
+@Composable
+fun SkeletonList(rows: Int = 4) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        repeat(rows) { Box(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(12.dp)).background(Nimbus.SurfaceHigh).shimmer()) }
     }
 }
 

@@ -2,6 +2,9 @@ package app.nimbus.android.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -198,7 +201,31 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
         val o = it.obj() ?: return@mapNotNull null
         Person(o["id"].int() ?: return@mapNotNull null, o.s("name") ?: return@mapNotNull null, o.s("photo"), o.s("knownFor") ?: "")
     }
-    suspend fun details(type: String, tmdbId: Int): JsonObject = get("/api/catalog/details?type=${enc(type)}&id=$tmdbId")
+    /** Title details, kept for 10 minutes so reopening a title (or one prefetched on focus/press) draws at once.
+     *  Two callers asking for the same title at the same time share one request. */
+    suspend fun details(type: String, tmdbId: Int): JsonObject {
+        val k = "$type:$tmdbId"
+        detailsCache.fresh(k)?.let { return it }
+        val d = synchronized(detailsInFlight) {
+            detailsInFlight.getOrPut(k) { prefetchScope.async { get("/api/catalog/details?type=${enc(type)}&id=$tmdbId") } }
+        }
+        try { return d.await().also { detailsCache.put(k, it) } }
+        finally { synchronized(detailsInFlight) { if (detailsInFlight[k] === d) detailsInFlight.remove(k) } }
+    }
+    /** What `details` would return right now without waiting, if it's cached. */
+    fun cachedDetails(type: String, tmdbId: Int?): JsonObject? = tmdbId?.let { detailsCache.fresh("$type:$it") }
+    /** Fire-and-forget warm-up when a card is focused or pressed; at most two run at once and failures are ignored. */
+    fun prefetchDetails(type: String, tmdbId: Int?) {
+        val id = tmdbId ?: return
+        if (detailsCache.fresh("$type:$id") != null) return
+        prefetchScope.launch { prefetchGate.withPermit { try { details(type, id) } catch (_: Exception) {} } }
+    }
+    private val detailsCache = TtlCache<JsonObject>(64, 10 * 60_000L)
+    private val detailsInFlight = HashMap<String, kotlinx.coroutines.Deferred<JsonObject>>()
+    private val prefetchScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private val prefetchGate = kotlinx.coroutines.sync.Semaphore(2)
+    /** Small per-server memo for answers that rarely change (e.g. whether Prowlarr search is allowed). */
+    val memo = TtlCache<Any>(16, 5 * 60_000L)
     suspend fun state(profile: String): JsonObject = get("/api/state?p=${enc(profile)}")
     suspend fun listAction(profile: String, body: JsonObject): JsonObject = post("/api/lists?p=${enc(profile)}", body)
     suspend fun rate(profile: String, id: String, rating: Int?): JsonObject =
@@ -302,4 +329,14 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
     companion object {
         fun payload(e: JsonElement?): JsonObject = e.obj() ?: JsonObject(emptyMap())
     }
+}
+
+/** A tiny LRU with a time-to-live; thread-safe. */
+class TtlCache<V>(private val max: Int, private val ttlMs: Long) {
+    private val map = object : LinkedHashMap<String, Pair<Long, V>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, V>>?) = size > max
+    }
+    @Synchronized fun fresh(k: String): V? = map[k]?.let { (at, v) -> if (System.currentTimeMillis() - at < ttlMs) v else { map.remove(k); null } }
+    @Synchronized fun put(k: String, v: V) { map[k] = System.currentTimeMillis() to v }
+    @Synchronized fun clear() = map.clear()
 }
