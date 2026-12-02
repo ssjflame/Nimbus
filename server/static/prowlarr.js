@@ -412,8 +412,10 @@ window.NimbusProwlarr = (() => {
       <span class="md-newep-ic">${window.NimbusIcons ? NimbusIcons.icon("download", { size: 18 }) : I.down}</span>
       <div class="md-newep-txt"><b>${esc(head)}</b><span>${esc(info.label || "")}${esc(extra)}${info.next?.airDate ? ` · next ${esc(epCode(info.next))} on ${esc(niceDate(info.next.airDate))}` : ""}</span></div>
       ${onHost() ? `<button type="button" class="btn btn-accent md-newep-go">${I.search}<span>Find episodes</span></button>` : ""}
+      ${onHost() && window.NimbusSeries && total > 1 ? `<button type="button" class="btn md-newep-all">${window.NimbusIcons ? NimbusIcons.icon("layers", { size: 18 }) || NimbusIcons.icon("download", { size: 18 }) : ""}<span>Complete the series</span></button>` : ""}
     </div>`);
     ban.querySelector(".md-newep-go")?.addEventListener("click", (e) => openFinder(t, "episodes", e.currentTarget));
+    ban.querySelector(".md-newep-all")?.addEventListener("click", (e) => window.NimbusSeries?.open(t, e.currentTarget));
     body.prepend(ban);
   }
 
