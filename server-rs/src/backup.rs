@@ -173,7 +173,7 @@ pub fn read_backup(blob: &[u8]) -> Result<Parsed, String> {
     if z.len() > MAX_MEMBERS {
         return Err("Too many files in that backup".into());
     }
-    if !z.file_names().any(|n| n == "nimbus-backup.json") {
+    if z.by_name("nimbus-backup.json").is_err() {
         return Err("That isn't a Nimbus backup (no nimbus-backup.json inside)".into());
     }
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
@@ -183,7 +183,10 @@ pub fn read_backup(blob: &[u8]) -> Result<Parsed, String> {
             Ok(f) => f,
             Err(_) => return Err("That isn't a Nimbus backup (not a zip file)".into()),
         };
-        let name = f.name().to_string();
+        let name = match f.name() {
+            Ok(n) => n.to_string(),
+            Err(_) => return Err("That isn't a Nimbus backup (not a zip file)".into()),
+        };
         if f.is_dir() {
             continue;
         }

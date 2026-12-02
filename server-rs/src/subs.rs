@@ -693,7 +693,7 @@ pub fn decode_sub(data: &[u8]) -> String {
 fn pick_from_zip(data: &[u8], ctx: &Map<String, Value>) -> Result<(String, String), String> {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(data)).map_err(|_| "File is not a zip file".to_string())?;
     let mut names: Vec<String> = (0..z.len())
-        .filter_map(|i| z.by_index_raw(i).ok().map(|f| f.name().to_string()))
+        .filter_map(|i| z.by_index_raw(i).ok().and_then(|f| f.name().ok().map(|n| n.to_string())))
         .filter(|n| {
             let l = n.to_lowercase();
             (l.ends_with(".srt") || l.ends_with(".vtt")) && !n.starts_with("__MACOSX")

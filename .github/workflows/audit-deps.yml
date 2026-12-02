@@ -17,20 +17,16 @@ jobs:
   cargo-audit:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
       # server-rs/Cargo.lock is the workspace lock: it covers the server and p2p-client (helpers + Android library).
-      # Ignored on purpose: the zip 2.x advisories are all about ZipArchive::extract / ZipStreamReader / AES entries.
-      # Nimbus never extracts to disk, never uses the stream reader and builds without AES - it reads named entries
-      # into memory (backup.rs, subs.rs). Remove these when zip is upgraded to 9.x.
       - name: server-rs and p2p-client (locked versions)
         working-directory: server-rs
-        run: >
-          cargo audit
-          --ignore RUSTSEC-2026-0545 --ignore RUSTSEC-2026-0369 --ignore RUSTSEC-2026-0548
-          --ignore RUSTSEC-2026-0368 --ignore RUSTSEC-2026-0367 --ignore RUSTSEC-2026-0429
+        run: cargo audit
       # The desktop app has no committed lock file yet: audit the versions a build would pick today.
       - name: Desktop app (versions resolved now)
         if: always()

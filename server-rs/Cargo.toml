@@ -31,7 +31,7 @@ regex = "1"
 fancy-regex = "0.13"
 sha1 = "0.10"
 ureq = { version = "2", default-features = false, features = ["tls"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # gzip for big JSON answers to clients on other devices (already in the tree through zip)
 flate2 = "1"
 # remote access (remote.rs): the HTTPS listener and its self-signed certificate
