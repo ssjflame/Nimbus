@@ -81,6 +81,7 @@ dependencies {
     implementation("androidx.window:window:1.3.0")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("com.google.android.gms:play-services-auth:21.3.0")   // Google Drive from the phone (Storage): Google's sign-in sheet, no client secret
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1")   // converted streams (Quality menu) are HLS
     implementation("androidx.media3:media3-ui:1.5.1")

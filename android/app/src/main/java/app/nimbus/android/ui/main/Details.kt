@@ -17,6 +17,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
+import app.nimbus.android.ui.storage.CopyToSheet
+import app.nimbus.android.ui.storage.canUseStorage
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -86,6 +88,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     var canFind by remember(t0.id) { mutableStateOf(false) }                             // the server says who may search Prowlarr
     var find by remember(t0.id) { mutableStateOf(false) }
     var manage by remember(t0.id) { mutableStateOf(false) }                            // Manage: fix match, edit, episodes, shrink, delete (LibraryManage.kt)
+    var copying by remember(t0.id) { mutableStateOf(false) }                           // Copy or move to Google Drive / a drive (ui/storage/CloudStorage.kt)
     val libPerms = rememberLibPerms()
     // linked devices: the same film on several devices ("versions"), which one plays, and hiding a linked title
     val versions = remember(t.id, t.versions) { if (t.isShow) emptyList() else t.versions.filter { it.online } }
@@ -224,6 +227,8 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 if (t0.id.startsWith("linked:") || t.id.startsWith("linked:")) IconAction(Icons.Outlined.VisibilityOff, "Hide") { hideAsk = true }      // a title from a linked device: hide it from my library
                 if (canFind) IconAction(Icons.Filled.Search, "Find") { find = true }
                 if (libPerms?.let { it.editLibrary || it.convert || it.delete } == true && !LocalTv.current && t.videoFiles().isNotEmpty() && !t.id.startsWith("linked:")) IconAction(Icons.Outlined.Tune, "Manage") { manage = true }
+                if (canUseStorage(app.session.current.standalone, app.session.current.role) && !LocalTv.current && t.videoFiles().isNotEmpty() && !t.id.startsWith("linked:"))
+                    IconAction(Icons.Outlined.CloudUpload, "Copy or move") { copying = true }
                 // the title's trailer, played inside Nimbus (YouTube's embedded player; the YouTube app when it can't be embedded)
                 extra?.s("trailer")?.let { yt ->
                     IconAction(Icons.Outlined.Movie, "Trailer") { TrailerActivity.start(ctx, yt) }
@@ -383,6 +388,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
 
     askDownload?.let { items -> DownloadConfirmSheet(t.title, t.id, t.isShow, api?.abs(t.wide), items) { askDownload = null } }
     if (manage) libPerms?.let { p -> TitleManageSheet(t, p, onDismiss = { manage = false }) { data.reload++ } }
+    if (copying) CopyToSheet(t, onDismiss = { copying = false }) { data.reload++ }
     if (find) ProwlarrScreen(t, owned = playable != null || t.episodes.isNotEmpty(), onRequested = { requested = it }) { find = false }
 
     if (rate) ModalBottomSheet(onDismissRequest = { rate = false }, containerColor = Nimbus.Surface) {
