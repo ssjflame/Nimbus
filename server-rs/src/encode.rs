@@ -3059,6 +3059,9 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
         Ok(b) => b,
         Err(e) => return Some(Resp::error(400, &e)),
     };
+    if c.path == "/api/encode/defaults" {
+        return Some(pj(set_track_defaults(&body)));
+    }
     if !body.is_object() {
         return Some(Resp::error(400, &format!("'{}' object has no attribute 'get'", match body { Value::Array(_) => "list", Value::String(_) => "str", Value::Bool(_) => "bool", Value::Number(_) => "int", _ => "NoneType" })));
     }

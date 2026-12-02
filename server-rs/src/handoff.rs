@@ -181,6 +181,11 @@ pub fn migrate(acc: &Accounts) {
         return;
     }
     let devs = acc.all_devices();
+    if devs.is_empty() {
+        // like handoff.py, which only migrates once a device exists: the first device (this computer, made with the
+        // owner account) keeps every profile, devices paired after it start empty
+        return;
+    }
     let mut s = st();
     if s.d().get("v").and_then(|v| v.as_i64()) == Some(2) {
         return;
