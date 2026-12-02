@@ -145,6 +145,10 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
         "devices" -> SubPage("Devices", back) { Spacer(Modifier.height(8.dp)); Box(Modifier.padding(horizontal = 16.dp)) { DevicesCard() } }
         "appearance" -> AppearancePage(back)
         "playback", "advanced" -> PlaybackPage(back)
+        "audiolang" -> AudioLanguagePage(back)
+        "recs" -> RecsSettingsPage(back)
+        "hidden" -> HiddenTitlesPage(back)
+        "activity" -> ActivityPage(back)
         "downloads" -> DownloadsPage(back)
         "account" -> AccountPage(back)
         "profile" -> ProfileEditPage(back)
@@ -207,6 +211,15 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
             }
             Group("Playback") {
                 Item(Icons.Outlined.Tune, "Playback & subtitles", "Quality, upscaling, autoplay and subtitle style on this device") { page = "playback" }
+                Hairline()
+                Item(Icons.Outlined.Language, "Audio language", "Which language plays first, for your profile") { page = "audiolang" }
+            }
+            Group("Watching") {
+                Item(Icons.Outlined.AutoAwesome, "Recommendations", "Allowed rows per movie/show, wild cards, genres to skip") { page = "recs" }
+                if (!s.standalone) {
+                    Hairline(); Item(Icons.Outlined.VisibilityOff, "Hidden from my library", "Titles from linked devices you hid") { page = "hidden" }
+                    if (admin) { Hairline(); Item(Icons.Outlined.History, "Activity", "What people watched, downloaded, added and asked for") { page = "activity" } }
+                }
             }
             Group("Appearance") {
                 Item(Icons.Outlined.Palette, "Appearance") { page = "appearance" }
@@ -606,6 +619,8 @@ internal fun settingsIndex(standalone: Boolean, admin: Boolean): List<SettingEnt
         SettingEntry("Swipe for brightness and volume", pb, "playback", Icons.Outlined.Tune, "gestures swipe brightness volume"),
         SettingEntry("Subtitle size and position", pb, "playback", Icons.Outlined.Tune, "subtitles subs captions size position background bigger smaller on by default"),
         SettingEntry("Reset this device's settings", pb, "playback", Icons.Filled.Refresh, "reset defaults"),
+        SettingEntry("Audio language", "Playback", "audiolang", Icons.Outlined.Language, "audio language dub dubbed original japanese english anime subtitles foreign"),
+        SettingEntry("Recommendations", "Watching", "recs", Icons.Outlined.AutoAwesome, "recommendations allowed rows per movie show own titles per row wild cards freshness maturity anime never recommend genres taste reset"),
         SettingEntry("Accent colour and background", ap, "appearance", Icons.Outlined.Palette, "theme colour color accent background navy graphite black dark"),
         SettingEntry("Grid columns and tiles", ap, "appearance", Icons.Outlined.Palette, "grid columns posters wide artwork layout"),
         SettingEntry("Reduce motion", ap, "appearance", Icons.Outlined.Palette, "animations motion effects"),
@@ -624,6 +639,7 @@ internal fun settingsIndex(standalone: Boolean, admin: Boolean): List<SettingEnt
         list += SettingEntry("Servers", "Sharing & remote", "servers", Icons.Outlined.Devices, "servers switch server add server remove join")
         list += SettingEntry("Manage the library", "Library", "managelib", Icons.Outlined.Devices, "library review unmatched match tidy upload shrink convert encode compress delete remove files")
         list += SettingEntry("Sign-in security", "You", "security", Icons.Outlined.Lock, "two factor 2fa authenticator totp recovery codes sign ins security password")
+        list += SettingEntry("Hidden from my library", "Watching", "hidden", Icons.Outlined.VisibilityOff, "hidden hide restore linked devices unhide")
         if (admin) {
             list += SettingEntry("People", "People & devices", "people", Icons.Outlined.Person, "people users invite roles admin member owner permissions pin")
             list += SettingEntry("All devices", "People & devices", "alldevices", Icons.Outlined.Devices, "limits device limits kids device allowed profiles")
@@ -633,6 +649,7 @@ internal fun settingsIndex(standalone: Boolean, admin: Boolean): List<SettingEnt
             list += SettingEntry("Prowlarr & VPN", "Downloads", "dlsetup", Icons.Outlined.Download, "prowlarr indexers torrent vpn protonvpn search api key")
             list += SettingEntry("Server status", "This server", "serverstatus", Icons.Outlined.Devices, "diagnostics status version release rust python core ffmpeg tmdb connected selfcheck")
             list += SettingEntry("Backups", "This server", "backups", Icons.Outlined.Download, "backup export import restore")
+            list += SettingEntry("Activity", "Watching", "activity", Icons.Outlined.History, "activity history watched downloaded added requested log")
         }
     }
     return list
