@@ -134,8 +134,10 @@ def _roots():
 
 
 def _paths_out(b, roots):
+    # whole path components only: "/x/server" must not match inside "/x/server-rs/..." (the recording would then
+    # replay as "<new root>-rs/..." wherever the reference's folder moved, e.g. compat/oracle after python-free)
     for tok, path in sorted(roots.items(), key=lambda kv: -len(kv[1])):
-        b = b.replace(path.encode(), ("{{%s}}" % tok).encode())
+        b = re.sub(re.escape(path.encode()) + rb"(?![^/\\\"'\s&?#)\],}])", ("{{%s}}" % tok).encode(), b)
     return b
 
 
