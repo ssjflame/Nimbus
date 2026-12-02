@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import QuartzCore
+import Combine
 
 struct MediaTrack: Identifiable, Hashable {
     let id: Int            // mpv track id
@@ -161,6 +162,9 @@ final class PlayerModel: ObservableObject {
     var onClose: (() -> Void)?
 
     private var mpv: MPVController?
+    /// Live AI upscaling (Upscaler.swift): GPU shaders in mpv, this device's Settings, switchable in the Quality menu.
+    let upscaler: Upscaler
+    private var upscalerWatch: AnyCancellable?
     private var hideTimer: Timer?
     private var progressTimer: Timer?
     private var markerTask: Task<Void, Never>?
@@ -195,6 +199,7 @@ final class PlayerModel: ObservableObject {
         self.request = request
         self.bridge = bridge
         self.audioPrefs = request.audioPrefs
+        self.upscaler = Upscaler(settings: request.upscale, animated: request.animated)
         // Connected to another server: start at that server's default for where this Mac is (home Wi-Fi / away).
         if let q = ClientMode.shared.defaultQuality { self.streamQuality = q }
         // Settings → Playback → "Quality on this device" wins. On this Mac's own library the file plays from disk, so
@@ -220,6 +225,10 @@ final class PlayerModel: ObservableObject {
             player.onProperty = { [weak self] name, value in self?.propertyChanged(name, value) }
             player.onEvent = { [weak self] event in self?.handle(event) }
             mpv = player
+            upscaler.onNotice = { [weak self] text in self?.showOSD(text) }
+            // The badges and the Quality menu redraw when upscaling turns on/off.
+            upscalerWatch = upscaler.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+            upscaler.attach(player)
             player.set("volume", double: volume)
             subMargin = targetSubMargin()
             player.set("sub-margin-y", String(subMargin))
@@ -255,6 +264,7 @@ final class PlayerModel: ObservableObject {
         mediaInfoAudio = [:]
         hdrLabel = nil
         sourceResLabel = nil
+        upscaler.newFile()
         externalSubOffsets = [:]
         styledTrack = nil
         assHeader = nil
@@ -1713,7 +1723,7 @@ final class PlayerModel: ObservableObject {
     var qualityBadge: String {
         let res = sourceResLabel ?? "Original"
         let live = isConverting ? (streamQuality == .auto ? autoStep : streamQuality).label : res
-        return streamQuality == .auto ? "Auto · \(live)" : live
+        return (streamQuality == .auto ? "Auto · \(live)" : live) + upscaler.badgeSuffix
     }
 
     /// The mpv track of a variant: by its exact bandwidth, else by rank (both lists highest first), else master order.
@@ -1800,6 +1810,7 @@ final class PlayerModel: ObservableObject {
         loadTask?.cancel()
         barsTask?.cancel()
         BarDetector.cancelAll()
+        upscaler.detach()
         mpv?.shutdown()
         mpv = nil
         bridge?.sendClosed(titleId: request.titleId, lastItem: item)

@@ -68,3 +68,11 @@ targets:
           cp -R "$SRC/static" "$DST/static"
           find "$DST" \( -name "__pycache__" -o -name ".DS_Store" \) -prune -exec rm -rf {} +
           echo "Bundled Nimbus server into $DST"
+          # Live upscaling shaders for the player (../shaders/upscale, see its README for sources and licences).
+          SH="${PROJECT_DIR}/../shaders/upscale"
+          SHDST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/shaders/upscale"
+          if [ -d "$SH" ]; then
+            rm -rf "$SHDST"; mkdir -p "$SHDST"
+            cp "$SH"/*.glsl "$SH"/*.hook "$SH"/presets.json "$SH"/LICENSE.* "$SH"/README.md "$SHDST/"
+            echo "Bundled upscaling shaders into $SHDST"
+          fi

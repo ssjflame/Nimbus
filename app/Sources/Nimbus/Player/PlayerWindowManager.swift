@@ -47,6 +47,10 @@ final class PlayerWindowManager: NSObject {
         model?.applyAudioSettings()
     }
 
+    func applyUpscale(_ settings: [String: Any]) {
+        model?.upscaler.update(settings: settings)
+    }
+
     /// Called by the main window when it enters/leaves full screen.
     func fullScreenChanged(_ on: Bool) {
         model?.isFullScreen = on

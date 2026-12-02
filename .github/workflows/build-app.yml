@@ -86,6 +86,7 @@ jobs:
           SRV=build/Build/Products/Release/Nimbus.app/Contents/Resources/server
           for f in ../server/*.py; do test -f "$SRV/$(basename "$f")" || { echo "::error::$(basename "$f") wasn't bundled"; exit 1; }; done
           test -f "$SRV/static/index.html" || { echo "::error::static/ wasn't bundled"; exit 1; }
+          test -f "$SRV/../shaders/upscale/presets.json" || { echo "::error::upscaling shaders weren't bundled"; exit 1; }
           TMP=$(mktemp -d)
           (cd "$SRV" && NIMBUS_DATA_DIR="$TMP/data" NIMBUS_CONFIG="$TMP/config.json" PORT=8765 python3 server.py --no-browser > "$TMP/log.txt" 2>&1 &)
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:8765/api/status > "$TMP/status.json" && break; sleep 1; done

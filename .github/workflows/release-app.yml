@@ -66,6 +66,7 @@ jobs:
           APP=build/Build/Products/Release/Nimbus.app
           test -f "$APP/Contents/Resources/server/server.py" || { echo "::error::server wasn't bundled"; exit 1; }
           test ! -e "$APP/Contents/Resources/server/config.json" || { echo "::error::config.json must never ship"; exit 1; }
+          test -f "$APP/Contents/Resources/shaders/upscale/presets.json" || echo "::warning::upscaling shaders weren't bundled (the player hides upscaling)"
           test ! -e "$APP/Contents/Resources/server/data" || { echo "::error::data/ must never ship"; exit 1; }
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist"
 
