@@ -82,6 +82,7 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
     private suspend fun call(req: Request): JsonObject = withContext(Dispatchers.IO) {
         try {
             client.newCall(req).execute().use { res ->
+                ConnHealth.ok(baseUrl)      // the server answered (even an error status means it's reachable)
                 val text = res.body?.string() ?: ""
                 val o = try { Http.json.parseToJsonElement(text).obj() } catch (e: Exception) { null }
                 if (!res.isSuccessful) {
@@ -98,8 +99,10 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
         } catch (e: ApiException) {
             throw e
         } catch (e: javax.net.ssl.SSLException) {
+            ConnHealth.fail(baseUrl)
             throw ApiException(-2, e.cause?.message ?: "Couldn't make a secure connection to the server")
         } catch (e: java.io.IOException) {
+            if (e.message != "Canceled") ConnHealth.fail(baseUrl)      // a call we cancelled ourselves isn't a network problem
             throw ApiException(-1, "Can't reach the server. Check that it's on and you're on the same network")
         }
     }

@@ -1,5 +1,7 @@
 package app.nimbus.android.ui.main
 
+import app.nimbus.android.data.ConnHealth
+import app.nimbus.android.ui.FirstPaint
 import app.nimbus.android.data.HomeCache
 import kotlinx.coroutines.async
 
@@ -102,7 +104,6 @@ class BrowseData {
     var error by mutableStateOf<String?>(null)
     var version by mutableStateOf(0)        // bumped when synced state (progress, lists, ratings) changes
     var reload by mutableStateOf(0)         // bumped by "Try again": loads the library and rows again
-    var offline by mutableStateOf(false)    // the server didn't answer last time
     val search = SearchState()
     val recs = RecsState()
     fun owned(t: Title): Title? = if (t.videoPath != null || t.episodes.isNotEmpty()) t else library.firstOrNull { it.tmdbId != null && it.tmdbId == t.tmdbId && it.type == t.type }
@@ -168,12 +169,11 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
         // a sign-in that the server no longer accepts goes back to the sign-in screen; an unreachable server keeps what is
         // already on screen and offers "Try again"
         libQ.await().onSuccess { o ->
-            data.library = api.libraryFrom(o); data.offline = false
+            data.library = api.libraryFrom(o)
             launch(kotlinx.coroutines.Dispatchers.IO) { HomeCache.save(ctx, server, pid, "library", o) }
         }.onFailure { e ->
             if (e is ApiException) {
                 if (e.code == 401) { rowsQ.cancel(); app.session.signOut(); return@LaunchedEffect }
-                if (e.code < 0) data.offline = true
             }
         }
         rowsQ.await().onSuccess { o ->
@@ -183,6 +183,23 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
             if (e is ApiException && e.code == 401) { app.session.signOut(); return@LaunchedEffect }
             if (data.rows == null) data.rows = emptyList()
             data.error = e.message
+        }
+    }
+    // first real content on screen (cached or fresh rows, or an error to show): the launch screen can go
+    LaunchedEffect(data.rows, data.error) { if (data.rows != null || data.error != null) FirstPaint.ready = true }
+    // reachability follows what really happens to requests on the address in use (ConnHealth), not one failed call
+    val health = ConnHealth.status.collectAsState().value
+    // while requests are failing, check again quietly (a light auth/state call after trying every address); once the
+    // server answers, the screen refreshes by itself
+    LaunchedEffect(health != ConnHealth.Status.Ok) {
+        if (health == ConnHealth.Status.Ok) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(if (ConnHealth.status.value == ConnHealth.Status.Down) 10_000 else 3_000)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try { app.reconnect() } catch (e: Exception) { }
+                try { app.api?.authState() } catch (e: Exception) { }
+            }
+            if (ConnHealth.status.value == ConnHealth.Status.Ok) { data.reload++; break }
         }
     }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -209,7 +226,7 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
             }
             ApprovalHost()
             SaveTo.title?.let { t -> SaveToListDialog(t, data) { SaveTo.title = null } }      // "Save to…" (list picker)
-            if (data.offline && tab != Tab.Downloads) OfflineBanner(session.serverName, Modifier.align(androidx.compose.ui.Alignment.TopCenter), retry)
+            if (health == ConnHealth.Status.Down && tab != Tab.Downloads) OfflineBanner(session.serverName, Modifier.align(androidx.compose.ui.Alignment.TopCenter), retry)
         }
     }
 
