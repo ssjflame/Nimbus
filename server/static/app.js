@@ -377,14 +377,29 @@ async function loadLibrary() {
 }
 /* redraw the page you're on with fresh data without losing your place: same scroll position (waiting for rows that
    are still filling in) and every row stays on the card it was showing */
+const rowKey = (r) => r.dataset.row || (r.querySelector(".row-title")?.firstChild?.textContent || "").trim();
+const pageRows = () => $$("#app section.row").filter((r) => !r.classList.contains("skeleton") && rowKey(r));
 async function redrawInPlace() {
   const y = pageY();
   const rows = new Map();
-  $$("#app section.row[data-row]").forEach((r) => { if (typeof r._pos === "function") rows.set(r.dataset.row, r._pos()); });
+  pageRows().forEach((r) => { if (typeof r._pos === "function") rows.set(rowKey(r), r._pos()); });
+  // the row nearest the top of the screen stays exactly where it is on screen, even if something above it changed height
+  const top = pageRows().find((r) => r.getBoundingClientRect().bottom > 80);
+  const anchorKey = top ? rowKey(top) : null, anchorAt = top ? top.getBoundingClientRect().top : 0;   // its place on screen (same while pinned)
   renderedHash = null;
   await renderPage(location.hash || "#/");
-  restoreScroll(y);
-  if (rows.size) $$("#app section.row[data-row]").forEach((r) => { const i = rows.get(r.dataset.row); if (i && typeof r._goto === "function") r._goto(i); });
+  restoreScroll(y, anchorKey ? () => {
+    const r = pageRows().find((x) => rowKey(x) === anchorKey);
+    return r ? Math.max(0, r.getBoundingClientRect().top + pageY() - anchorAt) : null;   // page position that puts it back there
+  } : null);
+  if (rows.size) {   // rows that arrive a little later (catalogue rows) are put back too
+    const done = new Set(), t0 = performance.now();
+    const put = () => {
+      pageRows().forEach((r) => { const k = rowKey(r), i = rows.get(k); if (i && !done.has(k) && typeof r._goto === "function") { done.add(k); r._goto(i); } });
+      if (done.size < rows.size && performance.now() - t0 < 3000) setTimeout(put, 200);
+    };
+    put();
+  }
 }
 /* redraw the current page with fresher data, keeping the scroll position; waits while a window or the player is open */
 function redrawWhenIdle() {
@@ -2912,8 +2927,9 @@ const keepable = (hash) => /^(#?\/?$|#\/(shows|movies|new|mylist|browse|person)(
 /* scroll back to y, waiting (up to 6 s) for rows that are still filling in to make the page tall enough; gives up as
    soon as you scroll or tap yourself, so it never fights you */
 let RESTORE_GEN = 0;
-function restoreScroll(y) {
+function restoreScroll(y, anchor) {   // anchor(): where the page should be now (follows a row whose position moved), or null
   if (!(y > 0)) return jumpTo(0);
+  const want = () => { const a = anchor ? anchor() : null; return a != null ? a : y; };
   const gen = ++RESTORE_GEN, t0 = performance.now();
   let you = false;
   const mine = () => { you = true; };
@@ -2925,12 +2941,13 @@ function restoreScroll(y) {
   const stop = () => { evs.forEach((e) => removeEventListener(e, mine, { capture: true })); try { ro?.disconnect(); } catch {} ro = null; };
   const tick = () => {
     if (you || gen !== RESTORE_GEN) return stop();
-    if (LOCK_Y != null) { LOCK_Y = y; document.body.style.top = -y + "px"; return stop(); }   // pinned behind a window: unlock puts it back
-    jumpTo(y);
-    if (Math.abs(scrollY - y) <= 2 || performance.now() - t0 >= 6000) return stop();
+    const w = want();
+    if (LOCK_Y != null) { LOCK_Y = w; document.body.style.top = -w + "px"; return stop(); }   // pinned behind a window: unlock puts it back
+    jumpTo(w);
+    if ((Math.abs(scrollY - w) <= 2 && (!anchor || performance.now() - t0 > 600)) || performance.now() - t0 >= 6000) return stop();
     setTimeout(tick, 80);
   };
-  try { ro = new ResizeObserver(() => { if (!you && gen === RESTORE_GEN && Math.abs(scrollY - y) > 2) jumpTo(y); }); ro.observe(document.body); } catch {}
+  try { ro = new ResizeObserver(() => { if (you || gen !== RESTORE_GEN) return; const w = want(); if (Math.abs(scrollY - w) > 2) jumpTo(w); }); ro.observe(document.body); } catch {}
   tick();
 }
 /* browser Back/Forward: the app puts the scroll back itself (rows load after the page is drawn, and WebKit restored a
