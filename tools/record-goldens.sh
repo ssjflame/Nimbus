@@ -4,9 +4,12 @@
 #   tools/record-goldens.sh              # every converted suite
 #   tools/record-goldens.sh misc_diff    # one
 # Each suite is recorded, then replayed against the Python server itself (fakebin/python-as-rust) as a check.
+# Record in the environment CI replays in: a suite without "# needs: ffmpeg" must be recorded with no ffmpeg on the
+# machine (the answers say whether ffmpeg exists). Not recorded on purpose: encode_diff and subs_online_diff (their
+# answers are measured by ffmpeg, and CI takes ffmpeg from a moving nightly build) and play_diff (stream processes).
 set -euo pipefail
 cd "$(dirname "$0")/../server-rs/compat"
-SUITES=(${@:-misc_diff awake_diff handoff_diff img_diff keyshare_diff markers_diff rest_diff subs_diff subs_online_diff encode_diff})
+SUITES=(${@:-misc_diff awake_diff handoff_diff img_diff keyshare_diff markers_diff rest_diff subs_diff})
 export NIMBUS_SERVER_BIN="$PWD/fakebin/python-as-rust"
 for s in "${SUITES[@]}"; do
   rm -f goldens/"$s".*.json.gz
