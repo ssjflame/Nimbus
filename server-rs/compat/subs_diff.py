@@ -4,6 +4,7 @@ and the saved sub_offsets.json / sub_scales.json must match.
 
     NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 subs_diff.py"""
 import json, os, shutil, socket, subprocess, sys, time, urllib.request, urllib.parse, urllib.error
+import oracle   # the 'py' side: the Python server, or its recorded answers (NIMBUS_ORACLE)
 from pathlib import Path
 Q = Path(__file__).resolve().parent
 W = Q / "env" / "subsdiff"
@@ -29,7 +30,7 @@ for name in ("py", "rs"):
     p = port()
     env = dict(os.environ, PORT=str(p), NIMBUS_LIBRARY=str(lib), NIMBUS_DATA_DIR=str(d / "data"), NIMBUS_CONFIG=str(d / "config.json"),
                TMDB_BASE="http://127.0.0.1:1/3", NIMBUS_P2P="0", PATH=os.environ.get("NIMBUS_NO_FFMPEG_PATH", os.environ["PATH"]))
-    cmd = [str(Path(BIN).resolve())] if name == "rs" else [PY, str(SRV / "server.py"), "--no-browser"]
+    cmd = [str(Path(BIN).resolve())] if name == "rs" else (oracle.py_cmd(SRV / "server.py", PY) if name == "py" else [PY, str(SRV / "server.py"), "--no-browser"])
     servers[name] = (subprocess.Popen(cmd, cwd=str(d), env=env, stdout=open(d / "server.log", "w"), stderr=subprocess.STDOUT), p, d)
 def call(name, method, path, body=None, headers=None):
     data = json.dumps(body).encode() if body is not None else None

@@ -13,8 +13,11 @@
 #   3. Bundles: the Mac app and the desktop apps copy the web app only, no .py files.
 #   4. CI: the Python-only workflow and the "bundled Python server starts" checks go; suites find the oracle.
 #   5. The Python launch scripts (start.command, nimbus.sh, ...) go.
+#   6. Android CI drops its Python-fallback integration run (the full run already talks to the Rust core).
+#   7. Differential suites that have recorded answers (server-rs/compat/goldens, see oracle.py) stop starting the
+#      Python reference and only replay; the rest still start the frozen oracle.
 # What it leaves for a person (see the checklist): deleting the Python launch code in the Mac and desktop apps,
-# moving the web app to web/, the old-folder migration, turning oracle suites into recorded answers.
+# moving the web app to web/, recording the remaining oracle suites.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 [ -f server/server.py ] || { echo "server/server.py is not here: already Python-free?"; exit 1; }
@@ -99,7 +102,19 @@ s = io.open(wf, encoding="utf-8").read()
 s = re.sub(r'          run_once python python\n(?:          grep -q .*nimbus-python.*\n)+', '', s)
 io.open(wf, "w", encoding="utf-8").write(s)
 wf = ".github/workflows/build-android.yml"
-edit(wf, [("python3 server/server.py --no-browser", "python3 server-rs/compat/oracle/server.py --no-browser")])
+s = io.open(wf, encoding="utf-8").read()
+s, n1 = re.subn(r"          # the Python fallback, for its own integration run below\n(?:          .*\n)+?(?=\n)", "", s)
+s, n2 = re.subn(r"      - name: Integration tests against the Python fallback.*?\n\n(?=      - name: )", "", s, flags=re.S)
+assert n1 == 1 and n2 == 1, ("android workflow changed", n1, n2)
+io.open(wf, "w", encoding="utf-8").write(s)
+# 7. suites with recorded answers only replay (the live-Python line goes, the NIMBUS_ORACLE=replay line stays)
+import glob
+for f in glob.glob("server-rs/compat/suites/*.sh"):
+    s = io.open(f, encoding="utf-8").read()
+    replayed = set(re.findall(r"^NIMBUS_ORACLE=replay python3 (\S+)", s, flags=re.M))
+    for script in replayed:
+        s = re.sub(r"^python3 %s\n" % re.escape(script), "", s, flags=re.M)
+    io.open(f, "w", encoding="utf-8").write(s)
 PY
 git rm -q -f --ignore-unmatch .github/workflows/test-server.yml
 

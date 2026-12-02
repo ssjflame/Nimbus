@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stand-in for nimbus-server that runs the Python server: lets a diff suite compare a recording (NIMBUS_ORACLE=replay)
+# with the Python server itself, to check the recording reproduces it.
+here="$(cd "$(dirname "$0")/../../.." && pwd)"
+dir="${NIMBUS_SERVER_DIR:-$here/server}"
+[ -f "$dir/server.py" ] || dir="$here/server-rs/compat/oracle"   # after Python left the apps (tools/python-free.sh)
+exec "${QA_PY:-python3}" "$dir/server.py" --no-browser
