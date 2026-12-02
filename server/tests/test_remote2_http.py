@@ -54,7 +54,7 @@ try:
     if not lan:
         print("  SKIP mapping checks: this machine has no private LAN address")
     else:
-        j = wait(lambda: (lambda s: s if s["auto"].get("state") == "mapped" else None)(req("GET", "/api/remote/status")[1]))
+        j = wait(lambda: (lambda s: s if s["auto"].get("state") == "mapped" and any(u["kind"] == "public" for u in s["urls"]) else None)(req("GET", "/api/remote/status")[1]))
         check("router configured automatically (NAT-PMP)", j and j["auto"]["state"] == "mapped" and j["auto"]["method"] == "NAT-PMP", j and j["auto"])
         check("router holds TCP mapping for the HTTPS port", gw.maps.get(TPORT, (0,))[0] == TPORT, gw.maps)
         check("public address learned from the router, no lookup", j["publicIp"] == "203.0.114.7" and j["publicHost"] == "")
