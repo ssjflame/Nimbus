@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.nimbus.android.data.ApiException
+import app.nimbus.android.data.KeyVault
 import app.nimbus.android.data.Row as MediaRow
 import app.nimbus.android.data.Title
 import app.nimbus.android.ui.Wordmark
@@ -157,9 +158,9 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
         }
         // API keys this server shares with this person's devices (owner / chosen admins): kept for "Nimbus on this phone"
         if (!session.standalone) launch(kotlinx.coroutines.Dispatchers.IO) {
-            val before = app.nimbus.android.data.KeyVault.get(ctx, "tmdb_api_key")
-            app.nimbus.android.data.KeyVault.sync(ctx, api, server)
-            if (before.isEmpty() && app.nimbus.android.data.KeyVault.get(ctx, "tmdb_api_key").isNotEmpty() && app.local.tmdbKey.isEmpty() && app.local.configured) app.rescanLocal()
+            val before = KeyVault.get(ctx, "tmdb_api_key")
+            KeyVault.sync(ctx, api, server)
+            if (before.isEmpty() && KeyVault.get(ctx, "tmdb_api_key").isNotEmpty() && app.local.tmdbKey.isEmpty() && app.local.configured) app.rescanLocal()
         }
         // both asked for at once (they used to go one after the other)
         val libQ = async { try { Result.success(api.libraryJson()) } catch (e: Exception) { Result.failure(e) } }
