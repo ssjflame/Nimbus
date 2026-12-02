@@ -508,7 +508,7 @@ fun SetupLocal(onBack: () -> Unit) {
     Header("Set up Nimbus on this device", "Choose the folders your films and shows are in. Everything stays on this device.", onBack)
     folders.forEach { f ->
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(Nimbus.Surface).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(app.local.folderName(f), Modifier.weight(1f).padding(vertical = 14.dp), color = Nimbus.Text, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(app.local.folderName(f), Modifier.weight(1f).padding(vertical = 14.dp), color = Nimbus.Text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             TextButton(onClick = { app.local.removeFolder(f); folders = app.local.folders }) { Text("Remove", color = Nimbus.Dim) }
         }
     }

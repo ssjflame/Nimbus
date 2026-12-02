@@ -294,7 +294,7 @@ private fun Hero(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
             if (t0.logo != null) AsyncImage(model = api?.abs(t0.logo), contentDescription = t0.title, contentScale = ContentScale.Fit, modifier = Modifier.height(72.dp).widthIn(max = 260.dp))
             else Text(t0.title, color = Color.White, style = MaterialTheme.typography.displaySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = if (layout.compact) TextAlign.Center else TextAlign.Start)
             Spacer(Modifier.height(8.dp))
-            Text(listOfNotNull(t0.genres.take(2).joinToString(" · ").ifBlank { null }, t0.year?.toString()).joinToString("  ·  "), color = Nimbus.Dim, fontSize = 13.sp, maxLines = 1)
+            Text(listOfNotNull(t0.genres.take(2).joinToString(" · ").ifBlank { null }, t0.year?.toString()).joinToString("  ·  "), color = Nimbus.Dim, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Spacer(Modifier.height(12.dp))
             Row(Modifier.then(if (layout.compact) Modifier.fillMaxWidth() else Modifier.width(360.dp)), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 WideButton(if (playable != null) "Play" else "Details", if (playable != null) Icons.Filled.PlayArrow else Icons.Outlined.Info, true, Modifier.weight(1f).tvHomeFocus().tvLeftToRail().onFocusChanged { if (it.isFocused) onFocus() }) { if (playable != null) playTitle(ctx, app, t, playable) else open(t0) }

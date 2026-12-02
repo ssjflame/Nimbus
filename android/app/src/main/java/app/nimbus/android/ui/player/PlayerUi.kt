@@ -270,7 +270,7 @@ private fun QualityButton(text: String, modifier: Modifier = Modifier, onClick: 
             .padding(horizontal = z.barPadH.dp, vertical = z.barPadV.dp).semantics { contentDescription = "Quality: $text" }.testTag("Quality"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, Modifier.border(1.5.dp, c.copy(alpha = 0.85f), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 2.dp), color = c, fontSize = z.barText.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(text, Modifier.widthIn(max = 170.dp).border(1.5.dp, c.copy(alpha = 0.85f), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 2.dp), color = c, fontSize = z.barText.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)  // "Auto · 720p · ✦ Upscaled" never pushes the other buttons off
     }
 }
 
@@ -279,7 +279,7 @@ private fun SheetRow(text: String, selected: Boolean, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (focused) Color(0x33FFFFFF) else Color.Transparent).clickable(interactionSource = src, indication = null, onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, Modifier.weight(1f), color = if (selected) Color.White else Nimbus.Dim, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text, Modifier.weight(1f), color = if (selected) Color.White else Nimbus.Dim, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (selected) Icon(Icons.Filled.Check, null, tint = Nimbus.Sky, modifier = Modifier.size(20.dp))
     }
 }
@@ -408,7 +408,7 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                         BarButton(Icons.Filled.Forward10, "Forward ${ui.seekStep} seconds", true) { act.seekBy(ui.seekStep); poke++ }
                         Text(clock(pos) + "  /  " + clock(ui.duration), Modifier.padding(start = 8.dp), color = Color.White, fontSize = z.time.sp, maxLines = 1)
                         Spacer(Modifier.weight(1f))
-                        val icons = cfg.screenWidthDp < 900       // a phone on its side has no room for words
+                        val icons = cfg.screenWidthDp < (if (ui.episodes.size > 1 && ui.hasNext) 1040 else 900) || cfg.fontScale > 1.15f      // a phone on its side has no room for words (all six labels need ~1040dp)
                         // series: Next episode is always the last button, Episodes just before it
                         BarButton(Icons.Outlined.AspectRatio, if (ui.fill) "Fill" else "Fit", icons, key = "Fit") { act.setFill(!ui.fill); poke++ }
                         QualityButton(quality) { sheet = "more" }
@@ -445,7 +445,7 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
             val upright = ui.videoBottom > 0 && ui.tabletopTop == 0
             val menu = RoundedCornerShape(14.dp)
             Column(
-                (if (sheet != "eps") Modifier.align(Alignment.BottomEnd).safeDrawingPadding().tvPad(end = 30, bottom = 23).padding(end = z.edge.dp, start = z.edge.dp, bottom = if (upright) 12.dp else (z.barPadV * 2 + 76).dp, top = 12.dp)
+                (if (sheet != "eps") Modifier.align(Alignment.BottomEnd).safeDrawingPadding().tvPad(end = 30, bottom = 23).padding(end = z.edge.dp, start = z.edge.dp, bottom = if (upright) 12.dp else (z.barPadV * 2 + 76).dp, top = if (upright) 12.dp else 76.dp)  /* never covers the title or its own quality badge at the top */
                     .width(if (sheet == "audio") 240.dp else 280.dp).heightIn(max = (cfg.screenHeightDp * 0.7f).dp).clip(menu).background(Color(0xF7151920)).border(1.dp, Color(0x1FFFFFFF), menu)
                 // phone held upright: a bottom sheet of modest height instead of a side panel
                 else if (upright) Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = (cfg.screenHeightDp * 0.55f).dp)
@@ -510,7 +510,7 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                             val steps = ui.qualities.filter { !it.direct && it.id != "auto" }
                             // all of these switch at the next few seconds of video without stopping (one adaptive stream)
                             if (steps.isNotEmpty()) {
-                                SheetRow("Auto  ·  never waits to load", ui.qualityId == "auto") { if (ui.qualityId != "auto") act.setQuality("auto"); sheet = "" }
+                                SheetRow("Auto  ·  adapts to your connection", ui.qualityId == "auto") { if (ui.qualityId != "auto") act.setQuality("auto"); sheet = "" }
                                 SheetRow("Highest available", ui.qualityId == "highest") { if (ui.qualityId != "highest") act.setQuality("highest"); sheet = "" }
                                 steps.forEach { q -> SheetRow((if (q.id == "saver") "Data saver" else q.label) + (if (q.detail.isNotBlank()) "  ·  " + q.detail else ""), ui.qualityId == q.id) { if (ui.qualityId != q.id) act.setQuality(q.id); sheet = "" } }
                             } else Text("This file can't be converted here.", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Nimbus.Faint, fontSize = 11.sp)

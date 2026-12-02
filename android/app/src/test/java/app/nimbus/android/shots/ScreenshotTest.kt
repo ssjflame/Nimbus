@@ -207,4 +207,33 @@ class ScreenshotTest {
         }, noActions) }
     }
     @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_18_setup_local() = shot("phone_18_setup_on_this_device") { Onboarding(null, startAt = 3) { } }
+
+    // ---- stress: the folded phone's narrow outer screen, large system text, long real-world names
+    @Composable private fun BigText(scale: Float, content: @Composable () -> Unit) {
+        val d = androidx.compose.ui.platform.LocalDensity.current
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, scale)) { content() }
+    }
+    private fun longTitle(): Title {
+        val raw = title(0, show = true, mine = true).replace("\"title\":\"Glass Harbour\"", "\"title\":\"The Extraordinary Adventures of Adèle Blanc-Sec and the Mummies of Paris\"")
+        return Title.from(Json.parseToJsonElement(raw).obj()!!)!!
+    }
+    @Test @Config(qualifiers = "w344dp-h882dp-420dpi") fun stress_01_outer_you_big_text() {
+        app.session.update { it.copy(serverName = "Albert-Stefan's MacBook Pro (Living room)", userName = "albert.stefan.barbu") }
+        shot("stress_01_outer_you_big_text") { BigText(1.5f) { SettingsScreen(data(), phone) { } } }
+    }
+    @Test @Config(qualifiers = "w344dp-h882dp-420dpi") fun stress_02_outer_home_big_text() = shot("stress_02_outer_home_big_text") {
+        BigText(1.3f) { MainShell(WindowSizeClass.calculateFromSize(DpSize(344.dp, 882.dp))) }
+    }
+    @Test @Config(qualifiers = "w344dp-h882dp-420dpi") fun stress_03_outer_long_title() = shot("stress_03_outer_long_title") {
+        BigText(1.3f) { DetailScreen(longTitle(), data(), phone) { } }
+    }
+    @Test @Config(qualifiers = "w882dp-h344dp-land-420dpi") fun stress_04_outer_player_series() = shot("stress_04_outer_player_series") {
+        FakeVideo { PlayerOverlay(playerState.apply {
+            title = "The Extraordinary Adventures of Adèle Blanc-Sec"; episodes = titles(0..0, true)[0].episodes; currentPath = episodes[2].videoPath ?: ""
+            qualities = listOf(QualityOption("1080p", "1080p", "6.2 Mbit/s", false), QualityOption("720p", "720p", "3.1 Mbit/s", false)); qualityId = "auto"; sourceHeight = 720; playingHeight = 720
+        }, noActions) }
+    }
+    @Test @Config(qualifiers = "w915dp-h412dp-land-420dpi") fun stress_05_player_series_labels() = shot("stress_05_player_series_labels") {
+        FakeVideo { PlayerOverlay(playerState.apply { episodes = titles(0..0, true)[0].episodes; currentPath = episodes[2].videoPath ?: "" }, noActions) }
+    }
 }
