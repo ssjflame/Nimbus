@@ -25,6 +25,7 @@
     if (c.mode === "client") {
       const el = h(`<section class="set-card acct-set dev-card" id="thisDevice"><h3>This device</h3>
         <p class="hint">This Mac is showing <b>${esc(c.server || "another server")}</b>'s library${c.url ? ` at <span class="dev-url">${esc(c.url)}</span>` : ""}.${c.pinned ? " The secure connection is locked to that server." : ""}</p>
+        ${c.via === "anywhere" ? `<p class="hint dev-via"><b>${esc(c.label || "Connected · Anywhere")}</b> — you're away from that device's network, so Nimbus is going through its encrypted remote connection. It switches back by itself when you're home.</p>` : ""}
         <label class="dev-row"><input type="checkbox" class="dev-also"${app().alsoServe ? " checked" : ""}><span><b>Also use this Mac as a server</b><small>Keeps this Mac's own library running in the background for other devices.</small></span></label>
         <div class="dev-actions">
           <button type="button" class="acct-ghost sm dev-switch">Switch server</button>

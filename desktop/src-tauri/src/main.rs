@@ -2,6 +2,7 @@
 //! running beside it, a tray icon, and mpv for playback. Architecture and limits: ../README.md.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod anywhere;
 mod awake;
 mod player;
 mod rules;
@@ -37,11 +38,24 @@ struct Link {
     urls: Vec<String>,
     name: String,
     id: String,
+    /// The server's remote-access id and relay (from the pairing link or its /api/auth/state): the way in from
+    /// anywhere when none of `url` / `urls` answers. Empty when the server doesn't offer it.
+    p2p: String,
+    relay: String,
+}
+
+/// The address the window is using right now for the connected server: one of its own addresses, or the local
+/// end of the remote-access tunnel.
+#[derive(Clone, PartialEq)]
+struct Active {
+    base: String,
+    tunnel: bool,
 }
 
 struct Inner {
     server: Option<server::Running>,
     link: Option<Link>,
+    active: Option<Active>,
     also_serve: bool,
     player_stop: Arc<AtomicBool>,
 }
@@ -59,13 +73,14 @@ fn load_prefs(data: &Path) -> (Option<Link>, bool) {
     let link = v.get("link").and_then(|l| {
         let url = rules::server_base(l.get("url")?.as_str()?)?;
         let urls = l.get("urls").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).filter_map(rules::server_base).collect()).unwrap_or_default();
-        Some(Link { url, urls, name: l.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(), id: l.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string() })
+        let s = |k: &str| l.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        Some(Link { url, urls, name: s("name"), id: s("id"), p2p: rules::clean_p2p_id(&s("p2p")), relay: s("relay") })
     });
     (link, v.get("alsoServe").and_then(|x| x.as_bool()).unwrap_or(false))
 }
 
 fn save_prefs(data: &Path, inner: &Inner) {
-    let link = inner.link.as_ref().map(|l| json!({"url": l.url, "urls": l.urls, "name": l.name, "id": l.id}));
+    let link = inner.link.as_ref().map(|l| json!({"url": l.url, "urls": l.urls, "name": l.name, "id": l.id, "p2p": l.p2p, "relay": l.relay}));
     let text = serde_json::to_string_pretty(&json!({"link": link, "alsoServe": inner.also_serve})).unwrap_or_default();
     let tmp = data.join("desktop.json.tmp");
     if std::fs::write(&tmp, text).is_ok() {
@@ -84,6 +99,9 @@ fn trusted(inner: &Inner) -> Vec<String> {
         Some(l) => {
             t.push(l.url.clone());
             t.extend(l.urls.iter().cloned());
+            if let Some(a) = &inner.active {
+                t.push(a.base.clone());
+            }
         }
         None => t.extend(local_origin(inner)),
     }
@@ -96,7 +114,16 @@ fn device_name() -> String {
 
 fn state_json(shared: &Shared, inner: &Inner) -> Value {
     let client = match &inner.link {
-        Some(l) => json!({"mode": "client", "server": if l.name.is_empty() { l.url.clone() } else { l.name.clone() }, "url": l.url, "pinned": false}),
+        Some(l) => {
+            let tunnel = inner.active.as_ref().map(|a| a.tunnel).unwrap_or(false);
+            json!({
+                "mode": "client", "server": if l.name.is_empty() { l.url.clone() } else { l.name.clone() },
+                "url": inner.active.as_ref().map(|a| a.base.clone()).unwrap_or_else(|| l.url.clone()), "pinned": false,
+                "via": if tunnel { "anywhere" } else { "home" },
+                "label": if tunnel { "Connected · Anywhere" } else { "Connected" },
+                "anywhere": !l.p2p.is_empty(),
+            })
+        }
         None => json!({"mode": "server"}),
     };
     json!({
@@ -166,38 +193,86 @@ fn write_state_file(shared: &Shared, inner: &Inner) {
     let _ = std::fs::write(shared.data.join("desktop-state.json"), v.to_string());
 }
 
-/// Connect this app to another Nimbus device. Only addresses that answer `/api/ping` like a Nimbus server are saved.
-fn connect(shared: &Shared, window: &WebviewWindow, candidates: Vec<String>, hash: &str) -> Value {
-    let hash = if hash.starts_with("#/") && hash.len() < 300 && !hash.chars().any(|c| c.is_control()) { hash } else { "#/signin" };
-    let mut found: Option<(String, String)> = None;
-    for base in &candidates {
-        if let Some(body) = http_get(&format!("{}/api/ping", base), None) {
-            if let Ok(v) = serde_json::from_str::<Value>(&body) {
-                if let Some(id) = v.get("id").and_then(|x| x.as_str()) {
-                    found = Some((base.clone(), id.to_string()));
-                    break;
-                }
-            }
+/// Copy this app's sign-in for the connected server from one of its origins to another (e.g. from its home
+/// address to the tunnel's `http://127.0.0.1:<port>`), so switching between them never asks to sign in again.
+fn carry_token(window: &WebviewWindow, from: &str, to: &str) {
+    if from == to || token_for(window, to).is_some() {
+        return;
+    }
+    let (Some(t), Ok(u)) = (token_for(window, from), tauri::Url::parse(to)) else { return };
+    let Some(host) = u.host_str().map(|h| h.to_string()) else { return };
+    let c = tauri::webview::Cookie::build(("nimbus_token".to_string(), t)).domain(host).path("/").http_only(true).build();
+    let _ = window.set_cookie(c);
+}
+
+/// The way to the server right now: the first of its addresses that answers, else the remote-access tunnel.
+fn resolve(link: &Link, direct_wait: Duration) -> Option<Active> {
+    let mut cands: Vec<String> = vec![link.url.clone()];
+    for u in &link.urls {
+        if !cands.contains(u) {
+            cands.push(u.clone());
         }
     }
-    let (base, id) = match found {
+    cands.retain(|c| !c.starts_with("http://127.0.0.1:47")); // an old tunnel address is never a home address
+    if let Some((base, _)) = anywhere::probe(&cands, &link.id, direct_wait) {
+        return Some(Active { base, tunnel: false });
+    }
+    if link.p2p.is_empty() {
+        return None;
+    }
+    let base = anywhere::open(&link.p2p, &link.relay).ok()?;
+    let id = anywhere::ping_id(&base, Duration::from_secs(10))?;
+    if !link.id.is_empty() && id != link.id {
+        return None;
+    }
+    Some(Active { base, tunnel: true })
+}
+
+/// Connect this app to another Nimbus device. Every address is tried at once and only one that answers
+/// `/api/ping` like a Nimbus server is used; when none does and the server has a remote-access id (`p2p`, from
+/// its pairing link), the app goes through the tunnel instead.
+fn connect(shared: &Shared, window: &WebviewWindow, candidates: Vec<String>, hash: &str, p2p: &str) -> Value {
+    let hash = if hash.starts_with("#/") && hash.len() < 300 && !hash.chars().any(|c| c.is_control()) { hash } else { "#/signin" };
+    let p2p = rules::clean_p2p_id(p2p);
+    let mut found: Option<(Active, String)> = anywhere::probe(&candidates, "", Duration::from_secs(5)).map(|(base, id)| (Active { base, tunnel: false }, id));
+    let mut tunnel_err = String::new();
+    if found.is_none() && !p2p.is_empty() {
+        match anywhere::open(&p2p, "") {
+            Ok(base) => match anywhere::ping_id(&base, Duration::from_secs(10)) {
+                Some(id) => found = Some((Active { base, tunnel: true }, id)),
+                None => tunnel_err = "The connection opened but the server didn't answer.".into(),
+            },
+            Err(e) => tunnel_err = e,
+        }
+    }
+    let (active, id) = match found {
         Some(f) => f,
         None => {
             let https = candidates.iter().any(|c| c.starts_with("https://"));
-            let why = if https {
-                "Couldn't reach that device. This version can't yet connect to a device that uses its own security certificate (port forwarding); use its home Wi-Fi or Tailscale address for now."
+            let why = if !p2p.is_empty() {
+                format!("Couldn't reach that device from here. Check that Nimbus is open on it and that it's online. ({})", tunnel_err)
+            } else if https {
+                "Couldn't reach that device. This version can't yet connect to a device that uses its own security certificate (port forwarding); use its home Wi-Fi or Tailscale address for now.".to_string()
             } else {
-                "Couldn't reach that device. Check the address, that Nimbus is open there, and that \"home Wi-Fi\" is switched on in its Remote access settings."
+                "Couldn't reach that device. Check the address, that Nimbus is open there, and that \"home Wi-Fi\" is switched on in its Remote access settings.".to_string()
             };
             return json!({"ok": false, "error": why, "event": "nimbus:connect-failed", "detail": {"message": why}});
         }
     };
-    let name = http_get(&format!("{}/api/auth/state", base), None)
-        .and_then(|b| serde_json::from_str::<Value>(&b).ok())
-        .and_then(|v| v.get("server").and_then(|s| s.get("name")).and_then(|n| n.as_str()).map(|s| s.to_string()))
-        .unwrap_or_default();
+    let base = active.base.clone();
+    let state_v = http_get(&format!("{}/api/auth/state", base), None).and_then(|b| serde_json::from_str::<Value>(&b).ok());
+    let name = state_v.as_ref().and_then(|v| v.get("server").and_then(|s| s.get("name")).and_then(|n| n.as_str()).map(|s| s.to_string())).unwrap_or_default();
+    let (p2p, relay) = match anywhere::learn(&base) {
+        Some((id, relay)) => (id, relay),
+        None => (p2p, String::new()),
+    };
+    if !active.tunnel {
+        anywhere::close(); // a tunnel to a previous server is no longer needed
+    }
     let mut inner = shared.inner.lock().unwrap();
-    inner.link = Some(Link { url: base.clone(), urls: candidates, name, id });
+    let url = if active.tunnel { candidates.first().cloned().unwrap_or_else(|| base.clone()) } else { base.clone() };
+    inner.link = Some(Link { url, urls: candidates, name, id, p2p, relay });
+    inner.active = Some(active);
     save_prefs(&shared.data, &inner);
     if !inner.also_serve {
         stop_local_server(shared, &mut inner);
@@ -207,6 +282,80 @@ fn connect(shared: &Shared, window: &WebviewWindow, candidates: Vec<String>, has
     drop(inner);
     go(window, &format!("{}/{}", base, hash));
     json!({"ok": true, "state": state})
+}
+
+/// Move the window to another way into the same server (home address <-> tunnel), keeping the page and sign-in.
+fn switch_to(shared: &Shared, window: &WebviewWindow, link_id: &str, new: Active) {
+    let old = {
+        let mut inner = shared.inner.lock().unwrap();
+        match &inner.link {
+            Some(l) if l.id == link_id => {}
+            _ => return, // connected somewhere else meanwhile
+        }
+        if inner.active.as_ref() == Some(&new) {
+            return;
+        }
+        let old = inner.active.replace(new.clone());
+        write_state_file(shared, &inner);
+        old
+    };
+    let page = window.url().ok();
+    if let Some(o) = &old {
+        carry_token(window, &o.base, &new.base);
+    } else if let Some(p) = page.as_ref().and_then(|u| rules::origin_of(u.as_str())) {
+        carry_token(window, &p, &new.base);
+    }
+    let frag = page.as_ref().and_then(|u| u.fragment().map(|f| f.to_string())).filter(|f| f.starts_with('/')).unwrap_or_else(|| "/".into());
+    server::log(&shared.data, &format!("connection: now {} ({})", new.base, if new.tunnel { "anywhere" } else { "home address" }));
+    go(window, &format!("{}/#{}", new.base, frag));
+}
+
+/// Every 15 s while connected to another device: if the current way in stopped answering, find another (a home
+/// address, else the tunnel); while on the tunnel, go back to a home address as soon as one answers. The tunnel
+/// itself is left running, so a film already playing through it carries on.
+fn watch_connection(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut fails = 0u32;
+        loop {
+            std::thread::sleep(Duration::from_secs(15));
+            let Some(window) = app.get_webview_window("main") else { continue };
+            let shared = app.state::<Shared>();
+            let (link, active) = {
+                let inner = shared.inner.lock().unwrap();
+                (inner.link.clone(), inner.active.clone())
+            };
+            let Some(link) = link else {
+                fails = 0;
+                continue;
+            };
+            match &active {
+                Some(a) if !a.tunnel => {
+                    if anywhere::ping_id(&a.base, Duration::from_secs(4)).is_some() {
+                        fails = 0;
+                        continue;
+                    }
+                    fails += 1;
+                    if fails < 2 {
+                        continue;
+                    }
+                }
+                Some(a) => {
+                    let mut cands = vec![link.url.clone()];
+                    cands.extend(link.urls.iter().cloned());
+                    cands.retain(|c| *c != a.base);
+                    if let Some((base, _)) = anywhere::probe(&cands, &link.id, Duration::from_secs(2)) {
+                        switch_to(&shared, &window, &link.id, Active { base, tunnel: false });
+                    }
+                    continue;
+                }
+                None => {}
+            }
+            if let Some(new) = resolve(&link, Duration::from_secs(3)) {
+                fails = 0;
+                switch_to(&shared, &window, &link.id, new);
+            }
+        }
+    });
 }
 
 /// Back to this computer's own library.
@@ -219,7 +368,9 @@ fn disconnect(shared: &Shared, window: &WebviewWindow, sign_out: bool) -> Value 
         }
     }
     inner.link = None;
+    inner.active = None;
     save_prefs(&shared.data, &inner);
+    anywhere::close();
     let up = ensure_local_server(shared, &mut inner);
     write_state_file(shared, &inner);
     let state = state_json(shared, &inner);
@@ -259,7 +410,8 @@ fn play(app: &AppHandle, shared: &Shared, window: &WebviewWindow, page: &str, ms
         let mut inner = shared.inner.lock().unwrap();
         inner.player_stop.store(true, Ordering::SeqCst); // close a player that is still open
         inner.player_stop = Arc::new(AtomicBool::new(false));
-        (trusted(&inner), inner.link.clone(), inner.player_stop.clone())
+        let base = inner.active.as_ref().map(|a| a.base.clone()).or_else(|| inner.link.as_ref().map(|l| l.url.clone()));
+        (trusted(&inner), base, inner.player_stop.clone())
     };
     let origin = rules::origin_of(page).unwrap_or_default();
     for it in req.items.iter_mut() {
@@ -274,8 +426,8 @@ fn play(app: &AppHandle, shared: &Shared, window: &WebviewWindow, page: &str, ms
     if req.items.iter().any(|it| !player::playable_url(&it.url, &trusted_now)) {
         return json!({"ok": false, "error": "That address isn't part of this Nimbus library"});
     }
-    if let Some(l) = &link {
-        req.token = token_for(window, &l.url);
+    if let Some(base) = &link {
+        req.token = token_for(window, base);
     }
     if let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) {
         req.geometry = Some((size.width, size.height, pos.x, pos.y));
@@ -355,12 +507,12 @@ fn bridge(app: AppHandle, window: WebviewWindow, msg: Value) -> Value {
             if c.is_empty() {
                 return json!({"ok": false, "error": "That doesn't look like an address", "event": "nimbus:connect-failed"});
             }
-            connect(shared, &window, c, &text("hash"))
+            connect(shared, &window, c, &text("hash"), &text("p2p"))
         }
         "pairLink" => match rules::parse_pair_link(&text("link")) {
             Some(p) => {
                 let hash = if p.code.len() == 6 { format!("#/pair?c={}", p.code) } else { "#/signin".to_string() };
-                connect(shared, &window, p.urls, &hash)
+                connect(shared, &window, p.urls, &hash, &p.p2p)
             }
             None => json!({"ok": false, "error": "That isn't a Nimbus pairing link", "event": "nimbus:connect-failed"}),
         },
@@ -406,7 +558,7 @@ fn handle_args(app: &AppHandle, args: &[String]) {
         if let (Some(p), Some(w)) = (rules::parse_pair_link(link), app.get_webview_window("main")) {
             let shared = app.state::<Shared>();
             let hash = if p.code.len() == 6 { format!("#/pair?c={}", p.code) } else { "#/signin".to_string() };
-            let r = connect(&shared, &w, p.urls, &hash);
+            let r = connect(&shared, &w, p.urls, &hash, &p.p2p);
             if r.get("ok").and_then(|x| x.as_bool()) != Some(true) {
                 let why = r.get("error").and_then(|x| x.as_str()).unwrap_or("Couldn't connect").to_string();
                 eval(&w, format!("window.__nimbusDesktopToast&&window.__nimbusDesktopToast({},null,null)", rules::js_str(&why)));
@@ -503,16 +655,23 @@ fn main() {
                 data,
                 resources,
                 tray: AtomicBool::new(false),
-                inner: Mutex::new(Inner { server: None, link, also_serve, player_stop: Arc::new(AtomicBool::new(false)) }),
+                inner: Mutex::new(Inner { server: None, link, active: None, also_serve, player_stop: Arc::new(AtomicBool::new(false)) }),
             };
             let (script, target) = {
                 let mut inner = shared.inner.lock().unwrap();
                 if inner.link.is_none() || inner.also_serve {
                     ensure_local_server(&shared, &mut inner);
                 }
+                // a saved connection: its home address when one answers, else the tunnel (from anywhere)
+                if let Some(l) = inner.link.clone() {
+                    inner.active = resolve(&l, Duration::from_millis(2500));
+                    if inner.active.is_none() {
+                        server::log(&shared.data, "connection: the connected device didn't answer at startup; trying again every 15 s");
+                    }
+                }
                 write_state_file(&shared, &inner);
                 let target = match &inner.link {
-                    Some(l) => Some(format!("{}/", l.url)),
+                    Some(l) => Some(format!("{}/", inner.active.as_ref().map(|a| a.base.clone()).unwrap_or_else(|| l.url.clone()))),
                     None => local_origin(&inner).map(|o| format!("{}/", o)),
                 };
                 (init_script(&shared, &inner), target)
@@ -567,6 +726,7 @@ fn main() {
                 std::thread::sleep(Duration::from_secs(2));
                 handle_args(&h3, &startup_args);
             });
+            watch_connection(handle.clone());
             check_updates(handle, false);
             Ok(())
         })

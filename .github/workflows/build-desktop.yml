@@ -58,6 +58,12 @@ jobs:
           cp target/release/nimbus-server ../desktop/src-tauri/bin/nimbus-server
           chmod +x ../desktop/src-tauri/bin/nimbus-server
 
+      - name: Build the remote-access helper (the Python server's way in from anywhere)
+        run: |
+          cd server-rs && cargo build --release -p nimbus-p2p --bin nimbus-p2p-gateway
+          cp target/release/nimbus-p2p-gateway ../desktop/src-tauri/bin/nimbus-p2p-gateway
+          chmod +x ../desktop/src-tauri/bin/nimbus-p2p-gateway
+
       - name: Tauri CLI
         run: |
           curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash || true
@@ -175,6 +181,13 @@ jobs:
         run: |
           cd server-rs && cargo build --release 2>&1 | tail -n 80
           cp target/release/nimbus-server.exe ../desktop/src-tauri/bin/nimbus-server.exe
+
+      - name: Build the remote-access helper
+        continue-on-error: true
+        shell: bash
+        run: |
+          cd server-rs && cargo build --release -p nimbus-p2p --bin nimbus-p2p-gateway 2>&1 | tail -n 40
+          cp target/release/nimbus-p2p-gateway.exe ../desktop/src-tauri/bin/nimbus-p2p-gateway.exe
 
       - name: Note when the server is missing
         if: steps.server.outcome != 'success'

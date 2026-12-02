@@ -74,7 +74,7 @@ normal web sign-in; the token stays in the web view's cookie store. Works with n
   build records the SHA-256 in `bin/mpv/README.txt`). Pin a specific official build before calling this stable.
   On Linux mpv is not bundled, not even in the AppImage.
 - **Self-signed HTTPS servers (port forwarding) cannot be connected to** — neither WebView2 nor WebKitGTK is told
-  to pin the certificate yet. Home Wi-Fi and Tailscale addresses work.
+  to pin the certificate yet. Home Wi-Fi and Tailscale addresses work. Away from home that rarely matters: see *Connecting from anywhere*.
 - **The token is in the web view's cookie store, not the OS keyring** (Credential Manager / libsecret).
 - **No Wi-Fi discovery** (`lanServers` is always empty), no QR camera, no sleep guard while playing on this computer.
 - **Updates**: the app notices a newer release and opens the download page. Tauri's self-updater needs a signing
@@ -93,3 +93,14 @@ holds a system sleep lock: `SetThreadExecutionState` on Windows, a `systemd-inhi
 `awake::start(..)` call in `main.rs` and shares no state with the rest of the app. The settings UI is the server's own
 page (`server/static/awake.js`), shown when `window.NimbusApp.native` / `.desktop` is set or `window.__TAURI__` exists.
 With the Rust core (`server-rs`) `/api/awake` is not ported yet, so the lock is never held there.
+
+## Connecting from anywhere
+
+When the app shows another device's library, `src/anywhere.rs` tries every address it knows for that device at
+once. If none answers and the device has a remote-access id (the `n=` in its pairing link, or `server.p2p` in its
+`/api/auth/state`), the app starts the iroh client from `server-rs/p2p-client` in its own process: a proxy on
+`http://127.0.0.1:<port>` (a fixed port per device, 47100–47899, so the sign-in cookie lasts) that tunnels to the
+device, encrypted end to end. The sign-in is copied between the home address and the tunnel, the Account page says
+"Connected · Anywhere", and every 15 s the app moves back to a home address as soon as one answers. As a server,
+the app's Rust core has the gateway built in; for the Python core it ships `bin/nimbus-p2p-gateway`.
+

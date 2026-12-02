@@ -156,14 +156,19 @@ fn find_python() -> Option<String> {
 /// The Rust server binary is copied out of the (read-only) install folder into the data folder, so it is always
 /// executable and always the one this build shipped.
 fn install_rust_server(resources: &Path, data: &Path, build_id: &str) -> Option<PathBuf> {
-    let src = resources.join("bin").join(exe_name("nimbus-server"));
+    install_bin(resources, data, build_id, "nimbus-server")
+}
+
+/// The same for any program shipped in `bin/` (also the remote-access helper `nimbus-p2p-gateway`).
+fn install_bin(resources: &Path, data: &Path, build_id: &str, name: &str) -> Option<PathBuf> {
+    let src = resources.join("bin").join(exe_name(name));
     if !src.is_file() {
         return None;
     }
     let dir = data.join("bin");
     let _ = fs::create_dir_all(&dir);
-    let dst = dir.join(exe_name("nimbus-server"));
-    let stamp = dir.join("nimbus-server.build");
+    let dst = dir.join(exe_name(name));
+    let stamp = dir.join(format!("{}.build", name));
     let have = fs::read_to_string(&stamp).unwrap_or_default();
     let src_len = fs::metadata(&src).map(|m| m.len()).unwrap_or(0);
     let want = format!("{} {}", build_id, src_len);
@@ -213,6 +218,9 @@ pub fn start(resources: &Path, data: &Path, build_id: &str) -> Option<Running> {
     let static_dir = server_dir.join("static");
     let python = find_python().filter(|_| server_dir.join("server.py").is_file());
     let rust = install_rust_server(resources, data, build_id);
+    // zero-setup remote access: the Rust server has it built in; the Python server runs this helper (remote.py
+    // gateway_bin) once an owner account exists, the same as on the Mac
+    let gateway = install_bin(resources, data, build_id, "nimbus-p2p-gateway");
     let order: Vec<Kind> = match wanted_kind() {
         Some(Kind::Rust) => vec![Kind::Rust, Kind::Python],
         Some(Kind::Python) => vec![Kind::Python, Kind::Rust],
@@ -245,6 +253,9 @@ pub fn start(resources: &Path, data: &Path, build_id: &str) -> Option<Running> {
             .stdin(Stdio::null());
         if let Some(lib) = library_default(data) {
             cmd.env("NIMBUS_LIBRARY", lib);
+        }
+        if let (Kind::Python, Some(g)) = (kind, &gateway) {
+            cmd.env("NIMBUS_P2P_GATEWAY", g);
         }
         let _ = fs::create_dir_all(data.join("logs"));
         if let Ok(f) = fs::File::create(data.join("logs").join("server.out.log")) {
