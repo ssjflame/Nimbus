@@ -4,6 +4,7 @@ import AppKit
 struct MainWindowView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var theme = ThemeStore.shared
+    @ObservedObject private var glass = GlassStore.shared
     @ObservedObject private var client = ClientMode.shared
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
@@ -17,7 +18,7 @@ struct MainWindowView: View {
                     .frame(height: 28)
             }
             ZStack {
-                Theme.background
+                Theme.windowBackground
                 content
                 if let player = model.player {
                     PlayerView(model: player)
@@ -30,7 +31,8 @@ struct MainWindowView: View {
                 }
             }
         }
-        .background(Theme.background)
+        .background(Theme.windowBackground)
+        .background(GlassBackdrop())          // Transparent appearance: the system blur behind the window
         .background(WindowConfigurator())
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
@@ -207,10 +209,11 @@ struct TitleBarStrip: NSViewRepresentable {
         }
         deinit { if let o = themeObserver { NotificationCenter.default.removeObserver(o) } }
         override var mouseDownCanMoveWindow: Bool { true }
-        override var isOpaque: Bool { true }
+        override var isOpaque: Bool { !GlassStore.shared.on }
         override func draw(_ dirtyRect: NSRect) {
-            Theme.nsBackground.setFill()
-            dirtyRect.fill()
+            if GlassStore.shared.on { NSColor.clear.setFill(); dirtyRect.fill(using: .copy) }
+            Theme.nsWindowFill.setFill()
+            dirtyRect.fill(using: .sourceOver)
         }
         override func mouseDown(with event: NSEvent) {
             guard let window else { return }
@@ -235,20 +238,28 @@ struct WindowConfigurator: NSViewRepresentable {
 
     final class Probe: NSView {
         private var themeObserver: NSObjectProtocol?
+        /// Transparent appearance: a clear, non-opaque window lets the desktop (and the blur view) show through.
+        static func applyGlass(_ window: NSWindow?) {
+            guard let window else { return }
+            let glass = GlassStore.shared.on
+            window.isOpaque = !glass
+            window.backgroundColor = glass ? .clear : Theme.nsBackground
+            window.hasShadow = true
+            window.invalidateShadow()
+        }
         deinit { if let o = themeObserver { NotificationCenter.default.removeObserver(o) } }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else { return }
             if themeObserver == nil {
                 themeObserver = NotificationCenter.default.addObserver(forName: .nimbusThemeChanged, object: nil, queue: .main) { [weak window] _ in
-                    MainActor.assumeIsolated { window?.backgroundColor = Theme.nsBackground }
+                    MainActor.assumeIsolated { Probe.applyGlass(window) }
                 }
             }
             window.collectionBehavior.insert(.fullScreenPrimary)
             window.collectionBehavior.remove(.fullScreenAuxiliary)
             window.styleMask.insert(.resizable)
-            window.backgroundColor = Theme.nsBackground
-            window.isOpaque = true
+            Probe.applyGlass(window)
             if window.styleMask.contains(.fullScreen) {
                 Task { @MainActor in AppModel.shared.isFullScreen = true }
             }
