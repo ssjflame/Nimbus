@@ -1,5 +1,7 @@
 package app.nimbus.android.ui.player
 
+import app.nimbus.android.data.AudioLang
+
 import kotlinx.coroutines.async
 import android.app.PictureInPictureParams
 import android.content.Context
@@ -40,6 +42,7 @@ import app.nimbus.android.data.SubResult
 import app.nimbus.android.data.Vtt
 import app.nimbus.android.data.VttCue
 import app.nimbus.android.data.arr
+import app.nimbus.android.data.str
 import app.nimbus.android.data.s
 import app.nimbus.android.data.autoSyncSub
 import app.nimbus.android.data.downloadSub
@@ -108,6 +111,10 @@ class PlayerActivity : ComponentActivity() {
     private var serverPics: List<app.nimbus.android.data.ServerTrack> = emptyList()
     private var chosenAudio: Int? = null
     private var chosenBurn: Int? = null
+    /** Preferred audio language (Settings → Playback → Audio language, synced with the web): applied once per file. */
+    private var audioChosen = false
+    private var origLang: String? = null
+    private var origAskedAt = 0L
     private var upscaler: UpscaleController? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -163,6 +170,7 @@ class PlayerActivity : ComponentActivity() {
                         override fun skip() { ui.skipAction?.invoke() }
                         override fun next() { ended = true; saveProgress(); if (!playNext()) finish() }
                         override fun pickAudio(id: String) {
+                            rememberAudio(ui.audio.firstOrNull { it.id == id }?.lang)
                             if (id.startsWith("srv:")) { val i = id.removePrefix("srv:").toIntOrNull() ?: return; if (i != chosenAudio) { chosenAudio = i; restartConverted() }; return }
                             engine.selectTrack(TRACK_AUDIO, id); refreshTracks()
                         }
@@ -415,6 +423,7 @@ class PlayerActivity : ComponentActivity() {
         // a converted stream carries one sound track: offer the file's tracks from the server's list instead
         ui.audio = if (converted && serverAudio.size > 1) serverAudio.map { TrackOption("srv:${it.index}", it.label, it.index == (chosenAudio ?: serverAudio.firstOrNull { a -> a.selected }?.index ?: 0)) }
                    else engine.tracks(TRACK_AUDIO)
+        if (!audioChosen && applyPreferredAudio()) return
         val text = engine.tracks(TRACK_TEXT)
         ui.subtitles = if (converted && serverPics.isNotEmpty())
             text.map { if (chosenBurn != null) it.copy(selected = false) else it } + serverPics.map { TrackOption("pic:${it.index}", it.label + "  ·  picture", it.index == chosenBurn) }
@@ -429,7 +438,21 @@ class PlayerActivity : ComponentActivity() {
         if (!subsChosen && ui.subtitles.isNotEmpty()) {
             subsChosen = true
             val on = (application as NimbusApp).session.current.flag("subsOn", true)
-            if (!on) engine.selectTrack(TRACK_TEXT, null)
+            val lp = langPrefs()
+            val audioLang = currentAudioLang()
+            if (lp.autoSubs && AudioLang.norm(audioLang).isNotEmpty()) {
+                // web rule: audio not in your language → full subtitles in yours; audio in your language → forced ones only
+                val mine = ui.subtitles.filter { !it.id.startsWith("pic:") && subLangOf(it) == lp.subLang }
+                val forced = { o: TrackOption -> o.label.contains("forced", ignoreCase = true) }
+                val pick = if (AudioLang.wantsSubs(lp, audioLang)) mine.firstOrNull { !forced(it) } else mine.firstOrNull(forced)
+                if (pick != null) engine.selectTrack(TRACK_TEXT, pick.id)
+                else if (!AudioLang.wantsSubs(lp, audioLang) || !on) engine.selectTrack(TRACK_TEXT, null)
+                else if (ui.subtitles.none { it.selected }) {
+                    val any = ui.subtitles.firstOrNull { !it.id.startsWith("pic:") && it.label.startsWith(java.util.Locale.getDefault().displayLanguage, ignoreCase = true) }
+                    if (any != null) engine.selectTrack(TRACK_TEXT, any.id)
+                }
+            }
+            else if (!on) engine.selectTrack(TRACK_TEXT, null)
             else if (ui.subtitles.none { it.selected }) {
                 val mine = java.util.Locale.getDefault().displayLanguage
                 val pick = ui.subtitles.firstOrNull { mine.isNotBlank() && it.label.startsWith(mine, ignoreCase = true) } ?: ui.subtitles.firstOrNull { it.label.startsWith("English", ignoreCase = true) } ?: ui.subtitles.first()
@@ -443,6 +466,70 @@ class PlayerActivity : ComponentActivity() {
         ui.subOffset = manualSub?.offset ?: cur?.second?.offset ?: 0.0
         ui.subPersonal = cur?.second?.path == null || !canEditSubs()
         if (cur != null && manualSub == null) personalOffset(cur.first, cur.second)
+    }
+
+    private fun langPrefs(): AudioLang.Prefs {
+        val sync = (application as NimbusApp).sync
+        fun pref(k: String) = sync?.get("pref/$k")
+        fun flag(k: String) = (pref(k) as? kotlinx.serialization.json.JsonPrimitive)?.content != "false"
+        val order = pref("audioLangOrder").arr().mapNotNull { it.str() }.filter { it.isNotBlank() }.ifEmpty { listOf("orig") }
+        val per = (pref("perShowAudio") as? kotlinx.serialization.json.JsonObject)?.mapNotNull { (k, v) -> v.str()?.let { k to it } }?.toMap() ?: emptyMap()
+        val sub = AudioLang.norm(pref("subLang").str()).ifEmpty { AudioLang.norm(java.util.Locale.getDefault().language).ifEmpty { "eng" } }
+        return AudioLang.Prefs(order, flag("animeOriginal"), per, flag("autoSubsForForeignAudio"), sub)
+    }
+
+    private fun showKey(): String = (application as NimbusApp).titles[titleId]?.let { AudioLang.showKey(it.isShow, it.tmdbId, it.id) } ?: ""
+
+    /** The title's original language (details: a display name like "Japanese"), cached or fetched in the background. */
+    private fun loadOriginalLanguage() {
+        val app = application as NimbusApp
+        val t = app.titles[titleId] ?: run { origLang = null; return }
+        val api = app.api ?: return
+        origLang = api.cachedDetails(t.type, t.tmdbId)?.get("originalLanguage").str()
+        val id = t.tmdbId ?: return
+        if (origLang != null) return
+        lifecycleScope.launch { kotlinx.coroutines.delay(3100); if (!audioChosen) refreshTracks() }     // details slow or failing: choose without them
+        lifecycleScope.launch {
+            try {
+                val l = api.details(t.type, id)["originalLanguage"].str()
+                if (app.titles[titleId]?.tmdbId == id) { origLang = l; if (!audioChosen) refreshTracks() }
+            } catch (_: Exception) {}
+        }
+    }
+
+    /** Switches to the preferred audio language once per file. True when a converted stream is restarting for it. */
+    private fun applyPreferredAudio(): Boolean {
+        val opts = ui.audio
+        if (opts.isEmpty()) return false
+        val app = application as NimbusApp
+        val t = app.titles[titleId]
+        val langs = AudioLang.wanted(langPrefs(), origLang, t?.genres ?: emptyList(), showKey())
+        // without the original language yet, wait a moment for the details (unless nothing in the order needs it)
+        val needsOrig = origLang == null && t?.tmdbId != null && ("orig" in langPrefs().order || t.genres.any { it.equals("animation", true) || it.equals("anime", true) })
+        if (needsOrig && android.os.SystemClock.elapsedRealtime() - origAskedAt < 3000) return false   // refreshTracks runs again when the details arrive
+        audioChosen = true
+        val best = AudioLang.pick(opts.map { AudioLang.Track(it.id, it.lang, it.label) }, langs) ?: return false
+        if (opts.firstOrNull { it.selected }?.id == best) return false
+        if (best.startsWith("srv:")) {
+            val i = best.removePrefix("srv:").toIntOrNull() ?: return false
+            if (i == chosenAudio || engine.positionMs > 60_000) return false      // don't restart a stream that's well under way
+            chosenAudio = i; restartConverted(); return true
+        }
+        engine.selectTrack(TRACK_AUDIO, best)
+        ui.audio = engine.tracks(TRACK_AUDIO)
+        return false
+    }
+
+    private fun currentAudioLang(): String? = ui.audio.firstOrNull { it.selected }?.lang ?: ui.audio.singleOrNull()?.lang
+
+    private fun subLangOf(o: TrackOption): String = AudioLang.norm(o.lang).ifEmpty { AudioLang.norm(o.label.substringBefore(" ·").substringBefore(" (").trim()) }
+
+    /** Series memory: the language picked here is used for this show's next episodes too (web: perShowAudio). */
+    private fun rememberAudio(lang: String?) {
+        val app = application as NimbusApp
+        val m = AudioLang.remember(langPrefs().perShow, showKey(), lang) ?: return
+        app.sync?.set("pref/perShowAudio", kotlinx.serialization.json.JsonObject(m.mapValues { kotlinx.serialization.json.JsonPrimitive(it.value) }))
+        app.syncNow()
     }
 
     private fun canEditSubs(): Boolean = (application as NimbusApp).session.current.role.let { it == null || it == "owner" || it == "admin" || it == "coowner" }
@@ -766,6 +853,7 @@ class PlayerActivity : ComponentActivity() {
         val api = app.api ?: return
         videoPath = path; ended = false; intro = null; recap = null; credits = null; markersPending = false; markersLate = false; hlsSession = null; adaptiveLoaded = false; ladder = emptyList(); knownDuration = 0.0; skippedIntro = false; streamRetries = 0
         autoDirect = false; wasPlaying = false; stalls.clear(); stallStart = 0L; convertedForFormat = false; convLoadedAt = 0L; autoStep = 0; serverAudio = emptyList(); serverPics = emptyList(); chosenAudio = null; chosenBurn = null
+        audioChosen = false; origAskedAt = android.os.SystemClock.elapsedRealtime(); loadOriginalLanguage()
         loadJob?.cancel()
         loadMarkers(path)       // asked for straight away, alongside the stream itself, so Skip intro is ready at second 0
         ui.qualityId = "original"; ui.qualities = emptyList(); ui.sourceHeight = 0; ui.playingHeight = 0; ui.local = app.downloads.localFile(path) != null
