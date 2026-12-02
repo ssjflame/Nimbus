@@ -8,7 +8,8 @@ down, move a row along a page, click a card with the mouse, then close the title
   - the page's scroll position is unchanged,
   - the card you clicked is in the same place on screen (so the row kept its position too),
   - focus is back on that card (reported, not failed: engines differ on whether a mouse click focuses a card).
-Also redraws the page in place (what happens when fresh library data arrives) and checks scroll + row position again.
+Also redraws the page in place (what happens when fresh library data arrives) and checks the row at the top of the
+screen stays where it was on screen, still showing the same card.
 """
 import asyncio, os, shutil, sys
 from pathlib import Path
@@ -93,17 +94,25 @@ async def redraw(b, base, pid, engine):
         if info["row"]:
             await pg.evaluate("""(k)=>{const r=document.querySelector('#app section.row[data-row="'+k+'"]');r&&r.querySelector('.slider-btn.right').click()}""", info["row"])
             await pg.wait_for_timeout(900)
+        KEY = "(r.dataset.row||((r.querySelector('.row-title')||{}).firstChild||{}).textContent||'').trim()"
+        ROWS = "[...document.querySelectorAll('#app section.row')].filter(r=>!r.classList.contains('skeleton')&&" + KEY + ")"
+        ANCH = "()=>{const r=" + ROWS + ".find(r=>r.getBoundingClientRect().bottom>80);return r?{k:" + KEY + ",top:r.getBoundingClientRect().top}:null}"
+        AT = "(k)=>{const r=" + ROWS + ".find(r=>" + KEY + "===k);return r?r.getBoundingClientRect().top:null}"
+        a0 = await pg.evaluate(ANCH)
         y0 = await pg.evaluate("scrollY")
         pos0 = await pg.evaluate("(k)=>{const r=k&&document.querySelector('#app section.row[data-row=\"'+k+'\"]');return r&&r._pos?r._pos():null}", info["row"])
         await pg.evaluate("redrawInPlace()")
-        y1 = None
+        t1 = None
         for _ in range(40):   # rows may still be filling in: the page follows its height for a few seconds
             await pg.wait_for_timeout(150)
-            y1 = await pg.evaluate("scrollY")
-            if abs(y1 - y0) <= 2: break
+            t1 = await pg.evaluate(AT, a0["k"]) if a0 else None
+            if a0 and t1 is not None and abs(t1 - a0["top"]) <= 2: break
+        y1 = await pg.evaluate("scrollY")
         pos1 = await pg.evaluate("(k)=>{const r=k&&document.querySelector('#app section.row[data-row=\"'+k+'\"]');return r&&r._pos?r._pos():null}", info["row"])
         bad = []
-        if abs(y1 - y0) > 2: bad.append("scroll %s -> %s" % (round(y0), round(y1)))
+        if not a0: bad.append("no row on screen to follow")
+        elif t1 is None or abs(t1 - a0["top"]) > 2:
+            bad.append("row %s moved on screen %s -> %s (scroll %s -> %s)" % (a0["k"], round(a0["top"]), t1 if t1 is None else round(t1), round(y0), round(y1)))
         if pos0 is not None and pos1 != pos0: bad.append("row %s card %s -> %s" % (info["row"], pos0, pos1))
         return "; ".join(bad) or "ok"
     finally:
