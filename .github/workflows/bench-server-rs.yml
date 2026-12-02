@@ -72,7 +72,6 @@ jobs:
         working-directory: server-rs
         env:
           BENCH_SYNC: ${{ inputs.sync_keys }}
-          NIMBUS_SERVER_BIN: target/release/nimbus-server
         run: python3 bench/mem.py both
       - name: The numbers again, as JSON (for reading back from the log)
         if: always()
