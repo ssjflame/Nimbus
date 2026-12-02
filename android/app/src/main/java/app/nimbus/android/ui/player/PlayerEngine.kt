@@ -69,7 +69,7 @@ interface PlayerEngine {
     fun release()
 }
 
-data class TrackOption(val id: String, val label: String, val selected: Boolean)
+data class TrackOption(val id: String, val label: String, val selected: Boolean, val lang: String? = null)
 const val TRACK_AUDIO = 1
 const val TRACK_TEXT = 3
 
@@ -201,7 +201,7 @@ class ExoEngine(context: Context, http: OkHttpClient) : PlayerEngine {
                 val lang = f.language?.takeIf { it != "und" }?.let { try { java.util.Locale.forLanguageTag(it).displayLanguage.ifBlank { it } } catch (e: Exception) { it } }
                 val extra = if (kind == TRACK_AUDIO) when (f.channelCount) { 1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> null } else null
                 val label = listOfNotNull(lang, f.label?.takeIf { it != lang }, extra).joinToString(" · ").ifBlank { (if (kind == TRACK_AUDIO) "Audio " else "Subtitles ") + (out.size + 1) }
-                out += TrackOption("$gi:$i", label, g.isTrackSelected(i))
+                out += TrackOption("$gi:$i", label, g.isTrackSelected(i), f.language?.takeIf { it != "und" })
             }
         }
         return out

@@ -317,7 +317,7 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
             if (burn != null) put("subs", buildJsonObject { put("burn", burn) })
         })
         fun tracks(k: String) = o[k].arr().mapNotNull { t -> val to = t.obj() ?: return@mapNotNull null
-            ServerTrack(to["index"].int() ?: return@mapNotNull null, to.s("label") ?: "", to["selected"].bool()) }
+            ServerTrack(to["index"].int() ?: return@mapNotNull null, to.s("label") ?: "", to["selected"].bool(), to.s("lang")?.takeIf { it != "und" }) }
         return StreamStart(
             url = abs(o.s("url")) ?: throw ApiException(500, "The server didn't say where the stream is"),
             direct = o["direct"].bool(), session = o.s("session"), quality = o.s("quality") ?: quality, label = o.s("label") ?: quality, duration = o["duration"].dbl(),
