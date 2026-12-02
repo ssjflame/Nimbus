@@ -1,6 +1,6 @@
 {
   "identifier": "nimbus-pages",
-  "description": "Nimbus pages served by this computer's server or by the server this app is connected to. The bridge command checks the page's origin itself and ignores every other site.",
+  "description": "Nimbus pages served by this computer's server or by the server this app is connected to. They only get the bridge command (which checks the page's origin itself) and event listening; none of Tauri's window, app or path APIs.",
   "windows": [
     "main"
   ],
@@ -15,7 +15,8 @@
     ]
   },
   "permissions": [
-    "core:default",
-    "allow-bridge"
+    "allow-bridge",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
   ]
 }

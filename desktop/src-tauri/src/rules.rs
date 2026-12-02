@@ -13,6 +13,29 @@ pub fn origin_of(u: &str) -> Option<String> {
     Some(format!("{}://{}:{}", scheme, host, port))
 }
 
+/// May the app window go to `url`? The bundled start page and its internal schemes, the trusted Nimbus origins, and
+/// YouTube embeds (trailers load in iframes, and some platforms report iframe loads here too). Nothing else.
+pub fn navigation_allowed(url: &str, trusted: &[String]) -> bool {
+    let lower = url.to_ascii_lowercase();
+    if ["tauri:", "asset:", "about:", "blob:", "data:", "ipc:"].iter().any(|p| lower.starts_with(p)) {
+        return true;
+    }
+    if lower.starts_with("http://tauri.localhost") || lower.starts_with("https://tauri.localhost") {
+        return true;
+    }
+    if origin_allowed(url, trusted) {
+        return true;
+    }
+    match origin_of(url) {
+        Some(o) => {
+            let host = o.split("://").nth(1).unwrap_or("").rsplit_once(':').map(|(h, _)| h).unwrap_or("");
+            o.starts_with("https://")
+                && ["www.youtube.com", "youtube.com", "www.youtube-nocookie.com", "youtube-nocookie.com", "m.youtube.com"].contains(&host)
+        }
+        None => false,
+    }
+}
+
 /// Is `page` (the address the message came from) one of the origins the app trusts right now?
 pub fn origin_allowed(page: &str, trusted: &[String]) -> bool {
     match origin_of(page) {
@@ -170,6 +193,21 @@ pub fn js_str(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation() {
+        let trusted = vec!["http://127.0.0.1:8317".to_string()];
+        assert!(navigation_allowed("http://127.0.0.1:8317/#/home", &trusted));
+        assert!(navigation_allowed("tauri://localhost/index.html", &trusted));
+        assert!(navigation_allowed("http://tauri.localhost/index.html", &trusted));
+        assert!(navigation_allowed("about:blank", &trusted));
+        assert!(navigation_allowed("https://www.youtube-nocookie.com/embed/abc", &trusted));
+        assert!(!navigation_allowed("http://127.0.0.1:9999/", &trusted));
+        assert!(!navigation_allowed("https://evil.example/", &trusted));
+        assert!(!navigation_allowed("http://www.youtube.com/embed/x", &trusted));
+        assert!(!navigation_allowed("file:///etc/passwd", &trusted));
+        assert!(!navigation_allowed("javascript:alert(1)", &trusted));
+    }
 
     #[test]
     fn origins() {
