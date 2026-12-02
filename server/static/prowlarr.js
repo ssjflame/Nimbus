@@ -650,7 +650,7 @@ window.NimbusProwlarr = (() => {
     function apply(config) {
       url.value = config.url || "http://localhost:9696";
       key.value = "";
-      key.placeholder = config.configured ? "Saved — paste a new key to replace it" : "Prowlarr API key";
+      key.placeholder = config.configured ? "Saved · paste a new key to change" : "Prowlarr API key";
       clear.hidden = saved.hidden = !config.configured;
       indexerForm.hidden = !config.configured;
       if (config.configured) loadIndexers();

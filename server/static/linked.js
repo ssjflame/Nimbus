@@ -36,7 +36,7 @@ window.NimbusLinked = (() => {
       <div class="lk-add">
         <form class="lk-join" autocomplete="off">
           <label for="lkCode">Link with a code</label>
-          <div class="lk-join-row"><input id="lkCode" inputmode="numeric" maxlength="120" placeholder="6-digit code from the other device" spellcheck="false">
+          <div class="lk-join-row"><input id="lkCode" inputmode="numeric" maxlength="120" placeholder="6-digit code" spellcheck="false">
           <button class="btn btn-accent" type="submit">Link</button>
           <button class="small-btn ghost" type="button" data-showcode>Show this device's code</button></div>
         </form>

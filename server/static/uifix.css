@@ -1,0 +1,54 @@
+/* UI fixes (uifix-web, 2026-12-02). Loaded after motion.css. Uses motion.css timings. */
+
+/* ---- 1. Reveals: grid row 0fr → 1fr (reveal.js wraps the panels) instead of max-height guesses ---- */
+.m-reveal { display: grid; grid-template-rows: 0fr; min-width: 0;
+  transition: grid-template-rows var(--m-slow, 300ms) var(--m-ease, ease), margin-top var(--m-slow, 300ms) var(--m-ease, ease); }
+.m-reveal > * { min-height: 0; overflow: hidden; }
+.m-panel > .fb-panel { max-height: none !important; margin: 0 !important; }
+.m-panel:has(> .fb-panel.open) { grid-template-rows: 1fr; margin-top: 14px; }
+/* closed panels can't be tabbed into or clicked through */
+.m-panel > .fb-panel:not(.open) { visibility: hidden; transition: opacity var(--m-fast, 150ms) ease, visibility 0s linear var(--m-slow, 300ms); }
+.m-panel > .fb-panel.open { visibility: visible; transition: opacity var(--m-base, 220ms) ease; }
+.m-ep > .ep-file { max-height: none !important; margin: 0 !important; }
+.episode:hover .m-ep, .episode:focus-within .m-ep { grid-template-rows: 1fr; margin-top: 8px; }
+@media (hover: none) { .m-ep { grid-template-rows: 1fr; margin-top: 8px; } }
+html[data-motion="off"] .m-reveal, html[data-motion="off"] .m-reveal > * { transition: none !important; }
+
+/* ---- 2. Seek bar grows on hover by scaling (no height animation, no layout per frame) ---- */
+.pl-scrub-track { height: 7px; background: none !important; transition: none; }
+.pl-scrub-track::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: rgba(255, 255, 255, .25); }
+.pl-scrub-track::before, .pl-scrub-track > .pl-buffer, .pl-scrub-track > .pl-played {
+  transform: scaleY(.5715); transform-origin: center; transition: transform var(--m-fast, 150ms) var(--m-ease, ease); }
+.pl-scrub:hover .pl-scrub-track::before, .pl-scrub:hover .pl-buffer, .pl-scrub:hover .pl-played { transform: none; }
+html[data-motion="off"] .pl-scrub-track::before, html[data-motion="off"] .pl-buffer, html[data-motion="off"] .pl-played { transition: none; }
+
+/* ---- 3. Card titles never sit under the "Recently Added" / "New Episode" tab ----
+   The tab is ~21px tall (12px text + padding) but the title's bottom edge was 17% of the card — on small cards
+   (More Like This on phones, narrow rows) that's ~15px, so the tab covered the bottom of the title's letters. */
+.card.nf:not(.art-baked):has(.nf-tab .ni-tab-recent, .nf-tab .ni-tab-split, .nf-badge) .ct { bottom: max(17%, 26px) !important; }
+
+/* ---- 4. Player control bar on narrow screens ----
+   The bar had no small-screen rules: on a phone its ~11 buttons + title were wider than the screen, so flexbox
+   squeezed the buttons until their icons vanished (only the "10" of the skip buttons showed), the play button
+   collapsed and the right-hand buttons ran off the edge. Buttons never shrink now; the title gives way first. */
+.pl-controls > .pl-btn, .pl-controls > .pl-vol { flex: none; }
+.pl-name { min-width: 0; }
+@media (max-width: 860px) { .pl-controls { gap: 10px; } }
+@media (max-width: 600px) {
+  .pl-controls { gap: 4px; flex-wrap: wrap; justify-content: center; row-gap: 2px; }
+  .pl-controls > .pl-btn:not(.pl-qbadge), .pl-vol > .pl-btn { width: 36px; height: 36px; }
+  .pl-name { display: none; }
+  .pl-vol input { display: none; }
+  .pl-btn.pl-qbadge { height: 26px; padding: 0 7px; font-size: 11px; }
+}
+@media (max-width: 600px) and (hover: none) { .pl-vol { display: none; } }   /* phones: the volume buttons do this */
+
+/* ---- 5. Title window action row at 360px: the trailer sound button ran 6px past the window edge ---- */
+@media (max-width: 380px) {
+  .md-actions { gap: 6px; }
+  .md-actions .round-btn { width: 36px; height: 36px; padding: 8px; }
+  .md-actions .md-play { padding: 0 14px 0 11px; }
+}
+
+/* ---- 6. A placeholder that doesn't fit ends in "…" instead of being cut mid-letter ---- */
+input:placeholder-shown { text-overflow: ellipsis; }
