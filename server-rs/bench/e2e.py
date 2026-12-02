@@ -1,0 +1,209 @@
+"""End-to-end "how fast does it feel" benchmark: a real headless Chromium against the Python and/or Rust server.
+
+usage:  python3 server-rs/bench/e2e.py [python] [rust]        (default: both that are available)
+env:    NIMBUS_SERVER_BIN  Rust binary (default server-rs/target/release/nimbus-server)
+        E2E_FILMS          synthetic library size (default 400 films + 40 shows)
+        E2E_RUNS           repeats per measurement, median reported (default 3)
+        E2E_OUT            write the markdown table here as well as to stdout
+        E2E_PYSERVER       use this server/ folder for the "python" run (to measure before/after)
+
+What it measures (all wall-clock, from the browser's point of view):
+  home_cold_*     first visit: time to the first real row card / first card picture, requests and KB sent over the wire
+  home_warm_*     a second visit in the same browser (HTTP cache + anything the app kept)
+  title_open      click a card -> the title window shows its title
+  play_direct     press play on an H.264 MP4 -> the <video> clock is moving
+  play_convert    press play on a 10-bit HEVC MKV the browser can't play -> the <video> clock is moving
+Needs: playwright (pip) + its chromium, ffmpeg (for the two playable files and for converting).
+"""
+import asyncio, json, os, shutil, statistics, subprocess, sys, time, urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import bench as B   # noqa: E402  (servers, mock, synthetic library)
+
+RUNS = int(os.environ.get("E2E_RUNS", "3"))
+FILMS = int(os.environ.get("E2E_FILMS", "400"))
+WORK = B.WORK / "e2e"
+if os.environ.get("E2E_PYSERVER"):   # compare another copy of the Python server (e.g. a checkout of an older commit)
+    B.PYSERVER = Path(os.environ["E2E_PYSERVER"])
+
+
+def ffmpeg(*args):
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *args], check=True)
+
+
+def make_media(lib):
+    """Two real, short, playable films next to the synthetic ones."""
+    d1 = lib / "movies" / "Direct Play Film (2011)"; d1.mkdir(parents=True, exist_ok=True)
+    d2 = lib / "movies" / "Convert Me Film (2012)"; d2.mkdir(parents=True, exist_ok=True)
+    src = ["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=24:duration=60", "-f", "lavfi", "-i", "sine=f=440:duration=60"]
+    cache = B.WORK / "e2e-media"   # made once, kept between runs (the HEVC encode takes a minute)
+    cache.mkdir(parents=True, exist_ok=True)
+    c1, c2 = cache / "direct.mp4", cache / "convert.mkv"
+    if not c1.exists():
+        ffmpeg(*src, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", str(c1))
+    if not c2.exists():
+        ffmpeg(*src, "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error", "-pix_fmt", "yuv420p10le", "-c:a", "aac", str(c2))
+    shutil.copyfile(c1, d1 / "Direct Play Film (2011).mp4")
+    shutil.copyfile(c2, d2 / "Convert Me Film (2012).mkv")
+
+
+def http(port, method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    r = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), data=data, method=method,
+                               headers={"Content-Type": "application/json"} if data else {})
+    with urllib.request.urlopen(r, timeout=60) as resp:
+        return json.loads(resp.read() or b"null")
+
+
+def profile(port):
+    out = http(port, "POST", "/api/profiles", {"action": "create", "name": "Bench"})
+    for k in ("id", "profile"):
+        if isinstance(out, dict) and isinstance(out.get(k), str):
+            return out[k]
+    if isinstance(out, dict) and isinstance(out.get("profile"), dict):
+        return out["profile"]["id"]
+    profs = out.get("profiles") if isinstance(out, dict) else out
+    return [p for p in profs if p.get("name") == "Bench"][-1]["id"]
+
+
+def title_id(port, name):
+    lib = http(port, "GET", "/api/library")
+    items = (lib.get("titles") or lib.get("items")) if isinstance(lib, dict) else lib
+    for t in items or []:
+        if name.lower() in (t.get("title") or "").lower():
+            return t["id"]
+    raise RuntimeError("title not in library: " + name)
+
+
+INIT = """try{localStorage.setItem('ember.profile',JSON.stringify('%s'));sessionStorage.setItem('ember.intro','1')}catch(e){}"""
+PROBE = """({row:document.querySelectorAll('.track .card:not(.sk)').length,
+ img:document.querySelectorAll('.track .card .art-img.in, .track .card img.in').length})"""
+
+
+async def watch_net(ctx, pg):
+    """Requests + bytes actually transferred (CDP encodedDataLength: 0 for a cache hit, small for a 304)."""
+    cdp = await ctx.new_cdp_session(pg)
+    await cdp.send("Network.enable")
+    st = {"n": 0, "bytes": 0}
+    cdp.on("Network.requestWillBeSent", lambda e: st.__setitem__("n", st["n"] + 1))
+    cdp.on("Network.loadingFinished", lambda e: st.__setitem__("bytes", st["bytes"] + int(e.get("encodedDataLength") or 0)))
+    return st
+
+
+async def home_load(pg, base, st, reload=False):
+    t0 = time.perf_counter(); marks = {}
+    if reload:
+        await pg.reload()
+    else:
+        await pg.goto(base + "/#/")
+    for _ in range(300):
+        s = await pg.evaluate(PROBE)
+        now = time.perf_counter() - t0
+        if s["row"] and "row" not in marks: marks["row"] = now
+        if s["img"] and "img" not in marks: marks["img"] = now
+        if len(marks) == 2: break
+        await pg.wait_for_timeout(20)
+    await pg.wait_for_timeout(800)   # let lazy pictures in view finish so bytes are comparable
+    return {"row": marks.get("row"), "img": marks.get("img"), "n": st["n"], "kb": st["bytes"] / 1024}
+
+
+async def video_moving(pg, timeout=60):
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < timeout:
+        ok = await pg.evaluate("(()=>{return [...document.querySelectorAll('video')].some(v=>v.currentTime>0.2&&!v.paused)})()")
+        if ok: return time.perf_counter() - t0
+        await pg.wait_for_timeout(25)
+    return None
+
+
+async def run_kind(kind, port):
+    from playwright.async_api import async_playwright
+    pid = profile(port)
+    direct = title_id(port, "Direct Play Film"); conv = title_id(port, "Convert Me Film")
+    base = "http://127.0.0.1:%d" % port
+    R = {k: [] for k in ("home_cold_row", "home_cold_img", "home_cold_n", "home_cold_kb", "home_warm_row", "home_warm_img",
+                         "home_warm_n", "home_warm_kb", "title_open", "play_direct", "play_convert")}
+    async with async_playwright() as p:
+        b = await p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
+        for i in range(RUNS):
+            ctx = await b.new_context(viewport={"width": 1440, "height": 900})
+            await ctx.add_init_script(INIT % pid)
+            pg = await ctx.new_page()
+            st = await watch_net(ctx, pg)
+            c = await home_load(pg, base, st)
+            st["n"] = 0; st["bytes"] = 0
+            w = await home_load(pg, base, st, reload=True)
+            for k, v in (("cold", c), ("warm", w)):
+                R["home_%s_row" % k].append(v["row"]); R["home_%s_img" % k].append(v["img"])
+                R["home_%s_n" % k].append(v["n"]); R["home_%s_kb" % k].append(v["kb"])
+            # title window: click the first real card
+            await pg.wait_for_timeout(300)
+            t0 = time.perf_counter()   # a plain click (Playwright's own click waits for hover animations to settle)
+            await pg.evaluate("(()=>{const c=[...document.querySelectorAll('.track .card:not(.sk)')].find(e=>{const r=e.getBoundingClientRect();return r.width&&r.top>=0&&r.top<innerHeight-60&&r.left>=0&&r.left<innerWidth-60});c.click()})()")
+            try:
+                await pg.wait_for_selector("#modalWrap.open .md-title", timeout=15000)
+                R["title_open"].append(time.perf_counter() - t0)
+            except Exception:
+                R["title_open"].append(None)
+            # playback straight from the watch route (what the Play button opens)
+            for key, tid in (("play_direct", direct), ("play_convert", conv)):
+                await pg.goto(base + "/#/")
+                await pg.wait_for_timeout(300)
+                t0 = time.perf_counter()
+                await pg.evaluate("id=>{location.hash='#/watch/'+encodeURIComponent(id)}", tid)
+                t = await video_moving(pg)
+                R[key].append(None if t is None else t + 0)  # measured from the hash change
+                await pg.goto(base + "/#/")
+            await ctx.close()
+        await b.close()
+    return R
+
+
+def med(v):
+    v = [x for x in v if x is not None]
+    return statistics.median(v) if v else None
+
+
+def fmt(key, v):
+    if v is None: return "n/a"
+    if key.endswith("_n"): return "%d" % v
+    if key.endswith("_kb"): return "%.0f KB" % v
+    return "%.0f ms" % (v * 1000)
+
+
+def main():
+    kinds = [a for a in sys.argv[1:] if a in ("python", "rust")] or ["python"] + (["rust"] if B.BIN.exists() else [])
+    if WORK.exists(): shutil.rmtree(WORK)
+    WORK.mkdir(parents=True)
+    lib = WORK / "library"
+    B.make_library(lib, FILMS, FILMS // 10)
+    make_media(lib)
+    B.start_mock(0)
+    res = {}
+    try:
+        for kind in kinds:
+            app = B.app_dir(kind, "e2e")
+            p, _ = B.launch(kind, app, lib)
+            try:
+                B.settle(B.PORTS[kind], "/api/library")
+                res[kind] = {k: med(v) for k, v in asyncio.run(run_kind(kind, B.PORTS[kind])).items()}
+            finally:
+                B.stop(p)
+    finally:
+        for p in list(B.PROCS): B.stop(p)
+    keys = list(next(iter(res.values())).keys())
+    lines = ["| measure | " + " | ".join(kinds) + " |", "|---|" + "---|" * len(kinds)]
+    for k in keys:
+        lines.append("| %s | %s |" % (k, " | ".join(fmt(k, res[kd][k]) for kd in kinds)))
+    md = "\n".join(lines)
+    print(md)
+    print(json.dumps(res))
+    if os.environ.get("E2E_OUT"):
+        Path(os.environ["E2E_OUT"]).write_text(md + "\n")
+    shutil.rmtree(WORK, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
