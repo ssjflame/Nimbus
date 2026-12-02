@@ -269,21 +269,29 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 }
             }
 
-            if (t.isShow && t.episodes.isNotEmpty()) {
-                val seasons = t.episodes.map { it.season }.distinct().sortedBy { if (it == 0) Int.MAX_VALUE else it }
+            val tmdbSeasons = remember(extra) { extra?.get("tmdbSeasons").arr().mapNotNull { x -> x.obj()?.let { o -> o["season"].int()?.let { n -> Triple(n, o.s("name"), o["episodes"].int() ?: o["episodeCount"].int() ?: 0) } } } }
+            if (t.isShow && (t.episodes.isNotEmpty() || tmdbSeasons.isNotEmpty())) {
+                // every season: the ones on the server plus every season TMDB knows (later ones show as "Not downloaded"); Specials last
+                val ownedSeasons = t.episodes.map { it.season }.distinct()
+                val seasons = (ownedSeasons + tmdbSeasons.map { it.first }.filter { it != 0 || 0 in ownedSeasons }).distinct().sortedBy { if (it == 0) Int.MAX_VALUE else it }
+                LaunchedEffect(seasons) { if (season !in seasons && seasons.isNotEmpty()) season = seasons.first() }
                 Spacer(Modifier.height(20.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                     seasons.forEach { sn ->
                         val sel = sn == season
+                        val have = t.episodes.filter { it.season == sn }.sumOf { 1 + maxOf(0, (it.episodeEnd ?: it.episode) - it.episode) }
+                        val total = tmdbSeasons.firstOrNull { it.first == sn }?.third ?: 0
+                        val sub = when { total == 0 || have >= total -> null; have == 0 -> "Not downloaded"; else -> "$have/$total" }
                         Column(Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { season = sn }.width(IntrinsicSize.Max)) {
-                            Text(if (sn == 0) "Specials" else "Season $sn", color = if (sel) Color.White else Nimbus.Faint, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(if (sn == 0) "Specials" else "Season $sn", color = if (sel) Color.White else Nimbus.Faint, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                            if (sub != null) Text(sub, color = if (have == 0) Color(0xFFF0B35A) else Nimbus.Faint, fontSize = 11.sp, maxLines = 1)
                             Spacer(Modifier.height(6.dp))
                             Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(if (sel) Nimbus.Accent else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))))
                         }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                t.episodes.filter { it.season == season }.forEach { e ->
+                SeasonEpisodeList(app, t, season, t.episodes.filter { it.season == season }) { e ->
                     val d = downloads.firstOrNull { it.videoPath == e.videoPath }
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(enabled = e.videoPath != null) { playTitle(ctx, app, t, e.videoPath) }.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.width(124.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Nimbus.SurfaceHigh)) {
