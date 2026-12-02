@@ -219,7 +219,10 @@ def main():
         except subprocess.TimeoutExpired:
             # uosc 5.2 on mpv 0.34 keeps the process alive after "Exiting... (Quit)"; the app ends it once mpv has closed
             # its control channel (player.rs). What matters: the channel is closed.
-            closed = cmd.cmd("get_property", "pid") is None
+            try:
+                closed = cmd.cmd("get_property", "pid") is None
+            except OSError:
+                closed = True   # broken pipe: the channel is closed
             check(closed, "mpv closes its control channel on quit (the app ends the process)")
             mpv.kill()
         log.close()
