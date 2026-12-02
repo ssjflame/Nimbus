@@ -455,6 +455,11 @@ jobs:
             Get-ChildItem -Recurse -ErrorAction SilentlyContinue (Join-Path $env:TEMP "nimbus-stream-*") | ForEach-Object { Write-Host $_.FullName $_.Length }
             Get-ChildItem -Recurse -Filter ffmpeg.log -ErrorAction SilentlyContinue (Join-Path $env:TEMP "nimbus-stream-*") | ForEach-Object { Write-Host "--- $($_.FullName)"; Get-Content $_.FullName -Tail 20 }
             try { Write-Host ((Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/api/selfcheck" -TimeoutSec 10).Content) } catch {}
+            # the server's conversion command by hand, to see what ffmpeg says
+            $t = Join-Path $env:RUNNER_TEMP "manual-hls"; New-Item -ItemType Directory -Force $t | Out-Null
+            $clip = Join-Path $env:USERPROFILE "Videos\Nimbus\movies\Clip (2020)\Clip (2020).mkv"
+            & $ff -hide_banner -loglevel error -nostdin -y -ss 0.000 -i $clip -map 0:v:0 -vf "scale=640:360:flags=bicubic,format=yuv420p" -map 0:a:0 -c:v libx264 -b:v 1296k -maxrate 1620k -bufsize 2592k -profile:v high -bf 0 -force_key_frames "expr:gte(t,n_forced*4)" -g 192 -preset veryfast -sc_threshold 0 -threads 0 -c:a aac -ac 2 -b:a 160k -ar 48000 -sn -dn -map_metadata -1 -map_chapters -1 -max_muxing_queue_size 2048 -muxdelay 0 -muxpreload 0 -output_ts_offset 0.000 -f hls -hls_time 3.5 -hls_list_size 0 -hls_segment_type mpegts -hls_flags temp_file+independent_segments -start_number 0 -hls_segment_filename (Join-Path $t "seg-%d.ts") (Join-Path $t "run-0.m3u8")
+            Write-Host "manual ffmpeg exit: $LASTEXITCODE"; Get-ChildItem $t | ForEach-Object { Write-Host $_.Name $_.Length }
             Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; exit 1
           }
           $port = $null
