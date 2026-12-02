@@ -122,6 +122,19 @@ class FindAndDownloadShots {
         }, noActions)
     }
 
+    // the same filter bar over Complete seasons: 4K only hides the 1080p/720p packs and says so per group
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_29_find_complete_filtered() = shot("phone_29_find_complete_filtered") {
+        ProwlarrContent(ProwlarrUi(title(true), false).apply {
+            filters = ReleaseFilters(resolution = "4K", pack = "Season pack")
+            groups = listOf(
+                ReleaseGroup("all", "Complete series (S01–S02)", true, listOf(
+                    rel("Glass.Harbour.S01-S02.COMPLETE.1080p.BluRay.x265.DTS-HD", 48.0, 133, "Indexer Two", chip = "S01–S02 · complete"),
+                )),
+                ReleaseGroup("s2", "Season 2", false, listOf(rel("Glass.Harbour.S02.2160p.WEB-DL.DV.HDR.DDP5.1.Atmos-NMB", 39.5, 204, "Indexer One", chip = "S02 · 5 of 8"))),
+            )
+        }, noActions)
+    }
+
     @Test @Config(qualifiers = "w840dp-h900dp-420dpi") fun fold_05_find_search() = shot("fold_05_find_search_unfolded") {
         ProwlarrContent(ProwlarrUi(title(false), false).apply { results = films }, noActions)
     }

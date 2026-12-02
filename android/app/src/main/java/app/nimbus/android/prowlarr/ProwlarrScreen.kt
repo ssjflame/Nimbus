@@ -124,6 +124,13 @@ class ProwlarrUi(val title: Title, owned: Boolean) {
     var phoneVpn by mutableStateOf(true)
     var canRequest by mutableStateOf(title.tmdbId != null)
     var toast by mutableStateOf<String?>(null)
+
+    /** Every release behind the current tab (what "More filters" counts and offers indexers from). */
+    fun shownReleases(): List<Release>? = when (mode) {
+        0 -> results
+        1 -> episodeResults.values.flatten().takeIf { episodeResults.isNotEmpty() }
+        else -> groups?.flatMap { it.results }
+    }
 }
 
 interface ProwlarrActions {
@@ -271,6 +278,35 @@ fun ProwlarrContent(ui: ProwlarrUi, actions: ProwlarrActions, modifier: Modifier
     }
 }
 
+/** One filter bar for every result list on this screen (Search, Episodes, Complete seasons), like the web app. */
+@Composable
+private fun FilterBar(ui: ProwlarrUi) {
+    val f = ui.filters
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipMenu("Resolution", f.resolution, ReleaseFilters.Resolutions) { ui.filters = f.copy(resolution = it) }
+        ChipMenu("Source", f.source, ReleaseFilters.Sources) { ui.filters = f.copy(source = it) }
+        ChipMenu("HDR", f.hdr, ReleaseFilters.Hdrs) { ui.filters = f.copy(hdr = it) }
+        ChipMenu("Audio", f.audio, ReleaseFilters.Audios) { ui.filters = f.copy(audio = it) }
+        if (ui.title.isShow) ChipMenu("Pack", f.pack, ReleaseFilters.Packs) { ui.filters = f.copy(pack = it) }
+        ChipMenu("Sort", f.sort.label, ReleaseSort.values().map { it.label }, anyLabel = "") { l -> ui.filters = f.copy(sort = ReleaseSort.values().firstOrNull { it.label == l } ?: ReleaseSort.Seeders) }
+        FilterChip(if (f.moreCount > 0) "More filters · ${f.moreCount}" else "More filters", f.moreCount > 0) { ui.moreFilters = true }
+        if (f.any) Text("Reset", Modifier.clip(RoundedCornerShape(50)).clickable { ui.filters = ReleaseFilters(sort = f.sort) }.padding(horizontal = 10.dp, vertical = 8.dp), color = Nimbus.Sky, fontSize = 13.sp)
+    }
+}
+
+/** A finder group's releases after the filter bar, or a line saying the filters hid them (with Reset). */
+private fun LazyListScope.filtered(ui: ProwlarrUi, key: String, found: List<Release>, limit: Int, onDownload: (Release) -> Unit): List<Release> {
+    val kept = ui.filters.apply(found)
+    if (found.isNotEmpty() && kept.isEmpty()) item(key = "hid$key") {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("${found.size} release${if (found.size == 1) "" else "s"} hidden by your filters.", Modifier.weight(1f), color = Nimbus.Faint, fontSize = 13.sp)
+            Text("Reset", Modifier.clip(RoundedCornerShape(50)).clickable { ui.filters = ReleaseFilters(sort = ui.filters.sort) }.padding(horizontal = 10.dp, vertical = 6.dp), color = Nimbus.Sky, fontSize = 13.sp)
+        }
+    }
+    releases(key, kept, limit, onDownload)
+    return kept
+}
+
 @Composable
 private fun SearchMode(ui: ProwlarrUi, actions: ProwlarrActions) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -286,16 +322,8 @@ private fun SearchMode(ui: ProwlarrUi, actions: ProwlarrActions) {
         ) { Icon(Icons.Filled.Search, "Search", modifier = Modifier.size(22.dp)) }
     }
     Spacer(Modifier.height(10.dp))
+    FilterBar(ui)
     val f = ui.filters
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ChipMenu("Resolution", f.resolution, ReleaseFilters.Resolutions) { ui.filters = f.copy(resolution = it) }
-        ChipMenu("Source", f.source, ReleaseFilters.Sources) { ui.filters = f.copy(source = it) }
-        ChipMenu("HDR", f.hdr, ReleaseFilters.Hdrs) { ui.filters = f.copy(hdr = it) }
-        ChipMenu("Audio", f.audio, ReleaseFilters.Audios) { ui.filters = f.copy(audio = it) }
-        ChipMenu("Sort", f.sort.label, ReleaseSort.values().map { it.label }, anyLabel = "") { l -> ui.filters = f.copy(sort = ReleaseSort.values().firstOrNull { it.label == l } ?: ReleaseSort.Seeders) }
-        FilterChip(if (f.moreCount > 0) "More filters · ${f.moreCount}" else "More filters", f.moreCount > 0) { ui.moreFilters = true }
-        if (f.any) Text("Reset", Modifier.clip(RoundedCornerShape(50)).clickable { ui.filters = ReleaseFilters(sort = f.sort) }.padding(horizontal = 10.dp, vertical = 8.dp), color = Nimbus.Sky, fontSize = 13.sp)
-    }
     val all = ui.results
     val shown = remember(all, f) { all?.let { f.apply(it) } }
     when {
@@ -317,7 +345,9 @@ private fun EpisodesMode(ui: ProwlarrUi, actions: ProwlarrActions) {
         ui.error != null -> Hint(ui.error ?: "")
         eps == null -> Busy()
         eps.isEmpty() -> Hint("Every aired episode is already on the server.")
-        else -> {
+        else -> Column(Modifier.fillMaxSize()) {
+            FilterBar(ui)
+            Spacer(Modifier.height(6.dp))
             val seasons = eps.map { it.season }.distinct().sortedDescending()
             val open = ui.openSeason ?: seasons.first()
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
@@ -350,9 +380,9 @@ private fun EpisodesMode(ui: ProwlarrUi, actions: ProwlarrActions) {
                         if (found != null) {
                             if (found.isEmpty()) item(key = "none${e.key}") { Text("No release of this episode yet.", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), color = Nimbus.Faint, fontSize = 13.sp) }
                             val more = e.key in ui.expanded
-                            releases("e${e.key}", found, if (more) 30 else 3, actions::pick)
-                            if (found.size > 3 && !more) item(key = "more${e.key}") {
-                                TextButton(onClick = { ui.expanded = ui.expanded + e.key }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Show ${found.size - 3} more", color = Nimbus.Sky) }
+                            val kept = filtered(ui, "e${e.key}", found, if (more) 30 else 3, actions::pick)
+                            if (kept.size > 3 && !more) item(key = "more${e.key}") {
+                                TextButton(onClick = { ui.expanded = ui.expanded + e.key }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Show ${kept.size - 3} more", color = Nimbus.Sky) }
                             }
                         }
                     }
@@ -369,7 +399,10 @@ private fun CompleteMode(ui: ProwlarrUi, actions: ProwlarrActions) {
         ui.error != null -> Hint(ui.error ?: "")
         groups == null -> Busy()
         groups.isEmpty() -> Hint("No complete seasons found. Try the Search tab, or the Episodes tab for single episodes.")
-        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
+        else -> Column(Modifier.fillMaxSize()) {
+          FilterBar(ui)
+          Spacer(Modifier.height(6.dp))
+          LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
             groups.forEach { g ->
                 item(key = "g${g.key}") {
                     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -378,11 +411,12 @@ private fun CompleteMode(ui: ProwlarrUi, actions: ProwlarrActions) {
                     }
                 }
                 val more = g.key in ui.expanded
-                releases("g${g.key}", g.results, if (more) 40 else 3, actions::pick)
-                if (g.results.size > 3 && !more) item(key = "gm${g.key}") {
-                    TextButton(onClick = { ui.expanded = ui.expanded + g.key }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Show ${g.results.size - 3} more", color = Nimbus.Sky) }
+                val kept = filtered(ui, "g${g.key}", g.results, if (more) 40 else 3, actions::pick)
+                if (kept.size > 3 && !more) item(key = "gm${g.key}") {
+                    TextButton(onClick = { ui.expanded = ui.expanded + g.key }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Show ${kept.size - 3} more", color = Nimbus.Sky) }
                 }
             }
+          }
         }
     }
 }
@@ -504,19 +538,23 @@ private fun MoreFilters(ui: ProwlarrUi) {
         header = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("More filters", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = Nimbus.Text)
-                if (f.moreCount > 0) Text("Reset", Modifier.clip(RoundedCornerShape(50)).clickable { ui.filters = f.copy(minSeeders = 0, maxGb = 0, indexer = null) }.padding(horizontal = 10.dp, vertical = 6.dp), color = Nimbus.Sky, fontSize = 13.sp)
+                if (f.moreCount > 0) Text("Reset", Modifier.clip(RoundedCornerShape(50)).clickable { ui.filters = f.copy(minSeeders = 0, maxGb = 0, indexer = null, codec = null) }.padding(horizontal = 10.dp, vertical = 6.dp), color = Nimbus.Sky, fontSize = 13.sp)
             }
             Spacer(Modifier.height(14.dp))
         },
         footer = {
             Spacer(Modifier.height(4.dp))
-            val n = remember(ui.results, f) { ui.results?.let { f.apply(it).size } }
+            val n = remember(ui.mode, ui.results, ui.episodeResults, ui.groups, f) { ui.shownReleases()?.let { f.apply(it).size } }
             AccentButton(if (n == null) "Done" else "Show $n result" + (if (n == 1) "" else "s"), null, Modifier.fillMaxWidth()) { ui.moreFilters = false }
         },
     ) {
         OptionLine("Seeders", listOf("Any" to 0, "5+" to 5, "20+" to 20, "50+" to 50), f.minSeeders) { ui.filters = f.copy(minSeeders = it) }
         OptionLine("Size", listOf("Any" to 0, "Under 5 GB" to 5, "Under 15 GB" to 15, "Under 40 GB" to 40), f.maxGb) { ui.filters = f.copy(maxGb = it) }
-        val indexers = remember(ui.results) { ui.results.orEmpty().map { it.indexer }.filter { it.isNotBlank() }.distinct().sorted() }
+        Text("Video codec", color = Nimbus.Dim, fontSize = 13.sp)
+        Spacer(Modifier.height(8.dp))
+        FlowRowOf(listOf<String?>(null) + ReleaseFilters.Codecs) { c -> FilterChip(c ?: "Any", f.codec == c) { ui.filters = f.copy(codec = c) } }
+        Spacer(Modifier.height(16.dp))
+        val indexers = remember(ui.mode, ui.results, ui.episodeResults, ui.groups) { ui.shownReleases().orEmpty().map { it.indexer }.filter { it.isNotBlank() }.distinct().sorted() }
         if (indexers.size > 1) {
             Text("Indexer", color = Nimbus.Dim, fontSize = 13.sp)
             Spacer(Modifier.height(8.dp))
@@ -653,7 +691,10 @@ fun ProwlarrScreen(t: Title, owned: Boolean, onRequested: (String) -> Unit = {},
     val ctx = LocalContext.current
     val app = ctx.applicationContext as NimbusApp
     val scope = rememberCoroutineScope()
-    val ui = remember(t.id) { ProwlarrUi(t, owned) }
+    // the filter choices are remembered per profile on this device, like the web app's
+    val filtersKey = "prowlarr.filters." + (app.session.current.profileId ?: "_")
+    val ui = remember(t.id) { ProwlarrUi(t, owned).also { it.filters = ReleaseFilters.decode(app.session.current.pref(filtersKey, "")) } }
+    LaunchedEffect(ui.filters) { val v = ui.filters.encode(); if (v != app.session.current.pref(filtersKey, "")) app.session.setPref(filtersKey, v) }
     fun fail(e: Exception): String = e.message ?: "Something went wrong. Try again."
     val actions = remember(t.id) {
         object : ProwlarrActions {
