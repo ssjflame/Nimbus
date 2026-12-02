@@ -224,7 +224,7 @@ def second_factor(h, user, body):
             _save()
     if not ok:
         A._fail("ip", ip_raw)
-        A._fail("user", user["name"].casefold())
+        A._fail("user", A._name_key(user["name"]))
         e = A.AuthError(401, "That code isn't right. Check your authenticator app and try again."
                         if code else "That recovery code isn't valid (each one works once).")
         e.extra = {"twoFactor": "required"}
@@ -305,7 +305,7 @@ def _need_password(h, a, body):
     A._guard(ip, a.user["name"])
     if not A._verify_pw(body.get("password"), a.user.get("pw")):
         A._fail("ip", ip)
-        A._fail("user", a.user["name"].casefold())
+        A._fail("user", A._name_key(a.user["name"]))
         raise A.AuthError(403, "Your password is wrong.")
 
 

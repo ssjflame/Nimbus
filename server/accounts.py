@@ -310,9 +310,25 @@ def settings():
 
 
 # ---------------------------------------------------------------- small helpers
+# Characters that draw nothing (zero-width, direction marks, fillers, tags): a name made with them looks like another.
+_INVISIBLE = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f"
+                        "\u3164\ufe00-\ufe0f\ufeff\uffa0\U000e0000-\U000e007f]")
+# Letters from other alphabets that look like Latin ones: two names that only differ by these are the same name.
+_LOOKALIKE_UPPER = dict(zip("АВЕКМНОРСТХУЅІЈΑΒΕΖΗΙΚΜΝΟΡΤΥΧ", "ABEKMHOPCTXYSIJABEZHIKMNOPTYX"))
+_LOOKALIKE_LOWER = dict(zip("аеорсухіјѕԁһӏԛԝοαικνρτυχıℓɡɑ", "aeopcyxijsdhlqwoaikvptuxilga"))
+
+
 def _clean_name(name, limit=32):
-    name = re.sub(r"[\x00-\x1f\x7f<>]", "", str(name if name is not None else "")).strip()
+    name = _INVISIBLE.sub("", str(name if name is not None else ""))
+    name = "".join(chr(ord(c) - 0xFEE0) if "\uff01" <= c <= "\uff5e" else c for c in name)   # full-width letters
+    name = re.sub(r"[\x00-\x1f\x7f<>]", "", name).strip()
     return re.sub(r"\s+", " ", name)[:limit]
+
+
+def _name_key(name):
+    """What two names are compared by: case, look-alike letters from other alphabets and invisible characters don't count."""
+    k = "".join(_LOOKALIKE_UPPER.get(c, c) for c in _clean_name(name, 64))
+    return "".join(_LOOKALIKE_LOWER.get(c, c) for c in k.casefold())
 
 
 def _check_password(pw):
@@ -576,7 +592,7 @@ def _find_user(d, uid=None, name=None):
     for u in d["users"]:
         if uid is not None and u["id"] == uid:
             return u
-        if name is not None and u["name"].casefold() == name.casefold():
+        if name is not None and _name_key(u["name"]) == _name_key(name):
             return u
     return None
 
@@ -648,7 +664,7 @@ def _clear(kind, key):
 
 
 def _guard(ip, name=None):
-    wait = max(_limited("ip", ip), _limited("user", name.casefold()) if name else 0)
+    wait = max(_limited("ip", ip), _limited("user", _name_key(name)) if name else 0)
     if wait:
         raise AuthError(429, "Too many attempts. Try again in a few minutes.", retry=wait)
 
@@ -1195,7 +1211,7 @@ def _route(h, a, url, path):
         if not ok or not user:
             _fail("ip", ip)
             if name:
-                _fail("user", name.casefold())
+                _fail("user", _name_key(name))
             raise AuthError(401, "Wrong name or password.")
         sec = _security()
         if sec is not None:   # two-factor code, when this account (or the owner's policy) asks for one
@@ -1205,7 +1221,7 @@ def _route(h, a, url, path):
                 raise
             except Exception:
                 raise AuthError(500, "Two-factor sign-in couldn't be checked. Try again.")
-        _clear("user", name.casefold())
+        _clear("user", _name_key(name))
         with _lock:
             d = _load()
             user = _find_user(d, uid=user["id"])
@@ -1231,7 +1247,7 @@ def _route(h, a, url, path):
         _guard(ip, a.user["name"])
         if not _verify_pw(body.get("current"), a.user.get("pw")):
             _fail("ip", ip)
-            _fail("user", a.user["name"].casefold())
+            _fail("user", _name_key(a.user["name"]))
             raise AuthError(403, "Your current password is wrong.")
         _check_password(body.get("new"))
         with _lock:
@@ -1263,7 +1279,7 @@ def _route(h, a, url, path):
         _guard(ip, a.user["name"])
         if not _verify_pw(body.get("password"), a.user.get("pw")):
             _fail("ip", ip)
-            _fail("user", a.user["name"].casefold())
+            _fail("user", _name_key(a.user["name"]))
             raise AuthError(403, "Wrong password.")
         if _clean_name(body.get("confirm")).casefold() != a.user["name"].casefold():
             raise AuthError(400, "Type your account name to confirm.")
@@ -1452,7 +1468,7 @@ def _route(h, a, url, path):
                 if not _verify_pw(body.get("password"), a.user.get("pw")):
                     if body.get("password"):
                         _fail("ip", ip)
-                        _fail("user", a.user["name"].casefold())
+                        _fail("user", _name_key(a.user["name"]))
                     raise AuthError(403, "Enter your account password to change a device's permissions.", extra={"password": "required"})
         with _lock:
             d = _load()
