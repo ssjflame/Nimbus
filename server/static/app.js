@@ -1805,7 +1805,7 @@ const blankFilter = () => ({ avail: availMode() === "all" ? "all" : "have", type
 const getFilter = (page) => FILTERS[page] || (FILTERS[page] = blankFilter());
 const filterActive = (f) => f.avail === "not" || f.type !== "all" || f.genres.length > 0 || f.exclude.length > 0 || !!f.franchise || f.sort !== "popular" || !!window.NimbusFilters?.active(f);
 let FRANCHISES = [];
-const franchisesReady = fetch("/api/franchises").then((r) => r.json()).then((j) => (FRANCHISES = j.franchises || [])).catch(() => []);
+const franchisesReady = Promise.resolve(window.NimbusAccount && window.NimbusAccount.gated).then(() => fetch("/api/franchises")).then((r) => r.json()).then((j) => (FRANCHISES = j.franchises || [])).catch(() => []);
 const frNames = () => store.get("frNames", {});
 const franchiseName = (k) => FRANCHISES.find((x) => x.key === k)?.name || frNames()[k] || k;
 function rememberFranchise(key, name) {
@@ -6261,9 +6261,15 @@ addEventListener("popstate", () => PROFILE && route());
    profiles and (with a saved profile on Home) the home rows. A refused answer (sign-in needed) is simply asked again. */
 (async function boot() {
   const introDone = intro();
-  EARLY.lib = earlyGet("/api/library");
-  EARLY.profiles = earlyGet("/api/profiles");
-  if (store.get("profile", null) && /^#?\/?$/.test(location.hash || "")) EARLY.home = earlyGet("/api/catalog/rows?page=home");
+  // Early copies only when this browser is probably let in (this computer, the app, or a saved sign-in): on a new
+  // device they were refused (401) behind the sign-in screen; loadLibrary / loadProfiles fetch after the gate instead.
+  let signedHere = false;
+  try { signedHere = !!localStorage.getItem("nimbus.token"); } catch {}
+  if (signedHere || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || (window.NimbusApp && window.NimbusApp.native)) {
+    EARLY.lib = earlyGet("/api/library");
+    EARLY.profiles = earlyGet("/api/profiles");
+    if (store.get("profile", null) && /^#?\/?$/.test(location.hash || "")) EARLY.home = earlyGet("/api/catalog/rows?page=home");
+  }
   if (window.NimbusAccount) { try { await window.NimbusAccount.gate(); } catch (e) { console.warn("account gate", e); } }   // first-run welcome / sign-in (account.js)
   try { await Promise.all([loadLibrary(), loadProfiles()]); } catch { toast("Can't reach the server"); }
   loadSubsConfig();

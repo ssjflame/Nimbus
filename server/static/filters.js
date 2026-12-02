@@ -42,7 +42,9 @@
 
   /* ---------- sub-genres, languages and countries (from /api/genres when the server has them) */
   let SUBS = FALLBACK_SUBS.map((n) => ({ key: slug(n), name: n }));
-  const subsReady = fetch("/api/genres").then((r) => (r.ok ? r.json() : null)).then((j) => {
+  // wait for the sign-in gate (account.js loads after this file): on a not-yet-signed-in device this was a 401
+  const afterGate = () => new Promise((r) => setTimeout(r, 0)).then(() => (window.NimbusAccount && window.NimbusAccount.gated) || null);
+  const subsReady = afterGate().then(() => fetch("/api/genres")).then((r) => (r.ok ? r.json() : null)).then((j) => {
     if (!j) return;
     const list = j.subgenres;
     if (Array.isArray(list) && list.length) SUBS = list.map((x) => (typeof x === "string" ? { key: slug(x), name: x } : { key: x.key || slug(x.name), name: x.name || x.key }));

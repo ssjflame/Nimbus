@@ -395,7 +395,13 @@
     try { history.replaceState(null, "", location.pathname + location.search + "#/"); } catch { location.hash = "#/"; }
     return { kind: m[1], code: q.get("c") || "" };
   }
+  // resolves once the first-run / sign-in gate is through, so early data fetches don't hit 401 on the sign-in screen
+  let gateDone;
+  const gated = new Promise((r) => (gateDone = r));
   async function gate() {
+    try { await gate1(); } finally { gateDone(); }
+  }
+  async function gate1() {
     await load();
     if (!ENABLED) return;
     const hr = hashRoute();
@@ -762,7 +768,7 @@
   }
 
   window.NimbusAccount = {
-    gate, load, mountSettings, renderPage, claimLink, nudgeCard, createAccount, refresh: refreshMounted, paint: (p) => paintPill(p || null),
+    gate, gated, load, mountSettings, renderPage, claimLink, nudgeCard, createAccount, refresh: refreshMounted, paint: (p) => paintPill(p || null),
     enabled: () => ENABLED, state: () => AUTH,
     isMember: () => !!(ENABLED && AUTH && AUTH.user && !perm(AUTH.user, "canAddToServer")),   // "can't add to the server"
     rank, can: (k) => !!(ENABLED && AUTH && AUTH.user && perm(AUTH.user, k)),
