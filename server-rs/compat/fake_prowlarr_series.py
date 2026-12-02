@@ -33,7 +33,7 @@ B = [
     R("Fool.Night.S03E03.2160p.WEB-DL.H265-GRP", size=4_000_000_000, seeds=15),
 ] + [R("Fool.Night.S02E%02d.2160p.WEB-DL.H265-UHD" % e, size=4_000_000_000, seeds=7) for e in range(1, 6)] \
   + [R("Fool.Night.S02E%02d.1080p.WEB-DL.H264-FHD" % e, size=2_000_000_000, seeds=40) for e in range(1, 6)]
-STATE = {"name": "a"}
+STATE = {"name": sys.argv[2] if len(sys.argv) > 2 else "a"}
 def results(query):
     if STATE["name"] != "b":
         return [dict(r) for r in ALL]
