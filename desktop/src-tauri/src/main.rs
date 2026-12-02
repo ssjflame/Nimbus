@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod anywhere;
+mod glass;
 mod pinproxy;
 mod awake;
 mod player;
@@ -14,6 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+/// The main window was created see-through (Transparent appearance was on at start; see glass.rs).
+static GLASS_WINDOW: AtomicBool = AtomicBool::new(false);
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
@@ -668,6 +671,13 @@ fn bridge(app: AppHandle, window: WebviewWindow, msg: Value) -> Value {
             json!({"ok": r.is_ok(), "on": app.autolaunch().is_enabled().unwrap_or(false)})
         }
         // accepted and ignored in this version (see README: no sleep guard, no Wi-Fi discovery, no QR camera)
+        "glass" => {
+            // glass.js: the Transparent appearance (this device). Saved for the next start; the system blur follows at once.
+            let g = glass::from_value(&msg, glass::load(&shared.data));
+            glass::save(&shared.data, &g);
+            glass::apply_effects(&window, &g);
+            json!({"ok": true, "event": "nimbus:glass", "detail": glass::host_info(&g, GLASS_WINDOW.load(Ordering::Relaxed))})
+        }
         "playback" | "theme" | "browseServers" | "scanPairQR" => json!({"ok": true}),
         _ => json!({"ok": false, "error": "Unknown action"}),
     }
@@ -814,6 +824,10 @@ fn main() {
                 awake::start(move || h.state::<Shared>().inner.lock().ok().and_then(|inner| local_origin(&inner)));
             }
             let nav = handle.clone();
+            // Transparent appearance (glass.rs): a window can only be see-through if it is created that way
+            let glass_now = glass::load(&server::data_dir());
+            let see_through = glass_now.on && glass::supported();
+            GLASS_WINDOW.store(see_through, Ordering::Relaxed);
             let win = WebviewWindowBuilder::new(app, "main", url)
                 // The window only ever shows the start page, this computer's server or the connected server. A
                 // script, form or redirect trying to take it to any other site is refused (links to other sites go
@@ -833,7 +847,9 @@ fn main() {
                 .min_inner_size(820.0, 560.0)
                 .visible(!background)
                 .initialization_script(&script)
+                .transparent(see_through)
                 .build()?;
+            glass::apply_effects(&win, &glass_now);
             // never open larger than the screen (small laptops, 1024x768 virtual machines)
             if let Ok(Some(m)) = win.current_monitor() {
                 let sf = m.scale_factor().max(0.5);
