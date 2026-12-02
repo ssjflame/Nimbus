@@ -1046,6 +1046,9 @@ fn run(data: &Path, pid: &str, op: Op) -> Result<Value, String> {
         let _ = std::fs::create_dir_all(&dir);
         let tmp = dir.join(format!("{}.json.tmp", pid));
         let text = serde_json::to_string(&meta_value(&meta)).unwrap_or_else(|_| "{}".into());
+        // writing a big sidecar (and the state file beside it) churns several MB of heap that no answer accounts for:
+        // let memtune give it back like it does after a big answer
+        crate::memtune::note(text.len() * 2);
         if std::fs::write(&tmp, text).is_ok() {
             let _ = std::fs::rename(&tmp, &mf);
         }
