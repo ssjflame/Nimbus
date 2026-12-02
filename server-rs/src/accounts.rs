@@ -139,6 +139,7 @@ struct Pair {
 struct Inner {
     cache: Option<AccFile>,
     broken: bool,
+    replace_damaged: bool, // set by setup with replaceDamaged: the next save may replace a damaged accounts file
     fails: HashMap<(String, String), Vec<f64>>,
     pairs: HashMap<String, Pair>,
 }
@@ -656,7 +657,7 @@ impl Accounts {
             brand: brand.to_string(),
             version,
             port,
-            inner: Mutex::new(Inner { cache: None, broken: false, fails: HashMap::new(), pairs: HashMap::new() }),
+            inner: Mutex::new(Inner { cache: None, broken: false, replace_damaged: false, fails: HashMap::new(), pairs: HashMap::new() }),
         }
     }
 
@@ -713,6 +714,11 @@ impl Accounts {
     }
 
     fn save(&self, g: &mut Inner) {
+        // a damaged accounts file is only replaced when the owner asks (setup with replaceDamaged); until then changes stay in memory
+        if g.broken && !g.replace_damaged {
+            return;
+        }
+        g.replace_damaged = false;
         if let Some(p) = self.file.parent() {
             let _ = std::fs::create_dir_all(p);
         }
@@ -1230,6 +1236,10 @@ impl Accounts {
             if !a.loopback {
                 return err(403, "Set this server up on the computer that runs it.");
             }
+            // never replace damaged accounts without being asked
+            if self.lock().broken && b.get("replaceDamaged").and_then(|v| v.as_bool()) != Some(true) {
+                return err(409, "This server's accounts file is damaged. Confirm that you want to start accounts fresh.");
+            }
             let name = clean_name(b.get("name"), 32);
             if name.is_empty() {
                 return err(400, "Choose a name for your account.");
@@ -1261,6 +1271,7 @@ impl Accounts {
                 let pf = if truthy(b.get("platform")) { b.get("platform").cloned() } else { Some(json!("server")) };
                 let (token, dev) = new_device(d, &user.id, dn.as_ref(), pf.as_ref());
                 crate::security::on_new_device(req.peer.as_str(), &user.id, &dev.id, &dev.name, &dev.platform, "setup");
+                g.replace_damaged = g.broken; // only reached with replaceDamaged when broken (checked above)
                 self.save(&mut g);
                 (user, token, dev)
             };

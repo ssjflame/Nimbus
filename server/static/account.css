@@ -296,3 +296,5 @@ body.acct-member .lib-btn, body.acct-member .enc-nav { display: none !important;
 .acct-pair-who b { color: var(--text); }
 /* a security notice outranks the "create your account" card: never two cards in the same corner */
 body:has(.sec-toast) .acct-nudge { display: none; }
+.acct-warn .acct-check { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--text); font-weight: 600; cursor: pointer; }
+.acct-warn .acct-check input { width: 18px; height: 18px; accent-color: #e5484d; }

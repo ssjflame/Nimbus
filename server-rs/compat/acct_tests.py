@@ -514,6 +514,8 @@ def main():
         ok("...state says damaged, not set up", j.get("damaged") is True and j["setup"] is False, j)
         ok("...this computer still works", L("GET", "/api/library")[0] == 200)
         s, j, _ = L("POST", "/api/auth/setup", {"name": "Again", "password": "another pass"})
+        ok("...setting up again needs an explicit start-fresh", s == 409 and not (data / "accounts.json.damaged").exists(), (s, j))
+        s, j, _ = L("POST", "/api/auth/setup", {"name": "Again", "password": "another pass", "replaceDamaged": True})
         ok("...setting up again works and keeps the damaged file aside", s == 200 and (data / "accounts.json.damaged").exists())
         ok("...profiles come back to the new owner", len(L("GET", "/api/profiles")[1]["profiles"]) == 1)
         ok("...gate is on again", R("GET", "/api/library")[0] == 401 and not L("GET", "/api/auth/state")[1]["damaged"])
