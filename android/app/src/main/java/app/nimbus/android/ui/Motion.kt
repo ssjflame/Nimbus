@@ -1,5 +1,6 @@
 package app.nimbus.android.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -39,11 +40,16 @@ object Motion {
 @Composable
 fun reduceMotion(): Boolean = app().session.state.collectAsState().value.flag("reduceMotion", false)
 
-/** Cards and buttons give a little under the finger: a soft, critically damped spring (no bounce). */
+/** Cards and buttons give under the finger, the same as the web and Mac apps: a quick dip (90 ms) while held and a
+ *  soft spring back on release. Small controls 0.955, cards 0.975, wide rows 0.985. */
 fun Modifier.pressScale(src: MutableInteractionSource, to: Float = 0.96f): Modifier = composed {
     val pressed by src.collectIsPressedAsState()
     val still = reduceMotion()
-    val s by animateFloatAsState(if (pressed && !still) to else 1f, spring(dampingRatio = 1f, stiffness = 700f), label = "press")
+    val s by animateFloatAsState(
+        if (pressed && !still) to else 1f,
+        if (pressed) tween(90, easing = FastOutSlowInEasing) else spring(dampingRatio = 0.62f, stiffness = 520f),
+        label = "press",
+    )
     graphicsLayer { scaleX = s; scaleY = s }
 }
 
