@@ -102,6 +102,19 @@ class PlayerUiState {
     var subtitles by mutableStateOf<List<TrackOption>>(emptyList())
     var subSize by mutableStateOf("m")
     var subPos by mutableStateOf("normal")
+    var subLook by mutableStateOf("original")   // "original" = File's own (a styled track keeps its look), "nimbus"
+    // timing of the subtitle file showing now (Subtitles menu): only for files next to the video
+    var subTimed by mutableStateOf(false)
+    var subOffset by mutableStateOf(0.0)
+    var subPersonal by mutableStateOf(false)    // the fix stays on this device (members, or a downloaded copy)
+    var subSyncing by mutableStateOf(false)
+    var subNote by mutableStateOf<String?>(null)
+    // Find subtitles online (owner / admin)
+    var canFindSubs by mutableStateOf(false)
+    var subFind by mutableStateOf<List<app.nimbus.android.data.SubResult>>(emptyList())
+    var subFindBusy by mutableStateOf(false)
+    var subFindNote by mutableStateOf<String?>(null)
+    var subFindLang by mutableStateOf("")
     var speed by mutableStateOf(1f)
     var fill by mutableStateOf(false)
     var qualityId by mutableStateOf("original")
@@ -141,6 +154,14 @@ interface PlayerActions {
     fun pickSubtitle(id: String?)
     fun setSubSize(v: String)
     fun setSubPos(v: String)
+    /** "original" (File's own) or "nimbus". */
+    fun setSubLook(v: String) {}
+    /** Moves the subtitle showing now by [delta] seconds (positive = later). */
+    fun nudgeSub(delta: Double) {}
+    fun resetSub() {}
+    fun autoSyncSub() {}
+    fun findSubs(lang: String) {}
+    fun downloadSub(r: app.nimbus.android.data.SubResult) {}
     fun setSpeed(v: Float)
     fun setFill(v: Boolean)
     fun setQuality(id: String)
@@ -194,6 +215,32 @@ private fun RoundIcon(icon: ImageVector, label: String, big: Boolean = false, mo
             .clickable(interactionSource = src, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, label, tint = if (focused) Color(0xFF0F1218) else Color.White, modifier = Modifier.size((if (big) z.bigIcon else z.sideIcon).dp)) }
+}
+
+/** −0.5 −0.1 [+0.00 s] +0.1 +0.5 and Reset: moves the subtitle showing now (later = positive, like the web and Mac). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun SubTiming(offset: Double, act: PlayerActions) {
+    val label = (if (offset > 0) "+" else if (offset < 0) "−" else "") + "%.2f s".format(kotlin.math.abs(offset))
+    @Composable fun step(t: String, d: Double) = Text(t, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0x1FFFFFFF)).clickable { act.nudgeSub(d) }.padding(horizontal = 10.dp, vertical = 7.dp), maxLines = 1)
+    androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        step("−0.5", -0.5); step("−0.1", -0.1)
+        Text(label, color = if (offset == 0.0) Nimbus.Dim else Nimbus.Sky, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
+        step("+0.1", 0.1); step("+0.5", 0.5)
+        if (offset != 0.0) Text("Reset", color = Nimbus.Dim, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(50)).clickable { act.resetSub() }.padding(horizontal = 8.dp, vertical = 7.dp))
+    }
+    Text("Subtitles too early? Press +. Too late? Press −.", Modifier.padding(horizontal = 14.dp), color = Nimbus.Faint, fontSize = 11.sp)
+}
+
+@Composable
+private fun SubResultRow(title: String, detail: String, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    val focused by src.collectIsFocusedAsState()
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (focused) Color(0x33FFFFFF) else Color.Transparent).clickable(interactionSource = src, indication = null, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Text(title, color = Color.White, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(detail, color = Nimbus.Faint, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 /**
@@ -322,7 +369,7 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
     val lastSheet = remember { arrayOf("") }
     val skipFocus = remember { androidx.compose.ui.focus.FocusRequester() }; val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }; val seekFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(sheet) {
-        val button = when (sheet) { "subs" -> "Subtitles"; "audio" -> "Audio"; "more" -> "Quality"; "eps" -> "Episodes"; else -> null }
+        val button = when (sheet) { "subs", "subfind" -> "Subtitles"; "audio" -> "Audio"; "more" -> "Quality"; "eps" -> "Episodes"; else -> null }
         if (button != null) TvFocus.focused("player", button) else if (lastSheet[0].isNotEmpty()) TvFocus.restore("player")
         lastSheet[0] = sheet
     }
@@ -491,8 +538,39 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                         SheetRow("Off", ui.subtitles.none { it.selected }) { act.pickSubtitle(null) }
                         ui.subtitles.forEach { t -> SheetRow(t.label, t.selected) { act.pickSubtitle(t.id) } }
                         if (ui.subtitles.isEmpty()) Text("This file has no subtitle tracks.", Modifier.padding(14.dp), color = Nimbus.Dim, fontSize = 13.sp)
+                        if (ui.canFindSubs) SheetRow("Find subtitles online…", false) {
+                            if (ui.subFindLang.isEmpty()) act.findSubs(java.util.Locale.getDefault().language.ifBlank { "en" })
+                            sheet = "subfind"
+                        }
+                        if (ui.subtitles.any { it.selected } && !ui.subtitles.any { it.selected && it.id.startsWith("pic:") }) {
+                            head("Timing")
+                            if (ui.subTimed) {
+                                SubTiming(ui.subOffset, act)
+                                Text(if (ui.subPersonal) "Just for you, on this device." else "Saved for everyone who watches this.",
+                                    Modifier.padding(horizontal = 14.dp, vertical = 2.dp), color = Nimbus.Faint, fontSize = 11.sp)
+                                SheetRow(if (ui.subSyncing) "Listening to the audio…" else "✨ Sync automatically", false) { if (!ui.subSyncing) act.autoSyncSub() }
+                                ui.subNote?.let { Text(it, Modifier.padding(horizontal = 14.dp, vertical = 2.dp), color = if (it.startsWith("✓")) Nimbus.Sky else Nimbus.Dim, fontSize = 11.sp) }
+                            } else Text("Timing can be changed for subtitle files, not for subtitles inside the video.", Modifier.padding(horizontal = 14.dp, vertical = 4.dp), color = Nimbus.Faint, fontSize = 11.sp)
+                        }
+                        head("Style"); Segments(listOf("original" to "File's own", "nimbus" to "Nimbus"), ui.subLook) { act.setSubLook(it) }
                         head("Size"); Segments(listOf("s" to "Small", "m" to "Medium", "l" to "Large", "xl" to "XL"), ui.subSize) { act.setSubSize(it) }
                         head("Position"); Segments(listOf("low" to "Low", "normal" to "Normal", "high" to "High"), ui.subPos) { act.setSubPos(it) }
+                    }
+                    "subfind" -> {
+                        head("Find subtitles")
+                        val mine = java.util.Locale.getDefault().language.ifBlank { "en" }
+                        val langs = listOf(mine, "en").distinct().map { it to (java.util.Locale(it).displayLanguage.ifBlank { it.uppercase() }) }
+                        Segments(langs, ui.subFindLang) { act.findSubs(it) }
+                        if (ui.subFindBusy) Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text(ui.subFindNote ?: "Searching…", color = Nimbus.Dim, fontSize = 13.sp)
+                        } else ui.subFindNote?.let { Text(it, Modifier.padding(14.dp), color = Nimbus.Dim, fontSize = 13.sp) }
+                        if (!ui.subFindBusy) ui.subFind.forEach { r ->
+                            val tags = listOfNotNull(r.language, if (r.hashMatch || r.synced) "matches this file" else null, if (r.hi) "SDH" else null, r.provider.takeIf { it.isNotBlank() }).joinToString(" · ")
+                            SubResultRow(r.release.ifBlank { r.language }, tags) { act.downloadSub(r) }
+                        }
+                        SheetRow("Back", false) { sheet = "subs" }
                     }
                     "audio" -> {
                         head("Audio")

@@ -35,7 +35,19 @@ import app.nimbus.android.downloads.DownloadItem
 import app.nimbus.android.data.bool
 import app.nimbus.android.data.dbl
 import app.nimbus.android.data.enc
-import app.nimbus.android.data.subtitleFilesTimed
+import app.nimbus.android.data.SubFile
+import app.nimbus.android.data.SubResult
+import app.nimbus.android.data.Vtt
+import app.nimbus.android.data.VttCue
+import app.nimbus.android.data.arr
+import app.nimbus.android.data.s
+import app.nimbus.android.data.autoSyncSub
+import app.nimbus.android.data.downloadSub
+import app.nimbus.android.data.fetchText
+import app.nimbus.android.data.saveSubOffset
+import app.nimbus.android.data.searchSubs
+import app.nimbus.android.data.subSyncStatus
+import app.nimbus.android.data.subtitleFilesInfo
 import app.nimbus.android.data.obj
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -67,6 +79,13 @@ class PlayerActivity : ComponentActivity() {
     private var loadJob: kotlinx.coroutines.Job? = null
     private var sideSubs: List<SideSub> = emptyList()
     private var subsChosen = false
+    // subtitle timing (Subtitles menu): the files given to the player, in the same order as sideSubs, and the one Nimbus is
+    // drawing itself after a live timing change or a download while playing (the player's own track is off meanwhile)
+    private var subFiles: List<SubFile> = emptyList()
+    private var extraSubs: List<SubFile> = emptyList()
+    private class ManualSub(val key: String, val file: SubFile, val cues: List<VttCue>, var offset: Double)
+    private var manualSub: ManualSub? = null
+    private var saveOffsetJob: kotlinx.coroutines.Job? = null
     // Auto at home: the server sent the file untouched (direct:true); move to the ladder if it stalls (2 rebuffers in a minute, or one over 2 s)
     private var autoDirect = false
     private var stallStart = 0L
@@ -148,6 +167,12 @@ class PlayerActivity : ComponentActivity() {
                             engine.selectTrack(TRACK_AUDIO, id); refreshTracks()
                         }
                         override fun pickSubtitle(id: String?) {
+                            if (id != null && id.startsWith("man:")) { extraSubs.firstOrNull { "man:" + it.path == id }?.let { setSubOffset(id, it, it.offset, save = false) }; return }
+                            val m = manualSub
+                            if (m != null) {
+                                if (id != null && m.key == "side:" + engine.sideIndex(id)) { refreshTracks(); return }    // the track being drawn already
+                                manualSub = null; engine.setManualSubtitles(null, 0)
+                            }
                             if (id != null && id.startsWith("pic:")) {     // picture subtitles are drawn into the converted picture: start again from here
                                 val i = id.removePrefix("pic:").toIntOrNull() ?: return
                                 engine.selectTrack(TRACK_TEXT, null)
@@ -159,6 +184,12 @@ class PlayerActivity : ComponentActivity() {
                         }
                         override fun setSubSize(v: String) { app.session.setPref("subSize", v); ui.subSize = v; applySubtitleStyle() }
                         override fun setSubPos(v: String) { app.session.setPref("subPos", v); ui.subPos = v; applySubtitleStyle() }
+                        override fun setSubLook(v: String) { app.session.setPref("subLook", v); ui.subLook = v; applySubtitleStyle() }
+                        override fun nudgeSub(delta: Double) { nudgeSubtitle(delta) }
+                        override fun resetSub() { val (k, f) = currentSubFile() ?: return; setSubOffset(k, f, 0.0, save = true) }
+                        override fun autoSyncSub() { autoSyncSubtitle() }
+                        override fun findSubs(lang: String) { findSubtitles(lang) }
+                        override fun downloadSub(r: SubResult) { downloadSubtitle(r) }
                         override fun setSpeed(v: Float) { ui.speed = v; engine.setSpeed(v) }
                         override fun setFill(v: Boolean) { ui.fill = v; engine.setZoom(v) }
                         override fun setQuality(id: String) { changeQuality(id) }
@@ -388,6 +419,12 @@ class PlayerActivity : ComponentActivity() {
         ui.subtitles = if (converted && serverPics.isNotEmpty())
             text.map { if (chosenBurn != null) it.copy(selected = false) else it } + serverPics.map { TrackOption("pic:${it.index}", it.label + "  ·  picture", it.index == chosenBurn) }
         else text
+        val m = manualSub
+        if (m != null || extraSubs.isNotEmpty()) {
+            // Nimbus is drawing a subtitle itself: show it as the chosen one (the player's own track is off meanwhile)
+            val base = ui.subtitles.map { o -> if (m != null && m.key.startsWith("side:")) o.copy(selected = "side:" + engine.sideIndex(o.id) == m.key) else if (m != null) o.copy(selected = false) else o }
+            ui.subtitles = base + extraSubs.map { f -> TrackOption("man:" + f.path, f.label + "  ·  new", m?.key == "man:" + f.path) }
+        }
         // "Subtitles on by default" (Settings → Advanced): once per film, turn on the track in the phone's language (else English, else the first), or turn them off
         if (!subsChosen && ui.subtitles.isNotEmpty()) {
             subsChosen = true
@@ -399,20 +436,195 @@ class PlayerActivity : ComponentActivity() {
                 if (!pick.id.startsWith("pic:")) engine.selectTrack(TRACK_TEXT, pick.id)      // picture subtitles are never switched on by themselves (they need a restart)
             }
             refreshTracksOnly()
+            return
+        }
+        val cur = currentSubFile()
+        ui.subTimed = cur != null
+        ui.subOffset = manualSub?.offset ?: cur?.second?.offset ?: 0.0
+        ui.subPersonal = cur?.second?.path == null || !canEditSubs()
+        if (cur != null && manualSub == null) personalOffset(cur.first, cur.second)
+    }
+
+    private fun canEditSubs(): Boolean = (application as NimbusApp).session.current.role.let { it == null || it == "owner" || it == "admin" || it == "coowner" }
+
+    /** The subtitle file showing now, if it's one whose timing can be changed (a file next to the video): (key, file). */
+    private fun currentSubFile(): Pair<String, SubFile>? {
+        manualSub?.let { return it.key to it.file }
+        val sel = engine.tracks(TRACK_TEXT).firstOrNull { it.selected } ?: return null
+        val i = engine.sideIndex(sel.id) ?: return null
+        val f = subFiles.getOrNull(i) ?: return null
+        return "side:$i" to f
+    }
+
+    /** A timing fix this person made that the server keeps only for them (members): applied each time the track shows. */
+    private var personalPending: String? = null
+    private fun personalOffset(key: String, f: SubFile) {
+        if (canEditSubs() || f.path == null || personalPending == videoPath + key) return
+        personalPending = videoPath + key
+        val mine = (application as NimbusApp).session.current.pref("subOff:" + f.path, "").toDoubleOrNull() ?: return
+        if (kotlin.math.abs(mine - f.offset) < 0.02) return
+        setSubOffset(key, f, mine, save = false)
+    }
+
+    private fun nudgeSubtitle(delta: Double) {
+        val (key, f) = currentSubFile() ?: return
+        val base = manualSub?.offset ?: f.offset
+        setSubOffset(key, f, Math.round((base + delta).coerceIn(-600.0, 600.0) * 100) / 100.0, save = true)
+    }
+
+    /**
+     * Shows [f] moved by [offset] seconds, live: Nimbus draws its cues itself (fetched once from the server) and turns the
+     * player's own copy off. With [save] the fix is kept: on the server for everyone when this person may edit the library,
+     * else on this device just for them (the server doesn't keep a member's nudge).
+     */
+    private fun setSubOffset(key: String, f: SubFile, offset: Double, save: Boolean, reload: Boolean = false) {
+        val app = application as NimbusApp
+        val api = app.api ?: return
+        val path = videoPath
+        lifecycleScope.launch {
+            val have = manualSub?.takeIf { it.key == key && !reload }?.cues
+            val cues = have ?: api.fetchText(f.rawUrl)?.let { Vtt.parse(it) }
+            if (videoPath != path) return@launch
+            if (cues == null) { Toast.makeText(this@PlayerActivity, "Couldn't load that subtitle file", Toast.LENGTH_SHORT).show(); return@launch }
+            engine.selectTrack(TRACK_TEXT, null)
+            manualSub = ManualSub(key, f, cues, offset)
+            engine.setManualSubtitles(cues, Math.round(offset * 1000))
+            ui.subOffset = offset
+            refreshTracksOnly()
+            if (save && f.path != null) {
+                saveOffsetJob?.cancel()
+                saveOffsetJob = lifecycleScope.launch {
+                    delay(600)          // one save for a run of taps
+                    if (canEditSubs()) {
+                        val kept = try { api.saveSubOffset(f.path, offset) } catch (e: Exception) { null }
+                        if (kept == false) app.session.setPref("subOff:" + f.path, offset.toString())
+                        else if (kept == null) Toast.makeText(this@PlayerActivity, "Couldn't save the timing on the server", Toast.LENGTH_SHORT).show()
+                    } else app.session.setPref("subOff:" + f.path, offset.toString())
+                }
+            }
         }
     }
+
+    /** Auto-sync: the server listens to the speech and lines the subtitle up (saved there like a manual fix). */
+    private fun autoSyncSubtitle() {
+        val app = application as NimbusApp
+        val api = app.api ?: return
+        val (key, f) = currentSubFile() ?: return
+        val sp = f.path ?: run { ui.subNote = "Auto-sync works for subtitles on the server"; return }
+        if (ui.subSyncing) return
+        ui.subSyncing = true; ui.subNote = "Listening to the audio… usually a few seconds"
+        val path = videoPath
+        lifecycleScope.launch {
+            try {
+                val j = api.autoSyncSub(path, sp)
+                if (videoPath != path) return@launch
+                val off = j["offset"].dbl() ?: 0.0
+                if (j["ok"].bool() && j["applied"].let { it == null || it.bool() } && j.s("method") != "none") {
+                    val entry = j["subtitles"].arr().mapNotNull { it.obj() }.firstOrNull { it.s("path") == sp }
+                    val raw = entry?.s("url")?.let { api.abs(it) } ?: f.rawUrl
+                    val f2 = f.copy(rawUrl = raw, offset = off)
+                    replaceSubFile(key, f2)
+                    setSubOffset(key, f2, off, save = false, reload = raw != f.rawUrl)
+                    ui.subNote = "✓ Synced (" + fmtOffset(off) + (if (j.s("method") == "fps") ", speed fixed" else "") + ")" +
+                        (if ((j["confidence"].dbl() ?: 1.0) < 0.5) " · low confidence, fine-tune if it's still off" else "")
+                } else ui.subNote = "Couldn't sync" + (j.s("error")?.let { " — $it" } ?: "") + ". Adjust it by hand."
+            } catch (e: ApiException) {
+                ui.subNote = "Couldn't sync — ${e.message}"
+            } catch (e: Exception) {
+                ui.subNote = "Couldn't sync. Adjust it by hand."
+            } finally { ui.subSyncing = false }
+        }
+    }
+
+    private fun replaceSubFile(key: String, f: SubFile) {
+        if (key.startsWith("side:")) { val i = key.removePrefix("side:").toIntOrNull() ?: return; subFiles = subFiles.mapIndexed { j, x -> if (j == i) f else x } }
+        else extraSubs = extraSubs.map { if ("man:" + it.path == key) f else it }
+    }
+
+    private fun findSubtitles(lang: String) {
+        val api = (application as NimbusApp).api ?: return
+        val path = videoPath
+        ui.subFindLang = lang; ui.subFindBusy = true; ui.subFindNote = null; ui.subFind = emptyList()
+        lifecycleScope.launch {
+            try {
+                val list = api.searchSubs(path, lang)
+                if (videoPath != path) return@launch
+                ui.subFind = list
+                if (list.isEmpty()) ui.subFindNote = "Nothing found in that language."
+            } catch (e: ApiException) {
+                if (e.code == 403) { ui.canFindSubs = false; ui.subFindNote = "Only the owner or an admin can find subtitles online." }
+                else ui.subFindNote = e.message
+            } catch (e: Exception) { ui.subFindNote = "Couldn't search. Try again." }
+            finally { ui.subFindBusy = false }
+        }
+    }
+
+    /** Saves a found subtitle next to the video and shows it straight away (no restart): Nimbus draws it until the next start. */
+    private fun downloadSubtitle(r: SubResult) {
+        val app = application as NimbusApp
+        val api = app.api ?: return
+        val path = videoPath
+        ui.subFindBusy = true; ui.subFindNote = "Downloading…"
+        lifecycleScope.launch {
+            try {
+                val j = api.downloadSub(path, r)
+                if (videoPath != path) return@launch
+                val saved = j.s("saved") ?: throw ApiException(500, "The server didn't save it")
+                val entry = j["subtitles"].arr().mapNotNull { it.obj() }.firstOrNull { it.s("path") == saved } ?: throw ApiException(500, "The server didn't list the new file")
+                val url = entry.s("url")?.let { api.abs(it) } ?: throw ApiException(500, "The server didn't list the new file")
+                val f = SubFile(url, url, entry.s("label") ?: r.language, entry.s("lang") ?: r.lang, saved, entry["offset"].dbl() ?: 0.0)
+                extraSubs = extraSubs.filter { it.path != saved } + f
+                ui.subFindNote = null; ui.sheet = "subs"
+                setSubOffset("man:$saved", f, f.offset, save = false)
+                Toast.makeText(this@PlayerActivity, "Subtitles added", Toast.LENGTH_SHORT).show()
+                watchSync("man:$saved", saved)
+            } catch (e: ApiException) { ui.subFindNote = e.message ?: "Couldn't download that one" }
+            catch (e: Exception) { ui.subFindNote = "Couldn't download that one. Try another." }
+            finally { ui.subFindBusy = false }
+        }
+    }
+
+    /** The server may line a fresh download up with the speech in the background: pick the result up when it's done. */
+    private fun watchSync(key: String, sp: String) {
+        val api = (application as NimbusApp).api ?: return
+        val path = videoPath
+        lifecycleScope.launch {
+            var seen = false
+            for (i in 0 until 60) {
+                delay(if (i == 0) 800 else 2000)
+                if (videoPath != path) return@launch
+                val st = try { api.subSyncStatus(sp) } catch (e: Exception) { return@launch }
+                val state = st.s("state") ?: "idle"
+                if (state == "running") { seen = true; ui.subNote = "Lining the new subtitles up with the speech…"; continue }
+                if (!seen && i < 2) continue
+                if (state == "done" || seen) {
+                    val fresh = try { api.subtitleFilesInfo(path, cacheDir) } catch (e: Exception) { emptyList() }
+                    val e = fresh.firstOrNull { it.path == sp } ?: return@launch
+                    val cur = extraSubs.firstOrNull { it.path == sp } ?: return@launch
+                    val f2 = cur.copy(rawUrl = e.rawUrl, offset = e.offset)
+                    replaceSubFile(key, f2)
+                    if (manualSub?.key == key) setSubOffset(key, f2, e.offset, save = false, reload = e.rawUrl != cur.rawUrl)
+                    ui.subNote = if (state == "done") "✓ New subtitles synced (" + fmtOffset(e.offset) + ")" else null
+                }
+                return@launch
+            }
+        }
+    }
+
+    private fun fmtOffset(v: Double): String = (if (v > 0) "+" else if (v < 0) "−" else "") + "%.2f s".format(kotlin.math.abs(v))
 
     /** Subtitle size that suits the screen (phone, unfolded, tablet, TV) times the user's Size; position from the user's Position. */
     private fun applySubtitleStyle() {
         val app = application as NimbusApp
         val s = app.session.current
-        ui.subSize = s.pref("subSize", "m"); ui.subPos = s.pref("subPos", "normal")
+        ui.subSize = s.pref("subSize", "m"); ui.subPos = s.pref("subPos", "normal"); ui.subLook = s.pref("subLook", "original")
         val widthDp = resources.configuration.screenWidthDp
         val tv = isTv()
         val screen = when { tv -> 0.92f; widthDp >= 1000 -> 0.95f; widthDp >= 600 -> 1.0f; else -> 1.12f }     // small screens need relatively bigger text
         val user = when (ui.subSize) { "s" -> 0.8f; "l" -> 1.25f; "xl" -> 1.55f; else -> 1f }
         val bottom = when (ui.subPos) { "low" -> 0.03f; "high" -> 0.16f; else -> 0.07f }
         engine.setSubtitleStyle(screen * user, bottom, s.flag("subBox", false))
+        engine.setSubtitleLook(ui.subLook != "nimbus")
     }
 
     /** Height to pin inside the Auto ladder for a quality id: null = adaptive, 0 = highest step. */
@@ -570,10 +782,15 @@ class PlayerActivity : ComponentActivity() {
         // Settings → Streaming quality: Auto (default: no buffering), Highest available, a fixed step, or the Original file
         val wanted = streamingDefault(app)
         sideSubs = emptyList(); subsChosen = false; ui.switching = false
+        subFiles = emptyList(); extraSubs = emptyList(); manualSub = null; saveOffsetJob?.cancel(); engine.setManualSubtitles(null, 0)
+        ui.subSyncing = false; ui.subNote = null; ui.subFind = emptyList(); ui.subFindNote = null
+        ui.canFindSubs = !app.session.current.standalone && app.session.current.role.let { it == null || it == "owner" || it == "admin" || it == "coowner" }
         val onPhone = if (app.session.current.standalone) app.local.uris[path] else null      // "Nimbus on this phone": play the file where it is
         if (onPhone != null) { ui.local = true; engine.load(onPhone.toString(), startMs) }
         else if (local != null) {
             sideSubs = app.downloads.localSubs(path).map { (f, label, lang) -> SideSub(android.net.Uri.fromFile(f).toString(), label, lang) }
+            subFiles = sideSubs.map { SubFile(it.url, it.url, it.label, it.lang, null, 0.0) }
+            ui.canFindSubs = false
             engine.load(android.net.Uri.fromFile(local).toString(), startMs, sideSubs)
         } else {
             ui.switching = true
@@ -582,10 +799,11 @@ class PlayerActivity : ComponentActivity() {
                 // subtitle files next to the video have to be known before loading; don't hold playback up for a slow answer.
                 // (subtitleFilesTimed: each file's saved timing fix is already applied)
                 // Asked for at the same time as the stream (they used to go one after the other, adding up to 1.5 s to Play).
-                val subsQ = async { kotlinx.coroutines.withTimeoutOrNull(1500) { try { api.subtitleFilesTimed(path, cacheDir) } catch (e: Exception) { emptyList() } } }
+                val subsQ = async { kotlinx.coroutines.withTimeoutOrNull(1500) { try { api.subtitleFilesInfo(path, cacheDir) } catch (e: Exception) { emptyList() } } }
                 // Auto says "this phone can play the file": at home the server may send it untouched, and we move to the ladder on stalls
                 val rQ = async { if (wanted == "original") null else try { api.streamStart(path, "auto", startMs / 1000.0, clientId(), direct = wanted == "auto") } catch (e: Exception) { null } }
-                sideSubs = subsQ.await()?.map { (u, label, lang) -> SideSub(u, label, lang) } ?: emptyList()
+                subFiles = subsQ.await() ?: emptyList()
+                sideSubs = subFiles.map { SideSub(it.url, it.label, it.lang) }
                 val r = rQ.await()
                 if (videoPath != path) return@launch
                 ui.switching = false
