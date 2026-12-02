@@ -5,6 +5,12 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
+    <!-- launch screen: the Nimbus mark on the app's own background, held until the first real content is ready -->
+    <style name="Theme.Nimbus.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/nimbus_bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_n</item>
+        <item name="postSplashScreenTheme">@style/Theme.Nimbus</item>
+    </style>
     <style name="Theme.Nimbus.Player" parent="Theme.Nimbus">
         <item name="android:windowBackground">@android:color/black</item>
         <item name="android:windowFullscreen">true</item>
