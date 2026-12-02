@@ -33,7 +33,7 @@ def run(kind, libs, out):
     st, j = B.req(port, "POST", "/api/profiles", {"action": "create", "name": "Bench", "color": 1, "face": 1})
     pid = j["profiles"][-1]["id"]
     now = int(time.time() * 1000)
-    total = 20000
+    total = int(__import__("os").environ.get("BENCH_SYNC") or 20000)
     for b in range(0, total, 4000):
         ch = [{"id": "b%d" % i, "k": "rating/tmdb:movie:%d" % i, "v": (i % 10) + 1, "t": now + i} for i in range(b, b + 4000)]
         B.req(port, "POST", "/api/sync?p=" + pid, {"device": "bench", "clientTime": now + total, "changes": ch}, timeout=600)

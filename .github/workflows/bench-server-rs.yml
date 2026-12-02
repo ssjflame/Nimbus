@@ -12,10 +12,23 @@ on:
         description: "Titles in the big library (default 2000)"
         type: string
         default: ""
+      sync_keys:
+        description: "Sync keys stored for the sync rows (default 20000)"
+        type: string
+        default: ""
+      runner:
+        description: "Runner (ubuntu-22.04 or macos-14 for Apple Silicon)"
+        type: string
+        default: "ubuntu-22.04"
+      mem_only:
+        description: "Only the memory rows (bench/mem.py)"
+        type: boolean
+        default: false
 
+# every run stands alone: a second dispatch (another size or runner) never cancels one already measuring
 concurrency:
-  group: bench-server-rs-${{ github.ref }}
-  cancel-in-progress: true
+  group: bench-server-rs-${{ github.run_id }}
+  cancel-in-progress: false
 
 # Least privilege: jobs only read the repo unless they say otherwise (screenshot/library branches).
 permissions:
@@ -23,8 +36,8 @@ permissions:
 
 jobs:
   bench:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    runs-on: ${{ inputs.runner || 'ubuntu-22.04' }}
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -41,16 +54,26 @@ jobs:
         working-directory: server-rs
         run: cargo build --release
       - name: ffmpeg (static build)
+        if: runner.os == 'Linux'
         run: |
           mkdir -p "$HOME/ffmpeg"
           curl -fsSL --retry 3 https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz \
             | tar -xJ --strip-components=2 -C "$HOME/ffmpeg" --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' && echo "$HOME/ffmpeg" >> "$GITHUB_PATH" || true
       - name: Run the comparison
+        if: ${{ !inputs.mem_only }}
         working-directory: server-rs
         env:
           BENCH_QUICK: ${{ inputs.quick && '1' || '' }}
           BENCH_BIG: ${{ inputs.big }}
+          BENCH_SYNC: ${{ inputs.sync_keys }}
         run: python3 bench/bench.py
+      - name: Memory only
+        if: ${{ inputs.mem_only }}
+        working-directory: server-rs
+        env:
+          BENCH_SYNC: ${{ inputs.sync_keys }}
+          NIMBUS_SERVER_BIN: target/release/nimbus-server
+        run: python3 bench/mem.py both
       - name: The numbers again, as JSON (for reading back from the log)
         if: always()
         run: cat server-rs/bench/results.json || true
