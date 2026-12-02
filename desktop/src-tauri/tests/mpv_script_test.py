@@ -239,8 +239,15 @@ def main():
             mpv.kill()
         log.close()
         text = open(os.path.join(d, "mpv-full.log"), errors="replace").read()
-        bad = [l for l in text.splitlines() if "nimbus" in l.lower() and ("error" in l.lower() or "stack traceback" in l.lower())]
+        # attribute by mpv's script tag, not by path: the repo folder is called Nimbus, so every script's path has "nimbus"
+        def errs(tag, fname):
+            return [l for l in text.splitlines() if (("[" + tag + "]") in l or fname in l) and ("lua error" in l.lower() or "stack traceback" in l.lower() or "][e][" in l.lower())]
+        bad = errs("nimbus", "scripts/nimbus.lua")
         check(not bad, "no Lua errors from nimbus.lua")
+        bad_uosc = errs("uosc", "scripts/uosc/")
+        check(not bad_uosc, "no Lua errors from uosc (controls keep drawing)")
+        if bad or bad_uosc:
+            print("\n".join((bad + bad_uosc)[:20]))
         print("---- mpv log (last lines) ----")
         print("\n".join(text.splitlines()[-40:]))
         print("---- mpv log (script, warnings, errors) ----")
