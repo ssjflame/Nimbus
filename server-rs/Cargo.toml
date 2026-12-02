@@ -20,6 +20,8 @@ resolver = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "time", "sync", "signal"] }
 iroh = "1"
 tokio-util = { version = "0.7", features = ["io"] }
+# the Stream trait for file bodies (main.rs file_chunks; already in the tree through axum)
+futures-core = "0.3"
 axum = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
