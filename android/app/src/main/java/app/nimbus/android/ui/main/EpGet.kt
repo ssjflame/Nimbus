@@ -85,7 +85,6 @@ suspend fun NimbusApi.canGrabHere(): Boolean {
 private fun kotlinx.serialization.json.JsonElement?.dbl(): Double? =
     (this as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()
 
-private fun gb(b: Long): String = if (b >= 1_000_000_000L) "%.1f GB".format(b / 1e9) else "${maxOf(1L, b / 1_000_000L)} MB"
 private fun code(s: Int, e: Int?): String = if (e == null) "S%02d".format(s) else "S%02dE%02d".format(s, e)
 private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 fun Release.qualityText(): String = listOfNotNull(tags.resolution, tags.source, tags.hdr.firstOrNull()).joinToString(" ").ifBlank { "Unknown quality" }
@@ -204,10 +203,10 @@ private fun MissingEpisodeRow(api: NimbusApi?, e: TmdbEpisode, canGet: Boolean, 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     if (e.future) "Coming ${e.airDate}" else "Not downloaded",
-                    Modifier.border(1.dp, if (state != null) Nimbus.Accent else Nimbus.Faint, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp),
-                    color = if (state != null) Nimbus.Accent else Nimbus.Faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    Modifier.border(1.dp, if (state != null) Nimbus.Sky else Nimbus.Faint, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp),
+                    color = if (state != null) Nimbus.Sky else Nimbus.Faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                 )
-                if (state != null) Text(state, color = Nimbus.Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (state != null) Text(state, color = Nimbus.Sky, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (canGet && !e.future && state == null) {
@@ -276,7 +275,7 @@ private fun GetSheet(app: NimbusApp, t: Title, season: Int, ep: TmdbEpisode?, li
                 Spacer(Modifier.height(14.dp))
                 when (val s = step) {
                     GetStep.Loading -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Nimbus.Accent); Spacer(Modifier.width(10.dp))
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Nimbus.Sky); Spacer(Modifier.width(10.dp))
                         Text("Checking space and searching…", color = Nimbus.Dim, fontSize = 14.sp)
                     }
                     is GetStep.Message -> {
@@ -297,7 +296,7 @@ private fun GetSheet(app: NimbusApp, t: Title, season: Int, ep: TmdbEpisode?, li
                                     Text(r.qualityText(), color = Nimbus.Text, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
                                     Text(listOfNotNull(r.size?.let(::gb), r.seeders?.let { "$it seeders" }).joinToString(" · "), color = Nimbus.Dim, fontSize = 12.sp)
                                 }
-                                Text(if (ok) why else "Won't fit: ${gb(r.size ?: 0)} needed, ${gb(space?.free ?: 0)} free", color = if (ok) Nimbus.Accent else Nimbus.Red, fontSize = 12.sp)
+                                Text(if (ok) why else "Won't fit: ${gb(r.size ?: 0)} needed, ${gb(space?.free ?: 0)} free", color = if (ok) Nimbus.Sky else Nimbus.Red, fontSize = 12.sp)
                                 Text(r.title, color = Nimbus.Faint, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -311,7 +310,7 @@ private fun GetSheet(app: NimbusApp, t: Title, season: Int, ep: TmdbEpisode?, li
                         Box {
                             Text(
                                 (opts.firstOrNull { it.first == dest }?.second ?: "this server") + "  ▾",
-                                Modifier.clickable { open = true }.padding(vertical = 6.dp), color = Nimbus.Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                                Modifier.clickable { open = true }.padding(vertical = 6.dp), color = Nimbus.Sky, fontSize = 16.sp, fontWeight = FontWeight.Bold,
                             )
                             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                                 opts.forEach { (id, label) -> DropdownMenuItem(text = { Text(label) }, onClick = { dest = id; open = false }) }
