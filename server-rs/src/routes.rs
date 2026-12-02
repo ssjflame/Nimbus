@@ -110,6 +110,7 @@ pub fn dispatch(c: &Ctx) -> Option<Resp> {
         .or_else(|| crate::bars::endpoints(c))
         .or_else(|| crate::browse::endpoints(c))
         .or_else(|| crate::catalog::endpoints(c))
+        .or_else(|| crate::comments::endpoints(c))
         .or_else(|| crate::encode::endpoints(c))
         .or_else(|| crate::handoff::endpoints(c))
         .or_else(|| crate::keyshare::endpoints(c))

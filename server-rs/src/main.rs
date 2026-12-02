@@ -16,6 +16,7 @@ mod episodes;
 mod features;
 mod guard;
 mod handoff;
+mod comments;
 mod keyshare;
 mod http;
 mod legacystream;

@@ -3167,6 +3167,7 @@ function renderModalBody(t, d) {
     ${t.type === "show" ? `<div class="md-section" id="mdEpisodes"></div>` : ""}
     <div class="md-section seq-section" style="display:none"><h3 class="seq-head"></h3><div class="seq-grid"></div></div>
     <div class="md-section more-section" style="display:none"><h3>More Like This</h3><div class="more-grid"></div></div>
+    ${t.tmdbId ? `<div class="md-section md-comments" id="mdComments"></div>` : ""}
     <div class="md-section md-about" id="mdAbout">
       <h3>About <b>${esc(x.title)}</b></h3>
       ${ppl.directors.length ? `<p><span class="lbl">${t.type === "show" ? "Creators" : "Director"}:</span> ${ppl.directors.map(personLink).join(", ")}</p>` : ""}
@@ -3186,6 +3187,7 @@ function renderModalBody(t, d) {
     else $("#mdEpisodes").remove();
   }
   fillSequels(body, t, d);
+  window.NimbusComments?.mountTitle(body.querySelector("#mdComments"), t);   // Disqus thread for the film / whole show (comments.js)
   const recs = (d?.recommendations || []).map(resolve).filter((r) => r.id !== t.id);
   const more = recs.length ? recs.slice(0, 9) : moreLikeThis(t);
   const mg = body.querySelector(".more-grid");
@@ -3252,11 +3254,12 @@ async function renderCatalogEpisodes(t, d, season) {
   if (modalTitle !== t) return;
   const list = box.querySelector(".ep-list");
   list.innerHTML = "";
-  (j.episodes || []).forEach((ep) => list.append(h(`<div class="episode unavailable">
+  (j.episodes || []).forEach((ep) => { const row = h(`<div class="episode unavailable">
       <div class="ep-num">${ep.episode}</div>
       <div class="ep-thumb">${ep.thumb ? `<img loading="lazy" src="${esc(ep.thumb)}" alt="">` : `<div class="poster-fallback" style="background:var(--surface)"></div>`}</div>
       <div class="ep-main"><div class="ep-top"><span>${esc(ep.title)}</span><span class="ep-rt">${ep.runtime ? fmtMins(ep.runtime) : ""}</span></div>
-      <div class="ep-desc">${esc(ep.description || "")}</div></div></div>`)));
+      <div class="ep-desc">${esc(ep.description || "")}</div></div></div>`); list.append(row);
+    window.NimbusComments?.episodeButton(row, t, { season, episode: ep.episode, title: ep.title }, { watched: false }); });
   if (!j.episodes?.length) list.innerHTML = `<p class="search-empty" style="padding:0">No episode info yet.</p>`;
 }
 document.addEventListener("click", () => $$(".season-dd.open, .md-more-wrap.open").forEach((x) => x.classList.remove("open")));
@@ -3282,8 +3285,9 @@ function renderEpisodes(t, season) {
         <div class="ep-file" ${absPath(ep.videoPath) ? `title="${esc(absPath(ep.videoPath))}"` : ""}>${folderOf(t)?.remote ? FICON.cloud : FICON.folder}<span class="ep-fn">${esc(ep.file || ep.videoPath.split("/").pop())}</span>${revealBtn(ep.videoPath, { label: "Show in Finder", cls: "link-btn ep-reveal" })}</div></div>
     </div>`);
     if (!thumb) needThumb(row.querySelector(".ep-thumb"), t, ep);
-    row.onclick = (e) => { if (e.target.closest(".reveal-btn, [data-copy]")) return; playTitle(t, ep); };
+    row.onclick = (e) => { if (e.target.closest(".reveal-btn, [data-copy], .cm-ep-btn")) return; playTitle(t, ep); };
     list.append(row);
+    window.NimbusComments?.episodeButton(row, t, ep, { watched: !!(p && p.done) });   // this episode's thread (comments.js)
   });
 }
 function closeModal(instant) {
@@ -5004,6 +5008,7 @@ function renderManage(app, tab) {
   window.NimbusMotion?.mountSettings(body);   // Settings → Appearance → Animations: Full / Subtle / Off (motion.js)
   window.NimbusRecs?.mountSettings(body);   // Settings → Recommendations ▸ (recs.js)
   window.NimbusLists?.mountSettings(body);   // Settings → Lists · priority lists (lists.js)
+  window.NimbusComments?.mountSettings(body);   // Settings → Watching → Comments (comments.js)
   if (CAN_ADMIN) window.NimbusFilters?.mountData(body);   // Settings → Data · backups (filters.js) — owner / co-owner
   window.NimbusLang?.mountPlayback(body);   // Settings → Playback · audio language (lang.js)
   window.NimbusQuality?.mountSettings(body);   // Settings → Playback · quality: everyone's own default; the server's conversion settings for admins (quality.js)

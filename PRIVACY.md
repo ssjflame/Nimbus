@@ -17,6 +17,7 @@ devices you link to it yourself).
 | An address lookup service you choose (e.g. `api.ipify.org`) | A request that reveals your public IP | Only if you set one up for port-forward remote access |
 | Your own Prowlarr / qBittorrent / VPN app | Searches and downloads you start | Only if you connect them |
 | Google Drive (via rclone) | File reads/writes in the folders you connect | Only if you set up a Drive library |
+| [Disqus](https://disqus.com/) (`*.disqus.com`, `*.disquscdn.com`) | The thread you open (a TMDB title or episode id), the viewer's IP address and browser details; Disqus is a third-party service with its own cookies, sign-in, analytics and ads (see its [privacy policy](https://help.disqus.com/en/articles/1717103-disqus-privacy-policy)) | Only if the server's owner sets up comments, and only when someone presses "Show comments". It runs sandboxed: Disqus can't see your library, account or anything else in Nimbus. Profiles with parental limits never load it unless the owner allows it |
 
 Nothing is sent to the people who make Nimbus.
 
