@@ -144,6 +144,14 @@ def main():
         st, j = req("GET", "/api/users", token=M)
         ok("member can't list people", st in DENY, (st, str(j)[:120]))
 
+        print("== look-alike names")
+        for i, nm in enumerate(("Owner\u200b", "\u039fwner", "\u041eWN\u0415R", "\uff2fwner", "O\u202ewner")):
+            st, j = local("POST", "/api/users", {"name": "Look%d" % i, "role": "member"})
+            st2, j2 = req("POST", "/api/auth/invite/accept", {"code": j["invite"]["code"], "name": nm, "password": "password look", "deviceName": "d", "platform": "web"})
+            ok("an invitee can't take a name that looks like the owner's (%r)" % nm, st2 == 409, (st2, j2))
+            st3, j3 = local("POST", "/api/users", {"name": nm, "role": "member"})
+            ok("nor can an admin add one (%r)" % nm, st3 == 409, (st3, j3))
+
         print("== devices")
         st, j = req("GET", "/api/devices", token=M)
         ids = [d.get("id") for d in (j.get("devices") if isinstance(j, dict) else j) or []]

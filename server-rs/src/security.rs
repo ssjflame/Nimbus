@@ -402,7 +402,7 @@ pub fn route(acc: &Accounts, req: &Req, a: &Auth) -> Result<Resp, AuthError> {
         acc.guard(ip, Some(&user.name))?;
         if !crate::accounts::verify_pw(body.get("password"), user.pw.as_ref()) {
             acc.fail("ip", ip);
-            acc.fail("user", &crate::accounts::fold(&user.name));
+            acc.fail("user", &crate::accounts::name_key(&user.name));
             return refuse(403, "Your password is wrong.");
         }
         Ok(())

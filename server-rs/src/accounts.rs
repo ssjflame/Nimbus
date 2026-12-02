@@ -430,9 +430,31 @@ fn clean_name(v: Option<&Value>, limit: usize) -> String {
         Some(Value::String(s)) => s.clone(),
         Some(other) => other.to_string(),
     };
-    let stripped: String = raw.chars().filter(|c| !(c.is_control() && (*c as u32) < 0x20) && *c != '\u{7f}' && *c != '<' && *c != '>').collect();
+    let stripped: String = raw
+        .chars()
+        .filter(|c| !invisible(*c))
+        .map(|c| if ('\u{ff01}'..='\u{ff5e}').contains(&c) { char::from_u32(c as u32 - 0xFEE0).unwrap_or(c) } else { c }) // full-width letters
+        .filter(|c| !(c.is_control() && (*c as u32) < 0x20) && *c != '\u{7f}' && *c != '<' && *c != '>')
+        .collect();
     let collapsed = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
     truncate_chars(&collapsed, limit)
+}
+
+/// Characters that draw nothing (zero-width, direction marks, fillers, tags): a name made with them looks like
+/// another. Same list as accounts.py `_INVISIBLE`.
+fn invisible(c: char) -> bool {
+    matches!(c as u32, 0xAD | 0x34F | 0x61C | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x180B..=0x180F | 0x200B..=0x200F | 0x202A..=0x202E
+        | 0x2060..=0x206F | 0x3164 | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xE0000..=0xE007F)
+}
+
+/// What two people's names are compared by: case, look-alike letters from other alphabets and invisible characters
+/// don't count (accounts.py `_name_key`).
+pub(crate) fn name_key(name: &str) -> String {
+    const UP: (&str, &str) = ("АВЕКМНОРСТХУЅІЈΑΒΕΖΗΙΚΜΝΟΡΤΥΧ", "ABEKMHOPCTXYSIJABEZHIKMNOPTYX");
+    const LO: (&str, &str) = ("аеорсухіјѕԁһӏԛԝοαικνρτυχıℓɡɑ", "aeopcyxijsdhlqwoaikvptuxilga");
+    let swap = |c: char, t: (&str, &str)| t.0.chars().position(|x| x == c).and_then(|i| t.1.chars().nth(i)).unwrap_or(c);
+    let up: String = clean_name(Some(&Value::String(name.to_string())), 64).chars().map(|c| swap(c, UP)).collect();
+    fold(&up).chars().map(|c| swap(c, LO)).collect()
 }
 
 pub(crate) fn fold(s: &str) -> String {
@@ -526,7 +548,7 @@ fn platform(v: Option<&Value>) -> String {
 }
 
 fn find_user<'a>(d: &'a AccFile, uid: Option<&str>, name: Option<&str>) -> Option<&'a User> {
-    d.users.iter().find(|u| uid.map(|x| u.id == x).unwrap_or(false) || name.map(|n| fold(&u.name) == fold(n)).unwrap_or(false))
+    d.users.iter().find(|u| uid.map(|x| u.id == x).unwrap_or(false) || name.map(|n| name_key(&u.name) == name_key(n)).unwrap_or(false))
 }
 
 fn find_user_idx(d: &AccFile, uid: &str) -> Option<usize> {
@@ -799,7 +821,7 @@ impl Accounts {
     pub(crate) fn guard(&self, ip: &str, name: Option<&str>) -> Result<(), AuthError> {
         let mut wait = self.limited("ip", ip);
         if let Some(n) = name {
-            wait = std::cmp::max(wait, self.limited("user", &fold(n)));
+            wait = std::cmp::max(wait, self.limited("user", &name_key(n)));
         }
         if wait > 0 {
             return Err(AuthError { code: 429, msg: "Too many attempts. Try again in a few minutes.".into(), retry: Some(wait), extra: None });
@@ -1268,7 +1290,7 @@ impl Accounts {
                 _ => {
                     self.fail("ip", ip);
                     if !name.is_empty() {
-                        self.fail("user", &fold(&name));
+                        self.fail("user", &name_key(&name));
                     }
                     return err(401, "Wrong name or password.");
                 }
@@ -1276,11 +1298,11 @@ impl Accounts {
             if let Err(r) = crate::security::second_factor(ip, &user.id, &b) {
                 if r.count {
                     self.fail("ip", ip);
-                    self.fail("user", &fold(&user.name));
+                    self.fail("user", &name_key(&user.name));
                 }
                 return Err(AuthError { code: r.code, msg: r.msg, retry: None, extra: Some(r.extra) });
             }
-            self.clear("user", &fold(&name));
+            self.clear("user", &name_key(&name));
             let (token, dev, user) = {
                 let mut g = self.lock();
                 let d = self.load(&mut g);
@@ -1313,7 +1335,7 @@ impl Accounts {
             self.guard(ip, Some(&me.name))?;
             if !verify_pw(b.get("current"), me.pw.as_ref()) {
                 self.fail("ip", ip);
-                self.fail("user", &fold(&me.name));
+                self.fail("user", &name_key(&me.name));
                 return err(403, "Your current password is wrong.");
             }
             let pw = check_password(b.get("new"))?;
@@ -1356,7 +1378,7 @@ impl Accounts {
             self.guard(ip, Some(&me.name))?;
             if !verify_pw(b.get("password"), me.pw.as_ref()) {
                 self.fail("ip", ip);
-                self.fail("user", &fold(&me.name));
+                self.fail("user", &name_key(&me.name));
                 return err(403, "Wrong password.");
             }
             if fold(&clean_name(b.get("confirm"), 32)) != fold(&me.name) {
@@ -1614,7 +1636,7 @@ impl Accounts {
                         if !verify_pw(b.get("password"), me.pw.as_ref()) {
                             if truthy(b.get("password")) {
                                 self.fail("ip", ip);
-                                self.fail("user", &fold(&me.name));
+                                self.fail("user", &name_key(&me.name));
                             }
                             return Err(AuthError { code: 403, msg: "Enter your account password to change a device's permissions.".into(), retry: None, extra: Some(json!({"password": "required"})) });
                         }
