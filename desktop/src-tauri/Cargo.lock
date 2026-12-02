@@ -3146,6 +3146,8 @@ name = "nimbus-desktop"
 version = "0.2.0"
 dependencies = [
  "nimbus-p2p",
+ "ring",
+ "rustls",
  "serde",
  "serde_json",
  "tauri",

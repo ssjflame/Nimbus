@@ -17,46 +17,78 @@ pub fn ping_id(base: &str, timeout: Duration) -> Option<String> {
     v.get("id").and_then(|x| x.as_str()).map(|s| s.to_string())
 }
 
-/// Try every address at the same time; the first that answers (as the server with `want_id`, when given) wins.
-pub fn probe(cands: &[String], want_id: &str, timeout: Duration) -> Option<(String, String)> {
-    if cands.is_empty() {
+/// What a server says about itself in `/api/auth/state` that the app keeps: its remote-access id and first relay
+/// (`server.p2p`), the fingerprint of its home-network certificate (`server.fingerprint`) and its addresses
+/// (`server.urls`, https first).
+#[derive(Default)]
+pub struct Learned {
+    pub p2p: String,
+    pub relay: String,
+    pub fp: String,
+    pub urls: Vec<String>,
+}
+
+pub fn learn(base: &str) -> Option<Learned> {
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(6)).build();
+    let body = agent.get(&format!("{}/api/auth/state", base)).set("User-Agent", "Nimbus-desktop").call().ok()?.into_string().ok()?;
+    let v: Value = serde_json::from_str(&body).ok()?;
+    let srv = v.get("server")?;
+    let mut out = Learned::default();
+    if let Some(p) = srv.get("p2p") {
+        out.p2p = crate::rules::clean_p2p_id(p.get("id").and_then(|x| x.as_str()).unwrap_or(""));
+        if !out.p2p.is_empty() {
+            out.relay = p.get("relays").and_then(|r| r.as_array()).and_then(|a| a.iter().filter_map(|x| x.as_str()).find(|r| r.starts_with("https://"))).unwrap_or("").to_string();
+        }
+    }
+    out.fp = crate::rules::clean_fp(srv.get("fingerprint").and_then(|x| x.as_str()).unwrap_or(""));
+    if let Some(a) = srv.get("urls").and_then(|a| a.as_array()) {
+        out.urls = a.iter().filter_map(|x| x.as_str()).filter_map(crate::rules::server_base).take(12).collect();
+    }
+    Some(out)
+}
+
+/// Like `probe`, for ways in given as (address to ask, the server's own address) pairs, preferring the encrypted
+/// ones: an https way in that answers wins straight away; a plain one wins only if no https one answers within
+/// 400 ms of it. Returns (address to use, the server's own address, server id).
+pub fn probe_ways(ways: &[(String, String)], want_id: &str, timeout: Duration) -> Option<(String, String, String)> {
+    if ways.is_empty() {
         return None;
     }
     let (tx, rx) = mpsc::channel();
-    for c in cands {
-        let (tx, c) = (tx.clone(), c.clone());
+    for (base, upstream) in ways {
+        let (tx, base, upstream) = (tx.clone(), base.clone(), upstream.clone());
         std::thread::spawn(move || {
-            let id = ping_id(&c, timeout);
-            let _ = tx.send((c, id));
+            let id = ping_id(&base, timeout);
+            let _ = tx.send((base, upstream, id));
         });
     }
     drop(tx);
     let deadline = Instant::now() + timeout + Duration::from_millis(500);
+    let mut plain: Option<(String, String, String)> = None;
+    let mut grace: Option<Instant> = None;
     loop {
-        let left = deadline.saturating_duration_since(Instant::now());
+        let until = match grace {
+            Some(g) => g.min(deadline),
+            None => deadline,
+        };
+        let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return None;
+            return plain;
         }
         match rx.recv_timeout(left) {
-            Ok((c, Some(id))) if want_id.is_empty() || id == want_id => return Some((c, id)),
+            Ok((base, upstream, Some(id))) if want_id.is_empty() || id == want_id => {
+                if upstream.starts_with("https://") {
+                    return Some((base, upstream, id));
+                }
+                if plain.is_none() {
+                    plain = Some((base, upstream, id));
+                    grace = Some(Instant::now() + Duration::from_millis(400));
+                }
+            }
             Ok(_) => continue,
-            Err(_) => return None,
+            Err(_) => return plain,
         }
     }
-}
-
-/// The server's remote-access id and first relay from `/api/auth/state` (`server.p2p`), when it publishes one.
-pub fn learn(base: &str) -> Option<(String, String)> {
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(6)).build();
-    let body = agent.get(&format!("{}/api/auth/state", base)).set("User-Agent", "Nimbus-desktop").call().ok()?.into_string().ok()?;
-    let v: Value = serde_json::from_str(&body).ok()?;
-    let p = v.get("server")?.get("p2p")?;
-    let id = crate::rules::clean_p2p_id(p.get("id")?.as_str()?);
-    if id.is_empty() {
-        return None;
-    }
-    let relay = p.get("relays").and_then(|r| r.as_array()).and_then(|a| a.iter().filter_map(|x| x.as_str()).find(|r| r.starts_with("https://"))).unwrap_or("").to_string();
-    Some((id, relay))
 }
 
 /// Run `f` on a plain thread (the p2p client has its own runtime and must not be started from inside Tauri's),

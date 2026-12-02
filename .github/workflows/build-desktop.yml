@@ -76,7 +76,7 @@ jobs:
       - name: Bundle the player's controls (uosc)
         run: bash tools/fetch-uosc.sh
 
-      - name: Unit tests (bridge rules, play requests, mpv command line)
+      - name: Unit tests (bridge rules, play requests, mpv command line, pinned https proxy)
         working-directory: desktop/src-tauri
         run: cargo test --release
 
@@ -252,6 +252,11 @@ jobs:
           cargo tauri --version 2>/dev/null || cargo install cargo-binstall --locked || true
           cargo tauri --version 2>/dev/null || cargo binstall --no-confirm "tauri-cli@^2" || cargo install tauri-cli --version "^2" --locked
           cargo tauri --version
+
+      - name: Unit tests (home-network https through the pinned proxy)
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: cargo test --release -- pinproxy rules::tests::pinning_rules
 
       - name: Build the app (installer)
         shell: bash
