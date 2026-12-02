@@ -149,6 +149,7 @@ jobs:
         run: |
           for i in $(seq 1 60); do gh release view "${{ inputs.release_tag }}" >/dev/null 2>&1 && break; sleep 20; done
           gh release upload "${{ inputs.release_tag }}" out/Nimbus-linux.deb out/Nimbus-linux.AppImage --clobber
+          bash tools/release-checksums.sh "${{ inputs.release_tag }}" || echo "::warning::couldn't refresh SHA256SUMS.txt"
 
   windows:
     runs-on: windows-latest
@@ -316,3 +317,4 @@ jobs:
         run: |
           for i in $(seq 1 60); do gh release view "${{ inputs.release_tag }}" >/dev/null 2>&1 && break; sleep 20; done
           gh release upload "${{ inputs.release_tag }}" out/Nimbus-windows-setup.exe out/Nimbus-windows-portable.zip --clobber
+          bash tools/release-checksums.sh "${{ inputs.release_tag }}" || echo "::warning::couldn't refresh SHA256SUMS.txt"
