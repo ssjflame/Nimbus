@@ -1,5 +1,6 @@
 package app.nimbus.android.ui.main
 
+import app.nimbus.android.ui.trailer.TrailerActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
@@ -201,14 +202,10 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                         .takeIf { it.isNotEmpty() }
                 }
                 if (canFind) IconAction(Icons.Filled.Search, "Find") { find = true }
-<<<<<<< HEAD
                 if (libPerms?.let { it.editLibrary || it.convert || it.delete } == true && !LocalTv.current && t.videoFiles().isNotEmpty() && !t.id.startsWith("linked:")) IconAction(Icons.Outlined.Tune, "Manage") { manage = true }
-                // the title's trailer, in the YouTube app (or the browser when there isn't one)
-=======
                 // the title's trailer, played inside Nimbus (YouTube's embedded player; the YouTube app when it can't be embedded)
->>>>>>> 8934930 (Android player: subtitle timing (nudge, reset, auto-sync), find + download subtitles, File's own / Nimbus style; trailer plays inside the app)
                 extra?.s("trailer")?.let { yt ->
-                    IconAction(Icons.Outlined.Movie, "Trailer") { app.nimbus.android.ui.trailer.TrailerActivity.start(ctx, yt) }
+                    IconAction(Icons.Outlined.Movie, "Trailer") { TrailerActivity.start(ctx, yt) }
                 }
                 // "Not interested" for something that isn't on the server: stops it being recommended (Undo puts it back)
                 if (!t.available && t.tmdbId != null) IconAction(if (notForMe) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, if (notForMe) "Undo" else "Not for me", tint = if (notForMe) Nimbus.Sky else Nimbus.Text) {

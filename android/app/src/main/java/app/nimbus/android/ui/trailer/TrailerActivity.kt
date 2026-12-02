@@ -40,7 +40,7 @@ class TrailerActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
-            systemBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         val w = try { WebView(this) } catch (e: Throwable) { null }       // some TV boxes ship without a working WebView
