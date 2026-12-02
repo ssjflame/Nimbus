@@ -76,7 +76,9 @@ struct MainWindowView: View {
     @ViewBuilder
     private var clientContent: some View {
         if client.status == .connected, let url = client.startURL, let active = client.activeURL {
-            NimbusWebView(url: url).id("remote " + active.absoluteString)
+            NimbusWebView(url: url)
+                .overlay(LaunchCover())
+                .id("remote " + active.absoluteString)
         } else if client.status == .unreachable {
             StatusPanel(title: "Can't reach \(client.serverName)",
                         message: client.canUseAnywhere
@@ -100,7 +102,9 @@ struct MainWindowView: View {
         switch model.serverState {
         case .running(let port, _):
             if let url = URL(string: "http://127.0.0.1:\(port)/") {
-                NimbusWebView(url: url).id(port)
+                NimbusWebView(url: url)
+                    .overlay(LaunchCover())
+                    .id(port)
             }
         case .failed(let message):
             StatusPanel(title: "Nimbus couldn't start", message: message, spinning: false) {
@@ -116,6 +120,43 @@ struct MainWindowView: View {
         case .starting, .idle:
             StatusPanel(title: "Starting Nimbus…", message: model.driveStatus, spinning: true) { EmptyView() }
         }
+    }
+}
+
+/// Covers a freshly created web view until its page has real content on screen (boot.js posts "ready"), so the window
+/// never shows an empty WKWebView or a blank layout: the app icon on the scheme's background (translucent with the
+/// Transparent appearance), then a short crossfade into the page. Lifts by itself after 3 s if the page never says so.
+/// A new web view (`.id` changes: another port or server) gets a new cover.
+struct LaunchCover: View {
+    static let pageReady = Notification.Name("NimbusPageReady")
+    @State private var shown = true
+    @ObservedObject private var glass = GlassStore.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            if shown {
+                ZStack {
+                    Theme.windowBackground
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .frame(width: 96, height: 96)
+                        .shadow(color: Theme.accent.opacity(0.25), radius: 24)
+                }
+                .transition(.opacity)
+                .allowsHitTesting(true)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Self.pageReady)) { _ in hide() }
+        .task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            hide()
+        }
+    }
+
+    private func hide() {
+        guard shown else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { shown = false }
     }
 }
 

@@ -8,6 +8,7 @@
   :root { color-scheme: dark; }
   html, body { height: 100%; margin: 0; }
   body { background: radial-gradient(1200px 700px at 50% -10%, #1a2440 0%, #0b0d12 60%); color: #f4f6fb; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; display: grid; place-items: center; }
+  h1 .wm { width: min(70vw, 300px); height: auto; display: block; margin: 0 auto 10px; filter: drop-shadow(0 10px 40px rgba(90,140,255,.3)); }
   main { width: min(440px, 92vw); text-align: center; animation: rise .5s ease-out both; }
   @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) { main { animation: none; } }
@@ -34,7 +35,7 @@
 </head>
 <body>
 <main>
-  <h1>nimbus</h1>
+  <h1><img class="wm" src="nimbus-wordmark.svg" alt="Nimbus" draggable="false"></h1>
   <section id="connecting" aria-live="polite">
     <div class="spin" aria-hidden="true"></div>
     <p id="ctitle">Connecting…</p>
@@ -58,6 +59,8 @@
 <script>
   const post = (m) => (window.__TAURI_INTERNALS__ || window.__TAURI__.core).invoke("bridge", { msg: m });
   const msg = document.getElementById("msg");
+  // the window opens hidden and appears once this page is drawn (no white flash): tell the app it can show it
+  requestAnimationFrame(() => requestAnimationFrame(() => { Promise.resolve().then(() => post({ action: "ready" })).catch(() => {}); }));
   // Opened while the app looks for the device it's connected to (home address first, then the tunnel)
   if (new URLSearchParams(location.search).get("connecting")) {
     document.body.classList.add("connecting");
