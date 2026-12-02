@@ -20,9 +20,7 @@ try:
         exp = exp or int(time.time()) + 600; uh = "abcdef0123"
         return "%s.%s.%s.%s" % (idA, exp, uh, hmac.new(secret.encode(), ("ticket|%s|%s|%s" % (path, exp, uh)).encode(), hashlib.sha256).hexdigest()[:40])
     def signed(to, method, pathq, body=None):
-        ts = str(int(time.time())); nonce = "aabbccddeeff"
-        sig = hmac.new(secret.encode(), ("req|%s|%s|%s|%s" % (method, pathq, ts, nonce)).encode(), hashlib.sha256).hexdigest()
-        return req(to, method, pathq, body=body, headers={"X-Nimbus-Link": "%s.%s.%s.%s" % (idA, ts, nonce, sig)}, raw=True)
+        return req(to, method, pathq, body=body, headers=rig.link_headers(idA, secret, method, pathq, body), raw=True)
 
     print("== sharing exclusions (on B)")
     st, sv = get("B", "/api/link/sharing")
