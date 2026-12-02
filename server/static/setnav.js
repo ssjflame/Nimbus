@@ -27,6 +27,7 @@ window.NimbusSetNav = (() => {
       words: "recommendations algorithm rows home suggestions genres allowed rows per movie show not interested" },
     { key: "lists", g: "watching", is: (n) => n.matches(".ls-settings"), words: "lists my list priority priorities download later watchlist" },
     { key: "hidden", g: "watching", is: (n) => n.matches(".lk-acct"), words: "hidden hide restore linked titles library" },
+    { key: "comments", g: "watching", is: (n) => n.matches("#commentsSettings"), words: "comments disqus discussion talk chat reviews spoilers community" },
     { key: "appearance", g: "appearance", is: (n) => n.matches(".th-section"), words: "appearance theme colour color accent dark light background tint animations motion reduce motion" },
     { key: "devices", g: "people", is: (n) => !!n.querySelector(":scope > .acct-devs"), words: "devices phone tv laptop sign out remove pair add device personal device trusted" },
     { key: "people", g: "people", is: (n) => !!n.querySelector(":scope > .acct-users"), words: "people users invite family friends roles admin member owner permissions download upload delete pin" },

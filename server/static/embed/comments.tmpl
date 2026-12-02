@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="origin">
+<title>Comments</title>
+<style nonce="__NONCE__">
+html,body{margin:0;padding:0;background:transparent;color:#ddd;font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+#msg{padding:12px 2px;color:#aaa}
+#disqus_thread{min-height:40px}
+</style></head>
+<body><div id="msg">Loading comments…</div><div id="disqus_thread"></div>
+<script nonce="__NONCE__">
+/* Nimbus comments embed. Runs sandboxed (no access to Nimbus): reads the thread from the address's #fragment,
+   loads Disqus, and tells the page around it how tall it is. Served only by /embed/comments (see comments.py). */
+(function () {
+  "use strict";
+  var p = {};
+  location.hash.replace(/^#/, "").split("&").forEach(function (kv) {
+    var i = kv.indexOf("="); if (i > 0) { try { p[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); } catch (e) {} }
+  });
+  var msg = document.getElementById("msg");
+  function say(t) { msg.textContent = t; msg.style.display = t ? "" : "none"; }
+  var s = String(p.s || ""), id = String(p.id || ""), url = String(p.url || "");
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(s) || !/^nimbus-tmdb-(movie|tv)-[0-9]+(-s[0-9]+e[0-9]+)?$/.test(id) ||
+      !/^https:\/\/nimbus\.invalid\/t\/(movie|tv)\/[0-9]+(\/s[0-9]+e[0-9]+)?$/.test(url)) { say("Comments couldn't be opened."); return; }
+  // A sandboxed page has no cookies or storage of its own; give Disqus's loader harmless stand-ins so it doesn't stop.
+  function mem() { var d = {}; return { getItem: function (k) { return Object.prototype.hasOwnProperty.call(d, k) ? d[k] : null; },
+    setItem: function (k, v) { d[k] = String(v); }, removeItem: function (k) { delete d[k]; }, clear: function () { d = {}; },
+    key: function (i) { return Object.keys(d)[i] || null; }, get length() { return Object.keys(d).length; } }; }
+  ["localStorage", "sessionStorage"].forEach(function (k) {
+    try { void window[k].length; } catch (e) { try { Object.defineProperty(window, k, { value: mem(), configurable: true }); } catch (e2) {} }
+  });
+  try { void document.cookie; } catch (e) {
+    try { var jar = ""; Object.defineProperty(document, "cookie", { get: function () { return jar; }, set: function () {}, configurable: true }); } catch (e2) {}
+  }
+  window.disqus_config = function () {
+    this.page.url = url; this.page.identifier = id;
+    if (p.title) this.page.title = String(p.title).slice(0, 200);
+    this.callbacks.onReady = [function () { say(""); }];
+  };
+  var last = 0;
+  function tell() {
+    var h = Math.ceil(document.documentElement.scrollHeight);
+    if (h !== last) { last = h; try { parent.postMessage({ nimbusComments: "height", h: h }, "*"); } catch (e) {} }
+  }
+  if (window.ResizeObserver) new ResizeObserver(tell).observe(document.documentElement); else setInterval(tell, 500);
+  setInterval(tell, 1500);
+  var sc = document.createElement("script");
+  sc.src = "https://" + s + ".disqus.com/embed.js";
+  sc.async = true;
+  sc.setAttribute("data-timestamp", String(Date.now()));
+  sc.onerror = function () { say("Disqus couldn't be reached. Check your connection, or try again later."); tell(); };
+  document.body.appendChild(sc);
+  setTimeout(function () { if (msg.style.display !== "none") say("Still loading comments from Disqus…"); }, 6000);
+  tell();
+})();
+</script></body></html>
