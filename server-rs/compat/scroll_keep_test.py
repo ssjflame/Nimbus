@@ -96,8 +96,11 @@ async def redraw(b, base, pid, engine):
         y0 = await pg.evaluate("scrollY")
         pos0 = await pg.evaluate("(k)=>{const r=k&&document.querySelector('#app section.row[data-row=\"'+k+'\"]');return r&&r._pos?r._pos():null}", info["row"])
         await pg.evaluate("redrawInPlace()")
-        await pg.wait_for_timeout(1500)
-        y1 = await pg.evaluate("scrollY")
+        y1 = None
+        for _ in range(40):   # rows may still be filling in: the page follows its height for a few seconds
+            await pg.wait_for_timeout(150)
+            y1 = await pg.evaluate("scrollY")
+            if abs(y1 - y0) <= 2: break
         pos1 = await pg.evaluate("(k)=>{const r=k&&document.querySelector('#app section.row[data-row=\"'+k+'\"]');return r&&r._pos?r._pos():null}", info["row"])
         bad = []
         if abs(y1 - y0) > 2: bad.append("scroll %s -> %s" % (round(y0), round(y1)))
