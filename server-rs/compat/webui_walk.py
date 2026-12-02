@@ -25,7 +25,8 @@ ROUTES = ["#/", "#/movies", "#/shows", "#/new", "#/mylist", "#/ratings", "#/down
 # answers that are fine on either server (asked on purpose, or the mock TMDB doesn't know the thing)
 OK_4XX = [r"/api/catalog/.*", r" /img", r"/api/thumb.*", r"/api/trailer.*", r"/api/epthumb.*", r"/favicon.*", r" /t/p/", r" /embed/",
           r"POST /api/limits/open",    # 404 = "no profile PINs here" (no accounts yet): pinlock.js reads it that way
-          r"GET /api/mediainfo"]       # the synthetic library's files are random bytes
+          r"GET /api/mediainfo",       # the synthetic library's files are random bytes
+          r"GET /api/comments"]        # Rust-only (comments.rs): the Python fallback answers 404 and the app hides comments
 
 
 def norm(url):
