@@ -159,8 +159,31 @@ struct NimbusButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(primary ? Color.white.opacity(configuration.isPressed ? 0.75 : 1) : Color.white.opacity(configuration.isPressed ? 0.3 : 0.2))
             )
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .modifier(PressFeedback(pressed: configuration.isPressed))
+    }
+}
+
+/// The same press as the web app: a quick dip (90 ms) while held and a soft spring back on release.
+/// Use `PressableButtonStyle` for custom-drawn buttons that should keep their own look.
+struct PressFeedback: ViewModifier {
+    let pressed: Bool
+    var depth: CGFloat = 0.955
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(pressed && !reduceMotion ? depth : 1)
+            .brightness(pressed ? -0.06 : 0)
+            .animation(pressed ? .easeOut(duration: 0.09) : .spring(response: 0.26, dampingFraction: 0.62), value: pressed)
+    }
+}
+
+/// A plain button (no chrome) that still gives under the pointer. Wide rows / cards: pass depth 0.98.
+struct PressableButtonStyle: ButtonStyle {
+    var depth: CGFloat = 0.955
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .modifier(PressFeedback(pressed: configuration.isPressed, depth: depth))
     }
 }
 
