@@ -2,7 +2,7 @@
 own test; runs against whichever server NIMBUS_SERVER_BIN names (unset = the Python server)."""
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request, urllib.error
 from pathlib import Path
-SRV = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Path(__file__).resolve().parent.parent.parent / "server")))
+SRV = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Path(__file__).resolve().parent / "oracle")))
 BIN = os.environ.get("NIMBUS_SERVER_BIN", "")
 P39 = os.environ.get("QA_PY", sys.executable)
 PORT = int(os.environ.get("LD_PORT", "8641"))

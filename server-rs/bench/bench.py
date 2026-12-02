@@ -14,7 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 RS = HERE.parent
 REPO = RS.parent
-PYSERVER = REPO / "server"
+PYSERVER = REPO / "server-rs" / "compat" / "oracle"
 MOCK = RS / "compat" / "mock" / "mock.py"
 BIN = Path(os.environ.get("NIMBUS_SERVER_BIN", str(RS / "target" / "release" / "nimbus-server")))
 WORK = Path(os.environ.get("BENCH_DIR", str(HERE / "work")))

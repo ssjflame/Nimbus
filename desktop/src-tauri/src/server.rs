@@ -137,24 +137,6 @@ pub fn stop_leftover(data: &Path) {
     }
 }
 
-// >>> python-fallback (tools/python-free.sh deletes these blocks)
-fn python_ok(cmd: &str) -> bool {
-    Command::new(cmd)
-        .args(["-c", "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-}
-
-fn find_python() -> Option<String> {
-    if cfg!(windows) {
-        return None; // Windows always uses the Rust server (see README)
-    }
-    ["python3", "python3.13", "python3.12", "python3.11", "python3.10", "python3.9"].iter().find(|c| python_ok(c)).map(|c| c.to_string())
-}
-// <<< python-fallback
 
 /// The Rust server binary is copied out of the (read-only) install folder into the data folder, so it is always
 /// executable and always the one this build shipped.
@@ -257,36 +239,14 @@ pub fn start(resources: &Path, data: &Path, build_id: &str) -> Option<Running> {
     let port = pick_port();
     let server_dir = resources.join("server");
     let static_dir = server_dir.join("static");
-    let python = find_python().filter(|_| server_dir.join("server.py").is_file()); // python-fallback
     let rust = install_rust_server(resources, data, build_id);
     let ffmpeg = ffmpeg_dir(resources, data, build_id);
-    // >>> python-fallback
-    // zero-setup remote access: the Rust server has it built in; the Python server runs this helper (remote.py
-    // gateway_bin) once an owner account exists, the same as on the Mac
-    let gateway = install_bin(resources, data, build_id, "nimbus-p2p-gateway");
-    let order: Vec<Kind> = match wanted_kind() {
-        Some(Kind::Rust) => vec![Kind::Rust, Kind::Python],
-        Some(Kind::Python) => vec![Kind::Python, Kind::Rust],
-        None => vec![Kind::Rust, Kind::Python],
-    };
-    // <<< python-fallback
-    //rust-only: let order: Vec<Kind> = vec![Kind::Rust];
+    let order: Vec<Kind> = vec![Kind::Rust];
     // why Python ended up running although Rust comes first (shown in Settings → About, kept in logs/desktop.log)
     let mut rust_failed: Option<String> = None;
-    let rust_first = order.first() == Some(&Kind::Rust); // python-fallback
     for kind in order {
         let mut cmd = match kind {
-            // >>> python-fallback
-            Kind::Python => match &python {
-                Some(py) => {
-                    let mut c = Command::new(py);
-                    c.arg("server.py").arg("--no-browser").current_dir(&server_dir);
-                    c
-                }
-                None => continue,
-            },
-            // <<< python-fallback
-            //rust-only: Kind::Python => continue,
+            Kind::Python => continue,
             Kind::Rust => match &rust {
                 Some(bin) => {
                     let mut c = Command::new(bin);
@@ -299,12 +259,6 @@ pub fn start(resources: &Path, data: &Path, build_id: &str) -> Option<Running> {
                 }
             },
         };
-        // >>> python-fallback
-        if let (Kind::Python, true, Some(why)) = (kind, rust_first, &rust_failed) {
-            log(data, &format!("falling back to the Python server: {}", why));
-            cmd.env("NIMBUS_CORE_FALLBACK", why);
-        }
-        // <<< python-fallback
         cmd.env("PORT", port.to_string())
             .env("NIMBUS_DATA_DIR", data)
             .env("NIMBUS_CONFIG", data.join("config.json"))
@@ -323,11 +277,6 @@ pub fn start(resources: &Path, data: &Path, build_id: &str) -> Option<Running> {
             }
             cmd.env("NIMBUS_FFMPEG_DIR", d);
         }
-        // >>> python-fallback
-        if let (Kind::Python, Some(g)) = (kind, &gateway) {
-            cmd.env("NIMBUS_P2P_GATEWAY", g);
-        }
-        // <<< python-fallback
         let _ = fs::create_dir_all(data.join("logs"));
         if let Ok(f) = fs::File::create(data.join("logs").join("server.out.log")) {
             if let Ok(f2) = f.try_clone() {

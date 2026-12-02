@@ -2,7 +2,7 @@
 import json, sys
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent.parent / "server"))
+sys.path.insert(0, str(HERE / "oracle"))
 import linkpake as L
 xa, yb, xb = 0x1234567890abcdef ** 7 % L.Q, 0xfedcba0987654321 ** 9 % L.Q, 0x0badc0ffee ** 11 % L.Q
 w = L.code_scalar("123456")

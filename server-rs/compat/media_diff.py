@@ -12,7 +12,7 @@ from pathlib import Path
 
 Q = Path(__file__).resolve().parent
 ENV = Q / "env" / "mediadiff"
-SERVER_DIR = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Q.parent.parent / "server")))
+SERVER_DIR = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Q / "oracle")))
 BIN = os.environ.get("NIMBUS_SERVER_BIN", "")
 SELF = os.environ.get("MEDIA_DIFF_SELF") == "1"
 PY = os.environ.get("QA_PY", sys.executable)

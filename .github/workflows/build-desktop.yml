@@ -61,12 +61,6 @@ jobs:
           cp target/release/nimbus-server ../desktop/src-tauri/bin/nimbus-server
           chmod +x ../desktop/src-tauri/bin/nimbus-server
 
-      - name: Build the remote-access helper (the Python server's way in from anywhere)
-        run: |
-          cd server-rs && cargo build --release -p nimbus-p2p --bin nimbus-p2p-gateway
-          cp target/release/nimbus-p2p-gateway ../desktop/src-tauri/bin/nimbus-p2p-gateway
-          chmod +x ../desktop/src-tauri/bin/nimbus-p2p-gateway
-
       - name: Tauri CLI
         run: |
           curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash || true
@@ -165,9 +159,6 @@ jobs:
           # automatic = the Rust core (the default); Python is only the fallback and must still start when forced
           run_once default ""
           grep -q '"server": *"rust"' "$RUNNER_TEMP/nimbus-default/status.json" || { echo "::error::the default server is not the Rust core"; cat "$RUNNER_TEMP/nimbus-default/logs/desktop.log"; exit 1; }
-          run_once python python
-          grep -q '"server": *"python"' "$RUNNER_TEMP/nimbus-python/status.json" || { echo "::error::NIMBUS_DESKTOP_SERVER=python did not start the Python server"; exit 1; }
-          grep -q '"fallback"' "$RUNNER_TEMP/nimbus-python/status.json" && { echo "::error::a Python server that was asked for must not call itself a fallback"; exit 1; } || true
 
       # Go/no-go item 10 (docs/python-removal.md): the installed app starts its Rust core on a machine with NO Python.
       # A bare ubuntu:22.04 container has none; the .deb's dependencies must not pull one in (recommends left out,
@@ -276,13 +267,6 @@ jobs:
         run: |
           cd server-rs && cargo build --release 2>&1 | tail -n 80
           cp target/release/nimbus-server.exe ../desktop/src-tauri/bin/nimbus-server.exe
-
-      - name: Build the remote-access helper
-        continue-on-error: true
-        shell: bash
-        run: |
-          cd server-rs && cargo build --release -p nimbus-p2p --bin nimbus-p2p-gateway 2>&1 | tail -n 40
-          cp target/release/nimbus-p2p-gateway.exe ../desktop/src-tauri/bin/nimbus-p2p-gateway.exe
 
       - name: Note when the server is missing
         if: steps.server.outcome != 'success'

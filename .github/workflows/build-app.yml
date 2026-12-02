@@ -88,14 +88,9 @@ jobs:
         working-directory: app
         run: |
           SRV=build/Build/Products/Release/Nimbus.app/Contents/Resources/server
-          for f in ../server/*.py; do test -f "$SRV/$(basename "$f")" || { echo "::error::$(basename "$f") wasn't bundled"; exit 1; }; done
+          test -z "$(ls "$SRV"/*.py 2>/dev/null)" || { echo "::error::Python files must not ship any more"; exit 1; }
           test -f "$SRV/static/index.html" || { echo "::error::static/ wasn't bundled"; exit 1; }
           test -f "$SRV/../shaders/upscale/presets.json" || { echo "::error::upscaling shaders weren't bundled"; exit 1; }
-          TMP=$(mktemp -d)
-          (cd "$SRV" && NIMBUS_DATA_DIR="$TMP/data" NIMBUS_CONFIG="$TMP/config.json" PORT=8765 python3 server.py --no-browser > "$TMP/log.txt" 2>&1 &)
-          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8765/api/status > "$TMP/status.json" && break; sleep 1; done
-          cat "$TMP/status.json" || { echo "::error::bundled server didn't start"; cat "$TMP/log.txt"; exit 1; }
-          pkill -f "python3 server.py --no-browser" || true
 
       # The Rust server core (preview): bundled so Settings → Advanced can switch to it. If it doesn't build, the app
       # still ships with the Python core only (the switch then shows Rust as not included).
@@ -140,7 +135,7 @@ jobs:
 
       - name: Rust core status
         if: steps.rust.outcome != 'success'
-        run: echo "::warning::The Rust core wasn't bundled in this build (Python only)."
+        run: echo "::error::The Rust core wasn't bundled, so this build has no server"; exit 1
 
       # Zero-setup remote access for the Python core: the iroh helper (server-rs/p2p-client/src/gateway.rs), universal
       # (Apple Silicon + Intel). server/remote.py finds it at Resources/p2p/. Without it the app still works, only
@@ -154,29 +149,23 @@ jobs:
           command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; }
           export PATH="$HOME/.cargo/bin:$PATH"
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          cargo build --release -p nimbus-p2p --bin nimbus-p2p-gateway --bin nimbus-p2p-proxy --target aarch64-apple-darwin
+          cargo build --release -p nimbus-p2p --bin nimbus-p2p-proxy --target aarch64-apple-darwin
           APP="$GITHUB_WORKSPACE/app/build/Build/Products/Release/Nimbus.app"
           OUT="$APP/Contents/Resources/p2p/nimbus-p2p-gateway"
           mkdir -p "$(dirname "$OUT")"
           # nimbus-p2p-proxy: client mode ("Connect to a server") reaches another server through it from anywhere.
           PROXY="$(dirname "$OUT")/nimbus-p2p-proxy"
-          if cargo build --release -p nimbus-p2p --bin nimbus-p2p-gateway --bin nimbus-p2p-proxy --target x86_64-apple-darwin; then
-            for b in nimbus-p2p-gateway nimbus-p2p-proxy; do
+          if cargo build --release -p nimbus-p2p --bin nimbus-p2p-proxy --target x86_64-apple-darwin; then
+            for b in nimbus-p2p-proxy; do
               lipo -create -output "$(dirname "$OUT")/$b" target/aarch64-apple-darwin/release/$b target/x86_64-apple-darwin/release/$b
             done
           else
             echo "::warning::Intel slice of the remote-access helper didn't build (Apple Silicon only)"
-            cp target/aarch64-apple-darwin/release/nimbus-p2p-gateway "$OUT"
             cp target/aarch64-apple-darwin/release/nimbus-p2p-proxy "$PROXY"
           fi
-          chmod 755 "$OUT" "$PROXY"
-          lipo -info "$OUT"; lipo -info "$PROXY"
-          TMP=$(mktemp -d)
-          "$OUT" --data "$TMP" --port 9 --status "$TMP/s.json" > "$TMP/out.txt" 2>&1 &
-          for i in $(seq 1 30); do grep -q '"id":"[0-9a-z]' "$TMP/s.json" 2>/dev/null && break; sleep 1; done
-          kill $! || true
-          cat "$TMP/out.txt"; grep -q '"id":"[0-9a-z]' "$TMP/s.json" || { echo "::warning::remote-access helper didn't start"; rm -rf "$APP/Contents/Resources/p2p"; exit 1; }
-          ls -lh "$OUT"
+          chmod 755 "$PROXY"
+          lipo -info "$PROXY"
+          ls -lh "$PROXY"
 
       - name: Remote-access helper status
         if: steps.p2pgw.outcome != 'success'

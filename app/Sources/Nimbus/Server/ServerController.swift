@@ -142,8 +142,7 @@ final class ServerController: @unchecked Sendable {
             // The exact code check: the running server reports a hash of the files it loaded; ours is the hash of the
             // files in this app. Any difference (or a server too old to report one) means it is not this version.
             // Python: a hash of the bundled *.py files; Rust: what the bundled binary says (`nimbus-server --build-id`).
-            let bundledBuild = core == .rust ? Self.rustBuildID() : Self.buildID(in: folder)   // python-fallback
-            //rust-only: let bundledBuild = Self.rustBuildID()
+            let bundledBuild = Self.rustBuildID()
             let runningCore: ServerCore = status.server == "rust" ? .rust : .python
             // The other core is running (you just switched in Settings → Advanced): stop it and start this one.
             let otherCore = status.answered && runningCore != core
@@ -176,67 +175,7 @@ final class ServerController: @unchecked Sendable {
             launchRust()
             return
         }
-        // >>> python-fallback (tools/python-free.sh deletes these blocks)
-        guard Self.serverScript(in: folder) != nil else {
-            set(.failed("Couldn't find server.py in \(folder.path)."))
-            return
-        }
-        guard let python = PythonLocator.find() else {
-            set(.failed("Python 3 isn't installed. Open Terminal and run:  xcode-select --install"))
-            return
-        }
-
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: python)
-        p.arguments = ["server.py", "--no-browser"]
-        p.currentDirectoryURL = folder
-        var env = Shell.environment
-        if let drive = driveLibraryPath { env["NIMBUS_DRIVE_PATH"] = drive }
-        for (k, v) in extraEnvironment { env[k] = v }
-        if let why = fallbackReason { env["NIMBUS_CORE_FALLBACK"] = why }
-        // The server quits by itself if this app disappears without stopping it (crash, force quit), so it can
-        // never be left running an old version after an update.
-        env["NIMBUS_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
-        if let dataDir { try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true) }
-        p.environment = env
-        p.standardInput = FileHandle.nullDevice
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = pipe
-        openLog()
-        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else { return }
-            self?.writeLog(data)
-        }
-        p.terminationHandler = { [weak self] proc in
-            pipe.fileHandleForReading.readabilityHandler = nil
-            self?.queue.async { self?.handleExit(proc) }
-        }
-        do {
-            try p.run()
-        } catch {
-            set(.failed("Couldn't start Python: \(error.localizedDescription)"))
-            return
-        }
-        process = p
-        log("Started server.py with \(python) (pid \(p.processIdentifier)).")
-
-        // Wait until it's answering (data/run.json tells us the port it picked).
-        let deadline = Date().addingTimeInterval(30)
-        while Date() < deadline {
-            guard p.isRunning else { return }                 // exit is handled by handleExit
-            if stopRequested { return }                       // Quit / Restart: stop() takes it from here
-            let port = Self.runFilePort(runFile) ?? 8080
-            if Self.isNimbus(port: port) {
-                set(.running(port: port, owned: true))
-                return
-            }
-            Thread.sleep(forTimeInterval: 0.25)
-        }
-        set(.failed("Nimbus took too long to start. Choose “Show Server Log” in the menu bar to see why."))
-        // <<< python-fallback
-        //rust-only: launchRust()
+        launchRust()
     }
 
     // MARK: the Rust core
@@ -297,16 +236,8 @@ final class ServerController: @unchecked Sendable {
     /// Give up on the Rust core for this session and start the Python server instead.
     private func fallBack(_ reason: String) {
         Self.recordFallback(reason, dataDir: dataDir ?? folder.appendingPathComponent("data"))
-        // >>> python-fallback
-        log("Falling back to the Python core: \(reason).")
-        core = .python
-        fallbackReason = reason
-        let cb = onCoreFallback
-        DispatchQueue.main.async { cb?(reason) }
-        launch()
-        // <<< python-fallback
-        //rust-only: log("The server couldn't start: \(reason).")
-        //rust-only: set(.failed("Nimbus couldn't start its server (\(reason)). Choose “Show Server Log” in the menu bar to see why."))
+        log("The server couldn't start: \(reason).")
+        set(.failed("Nimbus couldn't start its server (\(reason)). Choose “Show Server Log” in the menu bar to see why."))
     }
 
     /// Every fallback is kept (newest last, capped) in data/core-fallback.log, so a report can say what happened.
@@ -477,28 +408,6 @@ final class ServerController: @unchecked Sendable {
         return r.ok && out.hasPrefix("rust-") && !out.contains(" ") && out.count <= 40 ? out : nil
     }
 
-    // >>> python-fallback
-    /// Same recipe as server/diag.py build_id(): SHA-256 over every *.py in the server folder, sorted by name,
-    /// as name + NUL + bytes + NUL; first 16 hex characters.
-    static func buildID(in folder: URL) -> String? {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return nil }
-        let py = names.filter { $0.hasSuffix(".py") }.sorted { Array($0.utf8).lexicographicallyPrecedes(Array($1.utf8)) }
-        guard py.contains("server.py"), py.contains("diag.py") else { return nil }   // older bundles: no build check
-        var hasher = SHA256()
-        for name in py {
-            var isDir: ObjCBool = false
-            let path = folder.appendingPathComponent(name).path
-            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue,
-                  let data = FileManager.default.contents(atPath: path) else { continue }
-            hasher.update(data: Data(name.utf8))
-            hasher.update(data: Data([0]))
-            hasher.update(data: data)
-            hasher.update(data: Data([0]))
-        }
-        let hex = hasher.finalize().map { String(format: "%02x", $0) }.joined()
-        return String(hex.prefix(16))
-    }
-    // <<< python-fallback
 
     /// Processes listening on a local TCP port.
     static func listeners(port: Int) -> [Int32] {
@@ -510,12 +419,7 @@ final class ServerController: @unchecked Sendable {
     /// A Python running a Nimbus server.py, or the Rust core's nimbus-server (never signal anything else).
     static func isNimbusServer(pid: Int32) -> Bool {
         if isRustCore(pid: pid) { return true }
-        // >>> python-fallback
-        guard isPython(pid: pid) else { return false }
-        let r = Shell.run("/bin/ps", ["-p", String(pid), "-o", "command="], timeout: 5)
-        return r.ok && r.output.contains("server.py")
-        // <<< python-fallback
-        //rust-only: return false
+        return false
     }
 
     static func isRustCore(pid: Int32) -> Bool {
@@ -525,14 +429,6 @@ final class ServerController: @unchecked Sendable {
         return r.ok && (comm == "nimbus-server" || comm.hasSuffix("/nimbus-server"))
     }
 
-    // >>> python-fallback
-    /// Only ever signal a process that really is a Python (a stale run.json pid may belong to something else now).
-    static func isPython(pid: Int32) -> Bool {
-        guard kill(pid, 0) == 0 else { return false }
-        let r = Shell.run("/bin/ps", ["-p", String(pid), "-o", "comm="], timeout: 5)
-        return r.ok && r.output.lowercased().contains("python")
-    }
-    // <<< python-fallback
 
     static func terminate(pid: Int32) {
         kill(pid, SIGTERM)
