@@ -90,6 +90,11 @@ pub fn init(ctx: Ctx) {
     let _ = CTX.set(ctx);
 }
 
+/// config.json as a value (for p2p.rs, which keeps its keys in the same "remote" object).
+pub fn config_value() -> Value {
+    cfg()
+}
+
 fn cfg() -> Value {
     match CTX.get() {
         Some(c) => {
@@ -1244,6 +1249,7 @@ pub fn status() -> Value {
         "errors": errors,
         "rule": {"protocol": "TCP", "externalPort": s.port, "internalIp": lip, "internalPort": s.port},
         "publicIp": public_ip, "autoMap": s.auto_map, "auto": auto.clone(),
+        "p2p": crate::p2p::status(CTX.get().map(|c| crate::p2p_enabled(&c.config)).unwrap_or(false)),
     });
     let ext = auto.get("externalIp").and_then(|v| v.as_str()).unwrap_or("");
     if out["publicIp"].as_str().unwrap_or("").is_empty() && portmap::kind_of(ext) == "public" {

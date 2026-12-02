@@ -523,7 +523,27 @@ impl Inner {
         read_json(&self.config)
     }
 
+    /// Library folders, cached for a few seconds and dropped as soon as config.json changes: every /media/ range
+    /// request resolves through here, and canonicalizing each folder (a Google Drive mount especially) cost ~10 ms.
     fn roots(&self) -> Vec<Root> {
+        static CACHE: Mutex<Option<(PathBuf, (Option<(std::time::SystemTime, u64)>, u64), std::time::Instant, Vec<Root>)>> = Mutex::new(None);
+        let mtime = (std::fs::metadata(&self.config).ok().and_then(|m| m.modified().ok().map(|t| (t, m.len()))),
+                     crate::util::JSON_WRITES.load(std::sync::atomic::Ordering::SeqCst));
+        if let Ok(g) = CACHE.lock() {
+            if let Some((cfg, mt, at, roots)) = g.as_ref() {
+                if *cfg == self.config && *mt == mtime && at.elapsed() < std::time::Duration::from_secs(10) {
+                    return roots.clone();
+                }
+            }
+        }
+        let out = self.roots_uncached();
+        if let Ok(mut g) = CACHE.lock() {
+            *g = Some((self.config.clone(), mtime, std::time::Instant::now(), out.clone()));
+        }
+        out
+    }
+
+    fn roots_uncached(&self) -> Vec<Root> {
         let cfg = self.load_config();
         let auto_rename = cfg.get("auto_rename").map(|v| truthy(Some(v))).unwrap_or(true);
         let mut out = vec![Root { id: "main".into(), path: self.root.clone(), real: self.root.clone(), name: "Library".into(), kind: "auto".into(), rename: auto_rename, main: true, remote: false }];

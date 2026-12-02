@@ -67,13 +67,26 @@ pub fn node_id() -> Option<String> {
     RUNNING.get().map(|r| r.id.clone())
 }
 
+/// config.json "remote": {"p2pRelays": [...]}: relays the owner chose (used from the next start).
+fn configured_relays() -> Vec<String> {
+    crate::remote::config_value()["remote"]["p2pRelays"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+        .unwrap_or_default()
+}
+
 /// For the owner: is it running, and how is each device connected right now?
 pub fn status(enabled: bool) -> Value {
     let r = match RUNNING.get() {
         Some(r) => r,
         None => {
-            let err = LAST_ERROR.lock().map(|e| e.clone()).unwrap_or_default();
-            return json!({"enabled": enabled, "running": false, "error": err, "clients": []});
+            // same shape as the Python server's p2p_status(): the helper is built in here, so always "available"
+            let mut err = LAST_ERROR.lock().map(|e| e.clone()).unwrap_or_default();
+            if err.is_empty() && enabled && !crate::remote::auth_enforced() {
+                err = "Turns on by itself once the owner account exists.".into();
+            }
+            return json!({"enabled": enabled, "running": false, "customRelays": configured_relays(), "available": true,
+                          "error": err, "clients": []});
         }
     };
     let clients: Vec<Value> = r
@@ -97,7 +110,8 @@ pub fn status(enabled: bool) -> Value {
         })
         .unwrap_or_default();
     let info = public_info().unwrap_or(json!({}));
-    json!({"enabled": enabled, "running": true, "id": r.id, "relays": info["relays"], "customRelays": r.custom_relays, "clients": clients})
+    json!({"enabled": enabled, "running": true, "id": r.id, "relays": info["relays"], "customRelays": r.custom_relays,
+           "available": true, "error": "", "clients": clients})
 }
 
 async fn tunnel(mut send: SendStream, mut recv: RecvStream, port: u16) {
