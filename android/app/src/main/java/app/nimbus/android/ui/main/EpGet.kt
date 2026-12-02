@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +32,9 @@ import app.nimbus.android.NimbusApp
 import app.nimbus.android.data.*
 import app.nimbus.android.data.Row as MediaRow
 import app.nimbus.android.prowlarr.Release
+import app.nimbus.android.prowlarr.ReleaseFilters
+import app.nimbus.android.prowlarr.ReleasePreset
+import app.nimbus.android.prowlarr.ReleaseSort
 import app.nimbus.android.prowlarr.SaveTarget
 import app.nimbus.android.prowlarr.prowlarrEpisode
 import app.nimbus.android.prowlarr.saveTargets
@@ -89,22 +93,23 @@ private fun code(s: Int, e: Int?): String = if (e == null) "S%02d".format(s) els
 private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 fun Release.qualityText(): String = listOfNotNull(tags.resolution, tags.source, tags.hdr.firstOrNull()).joinToString(" ").ifBlank { "Unknown quality" }
 
-/** The 3 quick choices: the best seeded, the best picture, the smallest healthy one — with a reason each. */
-fun pickThree(rows: List<Release>): List<Pair<Release, String>> {
+/**
+ * The 3 quick choices: the best match for your filters (best available at or below what you picked; nothing picked =
+ * the highest quality), the best seeded, the smallest healthy one — with a reason each. Ranked like the finder.
+ */
+fun pickThree(rows: List<Release>, f: ReleaseFilters = ReleaseFilters()): List<Pair<Release, String>> {
     if (rows.isEmpty()) return emptyList()
-    val bySeed = rows.sortedByDescending { it.seeders ?: 0 }
-    val pool = rows.filter { (it.seeders ?: 0) >= 3 }.ifEmpty { rows }
-    fun q(r: Release): Double {
-        val res = when (r.tags.resolution) { "4K" -> 4; "1080p" -> 3; "720p" -> 2; "SD" -> 1; else -> 0 }
-        val src = when (r.tags.source) { "Remux", "BluRay" -> 5; "WEB-DL" -> 4; "WEBRip", "WEB" -> 3; "HDTV" -> 2; "DVD" -> 1; else -> 0 }
-        return res * 10.0 + src + if (r.tags.hdr.isNotEmpty()) 0.5 else 0.0
-    }
-    val best = pool.sortedWith(compareByDescending<Release> { q(it) }.thenByDescending { it.seeders ?: 0 }).first()
+    val ranked = f.copy(sort = ReleaseSort.Best, indexer = null, pack = null).apply(rows)
+    val usable = ranked.ifEmpty { rows }
+    val bySeed = usable.sortedByDescending { it.seeders ?: 0 }
+    val pool = usable.filter { (it.seeders ?: 0) >= 3 }.ifEmpty { usable }
+    val best = ranked.firstOrNull { (it.seeders ?: 0) >= 3 } ?: pool.first()
     val small = pool.filter { it.size != null }.minByOrNull { it.size ?: Long.MAX_VALUE }
     val out = mutableListOf<Pair<Release, String>>()
     fun add(r: Release?, why: String) { if (r != null && out.none { it.first === r }) out += r to why }
+    val short = f.shortOf(best.tags)
+    add(best, if (short.isEmpty()) "Best match for your filters" else "Next best: nothing matches exactly")
     add(bySeed.first(), "Most people sharing it: fastest to download")
-    add(best, "Best picture quality")
     add(small, "Smallest download")
     for (r in bySeed) { if (out.size >= 3) break; add(r, "Well seeded") }
     return out.take(3)
@@ -237,8 +242,10 @@ private fun GetSheet(app: NimbusApp, t: Title, season: Int, ep: TmdbEpisode?, li
     var busy by remember { mutableStateOf(false) }
     var vpnOff by remember { mutableStateOf(false) }
     fun fits(r: Release) = space?.free == null || r.size == null || r.size + 500_000_000L < (space?.free ?: 0)
+    val filtersKey = "prowlarr.filters." + (app.session.current.profileId ?: "_")
+    var filters by remember { mutableStateOf(ReleaseFilters.decode(app.session.current.pref(filtersKey, ""))) }
     fun choose(rows: List<Release>, relaxed: Boolean) {
-        val three = pickThree(rows)
+        val three = pickThree(rows, if (relaxed) ReleaseFilters() else filters)
         if (three.isEmpty()) {
             step = GetStep.Message(if (all.isEmpty()) "No release of $what found yet. Indexers can lag a few hours after airing." else "Nothing usable found for $what.")
             return
@@ -284,6 +291,21 @@ private fun GetSheet(app: NimbusApp, t: Title, season: Int, ep: TmdbEpisode?, li
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextButton(onClick = onDismiss) { Text("Close") } }
                     }
                     is GetStep.Choices -> {
+                        // the same quick choices as the finder and Complete this series, saved with the shared filters
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val cur = filters.preset
+                            ReleasePreset.values().forEach { p ->
+                                val on = cur == p
+                                Text(
+                                    p.label, Modifier.clip(RoundedCornerShape(50)).background(if (on) Nimbus.Sky.copy(alpha = 0.16f) else Color.Transparent)
+                                        .border(1.dp, if (on) Nimbus.Sky else Nimbus.Line, RoundedCornerShape(50))
+                                        .clickable { filters = p.apply(filters).copy(sort = ReleaseSort.Best); app.session.setPref(filtersKey, filters.encode()); choose(all, false) }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    color = Nimbus.Text, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
                         Text(s.note, color = Nimbus.Dim, fontSize = 13.sp)
                         Spacer(Modifier.height(10.dp))
                         s.list.forEach { (r, why) ->

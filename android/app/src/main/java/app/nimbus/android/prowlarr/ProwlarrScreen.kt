@@ -160,19 +160,29 @@ private fun Badge(text: String, strong: Boolean = false) {
 }
 
 @Composable
+private fun NextBest() {
+    Text(
+        "Next best", Modifier.background(Nimbus.Accent.copy(alpha = 0.18f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+        color = Nimbus.Text, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+    )
+}
+
+@Composable
 private fun SmallDownload(enabled: Boolean, onClick: () -> Unit) = AccentButton("Download", Icons.Outlined.FileDownload, enabled = enabled, compact = true, onClick = onClick)
 
 /** One result: the release name wraps, small quality badges, then size · seeders · indexer and the Download button. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ReleaseRow(r: Release, onDownload: () -> Unit) {
+fun ReleaseRow(r: Release, short: List<String> = emptyList(), onDownload: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
         Text(r.title, color = Nimbus.Text, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
         val badges = r.tags.badges
-        if (badges.isNotEmpty() || r.chip != null) {
+        if (badges.isNotEmpty() || r.chip != null || short.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 r.chip?.let { Badge(it, strong = true) }
+                // not what you picked, but the best there is for it (filters are preferences unless set to match exactly)
+                if (short.isNotEmpty()) NextBest()
                 badges.forEach { Badge(it) }
             }
         }
@@ -233,9 +243,9 @@ private fun Busy() {
     Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), color = Nimbus.Sky, strokeWidth = 2.5.dp) }
 }
 
-private fun LazyListScope.releases(key: String, list: List<Release>, limit: Int, onDownload: (Release) -> Unit) {
+private fun LazyListScope.releases(key: String, list: List<Release>, limit: Int, filters: ReleaseFilters, onDownload: (Release) -> Unit) {
     items(list.take(limit).size, key = { i -> "$key#$i" }) { i ->
-        Box(Modifier.padding(horizontal = 20.dp)) { ReleaseRow(list[i]) { onDownload(list[i]) } }
+        Box(Modifier.padding(horizontal = 20.dp)) { ReleaseRow(list[i], filters.shortOf(list[i].tags)) { onDownload(list[i]) } }
     }
 }
 
@@ -282,13 +292,20 @@ fun ProwlarrContent(ui: ProwlarrUi, actions: ProwlarrActions, modifier: Modifier
 @Composable
 private fun FilterBar(ui: ProwlarrUi) {
     val f = ui.filters
+    if (ui.title.isShow) {
+        // quick choices for series; the chips below fine-tune them (each is a preference: best available at or below it)
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val cur = f.preset
+            ReleasePreset.values().forEach { p -> FilterChip(p.label, cur == p) { ui.filters = p.apply(f).copy(sort = ReleaseSort.Best) } }
+        }
+    }
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ChipMenu("Resolution", f.resolution, ReleaseFilters.Resolutions) { ui.filters = f.copy(resolution = it) }
         ChipMenu("Source", f.source, ReleaseFilters.Sources) { ui.filters = f.copy(source = it) }
         ChipMenu("HDR", f.hdr, ReleaseFilters.Hdrs) { ui.filters = f.copy(hdr = it) }
         ChipMenu("Audio", f.audio, ReleaseFilters.Audios) { ui.filters = f.copy(audio = it) }
         if (ui.title.isShow) ChipMenu("Pack", f.pack, ReleaseFilters.Packs) { ui.filters = f.copy(pack = it) }
-        ChipMenu("Sort", f.sort.label, ReleaseSort.values().map { it.label }, anyLabel = "") { l -> ui.filters = f.copy(sort = ReleaseSort.values().firstOrNull { it.label == l } ?: ReleaseSort.Seeders) }
+        ChipMenu("Sort", f.sort.label, ReleaseSort.values().map { it.label }, anyLabel = "") { l -> ui.filters = f.copy(sort = ReleaseSort.values().firstOrNull { it.label == l } ?: ReleaseSort.Best) }
         FilterChip(if (f.moreCount > 0) "More filters · ${f.moreCount}" else "More filters", f.moreCount > 0) { ui.moreFilters = true }
         if (f.any) Text("Reset", Modifier.clip(RoundedCornerShape(50)).clickable { ui.filters = ReleaseFilters(sort = f.sort) }.padding(horizontal = 10.dp, vertical = 8.dp), color = Nimbus.Sky, fontSize = 13.sp)
     }
@@ -303,7 +320,7 @@ private fun LazyListScope.filtered(ui: ProwlarrUi, key: String, found: List<Rele
             Text("Reset", Modifier.clip(RoundedCornerShape(50)).clickable { ui.filters = ReleaseFilters(sort = ui.filters.sort) }.padding(horizontal = 10.dp, vertical = 6.dp), color = Nimbus.Sky, fontSize = 13.sp)
         }
     }
-    releases(key, kept, limit, onDownload)
+    releases(key, kept, limit, ui.filters, onDownload)
     return kept
 }
 
@@ -333,7 +350,7 @@ private fun SearchMode(ui: ProwlarrUi, actions: ProwlarrActions) {
         shown.isEmpty() -> Hint(if (all.isNullOrEmpty()) "Nothing found for “${ui.query}”. Try a shorter title." else "Nothing matches these filters. ${all.size} result${if (all.size == 1) "" else "s"} hidden.")
         else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
             item(key = "count") { Text("${shown.size} of ${all?.size ?: shown.size} results", Modifier.padding(start = 20.dp, top = 12.dp), color = Nimbus.Faint, fontSize = 12.sp) }
-            releases("s", shown, 200, actions::pick)
+            releases("s", shown, 200, f, actions::pick)
         }
     }
 }
@@ -538,7 +555,7 @@ private fun MoreFilters(ui: ProwlarrUi) {
         header = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("More filters", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = Nimbus.Text)
-                if (f.moreCount > 0) Text("Reset", Modifier.clip(RoundedCornerShape(50)).clickable { ui.filters = f.copy(minSeeders = 0, maxGb = 0, indexer = null, codec = null) }.padding(horizontal = 10.dp, vertical = 6.dp), color = Nimbus.Sky, fontSize = 13.sp)
+                if (f.moreCount > 0) Text("Reset", Modifier.clip(RoundedCornerShape(50)).clickable { ui.filters = f.copy(minSeeders = 0, maxGb = 0, indexer = null, codec = null, strict = emptySet()) }.padding(horizontal = 10.dp, vertical = 6.dp), color = Nimbus.Sky, fontSize = 13.sp)
             }
             Spacer(Modifier.height(14.dp))
         },
@@ -549,11 +566,19 @@ private fun MoreFilters(ui: ProwlarrUi) {
         },
     ) {
         OptionLine("Seeders", listOf("Any" to 0, "5+" to 5, "20+" to 20, "50+" to 50), f.minSeeders) { ui.filters = f.copy(minSeeders = it) }
-        OptionLine("Size", listOf("Any" to 0, "Under 5 GB" to 5, "Under 15 GB" to 15, "Under 40 GB" to 40), f.maxGb) { ui.filters = f.copy(maxGb = it) }
+        OptionLine(if (ui.title.isShow) "Max size per file" else "Size", listOf("Any" to 0, "Under 2 GB" to 2, "Under 5 GB" to 5, "Under 15 GB" to 15, "Under 40 GB" to 40), f.maxGb) { ui.filters = f.copy(maxGb = it) }
         Text("Video codec", color = Nimbus.Dim, fontSize = 13.sp)
         Spacer(Modifier.height(8.dp))
         FlowRowOf(listOf<String?>(null) + ReleaseFilters.Codecs) { c -> FilterChip(c ?: "Any", f.codec == c) { ui.filters = f.copy(codec = c) } }
         Spacer(Modifier.height(16.dp))
+        val picked = listOf("resolution" to f.resolution, "source" to f.source, "hdr" to f.hdr, "audio" to f.audio, "codec" to f.codec).filter { it.second != null }
+        if (picked.isNotEmpty()) {
+            Text("Must match exactly", color = Nimbus.Dim, fontSize = 13.sp)
+            Text("Otherwise you get the best available at or below what you picked.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
+            Spacer(Modifier.height(8.dp))
+            FlowRowOf(picked) { (k, v) -> FilterChip(v!!, k in f.strict) { ui.filters = f.copy(strict = if (k in f.strict) f.strict - k else f.strict + k) } }
+            Spacer(Modifier.height(16.dp))
+        }
         val indexers = remember(ui.mode, ui.results, ui.episodeResults, ui.groups) { ui.shownReleases().orEmpty().map { it.indexer }.filter { it.isNotBlank() }.distinct().sorted() }
         if (indexers.size > 1) {
             Text("Indexer", color = Nimbus.Dim, fontSize = 13.sp)
