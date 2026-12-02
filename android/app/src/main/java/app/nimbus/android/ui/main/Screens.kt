@@ -167,7 +167,7 @@ fun DownloadsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
         }
         if (!selecting) DownloadQueueBar(Modifier.padding(horizontal = layout.gutter))
         if (list.isEmpty()) Text("Nothing downloaded yet. Open a film or episode and tap Download to watch it without a connection.", Modifier.padding(layout.gutter), color = Nimbus.Dim)
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = layout.gutter, vertical = 8.dp)) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = layout.gutter, end = layout.gutter, top = 8.dp, bottom = 8.dp + LocalBarInset.current)) {
             items(list, key = { it.videoPath }) { d ->
                 val sel = d.videoPath in picked
                 Row(

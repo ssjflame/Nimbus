@@ -164,6 +164,7 @@ class TourActivity : ComponentActivity() {
             "profiles" -> WhoIsWatching(profiles, null, { null }, { }, { }, { })
             "editprofile" -> ProfileEditPreview()
             "more" -> Box(Modifier.statusBarsPadding()) { MoreGrid(remember { PagedRow(MediaRowT("gems", "Hidden Gems", titles(10..19), false)) }, layout) { } }
+            "recommended" -> MainShell(size, Tab.Recommended)
             "search" -> MainShell(size, Tab.Search)
             "lists" -> MainShell(size, Tab.Lists)
             "downloads" -> MainShell(size, Tab.Downloads)

@@ -9,6 +9,7 @@ import app.nimbus.android.ui.Appear
 import app.nimbus.android.ui.GrowFrom
 import kotlinx.coroutines.launch
 import app.nimbus.android.ui.Motion
+import app.nimbus.android.ui.pressScale
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
@@ -80,7 +83,9 @@ import app.nimbus.android.ui.tv.TvShell
 import app.nimbus.android.ui.tv.isTv
 
 enum class Tab(val label: String, val icon: ImageVector, val outline: ImageVector) {
-    Home("Home", Icons.Filled.Home, Icons.Outlined.Home), Search("Search", Icons.Filled.Search, Icons.Outlined.Search),
+    Home("Home", Icons.Filled.Home, Icons.Outlined.Home),
+    /** Phones and tablets only (the TV rail leaves it out): grids of recommendations, yours first. */
+    Recommended("For You", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome), Search("Search", Icons.Filled.Search, Icons.Outlined.Search),
     Lists("My List", Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder),
     Downloads("Downloads", Icons.Filled.Download, Icons.Outlined.FileDownload), Settings("You", Icons.Filled.Person, Icons.Outlined.Person),
 }
@@ -97,6 +102,7 @@ class BrowseData {
     var reload by mutableStateOf(0)         // bumped by "Try again": loads the library and rows again
     var offline by mutableStateOf(false)    // the server didn't answer last time
     val search = SearchState()
+    val recs = RecsState()
     fun owned(t: Title): Title? = if (t.videoPath != null || t.episodes.isNotEmpty()) t else library.firstOrNull { it.tmdbId != null && it.tmdbId == t.tmdbId && it.type == t.type }
 }
 
@@ -127,6 +133,8 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
     var tab by rememberSaveable { mutableStateOf(startTab) }
     var stack by rememberSaveable { mutableStateOf(listOf<String>()) }     // details opened from details keep a back stack
     val data = remember(session.profileId) { BrowseData() }
+    // the bottom bar no longer has two looks: drop the old choice ("bar") and its labels switch from stored settings
+    LaunchedEffect(Unit) { if ("bar" in session.prefs || "barLabels" in session.prefs) app.session.update { it.copy(prefs = it.prefs - "bar" - "barLabels") } }
     UpdatePrompt()   // a newer Nimbus on GitHub Releases: asks once (at most one check a day)
 
     // reloads when the app moves to another address of the server (home Wi-Fi ↔ mobile data ↔ the tunnel) too, so a
@@ -184,6 +192,7 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
             if (tab == Tab.Home) HomeScreen(data, layout, open) { tab = Tab.Settings }
             else Appear(tab) {
                 when (tab) {
+                    Tab.Recommended -> RecommendedScreen(data, layout, open)
                     Tab.Search -> SearchScreen(layout, open, data.search) { data.library }
                     Tab.Lists -> ListScreen(data, layout, open)
                     Tab.Downloads -> DownloadsScreen(data, layout, open)
@@ -200,9 +209,10 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
         // whatever the window size, so folding / unfolding / rotating keeps every page's state (search, scroll, tab);
         // details open on top of the page, which stays composed underneath and comes back exactly as it was.
         Box(Modifier.fillMaxSize().background(Nimbus.Bg)) {
-            val floating = session.pref("bar", "minimal") == "floating"
-            content(Modifier.padding(bottom = if (floating) 0.dp else 52.dp).then(if (floating) Modifier else Modifier.bottomSystemPadding()))
-            Box(Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) { NimbusBottomBar(tab, floating, session.flag("barLabels", true)) { tab = it; stack = emptyList() } }
+            // the floating pill is the only bottom bar: pages run full height underneath it and end their lists with
+            // LocalBarInset of space, so the last line is never hidden behind the pill
+            androidx.compose.runtime.CompositionLocalProvider(LocalBarInset provides 84.dp) { content(Modifier) }
+            Box(Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) { NimbusBottomBar(tab) { tab = it; stack = emptyList() } }
             if (detail != null) Box(Modifier.fillMaxSize().background(Nimbus.Bg)
                 .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { }) {
                 BackHandler { back() }      // composed after the page, so it wins over the page's own back handling
@@ -217,7 +227,9 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
 }
 
 
-/** The phone's bottom bar. Two looks (Settings → Appearance): a thin minimal bar, or a floating pill of icons. */
+/** How much room a page leaves at the end of its lists for the floating bottom bar (0 on TV and on pages drawn over it). */
+val LocalBarInset = androidx.compose.runtime.compositionLocalOf { 0.dp }
+
 /** Bottom inset for the bar and the content above it: the navigation bar or, where a device reports none for its
  *  gesture pill (some foldables' inner screens), the gesture area, so labels never sit under the pill. */
 @Composable
@@ -228,37 +240,21 @@ fun Modifier.bottomSystemPadding(): Modifier = this.windowInsetsPadding(
 )
 
 
+/** The bottom bar on phones, foldables and tablets: one floating pill of icons (the only look there is). */
 @Composable
-fun NimbusBottomBar(tab: Tab, floating: Boolean = false, labels: Boolean = true, onTab: (Tab) -> Unit) {
-    if (floating) {
-        Row(
-            Modifier.bottomSystemPadding().padding(bottom = 10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(50)).background(Nimbus.SurfaceHigh.copy(alpha = 0.97f))
-                .border(1.dp, Nimbus.Line, androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
-        ) {
-            Tab.entries.forEach { t ->
-                val sel = tab == t
-                Box(Modifier.size(48.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (sel) Color(0x1FFFFFFF) else Color.Transparent).clickable { onTab(t) }, contentAlignment = androidx.compose.ui.Alignment.Center) {
-                    Icon(if (sel) t.icon else t.outline, t.label, tint = if (sel) Color.White else Nimbus.Dim, modifier = Modifier.size(24.dp))
-                }
-            }
-        }
-        return
-    }
-    Column(Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color.Transparent, 0.28f to Nimbus.Bg.copy(alpha = 0.94f), 1f to Nimbus.Bg))) {
-        Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth().bottomSystemPadding().height(55.dp)) {
-            Tab.entries.forEach { t ->
-                val sel = tab == t
-                Column(
-                    Modifier.weight(1f).fillMaxHeight().clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { onTab(t) },
-                    horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
-                ) {
-                    val tint by androidx.compose.animation.animateColorAsState(if (sel) Color.White else Nimbus.Faint, androidx.compose.animation.core.tween(Motion.Fast), label = "tab")
-                    val lift by androidx.compose.animation.core.animateFloatAsState(if (sel) 1.08f else 1f, androidx.compose.animation.core.tween(Motion.Fast), label = "tabScale")
-                    Icon(if (sel) t.icon else t.outline, t.label, tint = tint, modifier = Modifier.size(24.dp).graphicsLayer { scaleX = lift; scaleY = lift })
-                    if (labels) Text(t.label, color = tint, fontSize = tabLabelSize(), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, softWrap = false,  fontWeight = if (sel) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal, modifier = Modifier.padding(top = 3.dp))
-                }
+fun NimbusBottomBar(tab: Tab, onTab: (Tab) -> Unit) {
+    Row(
+        Modifier.bottomSystemPadding().padding(bottom = 10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(50)).background(Nimbus.SurfaceHigh.copy(alpha = 0.97f))
+            .border(1.dp, Nimbus.Line, androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
+    ) {
+        Tab.entries.forEach { t ->
+            val sel = tab == t
+            val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            val bg by androidx.compose.animation.animateColorAsState(if (sel) Color(0x1FFFFFFF) else Color.Transparent, androidx.compose.animation.core.tween(Motion.Fast), label = "tabBg")
+            val tint by androidx.compose.animation.animateColorAsState(if (sel) Color.White else Nimbus.Dim, androidx.compose.animation.core.tween(Motion.Fast), label = "tab")
+            Box(Modifier.size(48.dp).pressScale(src, 0.9f).clip(androidx.compose.foundation.shape.CircleShape).background(bg).clickable(interactionSource = src, indication = null) { onTab(t) }, contentAlignment = androidx.compose.ui.Alignment.Center) {
+                Icon(if (sel) t.icon else t.outline, t.label, tint = tint, modifier = Modifier.size(24.dp))
             }
         }
     }
@@ -269,7 +265,7 @@ fun NimbusBottomBar(tab: Tab, floating: Boolean = false, labels: Boolean = true,
 fun NimbusRail(tab: Tab, onTab: (Tab) -> Unit) {
     Column(Modifier.width(84.dp).fillMaxHeight().background(Nimbus.Bg).statusBarsPadding().padding(vertical = 14.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
         Wordmark(15); KidsBubble(Modifier.padding(top = 4.dp)); Spacer(Modifier.height(22.dp))
-        Tab.entries.forEach { t ->
+        Tab.entries.filter { it != Tab.Recommended }.forEach { t ->
             val sel = tab == t
             val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
             val focused = src.collectIsFocusedAsState().value

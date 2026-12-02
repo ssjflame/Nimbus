@@ -58,7 +58,7 @@ import app.nimbus.android.ui.theme.Nimbus
 fun TvShell(tab: Tab, onTab: (Tab) -> Unit, detailKey: String?, onBack: () -> Unit, content: @Composable (Modifier) -> Unit, detail: @Composable () -> Unit) {
     val app = app()
     // a TV box that doesn't keep downloads has no use for the Downloads page
-    val tabs = Tab.entries.filter { it != Tab.Downloads || app.canDownloadHere }
+    val tabs = Tab.entries.filter { it != Tab.Recommended && (it != Tab.Downloads || app.canDownloadHere) }
     remember { TvFocus.autoHome = true; 0 }      // the first time Home shows, focus starts on its Play button
     // the card a title was opened from gets focus back when the title (and any titles opened from it) is closed
     val was = remember { booleanArrayOf(false) }

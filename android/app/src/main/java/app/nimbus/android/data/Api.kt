@@ -188,6 +188,14 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
         return items to (o["total_pages"].int() ?: o["totalPages"].int() ?: page)
     }
 
+    /** Recommendations for a profile (`/api/recs`): `row` is "for-you", "trending", "popular" or a catalogue row key;
+     *  `exclude` = ids already on screen, so asking again brings different titles (how the Recommended page keeps loading). */
+    suspend fun recs(profile: String, row: String, count: Int = 30, exclude: Collection<String> = emptyList()): List<Title> {
+        val ex = exclude.toList().takeLast(400).joinToString(",")
+        val o = get("/api/recs?p=${enc(profile)}&row=${enc(row)}&count=${count.coerceIn(1, 40)}" + if (ex.isEmpty()) "" else "&exclude=${enc(ex)}")
+        return o["items"].arr().mapNotNull { it.obj()?.let(Title::from) }
+    }
+
     suspend fun catalogRows(page: String): List<Row> = rows(get("/api/catalog/rows?page=${enc(page)}"))
     suspend fun library(): List<Title> = libraryFrom(get("/api/library"))
     /** The same two answers as raw JSON (Home keeps them on disk to draw at once next launch: HomeCache). */

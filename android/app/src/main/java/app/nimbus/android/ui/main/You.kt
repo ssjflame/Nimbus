@@ -100,7 +100,7 @@ internal fun SubPage(title: String, onBack: () -> Unit, scroll: Boolean = true, 
             else IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Nimbus.Text) }
             Text(title, style = MaterialTheme.typography.titleLarge, color = Nimbus.Text)
         }
-        Column(if (scroll) Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 28.dp) else Modifier.fillMaxSize(), content = content)
+        Column(if (scroll) Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 28.dp + LocalBarInset.current) else Modifier.fillMaxSize(), content = content)
     }
     }
 }
@@ -152,7 +152,7 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
         "alldevices" -> AllDevicesPage(back)
         "servers" -> ServersPage(back)
         "addprofile" -> BringProfile(first = false, onDone = { page = ""; app.session.update { it.copy(profileId = null, profileName = null, profileAvatar = null) } }, onClose = back)
-        else -> Column(Modifier.fillMaxSize().statusBarsPadding().tvSafe(h = 16).tvEnter(scope = "you", steal = false).verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) {
+        else -> Column(Modifier.fillMaxSize().statusBarsPadding().tvSafe(h = 16).tvEnter(scope = "you", steal = false).verticalScroll(rememberScrollState()).padding(bottom = 28.dp + LocalBarInset.current)) {
             val ratings = remember(data.version) { app.sync?.keys("rating/")?.size ?: 0 }
             Column(Modifier.fillMaxWidth().padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 ProfileAvatar(84.dp, Modifier.clip(RoundedCornerShape(20.dp)).tvFocusKey("avatar").clickable { page = "profile" })
@@ -340,10 +340,6 @@ private fun AppearancePage(onBack: () -> Unit) {
             Choice("Grid columns", listOf("0" to "Auto", "1" to "1", "2" to "2", "3" to "3", "4" to "4"), s.gridColumns.coerceIn(0, 4).toString(), "Search, My List, More like this and the grids on Home. Auto is 3 on phones.") { v -> app.session.update { it.copy(gridColumns = v.toInt()) } }
             Hairline()
             Choice("Tiles in grids", listOf("poster" to "Posters", "wide" to "Wide artwork"), s.pref("gridCard", "poster")) { app.session.setPref("gridCard", it) }
-            Hairline()
-            Choice("Bottom bar", listOf("minimal" to "Minimal", "floating" to "Floating"), s.pref("bar", "minimal")) { app.session.setPref("bar", it) }
-            Hairline()
-            Toggle("Labels under bottom bar icons", null, s.flag("barLabels", true)) { app.session.setPref("barLabels", if (it) "1" else "0") }
         }
         val flag: (String, Boolean) -> Unit = { k, v -> app.session.setPref(k, if (v) "1" else "0") }
         Group("Interface") {
@@ -577,7 +573,6 @@ internal fun settingsIndex(standalone: Boolean, admin: Boolean): List<SettingEnt
         SettingEntry("Reset this device's settings", pb, "playback", Icons.Filled.Refresh, "reset defaults"),
         SettingEntry("Accent colour and background", ap, "appearance", Icons.Outlined.Palette, "theme colour color accent background navy graphite black dark"),
         SettingEntry("Grid columns and tiles", ap, "appearance", Icons.Outlined.Palette, "grid columns posters wide artwork layout"),
-        SettingEntry("Bottom bar", ap, "appearance", Icons.Outlined.Palette, "bottom bar floating minimal labels navigation"),
         SettingEntry("Reduce motion", ap, "appearance", Icons.Outlined.Palette, "animations motion effects"),
         SettingEntry("Hide titles that aren't released yet", ap, "appearance", Icons.Outlined.Palette, "upcoming unreleased coming soon"),
         SettingEntry("Show what's on my server first", ap, "appearance", Icons.Outlined.Palette, "my library first own titles"),

@@ -87,7 +87,7 @@ class ScreenshotTest {
         val eps = if (show && mine) (1..6).joinToString(",") { e -> """{"id":"$id/S01E0$e.mkv","season":1,"episode":$e,"title":"Chapter $e","description":"Things get complicated when an old friend turns up with a plan.","runtime":${40 + e},"videoPath":"$id/S01E0$e.mkv","thumb":"/img/still/$i-$e"}""" } else ""
         return """{"id":"$id","type":"${if (show) "show" else "movie"}","tmdbId":${100 + i},"title":"${names[i]}","year":${2012 + i % 13},"description":"A small crew, one impossible job, and a city that never quite sleeps. Nothing goes to plan.","genres":["Drama","Thriller"],"poster":"/img/poster/$i","backdrop":"/img/backdrop/$i","rating":${6.1 + i % 4 * 0.7},"ageRating":"${listOf("12", "15", "PG", "18")[i % 4]}","available":$mine,"runtime":${95 + i},"released":true${if (!show && mine) ""","videoPath":"$id/film.mkv"""" else ""},"episodes":[$eps]}"""
     }
-    private fun list(r: IntRange, f: (Int) -> String = { title(it) }) = r.joinToString(",") { f(it % names.size) }
+    private fun list(r: IntProgression, f: (Int) -> String = { title(it) }) = r.joinToString(",") { f(it % names.size) }
 
     @Before fun setUp() {
         server.dispatcher = object : Dispatcher() {
@@ -97,6 +97,12 @@ class ScreenshotTest {
                     p.startsWith("/api/library") -> """{"titles":[${list(0..11) { title(it, mine = true) }}]}"""
                     p.startsWith("/api/catalog/rows") -> """{"rows":[{"key":"trending","title":"Trending Now","items":[${list(1..10)}]},{"key":"top10","title":"Top 10 Films Today","top10":true,"items":[${list(4..13)}]},{"key":"acclaimed","title":"Critically Acclaimed","items":[${list(6..15)}]},{"key":"scifi","title":"Sci-Fi & Fantasy","items":[${list(8..17)}]}]}"""
                     p.startsWith("/api/catalog/details") -> """{"description":"A small crew, one impossible job, and a city that never quite sleeps.","castNames":["Ada Voss","Idris Kane","Mei Tanaka","Sol Reyes"],"runtime":118,"recommendations":[${list(5..13) { title(it, mine = false) }}],"collection":{"name":"The Orbit Collection","index":2,"total":3,"prev":${title(3, show = false, mine = false)},"next":${title(7, show = false, mine = false)}}}"""
+                    p.startsWith("/api/recs") -> when {
+                        p.contains("exclude=") -> """{"items":[]}"""
+                        p.contains("row=for-you") -> """{"row":"for-you","items":[${list(1..11 step 2) { title(it, mine = false).replaceFirst("{", """{"recommended":true,"reason":"Because you liked Glass Harbour",""") }},${list(13..17) { title(it, mine = false) }}]}"""
+                        p.contains("row=trending") -> """{"row":"trending","items":[${list(0..10 step 2) { title(it, mine = false) }}]}"""
+                        else -> """{"items":[]}"""
+                    }
                     p.startsWith("/api/requests") -> """{"requests":[{"tmdbId":5,"title":"Quiet Engines","year":2021,"status":"approved","poster":"/img/poster/5"},{"tmdbId":9,"title":"Static Bloom","year":2024,"status":"pending","poster":"/img/poster/9"}]}"""
                     p.startsWith("/api/avatars") -> """{"categories":[{"id":"warm","name":"Warm"},{"id":"cool","name":"Cool"},{"id":"pink","name":"Pink & purple"},{"id":"green","name":"Green"}],"avatars":[""" +
                         (0 until 40).joinToString(",") { i -> """{"id":"c${i % 8}-f${i / 8}","cat":"${listOf("warm", "cool", "pink", "green")[i % 4]}","url":"/avatars/c${i % 8}-f${i / 8}.svg","color":${i % 8},"face":${i / 8}}""" } + "]}"
@@ -157,11 +163,13 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_07_you() = shot("phone_07_you") { SettingsScreen(data(), phone) { } }
     @Test @Config(qualifiers = "w412dp-h240dp-420dpi") fun phone_08_bars() = shot("phone_08_bottom_bars") {
         androidx.compose.foundation.layout.Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-            NimbusBottomBar(Tab.Home, false, true) { }
+            NimbusBottomBar(Tab.Home) { }
             androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(24.dp))
-            NimbusBottomBar(Tab.Search, true, true) { }
+            NimbusBottomBar(Tab.Recommended) { }
         }
     }
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_09_recommended() = shot("phone_09_recommended") { MainShell(WindowSizeClass.calculateFromSize(DpSize(412.dp, 915.dp)), Tab.Recommended) }
+    @Test @Config(qualifiers = "w344dp-h882dp-420dpi") fun outer_recommended() = shot("stress_05_outer_recommended") { MainShell(WindowSizeClass.calculateFromSize(DpSize(344.dp, 882.dp)), Tab.Recommended) }
     private val playerState get() = PlayerUiState().apply {
         title = "Glass Harbour"; subtitle = "S1 E3  Chapter 3"; position = 754.0; duration = 2710.0; playing = true; hasNext = true; skipLabel = "Skip intro"
         audio = listOf(TrackOption("0:0", "English · 5.1", true), TrackOption("1:0", "Japanese · Stereo", false))
