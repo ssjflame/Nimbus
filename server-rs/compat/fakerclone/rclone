@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""A stand-in for rclone in the storage tests: remotes are folders under $FAKE_RCLONE_HOME (or the "root" a remote
+names), config lives in $FAKE_RCLONE_HOME/conf.json. Implements just what Nimbus uses."""
+import http.server, json, os, shutil, signal, socket, sys, threading, time
+HOME = os.environ.get("FAKE_RCLONE_HOME") or "/tmp/fake-rclone"
+CONF = os.path.join(HOME, "conf.json")
+SLOW = float(os.environ.get("FAKE_RCLONE_SLOW", "0"))
+
+
+def conf():
+    try:
+        return json.load(open(CONF))
+    except Exception:
+        return {}
+
+
+def save(c):
+    os.makedirs(HOME, exist_ok=True)
+    json.dump(c, open(CONF, "w"))
+
+
+def die(msg, code=1):
+    sys.stderr.write("2026/12/02 12:00:00 ERROR : %s\n" % msg)
+    sys.exit(code)
+
+
+def path_of(spec):
+    name, _, sub = spec.partition(":")
+    c = conf()
+    if name not in c:
+        die('didn\'t find section in config file ("%s")' % name)
+    root = c[name].get("root") or os.path.join(HOME, "remote", name)
+    return os.path.join(root, *[x for x in sub.split("/") if x])
+
+
+a = sys.argv[1:]
+if not a:
+    die("usage")
+cmd = a[0]
+if cmd == "version":
+    print("rclone v1.73.0-fake\n- os/version: test")
+elif cmd == "listremotes":
+    for n, v in sorted(conf().items()):
+        print("%s: %s" % (n, v.get("type", "")) if "--long" in a else n + ":")
+elif cmd == "config" and a[1] == "create":
+    name, typ = a[2], a[3]
+    kv = {}
+    for x in a[4:]:
+        if x.startswith("--"):
+            continue
+        k, _, v = x.partition("=")
+        kv[k] = v
+    c = conf()
+    c[name] = dict(kv, type=typ)
+    save(c)
+elif cmd == "lsjson":
+    spec = [x for x in a[1:] if not x.startswith("--")][0]
+    p = path_of(spec)
+    if "--stat" in a:
+        if not os.path.exists(p):
+            die("error getting stat: object not found", 3)
+        print(json.dumps({"Path": os.path.basename(p), "Name": os.path.basename(p), "Size": -1 if os.path.isdir(p) else os.path.getsize(p),
+                          "IsDir": os.path.isdir(p)}))
+    else:
+        if not os.path.isdir(p):
+            die("directory not found", 3)
+        out = []
+        for n in sorted(os.listdir(p)):
+            q = os.path.join(p, n)
+            if "--dirs-only" in a and not os.path.isdir(q):
+                continue
+            out.append({"Path": n, "Name": n, "Size": -1 if os.path.isdir(q) else os.path.getsize(q), "IsDir": os.path.isdir(q)})
+        print(json.dumps(out))
+elif cmd == "about":
+    print(json.dumps({"total": 15 * 2 ** 30, "used": 2 ** 30, "free": 14 * 2 ** 30}))
+elif cmd == "copyto":
+    src, dst = a[1], a[2]
+    d = path_of(dst)
+    os.makedirs(os.path.dirname(d), exist_ok=True)
+    size = os.path.getsize(src)
+    done = 0
+    t0 = time.time()
+    tmp = d + ".partial"
+    stop = {"x": False}
+    signal.signal(signal.SIGTERM, lambda *_: stop.update(x=True))
+    with open(src, "rb") as fi, open(tmp, "wb") as fo:
+        while True:
+            if stop["x"]:
+                fo.close(); os.unlink(tmp); sys.exit(143)
+            b = fi.read(max(1, size // 10) if SLOW else 1 << 20)
+            if not b:
+                break
+            fo.write(b)
+            done += len(b)
+            el = max(0.001, time.time() - t0)
+            sys.stderr.write(json.dumps({"level": "notice", "msg": "stats", "stats": {"bytes": done, "totalBytes": size,
+                                                                                      "speed": done / el, "eta": 1}}) + "\n")
+            sys.stderr.flush()
+            if SLOW:
+                time.sleep(SLOW)
+    os.replace(tmp, d)
+elif cmd == "authorize":
+    typ = a[1]
+    state = "st" + str(os.getpid())
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    got = {}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *x):
+            pass
+
+        def do_GET(self):
+            if self.path.startswith("/auth"):
+                self.send_response(302)
+                self.send_header("Location", "https://accounts.example.com/o/oauth2/auth?client_id=x&state=" + state)
+                self.end_headers()
+                return
+            if ("state=" + state) in self.path and "code=" in self.path:
+                got["code"] = self.path.split("code=")[1].split("&")[0]
+                self.send_response(200); self.end_headers(); self.wfile.write(b"Success")
+                return
+            self.send_response(400); self.end_headers()
+    srv = http.server.HTTPServer(("127.0.0.1", port), H)
+    os.makedirs(HOME, exist_ok=True)
+    open(os.path.join(HOME, "authorize.port"), "w").write(str(port))
+    print("2026/12/02 NOTICE: Please go to the following link: http://127.0.0.1:%d/auth?state=%s" % (port, state), flush=True)
+    print("2026/12/02 NOTICE: Log in and authorize rclone for access", flush=True)
+    t_end = time.time() + 120
+    srv.timeout = 0.5
+    while "code" not in got and time.time() < t_end:
+        srv.handle_request()
+    if "code" not in got:
+        sys.exit(1)
+    print("Paste the following into your remote machine --->")
+    print(json.dumps({"access_token": "tok-" + got["code"], "token_type": "Bearer", "expiry": "2030-01-01T00:00:00Z"}))
+    print("<---End paste", flush=True)
+else:
+    die("fake rclone: unsupported command " + cmd)
