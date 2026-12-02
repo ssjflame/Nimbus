@@ -110,7 +110,7 @@ fun SideGrid(key: String, items: List<Title>, layout: Layout, rows: Int = 2, pro
             rows = GridCells.Fixed(lines), modifier = Modifier.fillMaxWidth().height(h * lines + 8.dp * (lines - 1)),
             contentPadding = PaddingValues(horizontal = layout.gutter), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(items, key = { "$key:${it.id}" }) { t -> Box(Modifier.width(w)) { TitleCard(t, w, progress = progress(t), poster = layout.poster) { open(t) } } }
+            items(items, key = { "$key:${it.id}" }, contentType = { "card" }) { t -> Box(Modifier.width(w)) { TitleCard(t, w, progress = progress(t), poster = layout.poster) { open(t) } } }
         }
     }
 }
@@ -122,7 +122,7 @@ fun TitleGrid(items: List<Title>, layout: Layout, modifier: Modifier = Modifier,
         contentPadding = PaddingValues(start = layout.gutter, end = layout.gutter, top = top, bottom = 28.dp + LocalBarInset.current),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(items, key = { it.id }) { t ->
+        items(items, key = { it.id }, contentType = { "card" }) { t ->
             Box { TitleCard(t, 0.dp, progress = progress(t), poster = layout.poster, fill = true) { open(t) }; if (badge != null) badge(t) }
         }
         if (footer != null) item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { footer() }

@@ -353,14 +353,25 @@ class NimbusApp : Application(), ImageLoaderFactory {
         val eng = sync ?: return
         val pid = session.current.profileId ?: return
         scope.launch(Dispatchers.IO) {
-            syncLock.withLock {
+            val ok = syncLock.withLock {
                 eng.sync(object : SyncTransport {
                     override suspend fun pull(since: String?): JsonObject = api.syncPull(pid, since)
                     override suspend fun push(body: JsonObject): JsonObject = api.syncPush(pid, body)
                 })
             }
-            relayPortable()
+            if (ok) { syncRetryDelay = 0L; relayPortable() }
+            else if (eng.pendingCount() > 0) retrySync()      // a save the server didn't get (Wi-Fi blip, server restarting): keep trying
         }
+    }
+
+    /** Unsent changes are kept on the phone; this tries again by itself, 3 s then doubling up to a minute, instead of waiting for the next tap. */
+    private var syncRetryDelay = 0L
+    private var syncRetryJob: kotlinx.coroutines.Job? = null
+    private fun retrySync() {
+        if (syncRetryJob?.isActive == true) return
+        syncRetryDelay = app.nimbus.android.sync.SyncRetry.next(syncRetryDelay)
+        val wait = syncRetryDelay
+        syncRetryJob = scope.launch { kotlinx.coroutines.delay(wait); syncRetryJob = null; syncNow() }
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)

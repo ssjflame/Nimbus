@@ -205,7 +205,7 @@ fun RowSection(row: MediaRow, cardWidth: Dp, gutter: Dp, progressOf: (Title) -> 
                 }
             }
         } else LazyRow(Modifier.tvRow(), contentPadding = PaddingValues(horizontal = gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(row.items, key = { i, t -> "${row.key}:${t.id}:$i" }) { i, t ->
+            itemsIndexed(row.items, key = { i, t -> "${row.key}:${t.id}:$i" }, contentType = { _, _ -> "card" }) { i, t ->
                 TitleCard(t, cardWidth, rank = if (row.top10) i + 1 else null, progress = progressOf(t)) { onOpen(t) }
             }
         }

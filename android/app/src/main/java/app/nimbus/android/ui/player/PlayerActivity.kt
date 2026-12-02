@@ -322,6 +322,10 @@ class PlayerActivity : ComponentActivity() {
         val now = android.os.SystemClock.elapsedRealtime()
         if (markersPending && engine.isPlaying && now - markersAsked > 5000) loadMarkers(videoPath)
         if (credits == null && !markersLate && dur > 0 && pos / dur > 0.8) { markersLate = true; loadMarkers(videoPath) }
+        // nearly at the end with another episode queued: get its subtitles, quality steps and markers ready now
+        if (dur > 0 && pos / dur > 0.85 && engine.isPlaying) queue.firstOrNull()?.let { next ->
+            if (next != warmedNext) { warmedNext = next; if (!app.session.current.standalone && app.downloads.localFile(next) == null) app.api?.warmPlay(next) }
+        }
         val offer = SkipOffer.at(pos, dur, intro, recap, credits, queue.isNotEmpty())
         when (offer?.kind) {
             SkipOffer.NEXT -> { ui.skipLabel = "Next episode"; ui.skipAction = { ended = true; saveProgress(); playNext() } }
@@ -613,6 +617,7 @@ class PlayerActivity : ComponentActivity() {
         return true
     }
 
+    private var warmedNext: String? = null
     private fun seekSeconds(to: Double) { lastSeek = android.os.SystemClock.elapsedRealtime(); engine.seekTo((to * 1000).toLong()) }
     private var lastSeek = 0L
 
