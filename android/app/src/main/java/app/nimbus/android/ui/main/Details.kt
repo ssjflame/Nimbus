@@ -68,7 +68,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     val api = app.api
     val t = data.owned(t0) ?: t0
     @Suppress("UNUSED_VARIABLE") val v = data.version
-    var extra by remember(t0.id) { mutableStateOf<JsonObject?>(null) }
+    var extra by remember(t0.id) { mutableStateOf<JsonObject?>(api?.cachedDetails(t0.type, t0.tmdbId)) }   // prefetched on press/focus, or seen in the last few minutes
     var missing by remember(t0.id) { mutableStateOf<JsonObject?>(null) }
     var rating by remember(t0.id, data.version) { mutableStateOf(app.sync?.get("rating/${t0.id}").int()) }
     var inList by remember(t0.id, data.version) { mutableStateOf(app.sync?.get("item/mylist/${t0.id}") != null) }

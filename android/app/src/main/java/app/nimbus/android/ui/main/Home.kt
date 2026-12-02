@@ -379,7 +379,7 @@ fun SearchScreen(layout: Layout, open: (Title) -> Unit, st: SearchState = rememb
         }
         val p = person
         when {
-            busy && results.isEmpty() && people.isEmpty() -> Loading()
+            busy && results.isEmpty() && people.isEmpty() -> if (mode == "titles") SkeletonGrid(layout.gridCols(), layout.gutter, layout.poster) else SkeletonList()
             q.trim().length < 2 -> Text("Find anything on your server or in the catalogue.", Modifier.padding(layout.gutter), color = Nimbus.Dim)
             mode == "titles" -> if (results.isEmpty()) Text("Nothing found for “${q.trim()}”.", Modifier.padding(layout.gutter), color = Nimbus.Dim) else TitleGrid(results, layout, open = open, state = st.grid)
             p != null -> Column {

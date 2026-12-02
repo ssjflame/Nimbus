@@ -280,7 +280,7 @@ private fun RequestsPage(onBack: () -> Unit) {
     SubPage("Requests", onBack, ready = list != null) {
         val l = list
         when {
-            l == null -> Box(Modifier.fillMaxWidth().height(160.dp)) { Loading() }
+            l == null -> SkeletonList(3)
             error != null -> Text(error ?: "", Modifier.padding(20.dp), color = Nimbus.Dim)
             l.isEmpty() -> Text("Nothing requested yet. Search for a film or show that isn't on the server, open it and tap Request. You'll see the answer here.", Modifier.padding(20.dp), color = Nimbus.Dim)
             else -> {
