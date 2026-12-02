@@ -16,8 +16,9 @@
 #   6. Android CI drops its Python-fallback integration run (the full run already talks to the Rust core).
 #   7. Differential suites that have recorded answers (server-rs/compat/goldens, see oracle.py) stop starting the
 #      Python reference and only replay; the rest still start the frozen oracle.
-# What it leaves for a person (see the checklist): deleting the Python launch code in the Mac and desktop apps,
-# moving the web app to web/, recording the remaining oracle suites.
+#   8. The apps' Python launch code (marked "python-fallback" on main) goes, and the remote-access helper for the
+#      Python core (nimbus-p2p-gateway) is no longer built or bundled.
+# What it leaves for a person (see the checklist): moving the web app to web/, recording the remaining oracle suites.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 [ -f server/server.py ] || { echo "server/server.py is not here: already Python-free?"; exit 1; }
@@ -117,6 +118,54 @@ for f in glob.glob("server-rs/compat/suites/*.sh"):
     io.open(f, "w", encoding="utf-8").write(s)
 PY
 git rm -q -f --ignore-unmatch .github/workflows/test-server.yml
+
+# 8. the apps' Python launch code: blocks between "// >>> python-fallback" and "// <<< python-fallback" go, lines
+#    ending in "// python-fallback" go, and "//rust-only: <code>" lines become code. The remote-access helper
+#    (nimbus-p2p-gateway) was the Python core's way in from anywhere (the Rust core has it built in): no longer built
+#    or bundled; the Mac keeps nimbus-p2p-proxy (client mode).
+python3 - <<'PY'
+import glob, io, re
+files = glob.glob("app/Sources/**/*.swift", recursive=True) + glob.glob("desktop/src-tauri/src/**/*.rs", recursive=True)
+changed = 0
+for f in files:
+    s = io.open(f, encoding="utf-8").read()
+    if "python-fallback" not in s and "//rust-only:" not in s:
+        continue
+    out, skip = [], False
+    for line in s.split("\n"):
+        t = line.strip()
+        if t.startswith("// >>> python-fallback"):
+            skip = True; continue
+        if t.startswith("// <<< python-fallback"):
+            skip = False; continue
+        if skip or t.endswith("// python-fallback"):
+            continue
+        out.append(re.sub(r"^(\s*)//rust-only: ", r"\1", line))
+    assert not skip, "unclosed python-fallback block in " + f
+    io.open(f, "w", encoding="utf-8").write("\n".join(out)); changed += 1
+print("  python-fallback code removed from %d files" % changed)
+def edit(path, pairs, regex=()):
+    s = io.open(path, encoding="utf-8").read(); t = s
+    for a, b in pairs:
+        if a not in t: print("  !! not found in %s: %s" % (path, a[:70])); continue
+        t = t.replace(a, b)
+    for a, b in regex:
+        t, n = re.subn(a, b, t, flags=re.S)
+        if not n: print("  !! pattern not found in %s: %s" % (path, a[:70]))
+    io.open(path, "w", encoding="utf-8").write(t)
+for wf in (".github/workflows/build-app.yml", ".github/workflows/release-app.yml"):
+    edit(wf, [
+        ("--bin nimbus-p2p-gateway --bin nimbus-p2p-proxy", "--bin nimbus-p2p-proxy"),
+        ("for b in nimbus-p2p-gateway nimbus-p2p-proxy; do", "for b in nimbus-p2p-proxy; do"),
+        ('            cp target/aarch64-apple-darwin/release/nimbus-p2p-gateway "$OUT"\n', ""),
+        ('chmod 755 "$OUT" "$PROXY"', 'chmod 755 "$PROXY"'),
+        ('lipo -info "$OUT"; lipo -info "$PROXY"', 'lipo -info "$PROXY"'),
+    ], regex=[(r'          TMP=\$\(mktemp -d\)\n          "\$OUT" --data .*?ls -lh "\$OUT"\n', '          ls -lh "$PROXY"\n')])
+edit(".github/workflows/build-desktop.yml", [], regex=[
+    (r"      - name: Build the remote-access helper \(the Python server's way in from anywhere\)\n.*?\n\n", ""),
+    (r"      - name: Build the remote-access helper\n        continue-on-error: true\n.*?\n\n", ""),
+])
+PY
 
 # docs
 python3 - <<'PY'

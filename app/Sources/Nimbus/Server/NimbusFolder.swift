@@ -63,6 +63,7 @@ enum NimbusFolder {
     }
 }
 
+// >>> python-fallback
 /// Finds a working Python 3.8+ (Homebrew first, then Apple's).
 enum PythonLocator {
     static func find() -> String? {
@@ -74,3 +75,4 @@ enum PythonLocator {
         return nil
     }
 }
+// <<< python-fallback
