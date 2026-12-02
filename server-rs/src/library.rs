@@ -6,7 +6,7 @@ use crate::util::*;
 use fancy_regex::Regex;
 use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -1583,8 +1583,12 @@ fn sort_episodes(eps: &mut [Value]) {
     });
 }
 
-/// Within ONE folder, pieces of the same show (season packs, loose episodes) become one title.
-/// Titles in different folders are never merged.
+/// Pieces of the same show or film become one title, whichever library folders they're in (Rust core only: server.py
+/// kept each folder apart). Same TMDB id = same title; unmatched pieces join by title (+year) only when that's
+/// unambiguous. A show's episodes are unioned per (season, episode): the best copy plays (this computer's main folder,
+/// then other local folders, then remote ones like Google Drive; then the higher resolution in the file name) and the
+/// other copies' ids are listed in the episode's "copies". Every folded-in title id is kept in "merged" / "copies" so
+/// old ids (watch progress, links, lists) still resolve.
 fn merge_titles(titles: Vec<Value>, roots: &[Root]) -> Vec<Value> {
     let rank = |t: &Value| -> (i32, bool) {
         let rid = root_id(t);
@@ -1601,7 +1605,7 @@ fn merge_titles(titles: Vec<Value>, roots: &[Root]) -> Vec<Value> {
     let mut rest: Vec<Value> = vec![];
     for t in titles {
         if truthy(t.get("tmdbId")) {
-            let k = (root_id(&t), s_of(&t, "type").to_string(), t.get("tmdbId").and_then(to_int).unwrap_or(0));
+            let k = (String::new(), s_of(&t, "type").to_string(), t.get("tmdbId").and_then(to_int).unwrap_or(0));
             match by_tmdb.get(&k) {
                 Some(&i) => buckets[i].items.push(t),
                 None => {
@@ -1615,29 +1619,36 @@ fn merge_titles(titles: Vec<Value>, roots: &[Root]) -> Vec<Value> {
     }
     let mut by_name: HashMap<(String, String, String), Vec<usize>> = HashMap::new();
     for t in rest {
-        let nk = (root_id(&t), s_of(&t, "type").to_string(), nkey(&py_str(t.get("title"))));
+        let nk = (String::new(), s_of(&t, "type").to_string(), nkey(&py_str(t.get("title"))));
         let ty = year_of(&t);
         let mut target: Option<usize> = None;
-        for (i, b) in buckets.iter().enumerate() {
-            if let Some(k) = &b.tmdb {
-                if k.0 == nk.0 && k.1 == nk.1 {
-                    let head = &b.items[0];
-                    let hy = year_of(head);
-                    if nkey(&py_str(head.get("title"))) == nk.2 && (ty.is_none() || hy.is_none() || (ty.unwrap_or(0) - hy.unwrap_or(0)).abs() <= 1) {
-                        target = Some(i);
-                        break;
-                    }
-                }
+        // an unmatched piece joins a matched title of the same name only when exactly one fits (two shows called the
+        // same thing from different years stay apart unless the piece's year picks one)
+        let fits: Vec<usize> = buckets.iter().enumerate().filter(|(_, b)| match &b.tmdb {
+            Some(k) if k.1 == nk.1 => {
+                let head = &b.items[0];
+                let hy = year_of(head);
+                nkey(&py_str(head.get("title"))) == nk.2 && (ty.is_none() || hy.is_none() || (ty.unwrap_or(0) - hy.unwrap_or(0)).abs() <= 1)
             }
+            _ => false,
+        }).map(|(i, _)| i).collect();
+        // same folder first (as server.py did), else another folder's title when it's the only one that fits
+        let here = root_id(&t);
+        if let Some(&i) = fits.iter().find(|&&i| root_id(&buckets[i].items[0]) == here) {
+            target = Some(i);
+        } else if fits.len() == 1 {
+            target = Some(fits[0]);
         }
         if target.is_none() {
             if let Some(list) = by_name.get(&nk) {
-                for &i in list {
+                let fit: Vec<usize> = list.iter().copied().filter(|&i| {
                     let head = &buckets[i].items[0];
-                    if !truthy(t.get("year")) || !truthy(head.get("year")) || t.get("year") == head.get("year") {
-                        target = Some(i);
-                        break;
-                    }
+                    !truthy(t.get("year")) || !truthy(head.get("year")) || t.get("year") == head.get("year")
+                }).collect();
+                if let Some(&i) = fit.iter().find(|&&i| root_id(&buckets[i].items[0]) == here) {
+                    target = Some(i);
+                } else if fit.len() == 1 {
+                    target = Some(fit[0]);
                 }
             }
         }
@@ -1676,14 +1687,35 @@ fn merge_titles(titles: Vec<Value>, roots: &[Root]) -> Vec<Value> {
             out.push(prim);
         } else {
             let mut base = if truthy(group[meta_i].get("tmdbId")) { group[meta_i].clone() } else { group[0].clone() };
-            let mut seen: BTreeSet<(i64, i64)> = BTreeSet::new();
-            let mut eps: Vec<Value> = vec![];
+            // every copy of each (season, episode), best first: the group is already in folder order (main, local,
+            // remote; available first); within a folder rank, the higher resolution in the file name wins
+            // (one folder only: the first copy wins and nothing extra is recorded, exactly as server.py did)
+            let cross = roots_in.len() > 1;
+            let mut by_key: BTreeMap<(i64, i64), Vec<(i32, i64, Value)>> = BTreeMap::new();
+            let mut order: Vec<(i64, i64)> = vec![];
             for g in &group {
+                let gr = rank(g).0;
                 for e in g.get("episodes").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
-                    if seen.insert((e["season"].as_i64().unwrap_or(0), e["episode"].as_i64().unwrap_or(0))) {
-                        eps.push(e);
-                    }
+                    let k = (e["season"].as_i64().unwrap_or(0), e["episode"].as_i64().unwrap_or(0));
+                    let h = if cross { name_height(&py_str(e.get("file"))) } else { 0 };
+                    let slot = by_key.entry(k).or_insert_with(|| {
+                        order.push(k);
+                        vec![]
+                    });
+                    slot.push((gr, -h, e));
                 }
+            }
+            let mut eps: Vec<Value> = vec![];
+            for k in order {
+                let mut copies = by_key.remove(&k).unwrap_or_default();
+                copies.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+                let mut it = copies.into_iter();
+                let mut best = it.next().map(|c| c.2).unwrap_or(Value::Null);
+                let others: Vec<Value> = it.map(|c| c.2["id"].clone()).filter(|v| *v != best["id"]).collect();
+                if cross && !others.is_empty() {
+                    best["copies"] = json!(others);
+                }
+                eps.push(best);
             }
             sort_episodes(&mut eps);
             let seasons: BTreeSet<i64> = eps.iter().filter_map(|e| e["season"].as_i64()).collect();
@@ -1703,6 +1735,17 @@ fn merge_titles(titles: Vec<Value>, roots: &[Root]) -> Vec<Value> {
         }
     }
     out
+}
+
+/// The vertical resolution a file name advertises (2160p / 4K / 1080p / 720p / 480p), 0 when it doesn't say.
+fn name_height(name: &str) -> i64 {
+    let n = name.to_lowercase();
+    for (tag, h) in [("2160p", 2160), ("4k", 2160), ("uhd", 2160), ("1440p", 1440), ("1080p", 1080), ("1080i", 1080), ("720p", 720), ("576p", 576), ("480p", 480)] {
+        if n.contains(tag) {
+            return h;
+        }
+    }
+    0
 }
 
 fn lang_name(code: &str) -> Option<&'static str> {
@@ -2101,6 +2144,57 @@ mod tests {
     }
 
     #[test]
+    fn one_show_across_folders() {
+        let root = |id: &str, main: bool, remote: bool| Root { id: id.into(), path: PathBuf::from(id), real: PathBuf::from(id), name: id.into(), kind: "auto".into(), rename: false, main, remote };
+        let roots = vec![root("main", true, false), root("dl", false, false), root("gdrive", false, true)];
+        let ep = |id: &str, s: i64, e: i64, file: &str| json!({"id": id, "season": s, "episode": e, "file": file});
+        let titles = vec![
+            json!({"id": "@gdrive/Show", "type": "show", "title": "Show", "root": "gdrive", "tmdbId": 42, "available": true,
+                   "episodes": [ep("g1", 1, 1, "Show S01E01 2160p.mkv"), ep("g2", 1, 2, "Show S01E02.mkv"), ep("g5", 2, 1, "Show S02E01.mkv")]}),
+            json!({"id": "shows/Show", "type": "show", "title": "Show", "root": "main", "tmdbId": 42, "available": true,
+                   "episodes": [ep("m1", 1, 1, "Show S01E01 720p.mkv"), {"id": "m3", "season": 1, "episode": 3, "episodeEnd": 4, "file": "Show S01E03E04.mkv"}]}),
+            // an unmatched copy in the downloads folder, same name: the only title that fits, so it joins
+            json!({"id": "@dl/Show.S02.1080p", "type": "show", "title": "Show", "root": "dl", "available": true,
+                   "episodes": [ep("d5", 2, 1, "Show.S02E01.1080p.mkv"), ep("d6", 2, 2, "Show.S02E02.1080p.mkv")]}),
+            // a different show with the same name from another year stays apart
+            json!({"id": "@dl/Other", "type": "show", "title": "Other", "root": "dl", "year": 1999, "tmdbId": 7, "available": true, "episodes": []}),
+        ];
+        let out = merge_titles(titles, &roots);
+        let shows: Vec<&Value> = out.iter().filter(|t| t["title"] == "Show").collect();
+        assert_eq!(shows.len(), 1, "one Show across three folders: {:?}", out);
+        let t = shows[0];
+        assert_eq!(t["id"], "shows/Show", "the main folder's copy leads");
+        let merged: BTreeSet<String> = t["merged"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+        assert_eq!(merged, ["@gdrive/Show", "@dl/Show.S02.1080p"].iter().map(|s| s.to_string()).collect());
+        assert_eq!(t["roots"], json!(["dl", "gdrive", "main"]));
+        let eps = t["episodes"].as_array().unwrap();
+        let keys: Vec<(i64, i64)> = eps.iter().map(|e| (e["season"].as_i64().unwrap(), e["episode"].as_i64().unwrap())).collect();
+        assert_eq!(keys, vec![(1, 1), (1, 2), (1, 3), (2, 1), (2, 2)]);
+        // S01E01: this computer's copy plays even though Drive's is 4K; Drive's is kept as a copy
+        assert_eq!(eps[0]["id"], "m1");
+        assert_eq!(eps[0]["copies"], json!(["g1"]));
+        // S02E01: the local downloads copy beats Drive's
+        assert_eq!(eps[3]["id"], "d5");
+        assert_eq!(eps[3]["copies"], json!(["g5"]));
+        assert_eq!(eps[2]["episodeEnd"], 4);
+        assert_eq!(t["seasons"], json!([1, 2]));
+        assert!(out.iter().any(|t| t["id"] == "@dl/Other"));
+    }
+
+    #[test]
+    fn same_name_different_years_stay_apart_across_folders() {
+        let root = |id: &str, main: bool| Root { id: id.into(), path: PathBuf::from(id), real: PathBuf::from(id), name: id.into(), kind: "auto".into(), rename: false, main, remote: false };
+        let roots = vec![root("main", true), root("dl", false)];
+        let titles = vec![
+            json!({"id": "a", "type": "show", "title": "Same", "root": "main", "year": 2005, "tmdbId": 1, "episodes": []}),
+            json!({"id": "b", "type": "show", "title": "Same", "root": "main", "year": 2019, "tmdbId": 2, "episodes": []}),
+            json!({"id": "c", "type": "show", "title": "Same", "root": "dl", "episodes": [{"id": "c1", "season": 1, "episode": 1}]}),
+        ];
+        let out = merge_titles(titles, &roots);
+        assert_eq!(out.len(), 3, "an unmatched copy with no year can't tell which Same it is: {:?}", out);
+    }
+
+    #[test]
     fn scan_matches_the_python_scanner() {
         let man: Value = serde_json::from_str(include_str!("../compat/lib_manifest.json")).unwrap();
         let golden: Value = serde_json::from_str(include_str!("../compat/lib_golden.json")).unwrap();
@@ -2111,13 +2205,42 @@ mod tests {
         build_fixture(&dest, &man);
         let lib = Library::with_ffmpeg(dest.join("library"), dest.join("data"), dest.join("config.json"), true);
         let got = normalise(&lib.scan(), "", &dest.to_string_lossy());
-        let ids = |v: &Value| v["titles"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
-        let mut out = vec![];
-        if ids(&got) != ids(&golden) {
-            out.push(format!("titles (order matters):\n  rust   {:?}\n  python {:?}", ids(&got), ids(&golden)));
+        // Deliberate difference: the same show/film in several folders is one title in Rust (server.py kept them
+        // apart). Those are checked against the Python pieces they absorbed; everything else must match exactly.
+        let gt = golden["titles"].as_array().unwrap();
+        let mut absorbed: HashMap<String, Value> = HashMap::new();
+        let mut cross: BTreeSet<String> = BTreeSet::new();
+        for r in got["titles"].as_array().unwrap() {
+            let mut ids: Vec<String> = vec![r["id"].as_str().unwrap_or("").to_string()];
+            for k in ["merged", "copies"] {
+                ids.extend(r[k].as_array().cloned().unwrap_or_default().iter().filter_map(|v| v.as_str().map(String::from)));
+            }
+            let roots_of: BTreeSet<String> = gt.iter().filter(|p| ids.iter().any(|i| p["id"] == json!(i))).map(|p| p["root"].as_str().unwrap_or("main").to_string()).collect();
+            if roots_of.len() > 1 {
+                cross.insert(ids[0].clone());
+                for i in ids {
+                    absorbed.insert(i, r.clone());
+                }
+            }
         }
-        for t in golden["titles"].as_array().unwrap() {
+        let ids = |v: &Value, skip: &dyn Fn(&str) -> bool| v["titles"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap_or("").to_string()).filter(|i| !skip(i)).collect::<Vec<_>>();
+        let mut out = vec![];
+        let (a, b) = (ids(&got, &|i| cross.contains(i)), ids(&golden, &|i| absorbed.contains_key(i)));
+        if a != b {
+            out.push(format!("titles (order matters):\n  rust   {:?}\n  python {:?}", a, b));
+        }
+        for t in gt {
             let id = t["id"].as_str().unwrap();
+            if let Some(r) = absorbed.get(id) {
+                let have: BTreeSet<(i64, i64)> = r["episodes"].as_array().cloned().unwrap_or_default().iter().map(|e| (e["season"].as_i64().unwrap_or(-1), e["episode"].as_i64().unwrap_or(-1))).collect();
+                for e in t["episodes"].as_array().cloned().unwrap_or_default() {
+                    let k = (e["season"].as_i64().unwrap_or(-1), e["episode"].as_i64().unwrap_or(-1));
+                    if !have.contains(&k) {
+                        out.push(format!("{}: merged title {} lacks {:?}", id, r["id"], k));
+                    }
+                }
+                continue;
+            }
             match got["titles"].as_array().unwrap().iter().find(|x| x["id"] == id) {
                 Some(g) => differences(id, g, t, &mut out),
                 None => out.push(format!("{}: missing from the rust scan", id)),
