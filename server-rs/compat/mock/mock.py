@@ -362,4 +362,9 @@ def subs_post(self):
     self.send_response(404); self.send_header("Content-Length","0"); self.end_headers()
 H.subs_get = subs_get
 H.do_POST = subs_post
-http.server.ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
+class _Srv(http.server.ThreadingHTTPServer):
+    # a real TMDB never refuses a burst of new connections; Python's default 5-deep listen queue made the stand-in drop
+    # SYNs (a 1 s retransmit each) whenever a server opened more than a handful at once, which measured the mock
+    request_queue_size = 128
+    daemon_threads = True
+_Srv(("127.0.0.1", PORT), H).serve_forever()
