@@ -85,6 +85,10 @@ final class PlayerModel: ObservableObject {
     @Published var streamAudioTracks: [StreamTrack] = []
     @Published var streamPictureSubs: [StreamTrack] = []
     @Published var isConverting = false
+    /// A quality / sound-track change is being prepared while the current picture keeps playing.
+    @Published var switching = false
+    private var awaitingSwapFrame = false
+    private var switchTask: Task<Void, Never>?
     private var streamAudio: Int?
     private var streamBurn: Int?
     private var autoLastSwitch = Date.distantPast
@@ -242,21 +246,27 @@ final class PlayerModel: ObservableObject {
         poke()
     }
 
-    private func loadCurrent(start: Double) {
-        position = 0
-        duration = 0
-        buffering = true
+    /// quiet: a quality / sound-track change of the film that's playing. The picture keeps going until the new
+    /// stream is ready (`prepared`), no loading screen is shown, and the position, markers and countdown are kept.
+    private func loadCurrent(start: Double, prepared: StreamStart? = nil, quiet: Bool = false) {
+        if !quiet {
+            switchTask?.cancel(); switchTask = nil
+            switching = false; awaitingSwapFrame = false
+            position = 0
+            duration = 0
+            buffering = true
+            loading = true
+            loadStage = "Finding the file…"
+            startWatchdog()
+            markers = Markers()
+            nextCountdown = nil
+            creditsDismissed = false
+            countdownTimer?.invalidate()
+        }
         errorText = nil
         canRetry = false
-        loading = true
-        loadStage = "Finding the file…"
         loadStarted = Date()
         loadTimings = []
-        startWatchdog()
-        markers = Markers()
-        nextCountdown = nil
-        creditsDismissed = false
-        countdownTimer?.invalidate()
         audioTracks = []
         languageAppliedFor = nil
         tracksLoaded = false
@@ -303,12 +313,15 @@ final class PlayerModel: ObservableObject {
         autoQuietUntil = Date().addingTimeInterval(15)
         autoGoodSince = nil; autoStallStart = nil; autoFillKbps = 0
         loadTask = Task { [weak self] in
-            if quality != .original || askDirect, let base = self?.baseURL {
+            if prepared != nil || quality != .original || askDirect, let base = self?.baseURL {
                 // Ask the server to shrink the film as it plays (HLS). Falls back to the file itself if it can't.
                 let client = self?.streamClient ?? "mac"
-                let (stream, refusal) = await StreamAPI.start(baseURL: base, video: current.path, quality: quality,
+                var stream = prepared, refusal: String? = nil
+                if stream == nil {
+                    (stream, refusal) = await StreamAPI.start(baseURL: base, video: current.path, quality: quality,
                                                               start: start, client: client, audio: wantAudio, burn: wantBurn,
                                                               adaptive: adaptive || askDirect, direct: askDirect ? true : nil)
+                }
                 guard let self, !Task.isCancelled, self.item.id == current.id, !self.closed else { return }
                 if let stream, stream.directAuto {
                     self.autoDirect = true          // play the file below; autoTick moves to the ladder if it stalls
@@ -340,8 +353,7 @@ final class PlayerModel: ObservableObject {
                     self.sourceKind = .http
                     self.currentFile = nil
                     self.loadStage = "Converting to \(quality.label)…"
-                    self.mpv?.load(stream.url, start: start, source: .http)
-                    self.mark("loadfile sent")
+                    self.sendLoad(stream.url, start: start, source: .http, quiet: quiet)
                     return
                 } else if !askDirect {
                     self.streamQuality = .original
@@ -354,11 +366,32 @@ final class PlayerModel: ObservableObject {
             self.sourceKind = src.kind
             self.currentFile = src.url
             self.loadStage = src.kind == .driveFile ? "Opening from Google Drive…" : "Opening…"
-            self.mpv?.load(src.url, start: start, source: src.kind)
-            self.mark("loadfile sent")
+            self.sendLoad(src.url, start: quiet ? self.position : start, source: src.kind, quiet: quiet)
         }
-        fetchMarkers()
-        fetchMediaInfo()
+        if !quiet {
+            fetchMarkers()
+            fetchMediaInfo()
+        }
+    }
+
+    /// Hands the file to mpv. A quiet swap starts from wherever the old stream has got to by now (it kept playing
+    /// while the new one got ready) and, if no picture comes within 8 s, falls back to the normal loading screen.
+    private func sendLoad(_ url: URL, start: Double, source: MPVController.SourceKind, quiet: Bool) {
+        if quiet {
+            awaitingSwapFrame = true
+            let itemId = item.id
+            switchTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                guard let self, !Task.isCancelled, !self.closed, self.item.id == itemId, self.awaitingSwapFrame else { return }
+                self.awaitingSwapFrame = false
+                self.switching = false
+                self.loading = true
+                self.loadStage = "Starting…"
+                self.startWatchdog()
+            }
+        }
+        mpv?.load(url, start: quiet ? max(start, position) : start, source: source)
+        mark("loadfile sent")
     }
 
     // MARK: mpv callbacks
@@ -445,6 +478,13 @@ final class PlayerModel: ObservableObject {
             }
             if eof { atEnd = true; updateSleepGuard(); finishedItem() }
         case .playbackRestart:
+            if awaitingSwapFrame {              // the new quality's first frame: the switch is done
+                awaitingSwapFrame = false
+                switching = false
+                switchTask?.cancel(); switchTask = nil
+                mark("first frame (switch)")
+                break
+            }
             // First restart after a load = the first frame is up. Later ones are just seeks.
             guard loading else { break }
             mark("first frame")
@@ -1191,11 +1231,66 @@ final class PlayerModel: ObservableObject {
     }
 
     /// Starts the current film again at the same position (new quality, sound track or picture subtitle).
+    /// While something is playing, the switch is quiet: the current stream keeps playing until the new one's first
+    /// pieces exist on the server, then mpv swaps to it at the same moment (no loading screen, no spinner — only the
+    /// Quality badge says "Switching…"). This also covers servers without an adaptive ladder.
     private func restartStream() {
         let at = max(0, position)
-        if let old = streamSession, let base = baseURL { StreamAPI.stop(baseURL: base, session: old) }
-        streamSession = nil
-        loadCurrent(start: at)
+        let canSoft = !loading && errorText == nil && duration > 0 && !closed && baseURL != nil
+        guard canSoft else {
+            if let old = streamSession, let base = baseURL { StreamAPI.stop(baseURL: base, session: old) }
+            streamSession = nil
+            loadCurrent(start: at)
+            return
+        }
+        softSwitch()
+    }
+
+    private func softSwitch() {
+        switchTask?.cancel()
+        awaitingSwapFrame = false
+        switching = true
+        let current = item
+        let oldSession = streamSession
+        let quality = streamQuality == .auto ? autoStep : streamQuality
+        let wantAudio = streamAudio, wantBurn = streamBurn
+        let adaptive = StreamQuality.autoLadder.contains(quality) && wantBurn == nil
+        switchTask = Task { [weak self] in
+            guard let self, let base = self.baseURL else { return }
+            var prepared: StreamStart? = nil
+            if quality != .original {
+                let (s, refusal) = await StreamAPI.start(baseURL: base, video: current.path, quality: quality,
+                                                         start: self.position, client: self.streamClient,
+                                                         audio: wantAudio, burn: wantBurn, adaptive: adaptive, direct: nil)
+                guard !Task.isCancelled, self.item.id == current.id, !self.closed else {
+                    if let s, !s.session.isEmpty { StreamAPI.stop(baseURL: base, session: s.session) }
+                    return
+                }
+                guard let s, !s.directAuto else {
+                    self.switching = false
+                    self.showOSD(refusal ?? "Couldn't convert right now — still playing this version")
+                    return
+                }
+                // Keep watching the old stream until the server has the first pieces of the new one.
+                let want = s.renditions.first(where: { $0.id == quality.rawValue })
+                let ready = await StreamAPI.waitReady(s.url, timeout: 30,
+                                                      preferBandwidth: want?.bandwidth ?? want.map { Int($0.kbps * 1250) })
+                guard !Task.isCancelled, self.item.id == current.id, !self.closed else {
+                    StreamAPI.stop(baseURL: base, session: s.session)
+                    return
+                }
+                guard ready else {
+                    StreamAPI.stop(baseURL: base, session: s.session)
+                    self.switching = false
+                    self.showOSD("\(quality.label) isn't ready yet — still playing this version")
+                    return
+                }
+                prepared = s
+            }
+            if let oldSession, oldSession != prepared?.session { StreamAPI.stop(baseURL: base, session: oldSession) }
+            self.streamSession = nil
+            self.loadCurrent(start: self.position, prepared: prepared, quiet: true)
+        }
     }
 
     /// Row title in the Quality tab: "Auto (720p)" while Auto is on.
@@ -1723,6 +1818,7 @@ final class PlayerModel: ObservableObject {
     var qualityBadge: String {
         let res = sourceResLabel ?? "Original"
         let live = isConverting ? (streamQuality == .auto ? autoStep : streamQuality).label : res
+        if switching { return "Switching to \((streamQuality == .auto ? autoStep : streamQuality).label)…" }
         return (streamQuality == .auto ? "Auto · \(live)" : live) + upscaler.badgeSuffix
     }
 
@@ -1808,6 +1904,7 @@ final class PlayerModel: ObservableObject {
         watchdog?.cancel()
         markerTask?.cancel()
         loadTask?.cancel()
+        switchTask?.cancel()
         barsTask?.cancel()
         BarDetector.cancelAll()
         upscaler.detach()
