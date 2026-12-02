@@ -9370,6 +9370,13 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
     request_queue_size = 128   # the default (5) drops/resets connections when a page fires dozens of requests at once
 
+    def handle_error(self, request, client_address):
+        """A player that drops a connection (seeking, changing quality, leaving the app) is normal: no traceback for it."""
+        e = sys.exc_info()[1]
+        if isinstance(e, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError, TimeoutError, socket.timeout)):
+            return
+        super().handle_error(request, client_address)
+
     def shutdown_request(self, request):
         """Lingering close. An early refusal (403, 413, 429) can leave part of the request body unread; closing a
         socket with unread input makes the kernel send a reset, and on macOS that reset can arrive before the
