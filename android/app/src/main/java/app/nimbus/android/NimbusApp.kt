@@ -129,9 +129,9 @@ class NimbusApp : Application(), ImageLoaderFactory {
     private data class Hop(val from: NimbusApi, val fromPid: String, val to: NimbusApi, val toPid: String, val cursor: String)
 
     /** "Nimbus on this phone": the folders the user picked on this device, scanned and served through the same API as a real server. */
-    val local by lazy { app.nimbus.android.local.LocalLibrary(this).also { l -> l.remoteFiles = { storage.libraryFiles().map { Triple(it.path, it.size, it.modified) } } } }
+    val local: app.nimbus.android.local.LocalLibrary by lazy { app.nimbus.android.local.LocalLibrary(this).also { l -> l.remoteFiles = { storage.libraryFiles().map { Triple(it.path, it.size, it.modified) } } } }
     /** Storage on this phone: copy / move to Google Drive, folders and other apps (local/LocalStorage.kt). */
-    val storage by lazy { app.nimbus.android.local.LocalStorage(this, local) }
+    val storage: app.nimbus.android.local.LocalStorage by lazy { app.nimbus.android.local.LocalStorage(this, local) }
     private var localServer: app.nimbus.android.local.LocalServer? = null
     /** Bumped when the on-device library changes (scan finished, artwork arrived) so the browse screens reload. */
     val libraryVersion = androidx.compose.runtime.mutableStateOf(0)
