@@ -28,6 +28,7 @@ mod linked;
 mod linkpake;
 mod markers;
 mod memtune;
+mod migrate;
 mod netmon;
 mod media;
 mod quietio;
@@ -798,6 +799,8 @@ async fn async_main() {
     if let Some(c) = env_path("NIMBUS_CONFIG") {
         config = c;
     }
+    // first start after an install that ran from a Nimbus folder: copy its data over before anything reads it
+    let _migrate_caches = migrate::run(&data, &config);
     #[cfg(unix)]
     {
         // an existing config.json from an older version may be readable by everyone on this computer

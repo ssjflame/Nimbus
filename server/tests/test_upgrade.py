@@ -35,11 +35,12 @@ def free_port():
 
 
 class Server:
-    def __init__(self, cmd, cwd, base, lib):
+    def __init__(self, cmd, cwd, base, lib, data=None, cfg=None, extra=None):
         self.port = free_port()
-        env = dict(os.environ, PORT=str(self.port), NIMBUS_LIBRARY=str(lib), NIMBUS_DATA_DIR=str(base / "data"),
-                   NIMBUS_CONFIG=str(base / "config.json"), NIMBUS_TRASH_DIR=str(base / "trash"),
+        env = dict(os.environ, PORT=str(self.port), NIMBUS_LIBRARY=str(lib), NIMBUS_DATA_DIR=str(data or base / "data"),
+                   NIMBUS_CONFIG=str(cfg or base / "config.json"), NIMBUS_TRASH_DIR=str(base / "trash"),
                    TMDB_BASE="http://127.0.0.1:9/3", TMDB_IMG="http://127.0.0.1:9/")
+        env.update(extra or {})
         self.log = base / ("log-%d.txt" % self.port)
         if RUST and cmd is None:   # same environment variables as the Python server (server-rs/compat/harness.py)
             env.update(NIMBUS_P2P="0", NIMBUS_STATIC=str(SRV / "static"))
@@ -114,6 +115,39 @@ def make_library(lib):
         p = lib / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(b"x" * 3000)
 
 
+def check_migrated(tag, base, lib, pid, tok, has_accounts):
+    """The Mac app's first start after an install that ran from a Nimbus folder: a fresh data folder (Application
+    Support) plus NIMBUS_MIGRATE_FROM=<old folder>. The server copies data/ + config.json over before it reads them."""
+    new_data = ROOT / ("appsupport-" + tag)
+    new = Server(None if RUST else [PY, str(SRV / "server.py"), "--no-browser"], SRV, base, lib, data=new_data,
+                 cfg=new_data / "config.json", extra={"NIMBUS_MIGRATE_FROM": str(base)})
+    check(tag + " -> migrate: server starts and copies the old folder", new.up, new.text())
+    if not new.up:
+        new.stop(); return
+    marker = new_data / ".migrated.json"
+    check(tag + " -> migrate: marker written", marker.is_file(), new.text())
+    check(tag + " -> migrate: config.json copied", (new_data / "config.json").is_file())
+    check(tag + " -> migrate: old folder untouched", (base / "data" / "profiles.json").exists() or not has_accounts)
+    if has_accounts:
+        st, r = new.req("POST", "/api/auth/login", {"name": "owner", "password": PW})
+        check(tag + " -> migrate: owner signs in", st == 200 and isinstance(r, dict) and bool(r.get("token")), (st, r))
+        st, r = new.req("GET", "/api/profiles", token=tok)
+        names = [p.get("name") for p in ((r or {}).get("profiles") if isinstance(r, dict) else r) or [] if isinstance(p, dict)]
+        check(tag + " -> migrate: profile kept", "Sam" in names, (st, names))
+        if pid and "Sam" in names:
+            st, after = new.req("GET", "/api/state?p=" + pid, token=tok)
+            prog = (after or {}).get("progress", {}) if isinstance(after, dict) else {}
+            check(tag + " -> migrate: watch progress kept", "movie:alpha" in prog, (st, after))
+    new.stop()
+    # a second start never copies again (the old folder may have moved on since)
+    again = Server(None if RUST else [PY, str(SRV / "server.py"), "--no-browser"], SRV, base, lib, data=new_data,
+                   cfg=new_data / "config.json", extra={"NIMBUS_MIGRATE_FROM": str(base)})
+    before = marker.read_text() if marker.is_file() else ""
+    time.sleep(0.5)
+    check(tag + " -> migrate: second start copies nothing", again.up and marker.read_text() == before, again.text())
+    again.stop()
+
+
 def run_tag(tag):
     print("== upgrade from", tag)
     try:
@@ -149,6 +183,8 @@ def run_tag(tag):
     else:
         before = None
     old.stop()
+    snapshot = ROOT / ("old-" + tag)   # the old folder as it was, for the migration check below
+    shutil.copytree(str(base), str(snapshot))
     had_list = "tmdb:42" in json.dumps((before or {}).get("lists", "")) if isinstance(before, dict) else False
 
     new = Server(None if RUST else [PY, str(SRV / "server.py"), "--no-browser"], SRV, base, lib)
@@ -186,6 +222,7 @@ def run_tag(tag):
     check(tag + " -> now: still running", new.proc.poll() is None, new.text())
     check(tag + " -> now: no traceback", "Traceback" not in new.text(), new.text())
     new.stop()
+    check_migrated(tag, snapshot, lib, pid, tok, has_accounts)
 
 
 def main():
