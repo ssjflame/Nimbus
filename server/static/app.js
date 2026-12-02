@@ -361,6 +361,8 @@ function previewSource(t) {
   const ep = r?.ep || firstEp(t);
   return ep && ep.native !== false ? { url: ep.video, path: ep.videoPath } : null;
 }
+// a second copy of the same episode (or one a double episode already played) isn't "the next episode"
+const covers = (a, b) => b.season === a.season && b.episode >= a.episode && b.episode <= (a.episodeEnd || a.episode);
 function resumeInfo(t) {
   if (!t.available) return null;
   if (t.type === "movie") {
@@ -380,7 +382,7 @@ function resumeInfo(t) {
   if (p.done) {
     // next episode that isn't already watched
     const i = t.episodes.indexOf(ep);
-    const nxt = t.episodes.slice(i + 1).find((e) => !isWatched(e.videoPath));
+    const nxt = t.episodes.slice(i + 1).find((e) => !covers(ep, e) && !isWatched(e.videoPath));
     return nxt ? { ep: nxt, t: 0, d: 0, pct: 0, at: p.at, nextUp: true, dismissed: p.dismissed } : { finished: true, at: p.at, dismissed: p.dismissed };
   }
   return { ep, t: p.t, d: p.d, pct: p.d ? p.t / p.d : 0, at: p.at, tiny: tinyProg(p), dismissed: p.dismissed };
@@ -3534,7 +3536,8 @@ async function switchAudio(i) {
 function nextEp() {
   if (!P.ep) return null;
   const eps = P.t.episodes;
-  return eps[eps.indexOf(eps.find((e) => e.id === P.ep.id)) + 1] || null;
+  const i = eps.indexOf(eps.find((e) => e.id === P.ep.id));
+  return eps.slice(i + 1).find((e) => !covers(P.ep, e)) || null;
 }
 function bumpPlays(id) { STATE.plays = { ...STATE.plays, [id]: (STATE.plays[id] || 0) + 1 }; queueState({ plays: STATE.plays }); }
 function saveProgress() { const v = P.video; if (v && v.duration && v.currentTime > 1) setProg(P.path, v.currentTime, v.duration, P.t.id); }
