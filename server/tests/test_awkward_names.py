@@ -15,7 +15,14 @@ Run with python3.9. Port: QA_PORT (default 8391)."""
 import http.client, json, os, shutil, subprocess, sys, tempfile, time, unicodedata, urllib.parse
 SRV = os.environ.get("NIMBUS_SERVER_DIR", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PY = os.environ.get("QA_PY", sys.executable)
-PORT = int(os.environ.get("QA_PORT", "8391"))
+def _free_port():
+    import socket
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        return so.getsockname()[1]
+
+
+PORT = int(os.environ.get("QA_PORT") or _free_port())
 FFMPEG = shutil.which("ffmpeg")
 ok = bad = 0
 

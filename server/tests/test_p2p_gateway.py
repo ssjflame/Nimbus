@@ -6,7 +6,14 @@ import http.client, json, os, shutil, socket, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRV = os.environ.get("NIMBUS_SERVER_DIR", os.path.dirname(HERE))
 PY = os.environ.get("QA_PY", sys.executable)
-PORT = int(os.environ.get("QA_PORT", "8371"))
+def _free_port():
+    import socket
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        return so.getsockname()[1]
+
+
+PORT = int(os.environ.get("QA_PORT") or _free_port())   # a fixed port collided with test_catalog_tv
 ok = bad = 0
 def check(name, cond, extra=""):
     global ok, bad
