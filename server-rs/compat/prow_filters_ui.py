@@ -91,8 +91,10 @@ try:
         pick(page, F, "resolution", "720p")
         after = visible_titles(page, F)
         nb = page.eval_on_selector_all(F + " .prow-result:not(.prow-sk)", "els => els.map(e => [e.querySelector('.prow-name')?.textContent, !!e.querySelector('.prow-nextbest')])")
-        rec("Resolution 720p is a preference: 720p first, everything else kept and marked Next best",
-            len(after) == len(before) and "Fool.Night.Complete.Series.720p" in after and all(b == ("720p" not in (t or "")) for t, b in nb), nb)
+        # better than asked (1080p) is kept but isn't "Next best"; only releases below the pick get that badge
+        low = lambda t: any(x in (t or "") for x in ("480p", "576p", ".SD."))
+        rec("Resolution 720p is a preference: 720p first, everything else kept, Next best only below 720p",
+            len(after) == len(before) and "Fool.Night.Complete.Series.720p" in after and all(b == low(t) for t, b in nb), nb)
         firsts = page.eval_on_selector_all(F + " .prow-group", "gs => gs.map(g => g.querySelector('.prow-result:not(.prow-sk) .prow-name')?.textContent).filter(Boolean)")
         rec("the 720p release leads its group", "Fool.Night.Complete.Series.720p" in firsts, firsts)
         page.click(F + " .prow-more-f")

@@ -6,7 +6,7 @@ import json, os, time, http.client, shutil, sys, subprocess, urllib.parse, urlli
 import harness as H
 if not H.BIN:
     print("sercomp is Rust-only: set NIMBUS_SERVER_BIN"); sys.exit(2)
-PORT, TMDB, PROW, QBT = 8591, 9591, 9592, 9593
+PORT, TMDB, PROW, QBT, PROWB = 8591, 9591, 9592, 9593, 9594
 F = "/tmp/nimbus_sercomp_%d" % os.getpid(); os.makedirs(F, exist_ok=True)
 R = []
 def rec(n, ok, info=""): R.append(bool(ok)); print(("PASS " if ok else "FAIL ") + n, "" if ok else info, flush=True)
@@ -39,6 +39,9 @@ for s, eps in ((1, (1, 2)), (3, (1,))):
 (lib / "movies").mkdir()
 for name, port in (("fake_tmdb_show.py", TMDB), ("fake_prowlarr_series.py", PROW), ("fake_qbt.py", QBT)):
     H.PROCS.append(subprocess.Popen([sys.executable, str(H.Q / name), str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+# scenario b on its own port: the server caches searches per Prowlarr URL, so a fresh URL means fresh searches
+H.PROCS.append(subprocess.Popen([sys.executable, str(H.Q / "fake_prowlarr_series.py"), str(PROWB), "b"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+H.wait_url("http://127.0.0.1:%d/log" % PROWB)
 H.wait_url("http://127.0.0.1:%d/3/tv/900" % TMDB); H.wait_url("http://127.0.0.1:%d/log" % PROW); H.wait_url("http://127.0.0.1:%d/added" % QBT)
 FAKEBIN = H.Q / "fakebin"
 for f in FAKEBIN.iterdir(): f.chmod(f.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -112,12 +115,12 @@ try:
 
 
     print("=== best available: a 720p season pack loses to 4K singles; prefer vs strict; total-size limit")
-    get(PROW, "/scenario?name=b")
+    s, x = req("POST", "/api/prowlarr/config", {"url": "http://127.0.0.1:%d" % PROWB, "key": "testkey"})
     s, x = req("POST", "/api/sercomp/cancel", {"job": job2})
     s, st = req("POST", "/api/sercomp/start", {"id": ID, "filter": {}}); jb = st["job"]; st = wait(jb)
     p = st["plan"]; t = titles(st)
     rec("default = highest: season 2 as five 4K singles, not the 720p pack", sum(1 for x in t if x.startswith("Fool.Night.S02E") and "2160p" in x) == 5 and "Fool.Night.S02.720p.WEB-DL.x264-PACK" not in t, t)
-    rec("the 4K singles were found by single-episode searches (pack looked worse than other episodes)", any(q.startswith("Fool Night S02E0") for q in get(PROW, "/log")), get(PROW, "/log"))
+    rec("the 4K singles were found by single-episode searches (pack looked worse than other episodes)", any(q.startswith("Fool Night S02E0") for q in get(PROWB, "/log")), get(PROWB, "/log"))
     rec("nothing unmatched; S01E04 in 1080p (the best there is)", p["counts"]["unmatched"] == 0 and "Fool.Night.S01E04.1080p.WEB-DL.H264-GRP" in t, p["counts"])
     q = p.get("quality") or {}
     rec("summary groups by picture, no 'short' without an asked target", q.get("text", "").startswith("7 episodes in 2160p / 4K") and not any(g["short"] for g in q.get("groups", [])), q)
@@ -135,7 +138,7 @@ try:
     s, st = req("POST", "/api/sercomp/plan", {"job": jb, "filter": {}})
     rec("no limit: back to the best quality (30 GB), nothing silently dropped", st["plan"]["totalSize"] == 30_000_000_000 and not st["plan"].get("limited"), st["plan"]["totalSize"])
     rec("plenty of space: storage block says it fits and offers nothing", st["plan"]["storage"] is None or (st["plan"]["storage"]["fits"] and not st["plan"]["storage"]["options"]), st["plan"].get("storage"))
-    get(PROW, "/scenario?name=a")
+    req("POST", "/api/prowlarr/config", {"url": "http://127.0.0.1:%d" % PROW, "key": "testkey"})
 
     print("=== VPN guard, cancel")
     s, x = req("POST", "/api/vpn/settings", {"mode": "require"})
