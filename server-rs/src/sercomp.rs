@@ -601,7 +601,8 @@ fn load(app: &App, id: &str) -> Option<JobRef> {
         return None;
     }
     let v = read_json(&dir(app).join(format!("{}.json", id)));
-    if !v.is_object() {
+    // a missing or unreadable file reads as {}: only a saved plan (it always has its id) counts
+    if v.get("id").and_then(|x| x.as_str()) != Some(id) {
         return None;
     }
     let pairs = |k: &str| -> Vec<Value> { v.get(k).and_then(|x| x.as_array()).cloned().unwrap_or_default() };
