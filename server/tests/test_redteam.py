@@ -224,6 +224,10 @@ try:
         return uid, tok, dev, pid
     w["vic_id"], VIC, w["vic_dev"], w["vic_pid"] = person("Victim", "victims password")
     w["mal_id"], MAL, w["mal_dev"], w["mal_pid"] = person("Mallory", "mallory password")
+    # a second device of hers that the owner will sign out later: a revoked token must then be worth nothing
+    s, j, _ = req("POST", "/api/auth/login", {"name": "Mallory", "password": "mallory password", "deviceName": "Old phone"}, headers=LAN)
+    assert s == 200, j
+    REV, rev_dev = j["token"], j["device"]["id"]
     w["mal_pids"] = lambda: [p["id"] for p in (jload("profiles.json", {}) or {}).get("profiles", []) if p.get("owner") == w["mal_id"]] or ["-"]
     vp, op, mp = w["vic_pid"], w["owner_pid"], w["mal_pid"]
 
@@ -507,6 +511,43 @@ try:
     check("Mallory is still just a member", mal_now and mal_now[0]["role"] == "member" and not mal_now[0].get("perms"), mal_now)
     check("nothing landed in the trash or outside the data folder", not os.path.exists(tmp + "/trash") or not os.listdir(tmp + "/trash"))
     check("no stray files next to the library", sorted(os.listdir(tmp)) in (["data", "lib", "server.log"], ["data", "lib", "server.log", "trash"]), os.listdir(tmp))
+
+    print("== the same storm from a stranger and from a device the owner signed out")
+    s, j, _ = req("DELETE", "/api/devices/" + rev_dev)
+    check("owner signs her old phone out", s == 200 and req("GET", "/api/profiles", token=REV, headers=LAN)[0] in (401, 403), (s, j))
+    n2 = max(300, N // 5)
+    hist2, leaks, crashes2, secrets, sent2 = {}, [], [], [], 0
+    for i in range(n2):
+        r1 = one()
+        if not r1 or r1[1].startswith(("/api/auth/login", "/api/auth/invite", "/api/pair", "/api/link")):
+            continue   # the sign-in doors have their own guessing limits (tested above); here: everything behind them
+        got = []
+        for tok in (None, REV):
+            try:
+                s, j, _ = req(r1[0], r1[1], r1[2], token=tok, headers=r1[3], timeout=60)
+            except OSError:
+                s, j = 0, None
+            got.append(s)
+            hist2[s] = hist2.get(s, 0) + 1
+            body = j if isinstance(j, bytes) else json.dumps(j).encode()
+            if s == 500 and len(crashes2) < 8:
+                crashes2.append((tok and "revoked", r1[0], r1[1][:200], json.dumps(r1[2])[:300], body[:200]))
+            if s == 200 and (b'"tokenHash"' in body or b'"salt":' in body or b"correct horse" in body) and len(secrets) < 8:
+                secrets.append((tok and "revoked", r1[0], r1[1][:200], body[:160]))
+        sent2 += 1
+        if got[1] == 200 and got[0] in (401, 403) and len(leaks) < 8:
+            leaks.append((r1[0], r1[1][:200], json.dumps(r1[2])[:200]))
+    print("   statuses:", dict(sorted(hist2.items())), "from %d requests each" % sent2)
+    check("a signed-out device gets nothing a stranger doesn't", not leaks, leaks)
+    check("no stranger's request crashed the server (no 500s)", hist2.get(500, 0) == 0, crashes2)
+    check("no answer to a stranger carries password or token hashes", not secrets, secrets)
+    check("strangers were actually refused (the storm reached the gate)", hist2.get(401, 0) + hist2.get(403, 0) > sent2, hist2)
+    time.sleep(1.0)
+    d = diff(before, others_state(w))
+    check("after the strangers: library, settings and everyone's state still byte-identical", not d, d[:12])
+    acc = jload("accounts.json")
+    check("no account or device appeared", len(acc["users"]) == 3 and not [x for x in acc.get("devices", []) if x["userId"] not in (w["owner_id"], w["vic_id"], w["mal_id"])],
+          [u.get("name") for u in acc["users"]])
 
     print("== write limit for members (server restarted with the real limits)")
     stop()

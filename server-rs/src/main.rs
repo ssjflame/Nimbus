@@ -867,8 +867,10 @@ async fn async_main() {
     }
 
     // remote access (remote.rs): HTTPS / LAN / Tailscale listeners pipe into this internal loopback listener
+    let mut piped_port = 0u16;
     if let Ok(internal) = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await {
         let internal_port = internal.local_addr().map(|a| a.port()).unwrap_or(0);
+        piped_port = internal_port;
         let extra = axum::Router::new().fallback(handler_extra).with_state(app.clone());
         tokio::spawn(async move {
             let _ = axum::serve(internal, extra.into_make_service_with_connect_info::<SocketAddr>()).await;
@@ -924,6 +926,12 @@ async fn async_main() {
     // data/run.json, like server.py: lets nimbus.sh / `nimbus stop` find the port and pid; removed again on the way out
     if !util::readonly() {
         write_run_file(&data, port);
+    }
+    if host == "0.0.0.0" && piped_port != 0 {
+        // open to the network (--lan): header deadline, idle cut-off and connection cap for peers, as on the other listeners
+        drop(router);
+        remote::serve_main(listener, piped_port).await;
+        return;
     }
     if let Err(e) = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await {
         eprintln!("Server stopped: {}", e);
