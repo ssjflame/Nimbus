@@ -204,7 +204,7 @@ internal fun FilteredGrid(f: BrowseFilter, library: List<Title>, mineOnly: Boole
     LaunchedEffect(f, library, api) {
         var mine = library.filter { it.available && f.matches(it) }
         if (api != null) {
-            try { val (ids, _) = api.libraryFilterIds(f); mine = library.filter { it.available && it.id in ids } } catch (e: Exception) { }      // offline / older server: the lenient local match stays
+            try { val (ids, _) = api.libraryFilterIds(f); mine = library.filter { it.available && it.id in ids && (f.type == "all" || (f.type == "show") == it.isShow) } } catch (e: Exception) { }      // offline / older server: the lenient local match stays
             if (f.franchise.isNotEmpty() && mine.isNotEmpty()) {
                 val refs = mine.filter { it.tmdbId != null }.map { "${it.type}:${it.tmdbId}" }
                 val ok = api.franchiseMatch(f.franchise, refs)

@@ -217,7 +217,7 @@ fun RecommendedScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                         Text("View more", color = Nimbus.Dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
                             st.pages.getOrPut(key) {
                                 val r = MediaRow("recs:$key", text, items.toList(), false)
-                                if (row == null || profile == null) PagedRow(r, source = { _, _ -> emptyList() }) else PagedRow(r) { a, have -> a.recs(profile, row, 40, have) }
+                                if (row == null || profile == null) PagedRow(r, source = { _, _ -> emptyList() }) else PagedRow(r, source = { a, have -> a.recs(profile, row, 40, have) })
                             }
                             st.open = key
                         }.padding(horizontal = 6.dp, vertical = 4.dp))
