@@ -10,7 +10,7 @@ rig.build()
 try:
     rig.start("A"); rig.start("B")
     idA = get("A", "/api/link/info")[1]["id"]; idB = get("B", "/api/link/info")[1]["id"]
-    st, j = post("B", "/api/auth/setup", {"name": "albert", "password": "correct horse battery", "serverName": "NAS"})
+    st, j = post("B", "/api/auth/setup", {"name": "jordan", "password": "correct horse battery", "serverName": "NAS"})
     ok("owner account created on B", st == 200, str(j)[:200])
     code = post("B", "/api/link/code")[1]["code"]
     ok("link with accounts on", post("A", "/api/link/join", {"code": code})[0] == 200)

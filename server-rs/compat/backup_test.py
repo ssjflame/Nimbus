@@ -18,7 +18,7 @@ def getj(path, headers=None):
 try:
     app, env = H.make_app("backup", MP, extra_cfg={"os_api_key": "os-key", "library_folders": []})
     data = app / "data"; (data / "state").mkdir(parents=True)
-    (data / "profiles.json").write_text(json.dumps({"profiles": [{"id": "p1", "name": "Albert", "color": 0, "face": 0, "kids": False}]}))
+    (data / "profiles.json").write_text(json.dumps({"profiles": [{"id": "p1", "name": "Jordan", "color": 0, "face": 0, "kids": False}]}))
     (data / "state" / "p1.json").write_text(json.dumps({"progress": {"movies/X": {"t": 123, "d": 4000}}, "mylist": ["movie:1"]}))
     (data / "artchoice.json").write_text(json.dumps({"movie:1": {"tier": 100, "cardImage": "http://x"}}))
     (data / "tmdb_cache").mkdir(); (data / "tmdb_cache" / "a.json").write_text("{}")
@@ -46,12 +46,12 @@ try:
     st, hd, b = raw("POST", "/api/backup/import", body=blob, headers={"Content-Type": "application/zip"})
     res = json.loads(b or b"{}")
     check("import ok", st == 200 and res.get("ok") and res.get("profiles") == 1 and res.get("includedKeys") is False and res.get("includedAccounts") is False, (st, res))
-    check("profiles restored", json.loads((data / "profiles.json").read_text())["profiles"][0]["name"] == "Albert")
+    check("profiles restored", json.loads((data / "profiles.json").read_text())["profiles"][0]["name"] == "Jordan")
     check("state restored", json.loads((data / "state" / "p1.json").read_text()).get("mylist") == ["movie:1"])
     check("redacted keys kept current value", json.loads((app / "config.json").read_text()).get("tmdb_api_key") == "qa-key")
     check("safety backup made", res.get("safetyBackup") and (data / "backups" / res["safetyBackup"]).is_file(), res)
     st, j = getj("/api/profiles")
-    check("server sees restored profiles", any(p.get("name") == "Albert" for p in (j or {}).get("profiles", [])), j)
+    check("server sees restored profiles", any(p.get("name") == "Jordan" for p in (j or {}).get("profiles", [])), j)
     bnd = "XyZ123"
     mp = (f"--{bnd}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"b.zip\"\r\nContent-Type: application/zip\r\n\r\n").encode() + blob + f"\r\n--{bnd}--\r\n".encode()
     st, hd, b = raw("POST", "/api/backup/import", body=mp, headers={"Content-Type": f"multipart/form-data; boundary={bnd}"})

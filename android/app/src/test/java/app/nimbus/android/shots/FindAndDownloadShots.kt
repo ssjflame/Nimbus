@@ -77,14 +77,14 @@ class FindAndDownloadShots {
     @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_21_find_save_to() = shot("phone_21_find_save_to") {
         ProwlarrContent(ProwlarrUi(title(false), false).apply {
             results = films; picking = films[0]; phoneVpn = false
-            targets = SaveTargets(listOf(SaveTarget("local", "Albert's MacBook Pro", true, 182_000_000_000L), SaveTarget("d2", "Living-room NAS", false, 3_400_000_000_000L)), "local")
+            targets = SaveTargets(listOf(SaveTarget("local", "Jordan's MacBook Pro", true, 182_000_000_000L), SaveTarget("d2", "Living-room NAS", false, 3_400_000_000_000L)), "local")
         }, noActions)
     }
 
     private fun saving(vpn: Boolean, many: Boolean) = ProwlarrUi(title(false), false).apply {
         results = films; picking = films[0]; phoneVpn = vpn
         val more = if (many) (1..6).map { SaveTarget("x$it", "Office PC $it", false, 90_000_000_000L * it) } else emptyList()
-        targets = SaveTargets(listOf(SaveTarget("local", "Albert's MacBook Pro", true, 182_000_000_000L), SaveTarget("d2", "Living-room NAS", false, 3_400_000_000_000L)) + more, "local")
+        targets = SaveTargets(listOf(SaveTarget("local", "Jordan's MacBook Pro", true, 182_000_000_000L), SaveTarget("d2", "Living-room NAS", false, 3_400_000_000_000L)) + more, "local")
         if (many) chosen = setOf("phone", "local", "d2")
     }
     @Test @Config(qualifiers = "w840dp-h900dp-420dpi") fun fold_06_find_save_to() = shot("fold_06_find_save_to_unfolded") { ProwlarrContent(saving(true, false), noActions) }

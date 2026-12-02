@@ -41,10 +41,10 @@ def main():
     app, env = H.make_app("pins", MP, extra_cfg={"auto_rename": False})
     os.environ["NIMBUS_DEBUG_LIMITS"]="1"; H.start_server(app, env, SP)
     try:
-        s, j = L("POST", "/api/profiles", {"action": "create", "name": "Albert", "color": 1, "face": 2}); p0 = j["profiles"][0]["id"]
+        s, j = L("POST", "/api/profiles", {"action": "create", "name": "Jordan", "color": 1, "face": 2}); p0 = j["profiles"][0]["id"]
         s, j = L("GET", "/api/limits/state"); ok("before accounts: limits API is inert (404/unknown)", s in (404, 200) and "profiles" not in (j or {}), (s, j))
         s, j = L("GET", "/api/state?p=" + p0); ok("before accounts: state open", s == 200)
-        s, j = L("POST", "/api/auth/setup", {"name": "Albert", "password": PW, "serverName": "Mac"}); assert s == 200, j
+        s, j = L("POST", "/api/auth/setup", {"name": "Jordan", "password": PW, "serverName": "Mac"}); assert s == 200, j
         t1, d1 = pair("Phone"); t2, d2 = pair("Tablet"); t3, d3 = pair("TV")
 
         print("== owner profile needs a PIN by default")

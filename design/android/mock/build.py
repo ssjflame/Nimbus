@@ -175,8 +175,8 @@ S["p02_pair"] = (phone(f"""<div class="top" style="padding-left:6px"><span class
  <div style="display:flex;gap:8px;justify-content:center">{boxes}</div>
  <div style="flex:1"></div><div class="btn t sm">Enter a server address instead</div><div class="btn p" style="opacity:.35">Connect</div></div>"""), *P)
 S["p03_signin"] = (phone(f"""<div class="top" style="padding-left:6px"><span class="ib">{ic("back")}</span></div><div style="padding:6px 24px 44px;display:flex;flex-direction:column;gap:18px;height:calc(100% - 52px)">
- <div><h1 style="font-size:26px">Sign in</h1><p class="sm" style="margin-top:8px;color:var(--ok)">● Albert's Nimbus · connected securely</p></div>
- <div><div class="sm mut" style="margin:0 0 6px 2px">Name</div><div class="field">albert</div></div>
+ <div><h1 style="font-size:26px">Sign in</h1><p class="sm" style="margin-top:8px;color:var(--ok)">● Jordan's Nimbus · connected securely</p></div>
+ <div><div class="sm mut" style="margin:0 0 6px 2px">Name</div><div class="field">jordan</div></div>
  <div><div class="sm mut" style="margin:0 0 6px 2px">Password</div><div class="field f">••••••••••<span style="width:2px;height:22px;background:var(--acc)"></span></div></div>
  <p class="dim sm">You only sign in once on this phone.</p>
  <div style="flex:1"></div><div class="btn t sm">I have an invite code</div><div class="btn p">Sign in</div></div>"""), *P)
@@ -232,7 +232,7 @@ S["p11_details_request"] = (phone(dhead(9) + f"""<div style="padding:0 18px;marg
  <div class="btn a">{ic("inbox",20)}Request this show</div><div class="btn g" style="margin-top:8px">{ic("bell",20)}Tell me when it's added</div>
  <p class="sm" style="color:#c9cfd9;margin-top:14px">Two estranged sisters drive a failing bus route to the Arctic coast, one passenger at a time.</p>
  {acts(ACT3)}</div>
- <div class="sheet" style="padding:10px 18px 30px"><div class="grab"></div><h2 style="font-size:18px">Request Northbound</h2><p class="sm mut" style="margin:6px 0 14px">An admin on Albert's Nimbus will be asked to add it.</p>
+ <div class="sheet" style="padding:10px 18px 30px"><div class="grab"></div><h2 style="font-size:18px">Request Northbound</h2><p class="sm mut" style="margin:6px 0 14px">An admin on Jordan's Nimbus will be asked to add it.</p>
  <div class="chips" style="padding:0;margin-bottom:14px"><span class="chip on">All seasons</span><span class="chip">Season 1</span><span class="chip">Season 2</span><span class="chip">Season 3</span></div>
  <div class="field" style="color:var(--dim)">Add a note (optional)</div><div class="btn p" style="margin-top:14px">Send request</div></div>""", ov=True), *P)
 # ---------- search / lists / ratings ----------
@@ -269,10 +269,10 @@ S["p17_requests"] = (phone(f"""<div class="top" style="padding-left:6px"><span c
 def grp(title, items): return f'<div class="cap" style="padding:22px 18px 4px">{title}</div>' + "".join(items)
 def val(v): return f'<span class="mut sm">{v}</span>' + CH
 S["p18_you"] = (phone(f"""<div style="position:absolute;inset:-36px 0 auto;height:300px;background:radial-gradient(70% 90% at 50% 0,hsl(168 60% 34% / .55),transparent 70%)"></div>
- <div style="position:relative;display:flex;flex-direction:column;align-items:center;padding:26px 18px 6px">{av(0,104,"border-radius:18%;box-shadow:0 14px 40px rgba(0,0,0,.4)")}<h1 style="font-size:24px;margin-top:14px">Capybara</h1><div class="sm mut" style="margin-top:2px">albert · Owner</div>
+ <div style="position:relative;display:flex;flex-direction:column;align-items:center;padding:26px 18px 6px">{av(0,104,"border-radius:18%;box-shadow:0 14px 40px rgba(0,0,0,.4)")}<h1 style="font-size:24px;margin-top:14px">Capybara</h1><div class="sm mut" style="margin-top:2px">jordan · Owner</div>
  <div style="display:flex;gap:8px;margin-top:14px"><span class="btn g sm">Switch profile</span><span class="btn g sm">{ic("edit",16)}Edit</span></div></div>"""
  + grp("Your stuff",[li("star","Ratings","",val("42")), li("inbox","Requests","",val("2 open"))])
- + grp("This phone",[li("down","Downloads","Wi-Fi only · Smart downloads on",CH), li("palette","Appearance","Nimbus theme · 3 columns",CH), li("phone","Devices","Albert's Nimbus · 4 devices",CH)])
+ + grp("This phone",[li("down","Downloads","Wi-Fi only · Smart downloads on",CH), li("palette","Appearance","Nimbus theme · 3 columns",CH), li("phone","Devices","Jordan's Nimbus · 4 devices",CH)])
  + grp("Account",[li("lock","Parental controls","",CH), li("user","Account","Password, sign out",CH)]), "You"), *P)
 def seg(opts, on): return '<div style="display:flex;background:var(--s1);border-radius:10px;padding:3px">' + "".join(f'<span style="flex:1;height:34px;border-radius:8px;display:grid;place-items:center;font-size:13px;font-weight:{"700" if o==on else "400"};background:{"var(--s3)" if o==on else "none"};color:{"#fff" if o==on else "var(--mut)"}">{o}</span>' for o in opts) + '</div>'
 def swatches(hs): return "".join(f'<span style="width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,hsl({h} 90% 66%),hsl({h2} 85% 66%));{"box-shadow:0 0 0 3px var(--bg),0 0 0 5px #fff" if k==0 else ""}"></span>' for k,(h,h2) in enumerate(hs))

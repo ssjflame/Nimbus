@@ -45,7 +45,7 @@ import javax.crypto.spec.SecretKeySpec
 class ServerIntegrationTest {
     companion object {
         private val base: String? = System.getenv("NIMBUS_IT_URL")?.trimEnd('/')
-        private const val OWNER = "albert"
+        private const val OWNER = "jordan"
         private const val PASSWORD = "correct horse 42"
         private var token: String? = null
         private var profile: String = ""
@@ -128,7 +128,7 @@ class ServerIntegrationTest {
 
     @Test fun t04_profiles_and_avatars(): Unit = runBlocking<Unit> {
         var list = phone.profiles()
-        if (list.isEmpty()) { phone.createProfile("Albert"); list = phone.profiles() }
+        if (list.isEmpty()) { phone.createProfile("Jordan"); list = phone.profiles() }
         assertTrue("a profile exists after create", list.isNotEmpty())
         profile = list[0].id
         val lib = phone.avatars()

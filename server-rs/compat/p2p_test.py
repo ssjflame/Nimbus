@@ -33,7 +33,7 @@ proxy = None
 try:
     app, env = H.make_app("p2p", 9395)
     H.start_server(app, env, SP, extra_env={"NIMBUS_P2P": "1"})
-    s, j, _ = req(SP, "POST", "/api/auth/setup", {"name": "Albert", "password": "correct horse", "serverName": "Test server"})
+    s, j, _ = req(SP, "POST", "/api/auth/setup", {"name": "Jordan", "password": "correct horse", "serverName": "Test server"})
     ok("owner account created", s == 200 and j.get("token"), (s, j))
     token = j.get("token")
     info, end = None, time.time() + 90
@@ -65,7 +65,7 @@ try:
     ok("can't set up / take over through the tunnel", s in (403, 409), (s, j))
     s, j, _ = req(PP, "POST", "/api/p2p/settings", {"enabled": False}, token=token)
     ok("can't switch it off through the tunnel", s == 403, (s, j))
-    s, j, _ = req(PP, "POST", "/api/auth/login", {"name": "Albert", "password": "correct horse", "deviceName": "Phone", "platform": "android"})
+    s, j, _ = req(PP, "POST", "/api/auth/login", {"name": "Jordan", "password": "correct horse", "deviceName": "Phone", "platform": "android"})
     ok("sign in through the tunnel", s == 200 and j.get("token"), (s, j))
     t2 = j.get("token")
     s, j, _ = req(PP, "GET", "/api/profiles", token=t2)

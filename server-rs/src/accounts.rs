@@ -1860,6 +1860,6 @@ mod tests {
 
     #[test]
     fn names_are_cleaned() {
-        assert_eq!(clean_name(Some(&json!("  Al\u{0}bert   B  <x> ")), 32), "Albert B x");
+        assert_eq!(clean_name(Some(&json!("  Jor\u{0}dan   B  <x> ")), 32), "Jordan B x");
     }
 }

@@ -80,7 +80,7 @@ try:
         check("leaving port-forward mode removes the router rule", st == 200 and gw.maps == {} and j["auto"] == {"state": "off"}, gw.maps)
 
     print("== two-factor")
-    st, j = req("POST", "/api/auth/setup", {"name": "Albert", "password": "correct horse 9", "serverName": "Mac"})
+    st, j = req("POST", "/api/auth/setup", {"name": "Jordan", "password": "correct horse 9", "serverName": "Mac"})
     check("owner set up", st == 200 and j.get("token"), j)
     st, j = req("GET", "/api/auth/2fa")
     check("2fa status: off, owner can require", st == 200 and j == {"enabled": False, "since": None, "recoveryLeft": 0, "requireInternet": False, "canRequire": True}, j)
@@ -89,7 +89,7 @@ try:
     st, j = req("POST", "/api/auth/2fa/begin", {"password": "correct horse 9"})
     check("begin: secret, otpauth uri, QR svg", st == 200 and len(j["secret"]) == 32 and j["uri"].startswith("otpauth://totp/") and j["qrSvg"].lstrip().startswith("<svg"), j if st != 200 else "")
     key = base64.b32decode(j["secret"])
-    st, x = req("POST", "/api/auth/login", {"name": "Albert", "password": "correct horse 9", "deviceName": "Laptop", "platform": "mac"})
+    st, x = req("POST", "/api/auth/login", {"name": "Jordan", "password": "correct horse 9", "deviceName": "Laptop", "platform": "mac"})
     check("not enabled yet: password alone signs in", st == 200 and x.get("token"), x)
     tok1 = x["token"]
     st, j = req("POST", "/api/auth/2fa/enable", {"code": "000000" if security.totp(key) != "000000" else "111111"})
@@ -97,9 +97,9 @@ try:
     st, j = req("POST", "/api/auth/2fa/enable", {"code": security.totp(key)})
     check("enable: on + 10 recovery codes", st == 200 and j["enabled"] and len(j["recoveryCodes"]) == 10 and j["recoveryLeft"] == 10, j)
     rec = j["recoveryCodes"]
-    st, j = req("POST", "/api/auth/login", {"name": "Albert", "password": "correct horse 9", "deviceName": "Phone", "platform": "android"})
+    st, j = req("POST", "/api/auth/login", {"name": "Jordan", "password": "correct horse 9", "deviceName": "Phone", "platform": "android"})
     check("login without code -> 401 twoFactor required", st == 401 and j.get("twoFactor") == "required", (st, j))
-    st, j = req("POST", "/api/auth/login", {"name": "Albert", "password": "correct horse 9", "code": security.totp(key)})
+    st, j = req("POST", "/api/auth/login", {"name": "Jordan", "password": "correct horse 9", "code": security.totp(key)})
     check("code used at enrolment can't be replayed at login", st == 401 and j.get("twoFactor") == "required", (st, j))   # failure 3
     st, j = req("GET", "/api/status", token=tok1)
     check("already-paired device token still works without a code", st == 200)
@@ -107,10 +107,10 @@ try:
     st, c = req("POST", "/api/pair/claim", {"code": p["code"], "deviceName": "TV", "platform": "androidtv"})
     check("pairing with a code needs no second factor", st == 200 and c.get("token"), c)
     check("pair claim response carries candidate urls when any", "server" in c)
-    st, j = req("POST", "/api/auth/login", {"name": "Albert", "password": "correct horse 9", "recovery": rec[0].upper(), "deviceName": "Phone", "platform": "android"})
+    st, j = req("POST", "/api/auth/login", {"name": "Jordan", "password": "correct horse 9", "recovery": rec[0].upper(), "deviceName": "Phone", "platform": "android"})
     check("recovery code signs in", st == 200 and j.get("token"), (st, j))
     tok2, dev2 = j["token"], j["device"]["id"]
-    st, j = req("POST", "/api/auth/login", {"name": "Albert", "password": "correct horse 9", "recovery": rec[0]})
+    st, j = req("POST", "/api/auth/login", {"name": "Jordan", "password": "correct horse 9", "recovery": rec[0]})
     check("recovery code is single use", st == 401, (st, j))                                  # failure 4
     st, j = req("GET", "/api/auth/2fa", token=tok2)
     check("9 recovery codes left", j["recoveryLeft"] == 9, j)
@@ -149,7 +149,7 @@ try:
     check("fresh recovery codes replace the old", st == 200 and len(j["recoveryCodes"]) == 10 and rec[1] not in j["recoveryCodes"])
     st, j = req("POST", "/api/auth/2fa/disable", {"password": "correct horse 9"})
     check("disable with password", st == 200 and j["enabled"] is False, j)
-    st, j = req("POST", "/api/auth/login", {"name": "Albert", "password": "correct horse 9"})
+    st, j = req("POST", "/api/auth/login", {"name": "Jordan", "password": "correct horse 9"})
     check("after disabling, password alone works again (from home)", st == 200, (st, j))
     st, j = req("GET", "/api/ping")
     check("ping still open + unchanged once accounts exist", st == 200 and j == {"id": sid})

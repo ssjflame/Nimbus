@@ -63,7 +63,7 @@ try:
     check("helper not started without an owner", gwinfo() is None)
 
     print("== owner created -> helper starts by itself")
-    st, j = req("POST", "/api/auth/setup", {"name": "Albert", "password": "correct horse battery"})
+    st, j = req("POST", "/api/auth/setup", {"name": "Jordan", "password": "correct horse battery"})
     check("owner created", st == 200 and j.get("token"), (st, j))
     owner = j.get("token")
     info = wait(lambda: req("GET", "/api/auth/state")[1]["server"].get("p2p"))
@@ -92,7 +92,7 @@ try:
     check("can't change remote access through the tunnel", st == 403, (st, j))
     st, j = req("GET", "/api/profiles", port=TP, headers={"X-Forwarded-For": "127.0.0.1", "Host": "127.0.0.1:%d" % PORT})
     check("spoofed loopback headers don't help", st == 401, (st, j))
-    st, j = req("POST", "/api/auth/login", {"name": "Albert", "password": "correct horse battery", "deviceName": "Phone", "platform": "android"}, port=TP)
+    st, j = req("POST", "/api/auth/login", {"name": "Jordan", "password": "correct horse battery", "deviceName": "Phone", "platform": "android"}, port=TP)
     check("sign in through the tunnel", st == 200 and j.get("token"), (st, j))
     t2 = j.get("token")
     st, j = req("GET", "/api/profiles", token=t2, port=TP)

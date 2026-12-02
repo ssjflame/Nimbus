@@ -74,7 +74,7 @@ class FakeServer : NanoHTTPD("127.0.0.1", 0) {
             p.startsWith("/api/avatars") -> """{"categories":[{"id":"warm","name":"Warm"},{"id":"cool","name":"Cool"}],"avatars":[]}"""
             p.startsWith("/api/profiles") -> """{"profiles":[{"id":"p1","name":"Capybara","color":3,"face":1,"kids":false,"avatar":""}]}"""
             p.startsWith("/api/sync") -> """{"cursor":"1","changes":[],"more":false,"head":"1","applied":[],"rejected":[],"superseded":[]}"""
-            p.startsWith("/api/devices") -> """{"devices":[{"id":"a","name":"This phone","platform":"android","current":true},{"id":"b","name":"Albert's MacBook Pro","platform":"mac"}]}"""
+            p.startsWith("/api/devices") -> """{"devices":[{"id":"a","name":"This phone","platform":"android","current":true},{"id":"b","name":"Jordan's MacBook Pro","platform":"mac"}]}"""
             p.startsWith("/api/ping") -> """{"id":"tour"}"""
             else -> "{}"
         }

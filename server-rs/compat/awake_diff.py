@@ -107,13 +107,13 @@ try:
     print("== with accounts: the owner's phone")
     tok = {}
     for name in servers:
-        s, j = call(name, "POST", "/api/auth/setup", {"name": "Albert", "password": "correct horse", "serverName": "QA"})
+        s, j = call(name, "POST", "/api/auth/setup", {"name": "Jordan", "password": "correct horse", "serverName": "QA"})
         s, j = call(name, "POST", "/api/pair/start", {})
         s, j = call(name, "POST", "/api/pair/claim", {"code": j["code"], "deviceName": "Pixel", "platform": "android"}, headers=LAN)
         tok[name] = j["token"]
     for name in servers:
         call(name, "GET", "/api/library", headers=LAN, token=tok, raw=True)      # the phone asks for the library
-    same("presence lists the phone", "GET", "/api/presence", want=lambda s, j: s == 200 and j["connected"] == 1 and j["devices"][0]["name"] == "Pixel" and j["devices"][0]["user"] == "Albert"
+    same("presence lists the phone", "GET", "/api/presence", want=lambda s, j: s == 200 and j["connected"] == 1 and j["devices"][0]["name"] == "Pixel" and j["devices"][0]["user"] == "Jordan"
          and j["devices"][0]["platform"] == "android" and j["streaming"] == 0 and j["busy"] is False and j["accounts"] is True)
     same("the owner's phone may read it too", "GET", "/api/presence", headers=LAN, token=tok, want=lambda s, j: s == 200)
     same("a signed-out caller may not", "GET", "/api/presence", headers=LAN, want=lambda s, j: s in (401, 403))

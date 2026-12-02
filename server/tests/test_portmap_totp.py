@@ -109,7 +109,7 @@ check("replay of a used step rejected", security._match_step(sec, code, now=now,
 check("garbage rejected", security._match_step(sec, "12ab", now=now) is None and security._match_step("!!", "123456", now=now) is None)
 check("code with spaces accepted", security._match_step(sec, code[:3] + " " + code[3:], now=now) == now // 30)
 s2 = security.new_secret(); check("new secret is 32 base32 chars", len(s2) == 32 and len(security._key(s2)) == 20)
-uri = security.otpauth_uri(s2, "Albert B"); check("otpauth uri", uri.startswith("otpauth://totp/Nimbus%3AAlbert%20B?") and "secret=" + s2 in uri and "issuer=Nimbus" in uri, uri)
+uri = security.otpauth_uri(s2, "Jordan B"); check("otpauth uri", uri.startswith("otpauth://totp/Nimbus%3AJordan%20B?") and "secret=" + s2 in uri and "issuer=Nimbus" in uri, uri)
 plain, hashes = security._new_recovery()
 check("10 distinct recovery codes, hashed", len(set(plain)) == 10 and len(hashes) == 10 and all(len(h) == 64 for h in hashes) and plain[0] not in "".join(hashes))
 check("recovery hash ignores case/dashes", security._recovery_hash(plain[0].upper().replace("-", " ")) == hashes[0])

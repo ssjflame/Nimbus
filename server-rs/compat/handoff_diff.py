@@ -125,9 +125,9 @@ try:
             time.sleep(0.2)
         servers[n]["tok"] = {}
     both("before accounts: hand-off needs an account", "GET", "/api/handoff/me")
-    status_only("create profile Albert", "POST", "/api/profiles", {"action": "create", "name": "Albert", "color": 1, "face": 2})
+    status_only("create profile Jordan", "POST", "/api/profiles", {"action": "create", "name": "Jordan", "color": 1, "face": 2})
     status_only("create profile Kids", "POST", "/api/profiles", {"action": "create", "name": "Kids", "color": 3, "face": 1, "kids": True})
-    status_only("owner account", "POST", "/api/auth/setup", {"name": "Albert", "password": PW, "serverName": "Home"})
+    status_only("owner account", "POST", "/api/auth/setup", {"name": "Jordan", "password": PW, "serverName": "Home"})
     profiles = each(lambda n: call(n, "GET", "/api/profiles")[1])
     P = {}
     for n in servers:
@@ -191,14 +191,14 @@ try:
     a = each(lambda n: call(n, "POST", "/api/handoff/approve", {"code": code[n], "profile": P0[n]}, token=servers[n]["tok"]["Phone"], remote=True))
     check("approve: a device without the profile can't", norm("py", list(a["py"])), norm("rs", list(a["rs"])))
     a = each(lambda n: call(n, "POST", "/api/handoff/devices/" + servers[n]["dev"]["Phone"], {"mode": "listed", "profiles": [P0[n]]}))
-    check("owner gives the phone Albert", norm("py", list(a["py"])), norm("rs", list(a["rs"])))
-    both("phone: me (has Albert)", "GET", "/api/handoff/me", tok="Phone", remote=True)
+    check("owner gives the phone Jordan", norm("py", list(a["py"])), norm("rs", list(a["rs"])))
+    both("phone: me (has Jordan)", "GET", "/api/handoff/me", tok="Phone", remote=True)
     both("pending: the phone sees the TV's request", "GET", "/api/handoff/pending", tok="Phone", remote=True)
     a = each(lambda n: call(n, "POST", "/api/handoff/approve", {"code": code[n][:3] + " " + code[n][3:], "profile": P0[n]}, token=servers[n]["tok"]["Phone"], remote=True))
-    check("approve: the phone hands Albert over", norm("py", list(a["py"])), norm("rs", list(a["rs"])))
+    check("approve: the phone hands Jordan over", norm("py", list(a["py"])), norm("rs", list(a["rs"])))
     st = each(lambda n: call(n, "GET", "/api/handoff/request?id=" + rid[n], token=servers[n]["tok"]["TV"], remote=True))
     check("TV: status approved, with the profile", norm("py", list(st["py"])), norm("rs", list(st["rs"])))
-    both("TV: me (has Albert now)", "GET", "/api/handoff/me", tok="TV", remote=True)
+    both("TV: me (has Jordan now)", "GET", "/api/handoff/me", tok="TV", remote=True)
     a = each(lambda n: call(n, "POST", "/api/handoff/approve", {"code": code[n], "profile": P0[n]}))
     check("approve: a used code is dead", norm("py", list(a["py"])), norm("rs", list(a["rs"])))
     both("devices view after hand-off", "GET", "/api/handoff/devices")
@@ -229,9 +229,9 @@ try:
     for n in servers:
         if ex[n][0] == 200:
             name_it(n, (ex[n][1]["bundle"].get("source") or {}).get("id"), "server")
-    check("export Albert", norm("py", list(ex["py"])), norm("rs", list(ex["rs"])))
+    check("export Jordan", norm("py", list(ex["py"])), norm("rs", list(ex["rs"])))
     both("export: unknown profile", "GET", "/api/profiles/export?p=p999")
-    each_call("export from the TV (it has Albert)", "GET", lambda n: "/api/profiles/export?p=" + P0[n], tok="TV", remote=True)
+    each_call("export from the TV (it has Jordan)", "GET", lambda n: "/api/profiles/export?p=" + P0[n], tok="TV", remote=True)
     u = {n: (ex[n][1].get("bundle") or {}).get("uuid", "") if ex[n][0] == 200 else "" for n in servers}
     f = each(lambda n: call(n, "GET", "/api/profiles/find?uuid=" + u[n]))
     check("find: known here", norm("py", list(f["py"])), norm("rs", list(f["rs"])))

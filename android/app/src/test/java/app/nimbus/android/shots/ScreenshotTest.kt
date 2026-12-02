@@ -102,7 +102,7 @@ class ScreenshotTest {
                         (0 until 40).joinToString(",") { i -> """{"id":"c${i % 8}-f${i / 8}","cat":"${listOf("warm", "cool", "pink", "green")[i % 4]}","url":"/avatars/c${i % 8}-f${i / 8}.svg","color":${i % 8},"face":${i / 8}}""" } + "]}"
                     p.startsWith("/api/profiles") -> """{"profiles":[{"id":"p1","name":"Capybara","color":3,"face":1,"kids":false,"avatar":""}]}"""
                     p.startsWith("/api/sync") -> """{"cursor":"1","changes":[],"more":false}"""
-                    p.startsWith("/api/devices") -> """{"devices":[{"id":"a","name":"This phone","platform":"android","current":true},{"id":"b","name":"Albert's MacBook Pro","platform":"mac"}]}"""
+                    p.startsWith("/api/devices") -> """{"devices":[{"id":"a","name":"This phone","platform":"android","current":true},{"id":"b","name":"Jordan's MacBook Pro","platform":"mac"}]}"""
                     else -> "{}"
                 }
                 return MockResponse().setHeader("Content-Type", "application/json").setBody(body)
@@ -123,7 +123,7 @@ class ScreenshotTest {
             })
         }.build())
         app.session.update {
-            it.copy(baseUrl = server.url("").toString().trimEnd('/'), token = "test", serverName = "Albert's Mac", serverId = "srv", userName = "albert", role = "owner",
+            it.copy(baseUrl = server.url("").toString().trimEnd('/'), token = "test", serverName = "Jordan's Mac", serverId = "srv", userName = "jordan", role = "owner",
                 profileId = "p1", profileName = "Capybara", deviceId = "dev", prefs = mapOf("reduceMotion" to "1"))
         }
     }
@@ -218,7 +218,7 @@ class ScreenshotTest {
         return Title.from(Json.parseToJsonElement(raw).obj()!!)!!
     }
     @Test @Config(qualifiers = "w344dp-h882dp-420dpi") fun stress_01_outer_you_big_text() {
-        app.session.update { it.copy(serverName = "Albert-Stefan's MacBook Pro (Living room)", userName = "albert.stefan.barbu") }
+        app.session.update { it.copy(serverName = "Jordan-Alex's MacBook Pro (Living room)", userName = "jordan.alexander.reed") }
         shot("stress_01_outer_you_big_text") { BigText(1.5f) { SettingsScreen(data(), phone) { } } }
     }
     @Test @Config(qualifiers = "w344dp-h882dp-420dpi") fun stress_02_outer_home_big_text() = shot("stress_02_outer_home_big_text") {
