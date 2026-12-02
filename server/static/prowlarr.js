@@ -42,12 +42,57 @@ window.NimbusProwlarr = (() => {
     return t;
   }
 
+
+  // Quality ranking, same rules as the Rust planner (server-rs/src/sercomp_plan.rs): a set label is a preference —
+  // releases matching it first, then the next best below it, then unknown, then anything above it — unless that
+  // filter is in `strict` (then only exact matches pass). A label left on "Best available" ranks best first.
+  const ORD = {
+    resolution: ["2160p / 4K", "1080p", "720p", "SD"],
+    source: ["Blu-ray", "WEB-DL", "WEBRip", "WEB (unspecified)", "HDTV", "DVD"],
+    range: ["Dolby Vision", "HDR10+", "HDR10", "Any HDR", "SDR"],
+    audio: ["Atmos", "TrueHD", "FLAC", "DTS", "DD+ / E-AC-3", "AC-3", "AAC"],
+    channels: ["7.1", "5.1", "Stereo"],
+  };
+  const RANK_KEYS = ["resolution", "source", "range", "audio", "channels", "codec", "language"];
+  const HDRS = ["Dolby Vision", "HDR10+", "HDR10", "Any HDR"];
+  const strictOf = (f) => (Array.isArray(f.strict) ? f.strict : String(f.strict || "").split(",")).map((x) => x.trim()).filter(Boolean);
+  function rankOf(t, f, key, strict) {
+    const want = f[key] || "", have = t[key] || [], order = ORD[key] || [];
+    if (!want) return order.length ? Math.min(order.length, ...have.map((x) => order.indexOf(x)).filter((i) => i >= 0)) : 0;
+    if (have.includes(want) || (key === "range" && want === "Any HDR" && have.some((x) => HDRS.includes(x)))) return 0;
+    if (strict.includes(key)) return null;
+    if (!order.length) return key === "language" && have.length ? null : 1;
+    const n = order.length, p = Math.max(0, order.indexOf(want));
+    const q = Math.min(n, ...have.map((x) => order.indexOf(x)).filter((i) => i >= 0));
+    return q > p ? q - p : n + 1 + (p - q);
+  }
+  // [ranks…] (smaller = better), or null when the release can't be used
+  function quality(row, f) {
+    const t = tagsOf(row), strict = strictOf(f), out = [];
+    for (const k of RANK_KEYS) { const r = rankOf(t, f, k, strict); if (r == null) return null; out.push(r); }
+    return out;
+  }
+  const cmpQ = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0; };
+  // which of the picture filters you asked for this release falls short of (for a "Next best" badge)
+  function shortOf(row, f) {
+    const t = tagsOf(row), strict = strictOf(f);
+    return ["resolution", "source", "range"].filter((k) => { const r = f[k] ? rankOf(t, f, k, strict) : 0; return r > 0 && r <= ORD[k].length; }); // below the target, not above
+  }
+  // Quick choices for series (Complete this series, the season finder, Get season), remembered with the filters.
+  const PRESETS = [
+    { id: "best", label: "Best quality", hint: "The highest quality there is", filter: {} },
+    { id: "balanced", label: "Balanced", hint: "1080p, up to 4 GB an episode", filter: { resolution: "1080p", maxSize: 4 } },
+    { id: "save", label: "Save space", hint: "720p, small HEVC files", filter: { resolution: "720p", codec: "HEVC / H.265", maxSize: 1.5, smaller: true } },
+  ];
+  const PRESET_KEYS = ["resolution", "source", "range", "audio", "codec", "channels", "language", "maxSize", "maxTotal", "minSize"];
+  const samePreset = (f, p) => PRESET_KEYS.every((k) => String(f[k] ?? "") === String(p[k] ?? "")) && !strictOf(f).length;
+
   function matches(row, filter) {
     const lower = String(row.title || "").replace(/_/g, ".").toLowerCase();
     const t = tagsOf(row);
     const includes = (filter.include || "").toLowerCase().trim().split(/\s+/).filter(Boolean);
     const excludes = (filter.exclude || "").toLowerCase().trim().split(/\s+/).filter(Boolean);
-    return Object.keys(tags).every((key) => !filter[key] || (t[key] || []).includes(filter[key]))
+    return quality(row, filter) !== null
       && (!filter.remux || !!t.remux === (filter.remux === "only"))
       && (!filter.pack || t.pack === filter.pack)
       && (!filter.indexer || filter.indexer === row.indexer)
@@ -68,8 +113,9 @@ window.NimbusProwlarr = (() => {
   // so a click anywhere on it opens the system menu (Safari/WKWebView won't open a select from a
   // <label> click), the menu is never clipped, and keyboard + VoiceOver keep working.
   function pill(name, label, values) {
-    return `<label class="prow-pill"><span class="prow-pill-k">${label}</span><span class="prow-pill-v">Any</span><select name="${name}" aria-label="${label}">
-      <option value="">Any</option>${values.map((v) => `<option>${esc(v)}</option>`).join("")}</select>${I.down}</label>`;
+    const any = ORD[name] ? "Best available" : "Any";
+    return `<label class="prow-pill"><span class="prow-pill-k">${label}</span><span class="prow-pill-v">${any}</span><select name="${name}" aria-label="${label}">
+      <option value="">${any}</option>${values.map((v) => `<option>${esc(v)}</option>`).join("")}</select>${I.down}</label>`;
   }
   function syncPills(root) {
     root.querySelectorAll(".prow-pill select").forEach((sel) => {
@@ -99,13 +145,14 @@ window.NimbusProwlarr = (() => {
   function filterBar(opts = {}) {
     const series = !!opts.series;
     const form = h(`<form class="prow-filters">
+        ${series ? `<div class="sc-presets prow-presets" role="group" aria-label="Quick choices">${PRESETS.map((p) => `<button type="button" class="sc-preset" data-preset="${p.id}" aria-pressed="false"><b>${esc(p.label)}</b><small>${esc(p.hint)}</small></button>`).join("")}</div>` : ""}
         <div class="prow-pills">
           ${pill("resolution", "Resolution", Object.keys(tags.resolution))}
           ${pill("source", "Source", Object.keys(tags.source))}
           ${pill("range", "HDR", Object.keys(tags.range))}
           ${pill("audio", "Audio", Object.keys(tags.audio))}
           ${series ? pill("pack", "Pack", PACKS) : ""}
-          <label class="prow-pill"><span class="prow-pill-k">Sort</span><span class="prow-pill-v">Most seeders</span><select name="sort" aria-label="Sort"><option value="seeds">Most seeders</option><option value="newest">Newest</option><option value="smallest">Smallest</option><option value="largest">Largest</option><option value="indexer">Indexer order</option></select>${I.down}</label>
+          <label class="prow-pill"><span class="prow-pill-k">Sort</span><span class="prow-pill-v">Best match</span><select name="sort" aria-label="Sort"><option value="best">Best match</option><option value="seeds">Most seeders</option><option value="newest">Newest</option><option value="smallest">Smallest</option><option value="largest">Largest</option><option value="indexer">Indexer order</option></select>${I.down}</label>
           <button class="prow-pill prow-more-f" type="button" aria-expanded="false">More filters ${I.down}</button>
           <button class="prow-reset" type="reset" hidden>Reset</button>
         </div>
@@ -121,7 +168,11 @@ window.NimbusProwlarr = (() => {
           ${number("minSeeders", "Min seeders")}
           <label class="field"><span>Contains</span><input name="include" placeholder="e.g. IMAX"></label>
           <label class="field"><span>Excludes</span><input name="exclude" placeholder="e.g. CAM"></label>
-          <p class="prow-hint">Media and language tags come from release names.</p>
+          <input type="hidden" name="strict">
+          <fieldset class="prow-strict field"><span>Must match exactly</span>
+            <div>${[["resolution", "Resolution"], ["source", "Source"], ["range", "HDR"], ["audio", "Audio"], ["codec", "Codec"], ["language", "Language"]].map(([k, l]) => `<label class="sc-check"><input type="checkbox" data-strict="${k}"> ${l}</label>`).join("")}</div>
+          </fieldset>
+          <p class="prow-hint">Filters are preferences: when something doesn't exist in your pick, the next best shows first, marked "Next best". Tick "Must match exactly" to hide everything else. Media and language tags come from release names.</p>
         </div>
       </form>`);
     const moreF = form.querySelector(".prow-more-f"), grid = form.querySelector(".prow-grid"), reset = form.querySelector(".prow-reset");
@@ -133,6 +184,24 @@ window.NimbusProwlarr = (() => {
       el.value = v;
     }
     const listeners = [];
+    const strictBox = form.elements.strict;
+    const syncStrict = () => { const set = strictOf({ strict: strictBox.value }); form.querySelectorAll("[data-strict]").forEach((c) => { c.checked = set.includes(c.dataset.strict); }); };
+    form.querySelectorAll("[data-strict]").forEach((c) => c.addEventListener("change", () => {
+      strictBox.value = [...form.querySelectorAll("[data-strict]:checked")].map((x) => x.dataset.strict).join(",");
+      form.dispatchEvent(new Event("input", { bubbles: true }));
+    }));
+    syncStrict();
+    const markPreset = () => {
+      const f = Object.fromEntries(new FormData(form)), act = PRESETS.find((p) => samePreset(f, p.filter));
+      form.querySelectorAll(".prow-presets .sc-preset").forEach((b) => { const on = !!act && act.id === b.dataset.preset; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
+    };
+    form.querySelectorAll(".prow-presets .sc-preset").forEach((b) => b.addEventListener("click", () => {
+      const p = PRESETS.find((x) => x.id === b.dataset.preset);
+      for (const el of form.elements) if (el.name && el.name !== "sort" && el.name !== "pack" && el.name !== "indexer") el.value = "";
+      for (const [k, v] of Object.entries(p.filter)) if (form.elements[k]) form.elements[k].value = v;
+      syncStrict();
+      form.dispatchEvent(new Event("input", { bubbles: true }));
+    }));
     const value = () => Object.fromEntries(new FormData(form));
     const count = () => {
       const n = Object.entries(value()).filter(([k, v]) => k !== "sort" && v).length;
@@ -140,11 +209,11 @@ window.NimbusProwlarr = (() => {
       moreF.dataset.n = [...grid.querySelectorAll("select, input")].filter((el) => el.value).length || "";
     };
     const save = () => { const f = value(); delete f.indexer; try { localStorage.setItem(saveKey(), JSON.stringify(f)); } catch {} };
-    const changed = () => { count(); save(); syncPills(form); listeners.forEach((fn) => fn()); };
+    const changed = () => { count(); save(); syncPills(form); markPreset(); listeners.forEach((fn) => fn()); };
     form.addEventListener("input", changed);
     form.addEventListener("reset", () => requestAnimationFrame(changed));
     form.addEventListener("submit", (e) => e.preventDefault());
-    requestAnimationFrame(() => { syncPills(form); count(); });
+    requestAnimationFrame(() => { syncPills(form); count(); markPreset(); });
     const seen = new Set();
     return {
       form, value, count,
@@ -153,6 +222,12 @@ window.NimbusProwlarr = (() => {
         const f = value();
         const found = rows.filter((row) => matches(row, f));
         if (ORDER[f.sort]) found.sort(ORDER[f.sort]);
+        else if (f.sort !== "indexer") {
+          // best match: the quality you asked for first (then the next best), then seeders
+          const q = new Map(found.map((r) => [r, quality(r, f)]));
+          found.sort((a, b) => cmpQ(q.get(a), q.get(b)) || (b.seeders ?? -1) - (a.seeders ?? -1));
+        }
+        for (const r of found) Object.defineProperty(r, "_short", { value: shortOf(r, f), configurable: true, enumerable: false });
         return found;
       },
       // Offer every indexer seen so far (adding as more groups load); keep the current pick.
@@ -170,11 +245,12 @@ window.NimbusProwlarr = (() => {
         const t = tagsOf(row);
         const badges = ["resolution", "source", "codec"].flatMap((key) => t[key] || []);
         if (t.remux) badges.push("Remux");
+        const nextBest = (row._short || []).length ? `<span class="q-badge prow-nextbest" title="No release matches your ${esc(row._short.join(", "))} pick here; this is the next best">Next best</span>` : "";
         const date = row.date && !Number.isNaN(Date.parse(row.date)) ? new Date(row.date).toLocaleDateString() : "";
         const peers = row.leechers != null ? `${row.leechers} peers` : "";
         return h(`<article class="prow-result">
           <div class="prow-main"><div class="prow-name">${esc(row.title)}</div>
-            <div class="prow-tags">${chip ? `<span class="prow-cov${row.full === false ? " warn" : ""}">${esc(chip)}</span>` : ""}${badges.map((b) => `<span class="q-badge">${esc(b.replace(/ \/.*$/, ""))}</span>`).join("")}${date ? `<span class="prow-date">${esc(date)}</span>` : ""}</div></div>
+            <div class="prow-tags">${chip ? `<span class="prow-cov${row.full === false ? " warn" : ""}">${esc(chip)}</span>` : ""}${badges.map((b) => `<span class="q-badge">${esc(b.replace(/ \/.*$/, ""))}</span>`).join("")}${nextBest}${date ? `<span class="prow-date">${esc(date)}</span>` : ""}</div></div>
           <div class="prow-size">${row.size != null ? esc(fmtBytes(row.size)) : "—"}</div>
           <div class="prow-seeds${row.seeders > 0 ? " live" : ""}" title="${esc(peers)}">${row.seeders != null ? esc(String(row.seeders)) : "—"}</div>
           <div class="prow-idx">${esc(row.indexer || "—")}</div>
@@ -772,5 +848,5 @@ window.NimbusProwlarr = (() => {
     });
   }
 
-  return { open, onHost, mountSettings, missingBanner, openFinder, missingInfo, matches };
+  return { open, onHost, mountSettings, missingBanner, openFinder, missingInfo, matches, quality, cmpQ, shortOf, PRESETS, samePreset };
 })();

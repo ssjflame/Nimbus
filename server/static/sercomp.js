@@ -3,7 +3,8 @@
    Rust core only (server-rs/src/sercomp.rs); on the Python fallback it says so instead of failing.
    Opened from the show page's ⋯ menu and the "missing episodes" banner. */
 window.NimbusSeries = (() => {
-  const KEY = "nimbus.sercomp.filters";
+  // remembered per profile on this device
+  const KEY = () => "nimbus.sercomp.filters." + (typeof PROFILE !== "undefined" && PROFILE ? PROFILE.id : "_");
   const LABEL = { resolution: "Resolution", source: "Source", range: "HDR", audio: "Audio", codec: "Codec", channels: "Channels", language: "Language" };
   const QUICK = ["resolution", "source", "range", "audio"];
   const MORE = ["codec", "channels", "language"];
@@ -29,11 +30,12 @@ window.NimbusSeries = (() => {
     return j;
   }
   const options = () => (optionsP ||= getJ("/api/sercomp/options").catch((e) => { optionsP = null; throw e; }));
-  const loadFilter = () => { try { return JSON.parse(localStorage.getItem(KEY) || "null") || {}; } catch { return {}; } };
-  const saveFilter = (f) => { try { localStorage.setItem(KEY, JSON.stringify(f)); } catch {} };
+  const loadFilter = () => { try { return JSON.parse(localStorage.getItem(KEY()) || localStorage.getItem("nimbus.sercomp.filters") || "null") || {}; } catch { return {}; } };
+  const saveFilter = (f) => { try { localStorage.setItem(KEY(), JSON.stringify(f)); } catch {} };
 
   function pill(name, label, values, current, texts) {
-    const opts = [["", "Any"], ...values.map((v) => [v, (texts && texts[v]) || v])];
+    const best = ["resolution", "source", "range", "audio"].includes(name) ? "Best available" : "Any";
+    const opts = [["", best], ...values.map((v) => [v, (texts && texts[v]) || v])];
     if (texts && texts[""]) opts[0][1] = texts[""];
     return `<label class="prow-pill${current ? " is-set" : ""}"><span class="prow-pill-k">${esc(label)}</span><span class="prow-pill-v">${esc((opts.find((o) => o[0] === (current || "")) || opts[0])[1])}</span>
       <select name="${name}" aria-label="${esc(label)}">${opts.map(([v, t]) => `<option value="${esc(v)}"${v === (current || "") ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>${I.down}</label>`;
@@ -70,8 +72,11 @@ window.NimbusSeries = (() => {
     function fail(msg) { body.innerHTML = `<p class="prow-status is-error">${I.info}<span>${esc(msg)}</span></p>`; }
 
     function paintFilters() {
-      const more = MORE.filter((k) => filter[k]).length + (filter.minSeeders ? 1 : 0) + (filter.maxSize ? 1 : 0) + (filter.include ? 1 : 0) + (filter.exclude ? 1 : 0) + (specials ? 1 : 0);
-      form.innerHTML = `<div class="prow-pills">${QUICK.map((k) => pill(k, LABEL[k], labels[k] || [], filter[k])).join("")}
+      const more = MORE.filter((k) => filter[k]).length + (filter.minSeeders ? 1 : 0) + (filter.maxSize ? 1 : 0) + (filter.include ? 1 : 0) + (filter.exclude ? 1 : 0) + (specials ? 1 : 0) + (filter.strict || []).length + (filter.maxTotal ? 1 : 0);
+      const presets = window.NimbusProwlarr?.PRESETS || [];
+      const active = presets.find((p) => window.NimbusProwlarr.samePreset(filter, p.filter));
+      form.innerHTML = `<div class="sc-presets" role="group" aria-label="Quick choices">${presets.map((p) => `<button type="button" class="sc-preset${active === p ? " on" : ""}" data-preset="${esc(p.id)}" aria-pressed="${active === p}"><b>${esc(p.label)}</b><small>${esc(p.hint)}</small></button>`).join("")}</div>
+        <div class="prow-pills">${QUICK.map((k) => pill(k, LABEL[k], labels[k] || [], filter[k])).join("")}
         ${pill("pack", "Downloads", packs, filter.pack, PACK_TEXT)}
         <button type="button" class="prow-pill prow-more-f" data-n="${more || ""}" aria-expanded="false">More filters ${I.down}</button>
         <button type="button" class="prow-reset" ${Object.keys(filter).length ? "" : "hidden"}>Reset</button></div>
@@ -80,18 +85,35 @@ window.NimbusSeries = (() => {
           <div class="sc-more-grid">
             <label class="field"><span>At least this many seeders</span><input type="number" name="minSeeders" min="0" step="1" inputmode="numeric" value="${esc(filter.minSeeders ?? "")}"></label>
             <label class="field"><span>Largest size per episode (GB)</span><input type="number" name="maxSize" min="0" step="0.5" inputmode="decimal" value="${esc(filter.maxSize ?? "")}"></label>
+            <label class="field"><span>Largest total download (GB)</span><input type="number" name="maxTotal" min="0" step="5" inputmode="decimal" value="${esc(filter.maxTotal ?? "")}" placeholder="No limit"></label>
             <label class="field"><span>Name must include</span><input name="include" placeholder="e.g. AMZN" value="${esc(filter.include || "")}"></label>
             <label class="field"><span>Leave out names with</span><input name="exclude" placeholder="e.g. HDTV CAM" value="${esc(filter.exclude || "")}"></label>
           </div>
+          <fieldset class="sc-strict"><legend>Must match exactly</legend>
+            <p class="sc-note">Off: Nimbus takes the next best quality for an episode that doesn't exist in what you picked (most in 4K, the rest in 1080p). On: episodes without an exact match are left for you to decide.</p>
+            ${[...QUICK, ...MORE].map((k) => `<label class="sc-check"><input type="checkbox" data-strict="${k}"${(filter.strict || []).includes(k) ? " checked" : ""}> ${esc(LABEL[k])}</label>`).join("")}
+          </fieldset>
           <label class="sc-check"><input type="checkbox" name="specials"${specials ? " checked" : ""}> Include specials (season 0)</label>
         </div>`;
       form.hidden = false;
       const moreBtn = form.querySelector(".prow-more-f"), morePanel = form.querySelector(".sc-more");
       moreBtn.onclick = () => { morePanel.hidden = !morePanel.hidden; moreBtn.classList.toggle("on", !morePanel.hidden); moreBtn.setAttribute("aria-expanded", String(!morePanel.hidden)); };
       form.querySelector(".prow-reset").onclick = () => { filter = {}; saveFilter(filter); paintFilters(); changed(); };
+      form.querySelectorAll(".sc-preset").forEach((b) => {
+        b.onclick = () => {
+          const p = presets.find((x) => x.id === b.dataset.preset);
+          filter = Object.assign({}, p.filter); saveFilter(filter); paintFilters(); changed();
+        };
+      });
       form.onchange = (e) => {
         const el = e.target;
         if (el.name === "specials") { specials = el.checked; if (state) restart(); return; }
+        if (el.dataset.strict) {
+          const set = new Set(filter.strict || []);
+          if (el.checked) set.add(el.dataset.strict); else set.delete(el.dataset.strict);
+          if (set.size) filter.strict = [...set]; else delete filter.strict;
+          saveFilter(filter); changed(); return;
+        }
         const v = el.type === "number" ? (el.value === "" ? "" : Number(el.value)) : el.value.trim();
         if (v === "" || v == null) delete filter[el.name]; else filter[el.name] = v;
         saveFilter(filter);
@@ -101,6 +123,8 @@ window.NimbusSeries = (() => {
           p.classList.toggle("is-set", !!el.value);
         }
         form.querySelector(".prow-reset").hidden = !Object.keys(filter).length;
+        const act = presets.find((p) => window.NimbusProwlarr.samePreset(filter, p.filter));
+        form.querySelectorAll(".sc-preset").forEach((b) => { const on = !!act && act.id === b.dataset.preset; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
         changed();
       };
     }
@@ -191,6 +215,9 @@ window.NimbusSeries = (() => {
         + (c.busy ? ` · ${c.busy} already downloading` : "") + (c.skipped ? ` · ${c.skipped} skipped` : "");
       const space = st.freeSpace != null ? `<span class="sc-space${p.totalSize > st.freeSpace ? " warn" : ""}">${p.totalSize > st.freeSpace ? "Not enough space: " : ""}${gb(st.freeSpace)} free</span>` : "";
       chunks.push(`<div class="sc-summary"><b>${summary}</b>${space}</div>`);
+      if (p.quality && p.quality.text && (p.quality.groups.length > 1 || c.unmatched || p.quality.groups.some((g) => g.short))) chunks.push(qualityBlock(st));
+      if (p.limited) chunks.push(`<p class="prow-status sc-limited">${ic("info", 16) || I.info}<span>${esc(p.limited.text)} (largest total ${esc(String(p.limited.maxTotal))} GB).</span></p>`);
+      if (p.storage && p.storage.fits === false) chunks.push(storageBlock(st));
       if (done) {
         const s = st.send || {};
         chunks.push(`<div class="sc-done">${ic("check", 20)}<div><b>Added ${plural(s.sent || 0, "download")}${s.via === "qbittorrent" ? " to qBittorrent" : " to your torrent app"}.</b>
@@ -205,7 +232,7 @@ window.NimbusSeries = (() => {
         chunks.push(`<section class="prow-group sc-season"><header class="prow-ghead"><div><h3>${esc(head)}</h3><p>${esc(sub)}</p></div></header>
           <div class="prow-glist">${picks.length ? picks.map((x) => `<div class="prow-result sc-pick">
             <div class="prow-main"><span class="prow-name">${esc(x.title)}</span>
-              <span class="prow-tags"><span class="prow-cov${x.tier < 3 ? "" : " single"}">${esc(x.kind)}</span><span class="sc-covers">${esc(x.covers)}</span>${tagBadges(x.tags)}</span></div>
+              <span class="prow-tags"><span class="prow-cov${x.tier < 3 ? "" : " single"}">${esc(x.kind)}</span><span class="sc-covers">${esc(x.covers)}</span>${tagBadges(x.tags)}${(x.short || []).length ? `<span class="q-badge sc-nextbest" title="No better copy found for these episodes">Next best</span>` : ""}</span></div>
             <span class="prow-size">${gb(x.size)}</span><span class="prow-seeds">${x.seeders ?? "—"}</span><span class="prow-idx">${esc(x.indexer || "")}</span><span></span></div>`).join("")
           : `<p class="prow-gempty">Nothing planned for this season yet.</p>`}</div></section>`);
       }
@@ -214,6 +241,7 @@ window.NimbusSeries = (() => {
       body.innerHTML = chunks.join("");
       body.querySelector(".sc-resume")?.addEventListener("click", searchMore);
       wireUnmatched(st);
+      wireQuality(st);
       // footer: the one button
       foot.hidden = false;
       if (done) {
@@ -227,8 +255,41 @@ window.NimbusSeries = (() => {
         <button type="button" class="btn btn-accent sc-send" ${p.torrents ? "" : "disabled"}>${DL()}<span>${p.torrents ? `Add all<span class="sc-to"> to ${qbt ? "qBittorrent" : "your torrent app"}</span> (${plural(p.torrents, "torrent")}, ${gb(p.totalSize)})` : "Nothing matches yet"}</span></button>`;
       foot.querySelector(".sc-send").onclick = () => confirmSend(st);
       // the popup, once per plan, when something can't be matched
-      const key = `${st.job}|${c.unmatched}|${JSON.stringify(st.filter)}|${(st.overrides || []).length}`;
-      if (c.unmatched && askedFor !== key && !wrap.querySelector(".sc-pop")) { askedFor = key; popup(st); }
+      const short = (p.quality?.groups || []).some((g) => g.short);
+      const key = `${st.job}|${c.unmatched}|${c.short || 0}|${JSON.stringify(st.filter)}|${(st.overrides || []).length}|${(st.skip || []).length}`;
+      if ((c.unmatched || short) && askedFor !== key && !wrap.querySelector(".sc-pop") && st.phase === "ready") { askedFor = key; popup(st); }
+    }
+
+
+    // "38 episodes in 4K, 4 in 1080p (no 4K found), 1 not found" — each group can be skipped
+    function qualityBlock(st) {
+      const q = st.plan.quality;
+      return `<section class="sc-quality"><p class="sc-qtext">${esc(q.text)}</p><ul class="sc-qgroups">${q.groups.map((g, i) => `<li class="${g.short ? "short" : ""}">
+          <span class="q-badge">${esc(g.label.replace(" / 4K", " 4K"))}</span><span><b>${plural(g.count, "episode")}</b>${g.why ? ` · ${esc(g.why)}` : ""}<br><small>${esc(g.covers)}</small></span>
+          ${g.short ? `<button type="button" class="small-btn ghost sc-qskip" data-g="${i}">Skip these</button>` : ""}</li>`).join("")}</ul></section>`;
+    }
+    function storageBlock(st) {
+      const s = st.plan.storage;
+      return `<section class="sc-storage"><header><b>This needs ${gb(s.needs)} and ${gb(s.free)} is free</b></header>
+        <p class="sc-note">Nothing is changed unless you pick one:</p>
+        <div class="sc-sugs">${s.options.map((o, i) => `<button type="button" class="sc-sug sc-store" data-i="${i}"><span>${esc(o.text)}</span><b>${gb(o.bytes)}${o.fits ? " · fits" : ""}${o.lost ? ` · ${plural(o.lost, "episode")} fewer` : ""}</b></button>`).join("")
+          || `<p class="sc-note">No smaller copies were found. Free some space, or skip a season.</p>`}</div>
+        <p class="sc-note">Or download somewhere else: Settings → Library → Storage.</p></section>`;
+    }
+    function wireQuality(st) {
+      const skipGroup = async (g) => {
+        const skip = (st.skip || []).concat(g.episodes);
+        try { show(await post("/api/sercomp/plan", { job: st.job, skip })); } catch (e) { toastMsg(e.message); }
+      };
+      body.querySelectorAll(".sc-qskip").forEach((b) => { b.onclick = () => skipGroup(st.plan.quality.groups[Number(b.dataset.g)]); });
+      body.querySelectorAll(".sc-store").forEach((b) => {
+        b.onclick = async () => {
+          const o = st.plan.storage.options[Number(b.dataset.i)];
+          filter = o.filter; saveFilter(filter); paintFilters();
+          try { show(await post("/api/sercomp/plan", { job: st.job, filter })); } catch (e) { toastMsg(e.message); }
+        };
+      });
+      return skipGroup;
     }
 
     function unmatchedBlock(st) {
@@ -242,23 +303,35 @@ window.NimbusSeries = (() => {
     function popup(st) {
       const p = st.plan, n = p.counts.unmatched;
       wrap.querySelector(".sc-pop")?.remove();
+      const groups = (p.quality?.groups || []);
+      const shortGroups = groups.map((g, i) => [g, i]).filter(([g]) => g.short);
       const pop = h(`<div class="sc-pop" role="alertdialog" aria-modal="true" aria-labelledby="sc-pop-t"><div class="sc-pop-card">
-        <h3 id="sc-pop-t">${plural(n, "episode")} ${n === 1 ? "doesn't" : "don't"} have a release matching your filters</h3>
-        <p>Pick a change that works for ${n === 1 ? "it" : "them"}. Everything else keeps your filters.</p>
+        <h3 id="sc-pop-t">${esc(p.quality?.text || `${plural(n, "episode")} not found`)}</h3>
+        ${shortGroups.length ? `<p>Where your pick doesn't exist, Nimbus took the next best copy:</p>
+          <ul class="sc-qgroups">${shortGroups.map(([g, i]) => `<li class="short"><span class="q-badge">${esc(g.label.replace(" / 4K", " 4K"))}</span><span><b>${plural(g.count, "episode")}</b> · ${esc(g.why)}<br><small>${esc(g.covers)}</small></span>
+            <button type="button" class="small-btn ghost sc-pskip" data-g="${i}">Skip these</button></li>`).join("")}</ul>` : ""}
+        ${n ? `<p><b>${plural(n, "episode")} ${n === 1 ? "has" : "have"} no release${(p.quality?.strict || []).length ? " matching your must-match filters" : ""}.</b> Pick a change that works for ${n === 1 ? "it" : "them"}:</p>` : ""}
         <div class="sc-sugs">${p.suggestions.map((s, i) => `<button type="button" class="sc-sug" data-i="${i}"><span>${esc(s.text)}</span><b>finds ${s.finds} of ${s.of}</b></button>`).join("")
-          || `<p class="sc-note">No release of ${n === 1 ? "it" : "them"} was found with any filter.</p>`}</div>
+          || (n ? `<p class="sc-note">No release of ${n === 1 ? "it" : "them"} was found with any filter.</p>` : "")}</div>
         ${p.unsearched ? `<button type="button" class="btn sc-search">${I.search}<span>Search the ${plural(p.unsearched, "episode")} not searched yet</span></button>` : ""}
-        <div class="sc-pop-acts"><button type="button" class="btn sc-skip">Skip ${n === 1 ? "it" : "them"}</button><button type="button" class="btn sc-edit">Change filters</button><button type="button" class="btn btn-accent sc-keep">Keep as is</button></div>
+        <div class="sc-pop-acts">${n ? `<button type="button" class="btn sc-skip">Skip the ${plural(n, "missing one")}</button>` : ""}<button type="button" class="btn sc-edit">Change filters</button><button type="button" class="btn btn-accent sc-keep">${shortGroups.length ? "Looks good" : "Keep as is"}</button></div>
       </div></div>`);
       wrap.querySelector(".sc-sheet").append(pop);
       const shut = () => pop.remove();
       pop.querySelector(".sc-keep").onclick = shut;
       pop.querySelector(".sc-edit").onclick = () => { shut(); form.querySelector("select, input")?.focus(); };
-      pop.querySelector(".sc-skip").onclick = async () => {
+      pop.querySelectorAll(".sc-pskip").forEach((b) => {
+        b.onclick = async () => {
+          shut();
+          const skip = (st.skip || []).concat(groups[Number(b.dataset.g)].episodes);
+          try { show(await post("/api/sercomp/plan", { job: st.job, skip })); } catch (e) { toastMsg(e.message); }
+        };
+      });
+      pop.querySelector(".sc-skip")?.addEventListener("click", async () => {
         shut();
         const skip = (st.skip || []).concat(p.unmatched.map((u) => [u.season, u.episode]));
         try { show(await post("/api/sercomp/plan", { job: st.job, skip })); } catch (e) { toastMsg(e.message); }
-      };
+      });
       pop.querySelector(".sc-search")?.addEventListener("click", () => { shut(); searchMore(); });
       pop.querySelectorAll(".sc-sug").forEach((b) => {
         b.onclick = async () => {

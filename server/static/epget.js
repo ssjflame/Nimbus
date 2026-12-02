@@ -55,19 +55,30 @@ window.NimbusEpGet = (() => {
   const filterWords = (f) => ["resolution", "source", "range", "audio", "codec", "channels", "language"].map((k) => f[k]).filter(Boolean).map((x) => x.replace(/ \/.*$/, "")).join(" · ");
   const usable = (r) => (r.magnet || r.grab) && (r.seeders == null || r.seeders > 0);
 
-  /* The 3 quick choices: the best-seeded, the best picture, and the smallest healthy one — each with a one-line reason. */
-  function pick3(rows) {
+  /* The 3 quick choices: the best match for your filters (the quality you asked for, else the next best), the
+     best-seeded, and the smallest healthy one — each with a one-line reason. Ranking is prowlarr.js's (same as the
+     Rust series planner). */
+  function pick3(rows, f) {
     if (!rows.length) return [];
+    f = f || savedFilter();
+    const P = window.NimbusProwlarr;
     const bySeed = [...rows].sort((a, b) => (b.seeders || 0) - (a.seeders || 0));
     const healthy = rows.filter((r) => (r.seeders || 0) >= 3);
     const pool = healthy.length ? healthy : rows;
-    const q = (r) => { const t = tagsOf(r); return t.resRank * 10 + t.srcRank + (t.hdr ? 0.5 : 0); };
-    const best = [...pool].sort((a, b) => q(b) - q(a) || (b.seeders || 0) - (a.seeders || 0))[0];
+    let best;
+    if (P?.quality) {
+      const q = new Map(pool.map((r) => [r, P.quality(r, f) || [99]]));
+      best = [...pool].sort((a, b) => P.cmpQ(q.get(a), q.get(b)) || (b.seeders || 0) - (a.seeders || 0))[0];
+    } else {
+      const q = (r) => { const t = tagsOf(r); return t.resRank * 10 + t.srcRank + (t.hdr ? 0.5 : 0); };
+      best = [...pool].sort((a, b) => q(b) - q(a) || (b.seeders || 0) - (a.seeders || 0))[0];
+    }
     const small = [...pool].filter((r) => r.size != null).sort((a, b) => a.size - b.size)[0];
     const out = [];
     const add = (r, why) => { if (r && !out.some((x) => x.r === r)) out.push({ r, why }); };
+    const short = P?.shortOf && best ? P.shortOf(best, f) : [];
+    add(best, short.length ? "Next best: nothing matches your exact pick" : "Best match for your filters");
     add(bySeed[0], "Most people sharing it: fastest to download");
-    add(best, "Best picture quality");
     add(small, "Smallest download");
     for (const r of bySeed) { if (out.length >= 3) break; add(r, "Well seeded"); }
     return out.slice(0, 3);
@@ -223,11 +234,11 @@ window.NimbusEpGet = (() => {
     const free = space.ok && typeof space.j.freeBytes === "number" ? space.j.freeBytes : null;
     const where = space.ok ? space.j.where || "this server" : "this server";
     const all = (res.results || []).filter(usable);
-    const f = savedFilter(), fw = filterWords(f);
+    const f = savedFilter(); let fw = filterWords(f);
     let rows = all.filter((r) => passes(r, f));
     const render = (list, relaxed) => {
       const fits = (r) => free == null || r.size == null || r.size + 5e8 < free;
-      const choices = pick3(list);
+      const choices = pick3(list, relaxed ? {} : f);
       if (!choices.length) {
         body.innerHTML = `<p class="eg-status">${all.length ? `Nothing matches your filters${fw ? ` (${esc(fw)})` : ""}.` : `No release of ${esc(what)} found yet. Indexers can lag a few hours after airing.`}</p>
           <div class="eg-actions">${all.length && !relaxed ? `<button type="button" class="btn btn-accent eg-any">Show any quality</button>` : ""}
@@ -240,6 +251,25 @@ window.NimbusEpGet = (() => {
       body.innerHTML = `<p class="eg-status">${relaxed ? "Any quality" : fw ? `Matching your filters: ${esc(fw)}` : "Best matches"}${free != null ? ` · ${esc(gb(free))} free on ${esc(where)}` : ""}</p>
         <div class="eg-choices" role="list"></div>
         <div class="eg-foot"><button type="button" class="link-btn eg-filters">Filters</button><button type="button" class="link-btn eg-full">More results</button></div>`;
+      // the same quick choices as the series sheet and the finder: picking one saves it as your filters
+      const presets = window.NimbusProwlarr?.PRESETS || [];
+      if (presets.length && !relaxed) {
+        const act = presets.find((p) => NimbusProwlarr.samePreset(f, p.filter));
+        const row = el(`<div class="sc-presets eg-presets" role="group" aria-label="Quick choices">${presets.map((p) => `<button type="button" class="sc-preset${act === p ? " on" : ""}" data-p="${esc(p.id)}" aria-pressed="${act === p}"><b>${esc(p.label)}</b><small>${esc(p.hint)}</small></button>`).join("")}</div>`);
+        body.querySelector(".eg-status").after(row);
+        row.querySelectorAll(".sc-preset").forEach((b) => {
+          b.onclick = () => {
+            const p = presets.find((x) => x.id === b.dataset.p);
+            const keep = { sort: f.sort, pack: f.pack };
+            Object.keys(f).forEach((k) => delete f[k]);
+            Object.assign(f, p.filter); if (keep.sort) f.sort = keep.sort; if (keep.pack) f.pack = keep.pack;
+            try { localStorage.setItem("nimbus.prowlarr.filters." + profileId(), JSON.stringify(f)); } catch {}
+            fw = filterWords(f);
+            rows = all.filter((r) => passes(r, f));
+            render(rows, false);
+          };
+        });
+      }
       const box3 = body.querySelector(".eg-choices");
       choices.forEach(({ r, why }, i) => {
         const ok = fits(r);

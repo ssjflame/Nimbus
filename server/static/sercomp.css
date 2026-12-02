@@ -57,3 +57,38 @@
   .sc-pop-acts .btn { flex: 1 1 auto; }
 }
 @media (prefers-reduced-motion: reduce) { .sc-pop, .sc-pop-card { animation: none; } }
+
+/* quick choices (also used by the season finder and Get) */
+.sc-presets { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+.sc-preset { flex: 1 1 140px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  padding: 9px 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.05);
+  color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.sc-preset b { font-size: 14px; }
+.sc-preset small { font-size: 12px; opacity: .7; line-height: 1.3; }
+.sc-preset.on { border-color: var(--accent, #8ab4ff); background: color-mix(in srgb, var(--accent, #8ab4ff) 18%, transparent); }
+.sc-preset:focus-visible { outline: 2px solid var(--accent, #8ab4ff); outline-offset: 2px; }
+
+/* "38 in 4K, 4 in 1080p (no 4K found)" */
+.sc-quality, .sc-storage { margin: 10px 0; padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,.05); }
+.sc-qtext { margin: 0 0 8px; font-weight: 600; }
+.sc-qgroups { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.sc-qgroups li { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; }
+.sc-qgroups li span:nth-child(2) { min-width: 0; }
+.sc-qgroups li small { opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.sc-qgroups li.short .q-badge { background: rgba(255, 196, 0, .18); color: #ffd36a; }
+.sc-nextbest, .prow-nextbest { background: rgba(255, 196, 0, .18) !important; color: #ffd36a !important; }
+.sc-storage header { font-weight: 600; margin-bottom: 4px; }
+.sc-limited { margin: 8px 0; }
+.sc-strict { border: 0; padding: 0; margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.sc-strict legend { font-weight: 600; margin-bottom: 4px; }
+.sc-strict .sc-note { flex-basis: 100%; margin: 0 0 4px; }
+.prow-strict { border: 0; padding: 0; margin: 0; grid-column: 1 / -1; }
+.prow-strict > div { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 4px; }
+@media (max-width: 520px) {
+  .sc-presets { flex-wrap: nowrap; gap: 6px; }
+  .sc-preset { flex: 1 1 0; padding: 8px 6px; align-items: center; text-align: center; }
+  .sc-preset b { font-size: 13px; }
+  .sc-preset small { display: none; }
+  .sc-qgroups li { grid-template-columns: auto 1fr; }
+  .sc-qgroups li button { grid-column: 1 / -1; justify-self: start; }
+}
