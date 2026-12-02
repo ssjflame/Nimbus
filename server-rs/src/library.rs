@@ -446,9 +446,7 @@ fn is_virtual(key: &str) -> bool {
 }
 
 fn find_bin(name: &str) -> Option<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].iter().map(PathBuf::from));
-    dirs.iter().map(|d| d.join(name)).find(|c| c.is_file())
+    crate::util::find_tool(name)
 }
 
 /// Python's `a or b` on JSON values.

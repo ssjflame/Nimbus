@@ -5448,7 +5448,20 @@ def save_subs_config(body):
 # MKV/AVI/HEVC/AC3/DTS... are repackaged on the fly into fragmented MP4 that the browser's
 # MediaSource player understands. Video is copied untouched whenever the browser can decode it
 # (cheap), audio becomes AAC when needed, and only unsupported video is re-encoded.
+def _bundled_tool_dirs():
+    """Folders an app ships ffmpeg/ffprobe in, checked before PATH: NIMBUS_FFMPEG_DIR (set by the desktop app),
+    Nimbus.app/Contents/Resources/ffmpeg and the desktop bundle's bin/ffmpeg (both next to server/)."""
+    here = Path(__file__).resolve().parent
+    dirs = [os.environ.get("NIMBUS_FFMPEG_DIR", ""), here.parent / "ffmpeg", here.parent / "bin" / "ffmpeg"]
+    return [Path(d) for d in dirs if d and Path(d).is_dir()]
+
+
 def _find_bin(name):
+    if name in ("ffmpeg", "ffprobe"):
+        for d in _bundled_tool_dirs():
+            found = shutil.which(name, path=str(d))
+            if found:
+                return found
     found = shutil.which(name)
     if found:
         return found
@@ -5461,6 +5474,22 @@ def _find_bin(name):
 
 FFMPEG = _find_bin("ffmpeg")
 FFPROBE = _find_bin("ffprobe")
+_ffmpeg_info = {}
+
+
+def ffmpeg_info():
+    """Which ffmpeg the server uses (Settings -> Diagnostics): path, first line of -version, shipped with the app?"""
+    if not _ffmpeg_info:
+        ver = ""
+        if FFMPEG:
+            try:
+                out = subprocess.run([FFMPEG, "-hide_banner", "-version"], capture_output=True, text=True, timeout=10).stdout
+                ver = (out.splitlines() or [""])[0].strip()
+            except Exception:
+                ver = ""
+        bundled = bool(FFMPEG) and any(Path(FFMPEG).resolve().parent == d.resolve() for d in _bundled_tool_dirs())
+        _ffmpeg_info.update({"path": FFMPEG or "", "version": ver, "bundled": bundled, "ffprobe": FFPROBE or ""})
+    return dict(_ffmpeg_info)
 HW_ENCODER = None
 PROBE_DIR = DATA / "probe"
 THUMB_DIR = DATA / "thumbs"
@@ -8735,7 +8764,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not self.is_this_computer() or not self.can_admin():
                     return self.send_error_json(403, "Diagnostics are only shown on the computer running Nimbus")
                 return self.send_json(nimbus_diag.selfcheck({"version": APP_VERSION, "ffmpeg": bool(FFMPEG), "ffprobe": bool(FFPROBE),
-                                                             "dataDir": str(DATA)}))
+                                                             "ffmpegInfo": ffmpeg_info(), "dataDir": str(DATA)}))
             if path == "/api/status":
                 return self.send_json({"online": net_online(), "tmdb": bool(clean_key(load_config().get("tmdb_api_key", ""))),
                                        "ffmpeg": bool(FFMPEG), "fanart": fanart_on(), "version": APP_VERSION,

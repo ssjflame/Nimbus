@@ -170,6 +170,9 @@ def selfcheck(extra=None):
     tools = {}
     for name in ("ffmpeg", "ffprobe", "scutil", "route", "dns-sd", "osascript", "lsof", "tailscale", "rclone"):
         tools[name] = shutil.which(name) or ""
+    fi = (extra or {}).get("ffmpegInfo") or {}
+    if fi.get("path"):       # the ffmpeg the server really uses (may be the one shipped with the app, not on PATH)
+        tools["ffmpeg"], tools["ffprobe"] = fi["path"], fi.get("ffprobe") or tools["ffprobe"]
     out = {
         "build": build_id(), "stale": is_stale(),
         "python": {"version": platform.python_version(), "executable": sys.executable, "implementation": platform.python_implementation()},
