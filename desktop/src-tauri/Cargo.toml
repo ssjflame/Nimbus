@@ -29,6 +29,10 @@ ring = "0.17"
 # zero-setup remote access to another device (src/anywhere.rs): the iroh client shared with Android and the Mac
 nimbus-p2p = { path = "../../server-rs/p2p-client" }
 
+# Transparent appearance (src/glass.rs): is the X11 desktop composited? Same gtk as tauri's own.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+
 [profile.release]
 opt-level = "s"
 lto = "thin"
