@@ -246,7 +246,7 @@ fn write_bytes(path: &Path, raw: &[u8], private: bool) {
 /// Restore a backup over the current data. Makes a safety backup first. Returns a summary.
 /// Settings only the owner may bring back from a backup (set on the host, by the owner).
 fn owner_only_config(k: &str) -> bool {
-    k.starts_with("remote") || k.starts_with("p2p") || k == "allow_remote_manage" || k == "library_path"
+    k.starts_with("remote") || k.starts_with("p2p") || k == "allow_remote_manage" || k == "library_path" || k == "library_folders"
 }
 
 /// owner=false (an admin): accounts / two-factor files and the owner-only settings are left alone, so a crafted
