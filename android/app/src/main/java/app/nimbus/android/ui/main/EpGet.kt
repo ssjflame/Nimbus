@@ -155,28 +155,32 @@ fun SeasonEpisodeList(app: NimbusApp, t: Title, season: Int, owned: List<Episode
             delay(10_000)
         }
     }
-    fun stateOf(e: Int?): String? {
+    fun stateOf(e: Int?): GetState? {
         val rel = pendingRelease(ctx, t, season, e) ?: pendingRelease(ctx, t, season, null) ?: return null
         val n = norm(rel)
         val p = progress.entries.firstOrNull { (k, _) -> val m = norm(k); m.isNotEmpty() && (m == n || m.startsWith(n) || n.startsWith(m)) }?.value
-        return when { p == null -> "Sent to the torrent app"; p >= 1.0 -> "Downloaded · arriving in your library"; else -> "Downloading ${(p * 100).toInt()}%" }
+        return GetState(p?.toFloat())
     }
 
     // season summary + Get season
     val total = tmdb?.size ?: 0
     if (total > 0) {
         val have = total - missing.size
+        val downloading = missing.count { stateOf(it.episode) != null }
+        val leftToGet = aired.count { stateOf(it.episode) == null }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                when { have >= total -> "All downloaded"; have == 0 -> "Not downloaded"; else -> "$have of $total downloaded" },
-                color = when { have >= total -> Nimbus.Ok; have == 0 -> Color(0xFFF0B35A); else -> Nimbus.Dim }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            if (canGet && aired.isNotEmpty()) {
-                val st = stateOf(null).takeIf { pendingRelease(ctx, t, season, null) != null }
-                FilledTonalButton(onClick = { getFor = null to aired }, enabled = st == null, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp), modifier = Modifier.heightIn(min = 36.dp)) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when { have >= total -> "All downloaded"; have == 0 -> "Not downloaded"; else -> "$have of $total downloaded" },
+                    color = when { have >= total -> Nimbus.Ok; have == 0 -> Color(0xFFF0B35A); else -> Nimbus.Dim }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                )
+                if (downloading > 0) Text(" · +$downloading downloading", color = Nimbus.Faint, fontSize = 12.sp, maxLines = 1)
+            }
+            // nothing to offer once the whole season (or every missing episode) is already on its way
+            if (canGet && aired.isNotEmpty() && pendingRelease(ctx, t, season, null) == null && leftToGet > 0) {
+                FilledTonalButton(onClick = { getFor = null to aired.filter { stateOf(it.episode) == null } }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp), modifier = Modifier.heightIn(min = 36.dp)) {
                     Icon(Icons.Outlined.FileDownload, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp))
-                    Text(st ?: if (have == 0) "Get season" else "Get ${aired.size} missing", fontSize = 13.sp, maxLines = 1)
+                    Text(if (have == 0 && downloading == 0) "Get season" else "Get $leftToGet missing", fontSize = 13.sp, maxLines = 1)
                 }
             }
         }
@@ -195,7 +199,7 @@ fun SeasonEpisodeList(app: NimbusApp, t: Title, season: Int, owned: List<Episode
 }
 
 @Composable
-private fun MissingEpisodeRow(api: NimbusApi?, e: TmdbEpisode, canGet: Boolean, state: String?, onGet: () -> Unit) {
+private fun MissingEpisodeRow(api: NimbusApi?, e: TmdbEpisode, canGet: Boolean, state: GetState?, onGet: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(124.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Nimbus.SurfaceHigh)) {
             AsyncImage(model = api?.abs(e.thumb), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.45f))
@@ -205,14 +209,11 @@ private fun MissingEpisodeRow(api: NimbusApi?, e: TmdbEpisode, canGet: Boolean, 
             Text("${e.episode}. ${e.title.ifBlank { "Episode ${e.episode}" }}", color = Nimbus.Dim, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (e.description.isNotBlank()) Text(e.description, color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    if (e.future) "Coming ${e.airDate}" else "Not downloaded",
-                    Modifier.border(1.dp, if (state != null) Nimbus.Sky else Nimbus.Faint, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp),
-                    color = if (state != null) Nimbus.Sky else Nimbus.Faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                )
-                if (state != null) Text(state, color = Nimbus.Sky, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            if (state == null) Text(
+                if (e.future) "Coming ${e.airDate}" else "Not downloaded",
+                Modifier.border(1.dp, Nimbus.Faint, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp),
+                color = Nimbus.Faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+            ) else GetProgress(state)
         }
         if (canGet && !e.future && state == null) {
             Spacer(Modifier.width(8.dp))
@@ -374,4 +375,26 @@ private fun GetSheet(app: NimbusApp, t: Title, season: Int, ep: TmdbEpisode?, li
 private suspend fun confirmStep(api: NimbusApi, r: Release): GetStep {
     val targets = try { api.saveTargets().targets.map { if (it.here) it.copy(id = "local") else it } } catch (_: Exception) { emptyList() }
     return GetStep.Confirm(r, targets.ifEmpty { listOf(SaveTarget("local", "This server", true, null)) }, phone = !r.magnet.isNullOrEmpty() && r.magnet.startsWith("magnet:"))
+}
+
+/** What a sent episode shows instead of "Not downloaded" + Get: "Queued", or a thin bar with "Downloading 42%". */
+internal data class GetState(val progress: Float?)
+
+@Composable
+private fun GetProgress(st: GetState) {
+    val p = st.progress
+    if (p == null) {
+        Text("Queued", Modifier.clip(RoundedCornerShape(50)).background(Nimbus.Text.copy(alpha = 0.08f)).padding(horizontal = 9.dp, vertical = 3.dp),
+            color = Nimbus.Dim, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        return
+    }
+    val done = p >= 1f
+    val c = if (done) Nimbus.Ok else Nimbus.Sky
+    Column(Modifier.width(140.dp)) {
+        Text(if (done) "Finishing…" else "Downloading ${(p * 100).toInt().coerceIn(0, 99)}%", color = c, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Spacer(Modifier.height(4.dp))
+        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Nimbus.Text.copy(alpha = 0.12f))) {
+            Box(Modifier.fillMaxWidth(p.coerceIn(0f, 1f)).height(3.dp).clip(RoundedCornerShape(2.dp)).background(c))
+        }
+    }
 }
