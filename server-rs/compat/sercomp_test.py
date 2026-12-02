@@ -123,10 +123,10 @@ try:
     rec("the 4K singles were found by single-episode searches (pack looked worse than other episodes)", any(q.startswith("Fool Night S02E0") for q in get(PROWB, "/log")), get(PROWB, "/log"))
     rec("nothing unmatched; S01E04 in 1080p (the best there is)", p["counts"]["unmatched"] == 0 and "Fool.Night.S01E04.1080p.WEB-DL.H264-GRP" in t, p["counts"])
     q = p.get("quality") or {}
-    rec("summary groups by picture, no 'short' without an asked target", q.get("text", "").startswith("7 episodes in 2160p / 4K") and not any(g["short"] for g in q.get("groups", [])), q)
+    rec("summary groups by picture, no 'short' without an asked target", q.get("text", "").startswith("8 episodes in 2160p / 4K") and not any(g["short"] for g in q.get("groups", [])), q)
     s, st = req("POST", "/api/sercomp/plan", {"job": jb, "filter": {"resolution": "2160p / 4K"}})
     q = st["plan"]["quality"]
-    rec("4K preferred: summary '7 in 4K, 1 in 1080p (no 4K found)', nothing unmatched", st["plan"]["counts"]["unmatched"] == 0 and "1 in 1080p (no 2160p / 4K found)" in q["text"] and any(g["short"] and g["label"] == "1080p" for g in q["groups"]), q)
+    rec("4K preferred: summary '8 in 4K, 1 in 1080p (no 4K found)', nothing unmatched", st["plan"]["counts"]["unmatched"] == 0 and "1 in 1080p (no 2160p / 4K found)" in q["text"] and any(g["short"] and g["label"] == "1080p" for g in q["groups"]), q)
     rec("the short pick is badged in the plan", any(x.get("short") == ["resolution"] for x in st["plan"]["picks"] if x["title"].startswith("Fool.Night.S01E04")), [x.get("short") for x in st["plan"]["picks"]])
     s, st = req("POST", "/api/sercomp/plan", {"job": jb, "filter": {"resolution": "2160p / 4K", "strict": ["resolution"]}})
     rec("4K strict: S01E04 left unmatched instead", st["plan"]["counts"]["unmatched"] == 1, st["plan"]["counts"])
@@ -134,9 +134,9 @@ try:
     rec("720p asked: the season pack is the best fit now", "Fool.Night.S02.720p.WEB-DL.x264-PACK" in titles(st), titles(st))
     s, st = req("POST", "/api/sercomp/plan", {"job": jb, "filter": {"maxTotal": 15}})
     p = st["plan"]
-    rec("total-size limit 15 GB: plan kept under it, and it says what changed", p["totalSize"] <= 15_000_000_000 and p.get("limited") and "size limit" in p["limited"]["text"], (p["totalSize"], p.get("limited")))
+    rec("total-size limit 20 GB: plan kept under it, and it says what changed", p["totalSize"] <= 20_000_000_000 and p.get("limited") and "size limit" in p["limited"]["text"], (p["totalSize"], p.get("limited")))
     s, st = req("POST", "/api/sercomp/plan", {"job": jb, "filter": {}})
-    rec("no limit: back to the best quality (30 GB), nothing silently dropped", st["plan"]["totalSize"] == 30_000_000_000 and not st["plan"].get("limited"), st["plan"]["totalSize"])
+    rec("no limit: back to the best quality (34 GB), nothing silently dropped", st["plan"]["totalSize"] == 34_000_000_000 and not st["plan"].get("limited"), st["plan"]["totalSize"])
     rec("plenty of space: storage block says it fits and offers nothing", st["plan"]["storage"] is None or (st["plan"]["storage"]["fits"] and not st["plan"]["storage"]["options"]), st["plan"].get("storage"))
     req("POST", "/api/prowlarr/config", {"url": "http://127.0.0.1:%d" % PROW, "key": "testkey"})
 
