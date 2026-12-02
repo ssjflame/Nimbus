@@ -2584,7 +2584,12 @@ pub fn pre(app: &App, req: &Req) -> Pre {
     if !sg.is_empty() || !sg2.is_empty() {
         let raw = req.header(RAW_PQ);
         let pq = if raw.is_empty() { if req.query.is_empty() { path.to_string() } else { format!("{}?{}", path, req.query) } } else { raw.to_string() };
-        let body: &[u8] = if req.method == "POST" { &req.body } else { b"" };
+        // POST /api/upload arrives spooled to a file (main.rs): sign over it like any small body (Python reads up to 9 MB)
+        let spooled: Vec<u8> = match req.header("x-nimbus-spool") {
+            f if !f.is_empty() && req.method == "POST" && std::fs::metadata(f).map(|m| m.len() <= 9 * 1024 * 1024).unwrap_or(false) => std::fs::read(f).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let body: &[u8] = if req.method != "POST" { b"" } else if req.has_header("x-nimbus-spool") { &spooled } else { &req.body };
         let Some((p, used)) = check_header(sg, method, &pq, body, sg2) else {
             if let Some(d) = skewed(if sg2.is_empty() { sg } else { sg2 }) {
                 let t = (lnow() as i64).to_string();
