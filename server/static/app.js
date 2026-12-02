@@ -2841,7 +2841,7 @@ async function renderPage(hash) {
     case "encoding": if (window.NimbusEncode && CAN_ADMIN) window.NimbusEncode.renderPage(app); else renderBrowse(app, null); break;
     case "account": if (window.NimbusAccount) window.NimbusAccount.renderPage(app); else renderBrowse(app, null); break;
     case "manage": MANAGE_PARAMS = params; renderManage(app, params.get("tab") || "movie"); break;
-    case "settings": MANAGE_PARAMS = params; renderManage(app, "settings"); break;
+    case "settings": MANAGE_PARAMS = params; if (parts[1]) MANAGE_PARAMS.set("tab", parts[1]); if (parts[2]) MANAGE_PARAMS.set("card", parts[2]); renderManage(app, "settings"); break;   // #/settings/<group>/<card> (setnav.js)
     default: renderBrowse(app, null);
   }
   window.scrollTo(0, sameAsBefore ? y : 0);
@@ -4882,7 +4882,7 @@ function renderManage(app, tab) {
   // the owner / co-owner (CAN_ADMIN); everyone gets their own account, appearance, recommendations and playback.
   const page = h(`<div class="manage fade-in${tab === "settings" && !CAN_ADMIN ? " set-personal" : ""}">
     <h1>${tab === "settings" ? "Settings" : "Library"}</h1>
-    <p class="sub">${tab === "settings" ? (CAN_ADMIN ? "Your account and people, devices and sharing, the library, playback and how Nimbus looks." : "Your account and devices, playback and how Nimbus looks.") : `The folders ${esc(BRAND)} plays from, and everything in them.`}</p>
+    <p class="sub">${tab === "settings" ? (CAN_ADMIN ? "You, playback, people and devices, sharing, the library and this server. Search finds any setting." : "You, playback, your devices and how Nimbus looks. Search finds any setting.") : `The folders ${esc(BRAND)} plays from, and everything in them.`}</p>
     <div class="tab-body"></div></div>`);
   app.append(page);
   const body = page.querySelector(".tab-body");

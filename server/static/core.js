@@ -31,7 +31,7 @@ window.NimbusCore = (() => {
         if (told.has(key)) return;
         told.add(key);
         say(info() && info().active === "rust"
-          ? "This isn't on the Rust core yet — switch back to Python in Settings → Advanced → Server core."
+          ? "This isn't on the Rust core yet — switch back to Python in Settings → This server → Server core."
           : "This isn't available on this server yet.");
       }).catch(() => {});
     }).catch(() => {});

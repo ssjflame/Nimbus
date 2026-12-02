@@ -171,7 +171,7 @@ window.NimbusLinked = (() => {
       try {
         const c = await api("code", {});
         box.hidden = false;
-        box.innerHTML = `<div class="lk-code-qr">${c.qr || ""}</div><div class="lk-code-txt"><span>On the other device, open Settings → Devices &amp; sharing → Linked devices and type</span>
+        box.innerHTML = `<div class="lk-code-qr">${c.qr || ""}</div><div class="lk-code-txt"><span>On the other device, open Settings → Sharing &amp; remote → Linked devices and type</span>
           <b class="lk-digits">${esc(c.code)}</b><span class="lk-left"></span>
           <button class="small-btn ghost" type="button" data-copy>Copy link instead</button>${c.openedLan ? `<span class="lk-note">Turned on “home Wi-Fi” access so the other device can reach this one.</span>` : ""}</div>`;
         box.querySelector("[data-copy]").onclick = () => { navigator.clipboard?.writeText(c.link).then(() => say("Link copied. Paste it into the code box on the other device.")).catch(() => {}); };
