@@ -73,6 +73,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     var rating by remember(t0.id, data.version) { mutableStateOf(app.sync?.get("rating/${t0.id}").int()) }
     val inList = remember(t0.id, data.version) { app.lists?.listsWith(t0)?.isNotEmpty() == true }
     var rate by remember { mutableStateOf(false) }
+    var notForMe by remember(t0.id) { mutableStateOf(false) }
     var more by remember(t0.id) { mutableStateOf(false) }
     var requested by remember(t0.id) { mutableStateOf<String?>(null) }
     var requestRow by remember(t0.id) { mutableStateOf<kotlinx.serialization.json.JsonObject?>(null) }
@@ -189,7 +190,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 Text(if (t.released) "It isn't on your server yet. Whoever runs it will see your request." else "Not released yet.", color = Nimbus.Faint, fontSize = 12.sp)
             }
             Spacer(Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.Start) {      // scrolls sideways if a narrow screen can't fit every action
                 IconAction(if (inList) Icons.Filled.Check else Icons.Filled.Add, "My List") { SaveTo.title = t0 }      // the list picker ("Save to…")
                 IconAction(if (rating != null) Icons.Filled.Star else Icons.Outlined.StarBorder, if (rating != null) "$rating / 10" else "Rate", tint = if (rating != null) Nimbus.Sky else Nimbus.Text) { rate = true }
                 if (t.isShow && playable != null && app.canDownloadHere) IconAction(Icons.Outlined.FileDownload, "Season") {
@@ -198,6 +199,24 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                         .takeIf { it.isNotEmpty() }
                 }
                 if (canFind) IconAction(Icons.Filled.Search, "Find") { find = true }
+                // the title's trailer, in the YouTube app (or the browser when there isn't one)
+                extra?.s("trailer")?.let { yt ->
+                    IconAction(Icons.Outlined.Movie, "Trailer") {
+                        try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=" + enc(yt))).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
+                    }
+                }
+                // "Not interested" for something that isn't on the server: stops it being recommended (Undo puts it back)
+                if (!t.available && t.tmdbId != null) IconAction(if (notForMe) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, if (notForMe) "Undo" else "Not for me", tint = if (notForMe) Nimbus.Sky else Nimbus.Text) {
+                    val want = !notForMe
+                    notForMe = want
+                    val pid = app.session.current.profileId
+                    scope.launch {
+                        try {
+                            api?.post("/api/recs/feedback" + (if (pid != null) "?p=" + enc(pid) else ""), buildJsonObject { put("id", t0.id); put("action", if (want) "not_interested" else "undo") })
+                            if (want) data.rows = data.rows?.map { r -> r.copy(items = r.items.filter { it.id != t0.id }) }      // gone from Home's rows straight away
+                        } catch (e: Exception) { notForMe = !want }
+                    }
+                }
             }
             if (description.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
