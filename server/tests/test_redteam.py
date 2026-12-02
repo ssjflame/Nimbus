@@ -7,10 +7,12 @@ every endpoint the server has. After all of it the library files, the server's s
 be byte-for-byte what they were.
 
 Run: python3 test_redteam.py     (port QA_PORT / default a free one; RT_N=2000 for a quicker pass; RT_SEED to replay)
+NIMBUS_SERVER_BIN=…/nimbus-server runs the same attacks on the Rust port (compat suite "redteam").
 Only ever talks to the server it starts itself on 127.0.0.1."""
 import base64, errno, glob, hashlib, http.client, json, os, random, re, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.parse
 SRV = os.environ.get("NIMBUS_SERVER_DIR", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PY = os.environ.get("QA_PY", sys.executable)
+BIN = os.environ.get("NIMBUS_SERVER_BIN", "")   # set: attack the Rust server instead (compat suite "redteam")
 def _free_port():
     import socket
     with socket.socket() as so:
@@ -110,7 +112,12 @@ def start(extra_env=None):
     env = dict(os.environ, PORT=str(PORT), NIMBUS_DATA_DIR=data, NIMBUS_LIBRARY=lib, TMDB_BASE="http://127.0.0.1:9/3",
                NIMBUS_TRASH_DIR=tmp + "/trash", NIMBUS_PORTMAP_GATEWAY="127.0.0.1:9", NIMBUS_PORTMAP_SSDP="127.0.0.1:9")
     env.update(extra_env or {})
-    proc = subprocess.Popen([PY, "server.py", "--no-browser"], cwd=SRV, env=env, stdout=log, stderr=subprocess.STDOUT)
+    if BIN:   # the Rust port: same attacks, same expectations
+        env.setdefault("NIMBUS_P2P", "0")
+        env["NIMBUS_STATIC"] = os.path.join(SRV, "static")
+        proc = subprocess.Popen([os.path.abspath(BIN)], cwd=tmp, env=env, stdout=log, stderr=subprocess.STDOUT)
+    else:
+        proc = subprocess.Popen([PY, "server.py", "--no-browser"], cwd=SRV, env=env, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(150):
         if proc.poll() is not None:   # ours died (e.g. the port was taken): never test someone else's server
             raise SystemExit("server exited at start: see " + tmp + "/server.log")
@@ -166,7 +173,7 @@ def others_state(w):
     for rel in ("sub_offsets.json", "sub_scales.json", "artchoice.json"):
         p = os.path.join(data, rel)
         out[rel] = sha(p) if os.path.exists(p) else None
-    cfgs = [os.path.join(SRV, "config.json"), os.path.join(data, "config.json")]
+    cfgs = [os.path.join(tmp if BIN else SRV, "config.json"), os.path.join(data, "config.json")]
     out["config"] = [sha(p) if os.path.exists(p) else None for p in cfgs]
     for sub in ("state", "sync", "recs", "lists", "avatars"):
         for p in glob.glob(os.path.join(data, sub, "**"), recursive=True):
@@ -522,6 +529,11 @@ finally:
     else:
         shutil.rmtree(tmp, ignore_errors=True)
 
+if BIN:   # the slot rule is a unit test on each side: transcode::tests::make_room_* in the Rust port
+    print("\n%d passed, %d failed" % (ok, bad))
+    for f in fails:
+        print("  FAILED:", f)
+    sys.exit(1 if bad else 0)
 print("== conversions: one person can't hold every slot")
 sys.path.insert(0, SRV)
 import transcode  # noqa: E402
