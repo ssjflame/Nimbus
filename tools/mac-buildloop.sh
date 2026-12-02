@@ -40,6 +40,10 @@ tools() {
     echo "adb devices: $(adb devices 2>/dev/null | sed 1d | tr '\n' ' ')"
     echo "disk: $(df -h "$ROOT" | awk 'NR==2 {print $4 " free of " $2}')"
     echo "server-rs build folder: $(du -sh "$ROOT/server-rs/target" 2>/dev/null | awk '{print $1}')"
+    echo "python3: $(command -v python3) $(python3 --version 2>&1); newest found: $(agent_python 2>/dev/null)"
+    echo "xcodebuild: $(xcodebuild -version 2>/dev/null | head -1 || echo MISSING); xcodegen: $(command -v xcodegen || echo MISSING)"
+    echo "ffmpeg on PATH: $(command -v ffmpeg || echo none); agent-test ffmpeg: $([ -x "$ROOT/.agentwork/ffmpeg/ffmpeg" ] && echo fetched || echo 'not fetched yet')"
+    echo "agent test queue: $(ls "$ROOT/.agentwork/requests" 2>/dev/null | wc -l | tr -d ' ') waiting"
     echo "head: $(git rev-parse --short HEAD)"; } > "$LOGS/tools.txt"
 }
 # Screenshots of every display (a foldable has two: cover and inner) plus the app's own log lines and any crash.
@@ -225,7 +229,124 @@ logcat_check() {
   [ "$want" = "$(cat "$LOGS/logcat.done" 2>/dev/null)" ] && return
   echo "$want" > "$LOGS/logcat.done"; logcat_dump; status "logcat: saved"
 }
-tools; vpn_diag; status "build loop started"; LAST=""; FIRST=1; SIG="$(toolsig)"; ARC=1; SELF=$(cksum < "$0")
+# ---- Branch tests for agents ------------------------------------------------------------------------------------
+# An agent drops .agentwork/requests/<name>.req with lines   branch=<branch on origin>   suites=<names | all>
+# (optional: app=1 builds the Mac app, android=1 builds the Android app + unit tests). One request at a time, between
+# the normal builds, this checks the branch out into .agentwork/wt (never this checkout), builds server-rs --release
+# (shared target dir .agentwork/target), runs cargo test and the asked compat suites, and writes
+# .agentwork/results/<name>.txt (PASS/FAIL per step, durations, the end of each failing log; full logs in
+# .agentwork/logs/). Suites run with HOME pointed into .agentwork (each test server already gets its own data folder
+# and a high port from the harness), so nothing sees the real Nimbus data or the running app. 30 minutes per request at most; skipped under 15 GB free.
+# Nothing is ever pushed. The request file is removed once its result is written.
+AW="$ROOT/.agentwork"
+agent_python() { for p in python3.13 python3.12 python3.11 /opt/homebrew/bin/python3 /usr/local/bin/python3 python3; do
+    command -v "$p" >/dev/null 2>&1 && { command -v "$p"; return; }; done; }
+agent_clean_wt() { git worktree remove --force "${AW:?}/wt" >/dev/null 2>&1; rm -rf "${AW:?}/wt"; git worktree prune; }
+agent_step() {   # agent_step <label> <logfile> <command...>: runs it, adds a PASS/FAIL line to the result
+  local label="$1" log="$2"; shift 2; local t0=$SECONDS
+  "$@" > "$log" 2>&1; local rc=$?
+  local d=$((SECONDS - t0)); local dur="$((d / 60))m$((d % 60))s"
+  if [ $rc = 0 ]; then echo "PASS  $label  ($dur)" >> "$RES.steps"
+  else echo "FAIL  $label  ($dur, exit $rc)" >> "$RES.steps"; { echo; echo "---- $label: last 40 lines"; tail -n 40 "$log"; } >> "$RES.tails"; fi
+  return $rc
+}
+agent_job() {   # runs in its own process group (see agent_check), so the time limit can stop everything it started
+  local name="$1" branch="$2" suites="$3" app="$4" android="$5"
+  local wt="${AW:?}/wt" logs="${AW:?}/logs/$name"
+  rm -rf "${AW:?}/logs/${name:?}"; mkdir -p "$logs" "$AW/home/data" "$AW/target"
+  agent_clean_wt
+  if ! git fetch -q origin "+refs/heads/$branch:refs/remotes/origin/agent-test" 2>"$logs/fetch.log"; then
+    echo "FAIL  fetch branch $branch (does it exist on origin?)" >> "$RES.steps"; cat "$logs/fetch.log" >> "$RES.tails"; return; fi
+  git worktree add -q --detach "$wt" refs/remotes/origin/agent-test 2>"$logs/worktree.log" || { echo "FAIL  worktree" >> "$RES.steps"; return; }
+  echo "commit: $(git -C "$wt" rev-parse --short HEAD) $(git -C "$wt" log -1 --format=%s)" >> "$RES.head"
+  export CARGO_TARGET_DIR="$AW/target"
+  local tg; tg=$(du -sg "$AW/target" 2>/dev/null | awk '{print $1}')
+  if [ "${tg:-0}" -ge 12 ]; then rm -rf "${AW:?}/target"; mkdir -p "$AW/target"; fi
+  agent_step "server-rs build (release)" "$logs/build.log" bash -c "cd '$wt/server-rs' && cargo build --release --message-format=short" || return
+  agent_step "cargo test" "$logs/cargo-test.log" bash -c "cd '$wt/server-rs' && cargo test --message-format=short"
+  if [ -n "$suites" ]; then
+    local py; py=$(agent_python); mkdir -p "$AW/bin"; ln -sf "$py" "$AW/bin/python3"; ln -sf "$py" "$AW/bin/python"
+    [ "$suites" = all ] && suites=$(ls "$wt/server-rs/compat/suites" | sed 's/\.sh$//' | tr '\n' ' ')
+    local s f pip base
+    for s in $suites; do
+      f="$wt/server-rs/compat/suites/$s.sh"
+      [ -f "$f" ] || { echo "FAIL  suite $s (no such suite)" >> "$RES.steps"; continue; }
+      if grep -q '^# needs:.*ffmpeg' "$f" && [ ! -x "$AW/ffmpeg/ffmpeg" ]; then
+        bash "$wt/tools/fetch-ffmpeg.sh" mac "$AW/ffmpeg" > "$logs/ffmpeg-fetch.log" 2>&1; fi
+      pip=$(sed -n 's/^# pip: *//p' "$f" | tr '\n' ' ')
+      if [ -n "${pip// }" ]; then [ -x "$AW/venv/bin/pip" ] || "$py" -m venv "$AW/venv" > /dev/null 2>&1
+        "$AW/venv/bin/pip" install -q $pip > "$logs/pip-$s.log" 2>&1; fi
+      base=$((20000 + RANDOM % 20000))
+      agent_step "suite $s" "$logs/suite-$s.log" env HOME="$AW/home" \
+        RM_PORT=$((base + 1)) RM_TPORT=$((base + 2)) RM_TPORT2=$((base + 3)) LD_PORT=$((base + 4)) \
+        PATH="$AW/venv/bin:$AW/bin:$AW/ffmpeg:$PATH" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+        NIMBUS_SERVER_BIN="$AW/target/release/nimbus-server" NIMBUS_P2P_PROXY="$AW/target/release/nimbus-p2p-proxy" \
+        bash "$wt/server-rs/compat/run_suite.sh" "$s"
+    done
+  fi
+  if [ "$app" = 1 ]; then
+    if command -v xcodegen >/dev/null 2>&1; then
+      agent_step "Mac app (xcodegen + xcodebuild, unsigned)" "$logs/app.log" bash -c "cd '$wt/app' && xcodegen generate -q && xcodebuild -project Nimbus.xcodeproj -scheme Nimbus -configuration Debug -derivedDataPath '$AW/dd' -destination 'platform=macOS' CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build"
+    else echo "SKIP  Mac app (xcodegen isn't installed on this Mac: brew install xcodegen)" >> "$RES.steps"; fi
+  fi
+  if [ "$android" = 1 ]; then
+    [ -d "$ANDROID_HOME" ] && printf 'sdk.dir=%s\n' "$ANDROID_HOME" > "$wt/android/local.properties"
+    ( cd "$wt" && tools/fetch-p2p-libs.sh ) > "$logs/p2p-libs.log" 2>&1
+    agent_step "Android build + unit tests" "$logs/android.log" bash -c "cd '$wt/android' && ./gradlew --no-daemon --console=plain assembleDebug testDebugUnitTest"
+  fi
+}
+agent_check() {
+  mkdir -p "$AW/requests" "$AW/results" "$AW/logs"
+  local req; req=$(ls -tr "$AW/requests"/*.req 2>/dev/null | head -n 1); [ -n "$req" ] || return
+  local name; name=$(basename "$req" .req | tr -cd 'A-Za-z0-9._-'); [ -n "$name" ] || { rm -f "$req"; return; }
+  RES="$AW/results/$name.txt"; rm -f "$RES.steps" "$RES.tails" "$RES.head"
+  local branch suites app android
+  branch=$(sed -n 's/^branch= *//p' "$req" | head -n 1 | tr -cd 'A-Za-z0-9._/-')
+  suites=$(sed -n 's/^suites= *//p' "$req" | head -n 1 | tr -cd 'a-z0-9_ ')
+  app=$(sed -n 's/^app= *//p' "$req" | head -n 1 | tr -cd '01'); android=$(sed -n 's/^android= *//p' "$req" | head -n 1 | tr -cd '01')
+  if [ -z "$branch" ]; then printf 'result: FAIL\nthe request had no branch= line\n' > "$RES.tmp"; mv "$RES.tmp" "$RES"; rm -f "$req"; return; fi
+  local f; f=$(free_gb); f=${f:-0}
+  if [ "$f" -lt 15 ]; then
+    printf 'result: WAITING\nbranch: %s\nonly %s GB free on this Mac (need 15 GB); the request stays queued and runs once there is room.\n' "$branch" "$f" > "$RES.tmp"; mv "$RES.tmp" "$RES"
+    return
+  fi
+  local tries; tries=$(sed -n 's/^tries=//p' "$AW/running" 2>/dev/null)
+  printf 'name=%s\ntries=%s\n' "$name" "$(( ${tries:-0} + 1 ))" > "$AW/running"
+  status "agent test $name: branch $branch, suites '${suites:-none}'$([ "$app" = 1 ] && echo ', Mac app')$([ "$android" = 1 ] && echo ', Android')"
+  local t0=$SECONDS
+  # job control on just for this launch: the job gets its own process group, so the time limit can stop the
+  # servers, cargo and gradle it started
+  set -m; agent_job "$name" "$branch" "$suites" "$app" "$android" &
+  local jp=$! timedout=0; set +m
+  while kill -0 "$jp" 2>/dev/null; do
+    if [ $((SECONDS - t0)) -ge 1800 ]; then timedout=1; kill -TERM -- "-$jp" "$jp" 2>/dev/null; sleep 5; kill -KILL -- "-$jp" "$jp" 2>/dev/null; break; fi
+    sleep 5
+  done
+  wait "$jp" 2>/dev/null
+  pkill -f "$AW/target/" 2>/dev/null; pkill -f "$AW/wt/" 2>/dev/null
+  local d=$((SECONDS - t0)) verdict=PASS
+  grep -q '^FAIL' "$RES.steps" 2>/dev/null && verdict=FAIL
+  [ -s "$RES.steps" ] || verdict=FAIL
+  [ $timedout = 1 ] && verdict=TIMEOUT
+  { echo "result: $verdict"; echo "branch: $branch"; cat "$RES.head" 2>/dev/null
+    echo "ran: $(date '+%Y-%m-%d %H:%M:%S') on the build Mac ($(uname -m)), took $((d / 60))m$((d % 60))s"
+    [ $timedout = 1 ] && echo "stopped at the 30-minute limit"
+    echo; cat "$RES.steps" 2>/dev/null; cat "$RES.tails" 2>/dev/null
+    echo; echo "full logs: .agentwork/logs/$name/"; } > "$RES.tmp"
+  mv "$RES.tmp" "$RES"; rm -f "$RES.steps" "$RES.tails" "$RES.head" "$req" "$AW/running"
+  agent_clean_wt; rm -rf "${AW:?}/home"
+  status "agent test $name: $verdict ($((d / 60))m$((d % 60))s)"
+}
+agent_recover() {   # the loop restarted mid-request (Terminal closed, Mac slept): run it again once, then give up
+  [ -f "$AW/running" ] || return
+  local name tries; name=$(sed -n 's/^name=//p' "$AW/running"); tries=$(sed -n 's/^tries=//p' "$AW/running")
+  pkill -f "$AW/target/" 2>/dev/null; agent_clean_wt
+  if [ "${tries:-0}" -ge 2 ] && [ -n "$name" ]; then
+    printf 'result: FAIL\nthe build loop was restarted twice while this ran; not tried again\n' > "$AW/results/$name.txt"
+    rm -f "$AW/requests/$name.req" "$AW/running"; status "agent test $name: given up after 2 interrupted tries"
+  else status "agent test ${name:-?}: interrupted by a restart, will run again"; fi
+}
+tools; vpn_diag; status "build loop started"; agent_recover; LAST=""; FIRST=1; SIG="$(toolsig)"; ARC=1; SELF=$(cksum < "$0")
 while true; do
   git fetch -q origin main 2>/dev/null
   NEW=$(git rev-parse origin/main 2>/dev/null)
@@ -251,5 +372,6 @@ while true; do
   vpn_check
   logcat_check
   shadow_check
+  agent_check
   sleep 20
 done
