@@ -179,7 +179,7 @@ class TourActivity : ComponentActivity() {
                 qualityId = "auto"; playingHeight = 720; currentPath = "a.mkv"; sheet = "more"
                 versions = listOf(VideoVersion("4K · This Mac", "a.mkv", true), VideoVersion("1080p · Living-room NAS", "b.mkv", true))
             }, noActions) }
-            "player_converting" -> FakeVideo { PlayerOverlay(playerState().apply { qualityId = "1080p" }, noActions) }
+            "player_converting" -> FakeVideo { PlayerOverlay(playerState().apply { qualityId = "1080p"; converting = true }, noActions) }
             "find" -> Find(prowlarr())
             "find_save" -> Find(prowlarr().apply { picking = results?.get(0); phoneVpn = false })
             "find_save_many" -> Find(prowlarr().apply {

@@ -108,6 +108,7 @@ class PlayerUiState {
     var qualities by mutableStateOf<List<app.nimbus.android.data.QualityOption>>(emptyList())
     var switching by mutableStateOf(false)    // waiting for the server to start a converted stream
     var sourceHeight by mutableStateOf(0)     // the file's own height (from /api/stream/qualities), 0 = unknown
+    var converting by mutableStateOf(false)   // a converted stream that hasn't shown its first picture yet
     var playingHeight by mutableStateOf(0)    // what is on screen now (Auto changes it as it goes)
     var versions by mutableStateOf<List<app.nimbus.android.data.VideoVersion>>(emptyList())
     var isShow by mutableStateOf(false)
@@ -151,9 +152,10 @@ internal fun resLabel(h: Int): String = when { h >= 1800 -> "4K"; h >= 1000 -> "
 internal fun qualityBadge(ui: PlayerUiState): String = when {
     ui.local -> "Downloaded"
     ui.qualityId == "original" -> resLabel(ui.sourceHeight).ifEmpty { resLabel(ui.playingHeight) }.ifEmpty { "Original" }
-    ui.qualityId == "auto" -> "Auto" + resLabel(ui.playingHeight).let { if (it.isEmpty()) "" else " · $it" }
+    ui.qualityId == "auto" -> "Auto" + resLabel(ui.playingHeight).let { if (it.isEmpty()) "" else " · $it" } + if (ui.converting || ui.switching) " (converting)" else ""
     ui.qualityId == "highest" -> "Highest" + resLabel(ui.playingHeight).let { if (it.isEmpty()) "" else " · $it" }
-    else -> (ui.qualities.firstOrNull { it.id == ui.qualityId }?.label?.takeIf { it.isNotBlank() } ?: if (ui.qualityId == "saver") "Data saver" else ui.qualityId) + " (converting)"
+    else -> (ui.qualities.firstOrNull { it.id == ui.qualityId }?.label?.takeIf { it.isNotBlank() } ?: if (ui.qualityId == "saver") "Data saver" else ui.qualityId) +
+        if (ui.converting || ui.switching) " (converting)" else ""
 }
 
 internal fun clock(s: Double): String {

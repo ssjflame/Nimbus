@@ -70,6 +70,18 @@ class PlayerActivity : ComponentActivity() {
     private var stallStart = 0L
     private val stalls = ArrayDeque<Long>()
     private var wasPlaying = false
+    // converted streams: Nimbus picks the step itself (ExoPlayer's own guess reads the server's converting time as a slow
+    // network and keeps jumping between steps, each jump starting a new conversion). Down on a stall, up when well ahead.
+    private var autoStep = 0                 // height pinned while Auto plays the ladder
+    private var stepChangedAt = 0L
+    private var noUpUntil = 0L
+    private var aheadSince = 0L
+    private var convStall = 0L
+    // a converted stream that hasn't shown a picture yet: lower first, then say so (never a spinner forever)
+    private var convLoadedAt = 0L
+    private var convLowered = false
+    private var convWarned = false
+    private var convertedForFormat = false   // converting because this device can't play the file (Original won't help)
     // converted streams: sound track / picture subtitle chosen from the server's lists (null = the server's choice / none)
     private var serverAudio: List<app.nimbus.android.data.ServerTrack> = emptyList()
     private var serverPics: List<app.nimbus.android.data.ServerTrack> = emptyList()
@@ -288,10 +300,12 @@ class PlayerActivity : ComponentActivity() {
         val pos = engine.positionMs / 1000.0
         ui.position = pos
         engine.videoHeight.takeIf { it > 0 }?.let { if (it != ui.playingHeight) ui.playingHeight = it }
+        if (ui.converting && engine.isPlaying) ui.converting = false
         ui.buffered = engine.bufferedMs / 1000.0
         ui.duration = (engine.durationMs / 1000.0).takeIf { it > 0 } ?: knownDuration
         ui.playing = engine.isPlaying; ui.buffering = engine.isBuffering || ui.switching; ui.hasNext = queue.isNotEmpty()
         watchStalls()
+        watchConverted()
         val dur = ui.duration
         // the server may still be working the markers out (or the first ask failed): ask again every 5 s while playing,
         // and once more near the end when the credits are still unknown
@@ -401,7 +415,7 @@ class PlayerActivity : ComponentActivity() {
     private fun changeQuality(id: String, announce: Boolean = true, reload: Boolean = false) {
         val app = application as NimbusApp
         val api = app.api ?: return
-        if (id != "original" && adaptiveLoaded && !reload) { ui.qualityId = id; engine.setVideoStep(stepFor(id)); return }
+        if (id != "original" && adaptiveLoaded && !reload) { ui.qualityId = id; pinStep(if (id == "auto") autoStep.takeIf { it > 0 } ?: startStep() else stepFor(id)); return }
         if (id == "auto" && autoDirect && !reload) return       // already Auto (the untouched file, ladder if it stalls)
         autoDirect = false
         val path = videoPath
@@ -411,20 +425,104 @@ class PlayerActivity : ComponentActivity() {
         loadJob?.cancel()
         loadJob = lifecycleScope.launch {
             try {
-                val r = api.streamStart(path, if (id == "original") "original" else "auto", at, clientId(),
+                // a server without the Auto ladder (older Nimbus) converts one fixed quality: ask for that quality itself
+                val ask = if (id == "original") "original" else if (serverLadder == false) oldServerQuality(id) else "auto"
+                val r = api.streamStart(path, ask, at, clientId(),
                     direct = if (id == "original") null else false, audio = chosenAudio, burn = chosenBurn)
                 if (videoPath != path) return@launch
-                hlsSession = r.session; adaptiveLoaded = !r.direct; if (r.renditions.isNotEmpty()) ladder = r.renditions
-                if (!r.direct) { serverAudio = r.audioTracks; serverPics = r.pictureSubs }
-                r.duration?.takeIf { it > 0 }?.let { knownDuration = it }
-                engine.load(if (r.direct) api.mediaUrl(path, app.session.current.token) else r.url, (at * 1000).toLong(), sideSubs)
-                if (!r.direct) engine.setVideoStep(stepFor(id))
+                if (r.direct) {
+                    hlsSession = r.session; adaptiveLoaded = false
+                    engine.load(api.mediaUrl(path, app.session.current.token), (at * 1000).toLong(), sideSubs)
+                } else if (!hasLadder(r) && id != "auto" && ask == "auto") {
+                    val fixed = api.streamStart(path, oldServerQuality(id), at, clientId(), audio = chosenAudio, burn = chosenBurn)
+                    if (videoPath != path) return@launch
+                    playConverted(fixed, id, (at * 1000).toLong())
+                } else playConverted(r, id, (at * 1000).toLong())
                 if (announce) streamRetries = 0
             } catch (e: Exception) {
                 if (videoPath == path) { ui.qualityId = before; if (announce) Toast.makeText(this@PlayerActivity, e.message ?: "Couldn't change the quality", Toast.LENGTH_LONG).show() }
             } finally { ui.switching = false }
         }
     }
+
+    private var serverLadder: Boolean? = null      // null = not known yet; false = an older server that converts one fixed quality
+
+    private fun hasLadder(r: app.nimbus.android.data.StreamStart): Boolean =
+        (r.adaptive && r.renditions.size > 1).also { if (!r.direct) serverLadder = it }
+
+    /** Quality ids an older server (no ladder, no "highest") understands. */
+    private fun oldServerQuality(id: String): String = when (id) { "highest" -> "2160p"; "datasaver" -> "saver"; else -> id }
+
+    /** Starts playing a converted stream: the ladder pinned to one step (Nimbus moves it), or an older server's one quality. */
+    private fun playConverted(r: app.nimbus.android.data.StreamStart, id: String, atMs: Long) {
+        hlsSession = r.session
+        adaptiveLoaded = hasLadder(r)
+        ladder = if (adaptiveLoaded) r.renditions else emptyList()
+        serverAudio = r.audioTracks; serverPics = r.pictureSubs
+        r.duration?.takeIf { it > 0 }?.let { knownDuration = it }
+        ui.qualityId = id
+        engine.load(r.url, atMs, sideSubs)
+        ui.converting = true
+        convLoadedAt = android.os.SystemClock.elapsedRealtime(); convLowered = false; convWarned = false; convStall = 0L; aheadSince = 0L
+        if (adaptiveLoaded) {
+            autoStep = startStep()
+            pinStep(if (id == "auto") autoStep else stepFor(id))
+        }
+    }
+
+    /** Biggest step worth sending to this screen: no 4K on a phone. */
+    private fun screenCap(): Int {
+        val dm = resources.displayMetrics
+        val long = maxOf(dm.widthPixels, dm.heightPixels)
+        return when { isTv() -> 2160; long >= 2800 -> 1440; else -> 1080 }
+    }
+    private fun heights(): List<Int> = ladder.map { it.height }.filter { it > 0 }.distinct().sorted()
+    /** Where Auto starts: 720p (or the nearest step at or below it), so the first picture comes quickly. */
+    private fun startStep(): Int { val h = heights(); return h.lastOrNull { it <= 720 } ?: h.firstOrNull() ?: 0 }
+    private fun pinStep(h: Int?) { engine.setVideoStep(h); stepChangedAt = android.os.SystemClock.elapsedRealtime(); aheadSince = 0L }
+
+    /**
+     * Auto on the ladder: one step down after a stall longer than 1.5 s (no going back up for a minute), one step up after
+     * 20 s with more than 30 s loaded ahead, never above the screen or the source. Also makes sure a converted stream that
+     * shows nothing doesn't spin forever: a lower step after 15 s, then a message (and the original file when that can help).
+     */
+    private fun watchConverted() {
+        if (hlsSession == null) { ui.converting = false; return }
+        if (ui.switching) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val started = engine.isPlaying || engine.positionMs > 0 && engine.videoHeight > 0 && !engine.isBuffering
+        if (convLoadedAt > 0 && !started && engine.isBuffering) {
+            val waited = now - convLoadedAt
+            if (waited > 15_000 && !convLowered && adaptiveLoaded && heights().size > 1) {
+                convLowered = true; autoStep = heights().first(); pinStep(autoStep)
+                Toast.makeText(this, "Converting is slow: trying a lower quality", Toast.LENGTH_SHORT).show()
+            } else if (waited > 35_000 && !convWarned) {
+                convWarned = true
+                if (!convertedForFormat && app().downloads.localFile(videoPath) == null) {
+                    Toast.makeText(this, "The server couldn't convert this in time: playing the original file", Toast.LENGTH_LONG).show()
+                    changeQuality("original", announce = false)
+                } else Toast.makeText(this, "The server is still converting. Is it busy, or asleep?", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        if (started) { convLoadedAt = 0L; ui.converting = false }
+        if (!adaptiveLoaded || ui.qualityId != "auto") return
+        val h = heights(); if (h.size < 2) return
+        val i = h.indexOfFirst { it >= autoStep }.let { if (it < 0) h.size - 1 else it }
+        if (engine.isBuffering && wasPlaying && now - lastSeek > 3000 && now - stepChangedAt > 4000) {
+            if (convStall == 0L) convStall = now
+            if (now - convStall > 1500 && i > 0) { convStall = 0L; autoStep = h[i - 1]; noUpUntil = now + 60_000; pinStep(autoStep) }
+            return
+        }
+        convStall = 0L
+        val ahead = engine.bufferedMs - engine.positionMs
+        val cap = minOf(screenCap(), ui.sourceHeight.takeIf { it > 0 } ?: Int.MAX_VALUE)
+        if (engine.isPlaying && ahead > 30_000 && now > noUpUntil && i < h.size - 1 && h[i + 1] <= maxOf(cap, h.first())) {
+            if (aheadSince == 0L) aheadSince = now
+            if (now - aheadSince > 20_000) { autoStep = h[i + 1]; pinStep(autoStep) }
+        } else aheadSince = 0L
+    }
+    private fun app() = application as NimbusApp
 
     /** Settings → Streaming quality. Older installs kept "Quality away from home" under `quality`; a fixed pick there carries over. */
     private fun streamingDefault(app: NimbusApp): String {
@@ -440,7 +538,7 @@ class PlayerActivity : ComponentActivity() {
         val app = application as NimbusApp
         val api = app.api ?: return
         videoPath = path; ended = false; intro = null; recap = null; credits = null; markersPending = false; markersLate = false; hlsSession = null; adaptiveLoaded = false; ladder = emptyList(); knownDuration = 0.0; skippedIntro = false; streamRetries = 0
-        autoDirect = false; wasPlaying = false; stalls.clear(); stallStart = 0L; serverAudio = emptyList(); serverPics = emptyList(); chosenAudio = null; chosenBurn = null
+        autoDirect = false; wasPlaying = false; stalls.clear(); stallStart = 0L; convertedForFormat = false; convLoadedAt = 0L; autoStep = 0; serverAudio = emptyList(); serverPics = emptyList(); chosenAudio = null; chosenBurn = null
         loadJob?.cancel()
         loadMarkers(path)       // asked for straight away, alongside the stream itself, so Skip intro is ready at second 0
         ui.qualityId = "original"; ui.qualities = emptyList(); ui.sourceHeight = 0; ui.playingHeight = 0; ui.local = app.downloads.localFile(path) != null
@@ -464,7 +562,7 @@ class PlayerActivity : ComponentActivity() {
         } else {
             ui.switching = true
             if (wanted != "original") ui.qualityId = wanted
-            loadJob = lifecycleScope.launch {
+            loadJob = lifecycleScope.launch { try {
                 // subtitle files next to the video have to be known before loading; don't hold playback up for a slow answer
                 sideSubs = kotlinx.coroutines.withTimeoutOrNull(1500) { try { api.subtitleFiles(path) } catch (e: Exception) { emptyList() } }?.map { (u, label, lang) -> SideSub(u, label, lang) } ?: emptyList()
                 // Auto says "this phone can play the file": at home the server may send it untouched, and we move to the ladder on stalls
@@ -476,13 +574,14 @@ class PlayerActivity : ComponentActivity() {
                     ui.qualityId = if (autoDirect) "auto" else "original"
                     engine.load(api.mediaUrl(path, app.session.current.token), startMs, sideSubs)
                 }
-                else {
-                    hlsSession = r.session; adaptiveLoaded = true; ladder = r.renditions; ui.qualityId = wanted
-                    serverAudio = r.audioTracks; serverPics = r.pictureSubs
-                    r.duration?.takeIf { it > 0 }?.let { knownDuration = it }
-                    engine.load(r.url, startMs, sideSubs); engine.setVideoStep(stepFor(wanted))
+                else if (!hasLadder(r) && wanted != "auto" && wanted != r.quality) {
+                    // an older server (no Auto ladder): it converts one fixed quality, so ask for the one Settings picked
+                    val fixed = try { api.streamStart(path, oldServerQuality(wanted), startMs / 1000.0, clientId()) } catch (e: Exception) { r }
+                    if (videoPath != path) return@launch
+                    playConverted(fixed, wanted, startMs)
                 }
-            }
+                else playConverted(r, wanted, startMs)
+            } finally { if (videoPath == path) ui.switching = false } }
         }
         if (local == null && onPhone == null) lifecycleScope.launch {
             val (height, opts) = try { api.qualityInfo(path) } catch (e: Exception) { 0 to emptyList() }
@@ -495,6 +594,7 @@ class PlayerActivity : ComponentActivity() {
         val app = application as NimbusApp
         if (hlsSession != null || app.downloads.localFile(videoPath) != null || app.session.current.standalone) return false      // already converted, or an offline file
         // the server's Auto ladder: steps this device can decode, switching by itself to avoid buffering
+        convertedForFormat = true
         changeQuality("auto", announce = false, reload = autoDirect)      // Auto that was playing the file untouched: onto the ladder now
         return true
     }
