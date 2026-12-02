@@ -109,13 +109,14 @@ ROUTES = [
  (G, "/api/profiles/attach", None, "user"), (G, "/api/devices?all=1", None, "admin"),
  (P, "/api/awake/settings", {}, "local"), (P, "/api/awake/release", {}, "local"), (P, "/api/vpn/settings", {}, "local"), (P, "/api/vpn/connect", {}, "local"), (P, "/api/vpn/qbt/bind", {}, "local"),
  (P, "/api/vpn/open", {}, "local"), (G, "/api/p2p/status", None, "admin"), (P, "/api/p2p/settings", {}, "admin"),
+ (G, "/api/keys", None, "owner"), (P, "/api/keys/share", {}, "owner"),   # API keys for devices: the owner's by default (keyshare suite has the rest)
  (P, "/api/remote/test", {}, "local"), (P, "/api/reveal", {"path": "x"}, "local"), (P, "/api/remote/settings", {}, "local"),
 ]
 # who may do what
 # who may do what: three roles; a member holds only what was granted (perm2, ACCOUNTS_API.md "UPDATE 21:30")
 G5 = ("download", "upload", "editLibrary", "approveRequests", "convert")
 ALL = {"user", "delete", "admin", "anygrant", "approve+download"} | set(G5)
-CAN = {"owner": ALL, "admin": ALL, "member": {"user"}, "member-all": {"user", "anygrant", "approve+download"} | set(G5)}
+CAN = {"owner": ALL | {"owner"}, "admin": ALL, "member": {"user"}, "member-all": {"user", "anygrant", "approve+download"} | set(G5)}
 for _g in G5:
     CAN["member-" + _g] = {"user", "anygrant", _g}
 
@@ -219,7 +220,7 @@ def main():
         st, j = req(P, "/api/state?p=" + pids["member"] + "&t=" + toks["member"], {}, headers=LAN)
         ok("?t= is not accepted on POST", st == 401, st)
         print("== this computer (acts as the owner) - last, it changes settings")
-        check("local", None, None, ALL | {"local"}, 403, p_local)
+        check("local", None, None, ALL | {"local", "owner"}, 403, p_local)
         for meth, path, body, level in ROUTES:
             if level == "local":
                 st, j = req(meth, path, body, token=toks["owner"], headers=LAN)
