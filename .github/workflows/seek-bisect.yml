@@ -14,6 +14,14 @@ on:
         description: "Launches per server"
         type: string
         default: "3"
+      lib:
+        description: "Library size (titles)"
+        type: string
+        default: "60"
+      flow:
+        description: "short = play then seek; full = Home cold/warm/reload first, as compare.py does"
+        type: string
+        default: "short"
 
 concurrency:
   group: seek-bisect-${{ github.run_id }}
@@ -70,6 +78,8 @@ jobs:
         shell: bash
         env:
           SEEK_ROUNDS: ${{ inputs.rounds }}
+          SEEK_LIB: ${{ inputs.lib }}
+          SEEK_FLOW: ${{ inputs.flow }}
           BENCH_PY: ${{ steps.py39.outputs.python-path }}
         run: |
           args=""
