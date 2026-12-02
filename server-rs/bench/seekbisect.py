@@ -100,13 +100,29 @@ def run(label, cfg, binpath, lib):
         p, _ = C.launch(cfg, app, lib)
         try:
             B.req(C.PORTS[cfg], "GET", "/api/library", timeout=300); C.settle_lib(cfg, 60)
-            tid = E.title_id(C.PORTS[cfg], C.CLIPS["direct"][0][:-7])
-            res.append(asyncio.run(one_round(C.PORTS[cfg], tid)))
+            if FLOW == "compare":   # exactly compare.py's e2e browser round (Home x3, a title, Films, then each clip)
+                ids = {}
+                for k, (name, _) in C.CLIPS.items():
+                    try: ids[k] = E.title_id(C.PORTS[cfg], name[:-7])
+                    except Exception: ids[k] = None
+                R = C.Res()
+                asyncio.run(C.browser_round(cfg, C.PORTS[cfg], ids, R, LIB))
+                d = R.d.get(cfg, {})
+                g = lambda k: (d.get("%s@%d" % (k, LIB)) or [None])[0]
+                res.append({"play": g("play_direct_ms"), "seeks": [{"to": 30, "ms": g("seek_direct_ms")}],
+                            "remux": [g("play_remux_ms"), g("seek_remux_ms")], "convert": [g("play_convert_ms"), g("seek_convert_ms")],
+                            "errors": d.get("errors"), "net": []})
+            else:
+                tid = E.title_id(C.PORTS[cfg], C.CLIPS["direct"][0][:-7])
+                res.append(asyncio.run(one_round(C.PORTS[cfg], tid)))
         except Exception as e:
             print("   !! %s round %d: %r" % (label, rnd, e), flush=True)
         finally:
             B.stop(p)
-            try: print("---- server log tail (%s)\n%s" % (label, (app / "server.log").read_text(errors="replace")[-3000:]), flush=True)
+            try:
+                lines = (app / "server.log").read_text(errors="replace").splitlines()
+                keep = [l for l in lines if "/api/stream" in l or "/api/play" in l or "/media/" in l or "[slow]" in l or "[stuck]" in l]
+                print("---- server log (%s): %d lines, %d about play/stream/slow\n%s" % (label, len(lines), len(keep), "\n".join(keep[-80:])), flush=True)
             except Exception: pass
     seeks = [s["ms"] for r in res for s in r["seeks"] if s["ms"] is not None]
     fails = sum(1 for r in res for s in r["seeks"] if s["ms"] is None)
