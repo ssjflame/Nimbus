@@ -107,19 +107,31 @@ def launch(kind, app, library):
 
 
 def rss_mb(p):
-    """Resident memory of the server process and its children (ffmpeg excluded: none is running when this is read)."""
+    """Resident memory of the server process and its children (ffmpeg excluded: none is running when this is read).
+    Linux reads /proc; macOS (no /proc) asks ps, whose rss column is in KB on both."""
     total = 0
     pids = [p.pid]
     try:
-        out = subprocess.run(["ps", "-o", "pid=", "--ppid", str(p.pid)], capture_output=True, text=True).stdout.split()
+        if sys.platform == "darwin":
+            out = subprocess.run(["pgrep", "-P", str(p.pid)], capture_output=True, text=True).stdout.split()
+        else:
+            out = subprocess.run(["ps", "-o", "pid=", "--ppid", str(p.pid)], capture_output=True, text=True).stdout.split()
         pids += [int(x) for x in out]
     except Exception:
         pass
+    if sys.platform == "darwin":
+        for pid in pids:
+            try:
+                total += int(subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip() or 0)
+            except Exception:
+                pass
+        return total / 1024.0
     for pid in pids:
         try:
             for line in open("/proc/%d/status" % pid):
                 if line.startswith("VmRSS:"):
                     total += int(line.split()[1])
+                    break
         except Exception:
             pass
     return total / 1024.0
@@ -251,7 +263,7 @@ def bench_server(kind, libs, R):
         req(port, "POST", "/api/state?p=" + pid, {"progress": {"movies/W%d/w.mkv" % (i % 50): {"t": i, "d": 6000, "at": now + i, "title": "movies/W"}}})
     res["state_write_ms"] = stat(timed(write, 40 if QUICK else 200))
     st, j = req(port, "GET", "/api/sync?p=" + pid); cursor = j.get("cursor")
-    total = 4000 if QUICK else 20000
+    total = 4000 if QUICK else int(os.environ.get("BENCH_SYNC") or 20000)
     push = []
     for b in range(0, total, 4000):
         ch = [{"id": "b%d" % i, "k": "rating/tmdb:movie:%d" % i, "v": (i % 10) + 1, "t": now + i} for i in range(b, b + 4000)]
