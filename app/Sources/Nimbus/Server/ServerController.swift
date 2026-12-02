@@ -2,7 +2,7 @@ import Foundation
 import Darwin
 import CryptoKit
 
-/// Starts / watches / stops `python3 server.py` from the Nimbus folder.
+/// Starts / watches / stops this Mac's Nimbus server: the Rust core (nimbus-server), or `python3 server.py` as the fallback.
 /// If a Nimbus is already running (e.g. from Terminal) it simply uses that one instead.
 final class ServerController: @unchecked Sendable {
     enum State: Equatable {
@@ -37,6 +37,9 @@ final class ServerController: @unchecked Sendable {
     /// Called on the main thread when the Rust core gave up and Python took over.
     var onCoreFallback: ((String) -> Void)?
     private var rustAnswered = false
+    /// Why Python is running although Rust was wanted (nil = no fallback). Passed to server.py as NIMBUS_CORE_FALLBACK,
+    /// so /api/status and Settings → About say so on every device.
+    private var fallbackReason: String?
     private var rustCrashes = 0
     private var abandoned = Set<ObjectIdentifier>()        // processes we gave up on: their exit changes nothing
 
@@ -185,6 +188,7 @@ final class ServerController: @unchecked Sendable {
         var env = Shell.environment
         if let drive = driveLibraryPath { env["NIMBUS_DRIVE_PATH"] = drive }
         for (k, v) in extraEnvironment { env[k] = v }
+        if let why = fallbackReason { env["NIMBUS_CORE_FALLBACK"] = why }
         // The server quits by itself if this app disappears without stopping it (crash, force quit), so it can
         // never be left running an old version after an update.
         env["NIMBUS_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
@@ -287,9 +291,21 @@ final class ServerController: @unchecked Sendable {
     private func fallBack(_ reason: String) {
         log("Falling back to the Python core: \(reason).")
         core = .python
+        fallbackReason = reason
+        Self.recordFallback(reason, dataDir: dataDir ?? folder.appendingPathComponent("data"))
         let cb = onCoreFallback
         DispatchQueue.main.async { cb?(reason) }
         launch()
+    }
+
+    /// Every fallback is kept (newest last, capped) in data/core-fallback.log, so a report can say what happened.
+    static func recordFallback(_ reason: String, dataDir: URL) {
+        let url = dataDir.appendingPathComponent("core-fallback.log")
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        var lines = ((try? String(contentsOf: url, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        lines.append("\(stamp) \(reason)")
+        try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try? (lines.suffix(50).joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
     /// Runs `p` with its output going to the server log. false if it couldn't be started.

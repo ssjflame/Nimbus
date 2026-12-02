@@ -65,6 +65,11 @@ BRAND = "Nimbus"  # <- rename the site here (and BRAND at the top of static/app.
 APP_VERSION = 12  # bump with static/app.js APP_VERSION so the page can spot an outdated server
 
 
+# Why this (Python) server is running although the app wanted the Rust core: the Mac / desktop app passes the reason.
+# One short plain line, shown in Settings -> About on every device; never a path or an address.
+CORE_FALLBACK = re.sub(r"[^\w .,:;()'-]", "", os.environ.get("NIMBUS_CORE_FALLBACK", ""))[:160].strip()
+
+
 def release_name():
     """The release this server shipped in ("0.2.4"); "dev" for a checkout. NIMBUS_RELEASE, else static/release.txt
     (written by the release workflows; the Rust core reads the same file)."""
@@ -8646,6 +8651,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                        "build": nimbus_diag.build_id(),
                                        # what Settings → About shows: the release ("0.2.4", or "dev") and which core answers
                                        "release": release_name(), "server": "python",
+                                       # set by the apps when the Rust core (the default) couldn't run and Python took over
+                                       **({"fallback": CORE_FALLBACK} if CORE_FALLBACK else {}),
                                        # pictures through the local cache: on for this computer / LAN / your own tailnet,
                                        # off for public Funnel visitors (TMDB's CDN is faster for them than your upload)
                                        "imgProxy": img_cache_enabled() and not self.headers.get("Tailscale-Funnel-Request"),

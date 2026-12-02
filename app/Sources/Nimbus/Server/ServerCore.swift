@@ -1,9 +1,10 @@
 import Foundation
 
-/// Which server core runs this Mac's library: the Python server (stable) or the Rust port (preview).
+/// Which server core runs this Mac's library: the Rust core (the default) or the Python server (the fallback, kept
+/// for one more release).
 ///
 /// Chosen by, in order: the NIMBUS_CORE environment variable ("rust" / "python"), Settings → Advanced
-/// (UserDefaults "serverCore"), then the build's default (Resources/server-core-default — "rust" in Nimbus-rust.app).
+/// (UserDefaults "serverCore"), then the build's default (Resources/server-core-default if a build ships one; Rust otherwise).
 /// Rust is only used when this build carries the binary (Resources/server-rs/nimbus-server); anything that goes wrong
 /// with it falls back to Python for the rest of the session.
 enum ServerCore: String {
@@ -26,8 +27,8 @@ enum ServerCore: String {
 
     static var bundleDefault: ServerCore {
         guard let url = Bundle.main.resourceURL?.appendingPathComponent("server-core-default"),
-              let s = try? String(contentsOf: url, encoding: .utf8) else { return .python }
-        return ServerCore(rawValue: s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) ?? .python
+              let s = try? String(contentsOf: url, encoding: .utf8) else { return .rust }
+        return ServerCore(rawValue: s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) ?? .rust
     }
 
     /// The saved choice from Settings → Advanced (nil = the build's default).

@@ -1,4 +1,4 @@
-/* Server core: Python (stable) or Rust (preview).
+/* Server core: Rust (the default) or Python (the fallback, kept for one more release).
    - Settings → Advanced "Server core" card, only in the Nimbus Mac app on the Mac that runs the library. The app keeps
      `window.NimbusApp.serverCore` ({chosen, active, rustAvailable, override?, fallback?}) up to date and fires
      `nimbus:servercore`; the card posts {action: "setServerCore", core} and the app restarts the server with it.
@@ -31,7 +31,7 @@ window.NimbusCore = (() => {
         if (told.has(key)) return;
         told.add(key);
         say(info() && info().active === "rust"
-          ? "This isn't on the Rust core yet — switch back to Python in Settings → This server → Server core."
+          ? "This isn't on the Rust core yet — Python is still there for now: Settings → This server → Server core."
           : "This isn't available on this server yet.");
       }).catch(() => {});
     }).catch(() => {});
@@ -41,18 +41,18 @@ window.NimbusCore = (() => {
   /* ------------------------------------------------------------ Settings → Advanced card */
   let body = null;
   function cardHTML(c) {
-    const active = c.active === "rust" ? "Rust (preview)" : "Python (stable)";
+    const active = c.active === "rust" ? "Rust" : c.fallback ? "Python (fallback)" : "Python";
     const lock = c.override ? ` disabled` : "";
     const noRust = !c.rustAvailable;
     return `<section class="set-card core-card" id="coreSettings"><h3>Server core</h3>
-      <p class="set-sub">The engine that runs this Mac's library. Rust is faster but new; Python is the one that has run Nimbus all along.
-        If the Rust core won't start or keeps stopping, Nimbus switches back to Python by itself.</p>
-      <label class="ao-row"><input type="radio" name="nimbusCore" value="python"${c.chosen !== "rust" ? " checked" : ""}${lock}>
-        <span><b>Python (stable)</b><small>Everything works.</small></span></label>
+      <p class="set-sub">The engine that runs this Mac's library. Rust is the default: faster and lighter. Python is the older engine, kept for one
+        more release as a safety net. If the Rust core won't start or keeps stopping, Nimbus switches to Python by itself and says why.</p>
       <label class="ao-row"><input type="radio" name="nimbusCore" value="rust"${c.chosen === "rust" ? " checked" : ""}${lock}${noRust ? " disabled" : ""}>
-        <span><b>Rust (preview)</b><small>${noRust ? "Not included in this build (Apple silicon builds only)." : "A few features may say they're not on the Rust core yet."}</small></span></label>
+        <span><b>Rust</b><small>${noRust ? "Not included in this build." : "Recommended. Same library, same data, much faster."}</small></span></label>
+      <label class="ao-row"><input type="radio" name="nimbusCore" value="python"${c.chosen !== "rust" ? " checked" : ""}${lock}>
+        <span><b>Python</b><small>The older engine. Going away once Rust has proved itself.</small></span></label>
       <p class="set-sub core-now">Running now: <b>${esc(active)}</b>${c.override ? ` · set by NIMBUS_CORE=${esc(c.override)}` : ""}</p>
-      ${c.fallback ? `<p class="ao-warn">Switched back to Python: ${esc(c.fallback)}. Choose Rust again to retry.</p>` : ""}
+      ${c.fallback ? `<p class="ao-warn">Running on the Python fallback: ${esc(c.fallback)}. Choose Rust again to retry, and please <a class="link-btn" href="https://github.com/ssjflame/Nimbus/issues/new?title=${encodeURIComponent("Rust core fell back to Python: " + c.fallback)}" target="_blank" rel="noopener">tell us why</a>.</p>` : ""}
       </section>`;
   }
   function render() {
