@@ -1,0 +1,39 @@
+name: Dependency audit
+
+# Known-vulnerability check of the Rust dependencies (RustSec advisory database). Runs weekly and by hand; it is its
+# own workflow so a new advisory never blocks a build of main - it shows up here as a red run instead.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["server-rs/Cargo.lock", ".github/workflows/audit-deps.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-audit:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: server-rs (locked versions)
+        working-directory: server-rs
+        run: cargo audit
+      # p2p-client and the desktop app have no committed lock file yet: audit the versions a build would pick today.
+      - name: p2p-client (versions resolved now)
+        if: always()
+        working-directory: server-rs/p2p-client
+        run: |
+          [ -f Cargo.lock ] || cargo generate-lockfile
+          cargo audit
+      - name: Desktop app (versions resolved now)
+        if: always()
+        working-directory: desktop/src-tauri
+        run: |
+          [ -f Cargo.lock ] || cargo generate-lockfile
+          cargo audit

@@ -28,9 +28,23 @@ final class AnywhereTunnel: @unchecked Sendable {
 
     static var available: Bool { binary != nil }
 
+    /// A remote-access id as the helper may be given it: 16–128 letters and digits (iroh ids are base32 or hex).
+    static func usableId(_ id: String) -> Bool {
+        (16...128).contains(id.utf8.count) && id.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) }
+    }
+
+    /// A relay address as the helper may be given it: a plain https URL with a host (http only on this computer).
+    static func usableRelay(_ relay: String) -> Bool {
+        guard let u = URL(string: relay), let host = u.host, !host.isEmpty, u.user == nil else { return false }
+        if u.scheme == "https" { return true }
+        return u.scheme == "http" && (host == "127.0.0.1" || host == "localhost")
+    }
+
     /// The tunnel's base URL for this server, starting it when needed (or again with `fresh`). Nil when it can't.
     func open(id: String, relays: [String], fresh: Bool = false) -> URL? {
-        guard let bin = Self.binary, !id.isEmpty else { return nil }
+        // The id and relay come from a pairing link or the server's own answer: only an id made of letters and
+        // digits (never something the helper could read as an option) and only an https relay are passed on.
+        guard let bin = Self.binary, Self.usableId(id) else { return nil }
         lock.lock()
         if !fresh, serverId == id, let b = base, process?.isRunning == true { lock.unlock(); return b }
         lock.unlock()
@@ -39,7 +53,7 @@ final class AnywhereTunnel: @unchecked Sendable {
         let p = Process()
         p.executableURL = bin
         var args = [id, "--exit-on-stdin-eof"]
-        if let relay = relays.first(where: { $0.hasPrefix("http") }) { args += ["--relay", relay] }
+        if let relay = relays.first(where: { Self.usableRelay($0) }) { args += ["--relay", relay] }
         p.arguments = args
         let input = Pipe(), output = Pipe()
         p.standardInput = input
