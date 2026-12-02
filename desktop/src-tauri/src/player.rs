@@ -329,15 +329,19 @@ impl Ipc {
     fn into_events(self) -> Receiver<(String, Value)> {
         let (tx, rx) = channel();
         let mut reader = self.reader;
+        #[cfg(unix)]
+        let _ = reader.get_ref().set_read_timeout(None); // this connection only waits for events
         let _keep = self.writer;
         std::thread::spawn(move || {
             let _keep = _keep;
+            let mut buf = String::new(); // kept across timeouts: a timeout may leave half a line in it
             loop {
-                let mut buf = String::new();
                 match reader.read_line(&mut buf) {
                     Ok(0) => break,
                     Ok(_) => {
-                        if let Some((name, v)) = parse_client_message(buf.trim()) {
+                        let parsed = parse_client_message(buf.trim());
+                        buf.clear();
+                        if let Some((name, v)) = parsed {
                             if tx.send((name, v)).is_err() {
                                 break;
                             }

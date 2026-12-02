@@ -29,7 +29,8 @@
     ],
     "resources": {
       "../../server/": "server/",
-      "bin/": "bin/"
+      "bin/": "bin/",
+      "mpv/": "mpv/"
     },
     "windows": {
       "nsis": {
@@ -38,14 +39,18 @@
     },
     "linux": {
       "deb": {
-        "depends": []
+        "depends": [
+          "mpv"
+        ]
       }
     }
   },
   "plugins": {
     "deep-link": {
       "desktop": {
-        "schemes": ["nimbus"]
+        "schemes": [
+          "nimbus"
+        ]
       }
     }
   }

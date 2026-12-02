@@ -40,7 +40,7 @@ run on this computer.
 | Shell | `src-tauri/src/main.rs` | One window that loads the server's address (like the Mac app's web view), tray menu (Open, Connect to a Device…, Open at login, Check for Updates…, Quit), single instance, `nimbus://pair` links, update notice. Closing the window keeps Nimbus in the tray when the desktop has one. |
 | Server | `src-tauri/src/server.rs` | Starts the Nimbus server on `127.0.0.1:8317` (next free port if taken) and stops it on quit. **Linux:** the Python server (`../server`, bundled) when the computer has Python 3.9+, otherwise the Rust server. **Windows:** always the Rust server (`../server-rs`, built in CI and bundled as `bin/nimbus-server.exe`). `NIMBUS_DESKTOP_SERVER=rust|python` forces one. A server left over from an earlier run is stopped first (`desktop-server.pid`), so an update can never keep serving old code. |
 | Bridge | `src-tauri/js/init.js`, `bridge()` in `main.rs` | Gives the page `window.NimbusApp` and `window.webkit.messageHandlers.nimbus.postMessage(obj)` exactly as `app/BRIDGE.md` describes, so the web UI's Mac-app code paths work unchanged. Messages are only accepted from this computer's server or the server the app is connected to; `src/rules.rs` holds the checks (web links are http/https only, magnet links must be real magnets, addresses must be trusted). `js/shim.js` is the Mac app's player shim, copied. |
-| Player | `src-tauri/src/player.rs` | Starts mpv in a borderless window over the Nimbus window and talks to it over its JSON IPC (unix socket / named pipe): resume position, subtitles with their timing offset, progress back to the page every 5 s, next episode when one ends, Esc or q to close. In client mode the sign-in token is sent to mpv over that private channel, never on a command line. |
+| Player | `src-tauri/src/player.rs`, `src-tauri/mpv/` | mpv in a borderless window over the Nimbus window, started idle with `--config-dir=mpv/` (the user's own mpv config is never read) and driven over its JSON IPC (unix socket / named pipe; two connections: commands, and the script's events). Controls are [uosc](https://github.com/tomasklaen/uosc) (LGPL-2.1, fetched by `tools/fetch-uosc.sh` in CI); `mpv/scripts/nimbus.lua` adds the Nimbus parts: Quality menu (Auto / Highest / steps / Data saver / Original file + Upscaling), Auto quality on the server's adaptive ladder (a step change is an mpv `vid` switch — no reload, no pause), Auto at home playing the file and moving to the ladder after stalls, Skip intro / Skip recap / Next episode buttons (server markers, 250 ms clock), Episodes menu, the Nimbus subtitle style (File's own / Nimbus, Move up / down), upscaling presets (`mpv/shaders/presets.json`, live). Control bar right side: Quality, subtitles/audio, Episodes, Next episode (last). Esc closes. If mpv can't play the video, the web player opens instead. Tested in CI with a real mpv (`tests/mpv_script_test.py`). |
 
 ### Which server am I running?
 
@@ -64,12 +64,13 @@ normal web sign-in; the token stays in the web view's cookie store. Works with n
   server. Nothing has been clicked.
 - **Windows needs the Rust server to build on Windows.** If it does not, the workflow says so and the Windows app
   ships without a local library (it can still connect to another device).
-- **mpv is a separate window, not embedded.** It sits over the Nimbus window with mpv's own on-screen controls.
-  No Nimbus player panel: no Episodes panel, Quality menu, audio-language memory, skip-intro button or black-bar
-  handling. Tracks and subtitles are switched with mpv's own keys/menu. Without mpv the web player is used
-  (convert-on-the-fly needs a browser engine that plays HLS; WebKitGTK does with GStreamer, WebView2 does not).
-  The next step is libmpv rendered into a child window of the Tauri window (`libmpv2` crate + the window's raw
-  handle, `wid` embedding), driven by the same panel the Mac app has.
+- **mpv is its own window over the Nimbus window, not drawn inside it.** It opens at the Nimbus window's size and
+  position (full screen when Nimbus is), with uosc's controls and nimbus.lua's menus, so it looks like part of the
+  app, but moving the Nimbus window doesn't move the player. Rendering into the Tauri window itself (libmpv render
+  API under a transparent webview) is the next step; it needs real Windows / Linux machines to get right.
+- **Linux AppImage doesn't bundle mpv**: the `.deb` depends on `mpv`; the AppImage uses the system's mpv
+  (`sudo apt install mpv` / your distribution's package). Without mpv the web player is used.
+- **Black-bar handling and audio-language memory** from the Mac player aren't ported to nimbus.lua yet.
 - **mpv on Windows is bundled from the Chocolatey package at build time and is not pinned to a checksum** (the
   build records the SHA-256 in `bin/mpv/README.txt`). Pin a specific official build before calling this stable.
   On Linux mpv is not bundled, not even in the AppImage.
