@@ -87,6 +87,12 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     var find by remember(t0.id) { mutableStateOf(false) }
     var manage by remember(t0.id) { mutableStateOf(false) }                            // Manage: fix match, edit, episodes, shrink, delete (LibraryManage.kt)
     val libPerms = rememberLibPerms()
+    // linked devices: the same film on several devices ("versions"), which one plays, and hiding a linked title
+    val versions = remember(t.id, t.versions) { if (t.isShow) emptyList() else t.versions.filter { it.online } }
+    var chosen by remember(t.id) { mutableStateOf(versions.firstOrNull { it.selected }?.videoPath) }
+    var playFrom by remember(t.id) { mutableStateOf<String?>(null) }      // "play" (play straight away) or "pick" (which copy Play uses)
+    var hideAsk by remember(t.id) { mutableStateOf(false) }
+    var hideError by remember(t.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(t0.id) { canFind = try { api?.prowlarrAccess()?.let { it.allowed && it.configured } ?: false } catch (e: Exception) { false } }
     val scope = rememberCoroutineScope()
     fun sendRequest(targets: List<String>?) = scope.launch {
@@ -129,7 +135,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
         when { d == null -> "Download"; d.done -> "Downloaded"; d.error != null -> "Retry download"; d.total > 0 -> "Downloading ${(d.fraction * 100).toInt()}%"; else -> "Starting…" }
     }
     val next = if (t.isShow) nextEpisode(app, t) else null
-    val playable = if (t.isShow) next?.videoPath else t.videoPath
+    val playable = if (t.isShow) next?.videoPath else (chosen?.takeIf { c -> versions.any { it.videoPath == c } } ?: t.videoPath)
     val description = t.description.ifBlank { extra?.s("description") ?: t0.description }
     val logo = t0.logo ?: extra?.s("logo")
     val age = t.ageRating ?: extra?.s("ageRating")
@@ -159,6 +165,19 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 (if (t.isShow) t.episodes.map { it.season }.filter { it > 0 }.distinct().size.takeIf { it > 0 }?.let { "$it season${if (it == 1) "" else "s"}" } else runtime)?.let { Text(it, color = Nimbus.Dim, fontSize = 14.sp) }
                 t.rating?.takeIf { it > 0 }?.let { Text("★ ${"%.1f".format(it)}", color = Nimbus.Dim, fontSize = 14.sp) }
                 rating?.let { Text("You $it", color = Nimbus.Sky, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+            }
+            if (versions.size > 1) {
+                // which copy Play uses (the web's Version picker): tap to choose another device's copy
+                val cur = versions.firstOrNull { it.videoPath == playable } ?: versions.first()
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.clip(RoundedCornerShape(50)).background(Nimbus.Surface).clickable { playFrom = "pick" }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Version", color = Nimbus.Faint, fontSize = 12.sp); Spacer(Modifier.width(8.dp))
+                    Text(versionLabel(cur), color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 260.dp))
+                    Icon(Icons.Filled.ArrowDropDown, null, tint = Nimbus.Dim, modifier = Modifier.size(18.dp))
+                }
+            } else if (t.servers.size > 1 || t.servers.any { !it.second }) {
+                Spacer(Modifier.height(8.dp))
+                Text("On " + t.servers.joinToString(" · ") { (n, on) -> if (on) n else "$n (offline)" }, color = Nimbus.Faint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(14.dp))
             if (playable != null) {
@@ -201,6 +220,8 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                         .map { e -> DownloadItem(e.videoPath ?: "", "${e.episode}. ${e.title.ifBlank { "Episode ${e.episode}" }}", minutes(e.runtime) ?: "", "S${e.season} E${e.episode} · ${e.title}") }
                         .takeIf { it.isNotEmpty() }
                 }
+                if (versions.size > 1) IconAction(Icons.Outlined.Devices, "Play from") { playFrom = "play" }
+                if (t0.id.startsWith("linked:") || t.id.startsWith("linked:")) IconAction(Icons.Outlined.VisibilityOff, "Hide") { hideAsk = true }      // a title from a linked device: hide it from my library
                 if (canFind) IconAction(Icons.Filled.Search, "Find") { find = true }
                 if (libPerms?.let { it.editLibrary || it.convert || it.delete } == true && !LocalTv.current && t.videoFiles().isNotEmpty() && !t.id.startsWith("linked:")) IconAction(Icons.Outlined.Tune, "Manage") { manage = true }
                 // the title's trailer, played inside Nimbus (YouTube's embedded player; the YouTube app when it can't be embedded)
@@ -334,6 +355,32 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
         Spacer(Modifier.height(32.dp))
     }
 
+    playFrom?.let { mode ->
+        PlayFromDialog(t.title, versions, current = playable, play = mode == "play", onPick = { v ->
+            playFrom = null; chosen = v.videoPath
+            if (mode == "play") playTitle(ctx, app, t, v.videoPath)
+        }) { playFrom = null }
+    }
+    if (hideAsk) AlertDialog(
+        onDismissRequest = { hideAsk = false }, containerColor = Nimbus.SurfaceHigh,
+        title = { Text("Hide ${t.title} from your library?") },
+        text = { Text("It comes from a linked device. Nothing is deleted and the other device isn't told. Get it back any time in Settings \u2192 Watching \u2192 Hidden from my library.") },
+        confirmButton = { TextButton(onClick = {
+            hideAsk = false
+            scope.launch {
+                try {
+                    api?.hideLinked(t.id.takeIf { it.startsWith("linked:") } ?: t0.id)
+                    data.library = data.library.filter { it.id != t.id && it.id != t0.id }
+                    data.rows = data.rows?.map { r -> r.copy(items = r.items.filter { it.id != t.id && it.id != t0.id }) }
+                    onBack()
+                } catch (e: Exception) { hideError = e.message ?: "Couldn't hide it." }
+            }
+        }) { Text("Hide", color = Nimbus.Red) } },
+        dismissButton = { TextButton(onClick = { hideAsk = false }) { Text("Cancel") } },
+    )
+    hideError?.let { msg -> AlertDialog(onDismissRequest = { hideError = null }, containerColor = Nimbus.SurfaceHigh, title = { Text("Couldn't hide it") }, text = { Text(msg) },
+        confirmButton = { TextButton(onClick = { hideError = null }) { Text("OK") } }) }
+
     askDownload?.let { items -> DownloadConfirmSheet(t.title, t.id, t.isShow, api?.abs(t.wide), items) { askDownload = null } }
     if (manage) libPerms?.let { p -> TitleManageSheet(t, p, onDismiss = { manage = false }) { data.reload++ } }
     if (find) ProwlarrScreen(t, owned = playable != null || t.episodes.isNotEmpty(), onRequested = { requested = it }) { find = false }
@@ -353,4 +400,42 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
             if (rating != null) TextButton(onClick = { app.sync?.delete("rating/${t0.id}"); rating = null; rate = false; data.version++; app.syncNow() }, modifier = Modifier.padding(top = 8.dp)) { Text("Clear my rating", color = Nimbus.Dim) }
         }
     }
+}
+
+/** "4K · Living-room Mac · 12.3 GB" for a copy of a film. */
+internal fun versionLabel(v: VideoVersion): String = listOfNotNull(
+    v.quality ?: "Original", (v.device?.let { if (v.here) "$it (this server)" else it }), v.size?.let { bytesText(it) },
+).joinToString(" · ").ifBlank { v.label }
+
+internal fun bytesText(b: Long): String = when {
+    b >= 1_000_000_000_000L -> "%.1f TB".format(b / 1e12)
+    b >= 10_000_000_000L -> "%.0f GB".format(b / 1e9)
+    b >= 1_000_000_000L -> "%.1f GB".format(b / 1e9)
+    else -> "${maxOf(1L, b / 1_000_000L)} MB"
+}
+
+/** "Play from…": each copy of the film with where it is, its quality and size (the web's Play from popover). */
+@Composable
+internal fun PlayFromDialog(title: String, versions: List<VideoVersion>, current: String?, play: Boolean, onPick: (VideoVersion) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = Nimbus.SurfaceHigh,
+        title = { Text(if (play) "Play from" else "Version", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column {
+                Text(if (play) "Each copy of $title. Pick which device it plays from." else "Which copy Play uses for $title.", color = Nimbus.Dim, fontSize = 13.sp)
+                Spacer(Modifier.height(10.dp))
+                versions.forEach { v ->
+                    val on = v.videoPath == current
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) Nimbus.Surface else Color.Transparent).clickable { onPick(v) }.padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(v.device ?: v.label, color = Nimbus.Text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(listOfNotNull(if (v.here) "This server" else "Linked device", v.quality, v.size?.let { bytesText(it) }).joinToString(" · "), color = Nimbus.Faint, fontSize = 12.sp)
+                        }
+                        if (on) Icon(Icons.Filled.Check, "In use", tint = Nimbus.Sky, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

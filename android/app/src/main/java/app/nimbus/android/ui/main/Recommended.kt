@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.nimbus.android.NimbusApp
 import app.nimbus.android.data.ApiException
+import app.nimbus.android.data.BrowseFilter
 import app.nimbus.android.data.NimbusApi
 import app.nimbus.android.data.Title
 import app.nimbus.android.data.obj
@@ -261,13 +262,17 @@ fun RecommendedScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
         }
     }
     if (page != null) {
+        var mf by remember(page) { mutableStateOf(BrowseFilter()) }      // the section's own filters, like Home's View more
+        var mfSheet by remember(page) { mutableStateOf(false) }
         BackHandler { st.open = null }
+        if (mfSheet) FilterSheet(mf, catalogue = false, onChange = { mf = it }) { mfSheet = false }
         Column(Modifier.fillMaxSize().background(Nimbus.Bg).statusBarsPadding()) {
-            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(56.dp).padding(end = layout.gutter), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { st.open = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Nimbus.Text) }
-                Text(page.row.title, style = MaterialTheme.typography.titleLarge, color = Nimbus.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(page.row.title, style = MaterialTheme.typography.titleLarge, color = Nimbus.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                FiltersButton(mf) { mfSheet = true }
             }
-            MoreGrid(page, layout, open)
+            MoreGrid(page, layout, filter = mf.takeIf { it.active }, open = open)
         }
     }
 }

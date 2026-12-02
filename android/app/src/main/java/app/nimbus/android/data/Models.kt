@@ -51,6 +51,8 @@ data class Title(
     val cardNeedsTitle: Boolean = false,
     /** A film split into parts (CD1, CD2, ...): every part's file, in order; empty for one file. */
     val parts: List<String> = emptyList(),
+    /** The linked devices that have this title (server `servers`): name and whether it's reachable. */
+    val servers: List<Pair<String, Boolean>> = emptyList(),
 ) {
     val isShow get() = type == "show"
 
@@ -109,8 +111,10 @@ data class Title(
                 versions = o["versions"].arr().mapNotNull { v ->
                     val vo = v.obj() ?: return@mapNotNull null
                     val path = vo.s("videoPath") ?: vo.s("video") ?: return@mapNotNull null
-                    VideoVersion(vo.s("label") ?: vo.s("quality") ?: vo.s("name") ?: path, path, vo["online"]?.bool() ?: true)
+                    VideoVersion(vo.s("label") ?: vo.s("quality") ?: vo.s("name") ?: path, path, vo["online"]?.bool() ?: true,
+                        device = vo.s("name"), quality = vo.s("quality"), size = vo["size"].long(), here = vo["here"].bool(), selected = vo["selected"].bool())
                 },
+                servers = o["servers"].arr().mapNotNull { v -> v.obj()?.let { (it.s("name") ?: return@let null) to (it["online"]?.bool() ?: true) } },
                 parts = o["parts"].arr().mapNotNull { it.obj()?.s("videoPath") }.takeIf { it.size > 1 && it.first() == o.s("videoPath") } ?: emptyList(),
             )
         }
@@ -131,7 +135,11 @@ data class AuthResult(val token: String, val userName: String, val role: String,
 class ApiException(val code: Int, message: String, val twoFactor: String? = null, val restricted: Boolean = false) : Exception(message)
 
 /** One copy of a film: `label` like "4K · Living-room NAS". */
-data class VideoVersion(val label: String, val videoPath: String, val online: Boolean)
+data class VideoVersion(
+    val label: String, val videoPath: String, val online: Boolean,
+    /** Which device has this copy (server `name`), its quality ("4K", "1080p"), size in bytes, and whether it's on this server. */
+    val device: String? = null, val quality: String? = null, val size: Long? = null, val here: Boolean = false, val selected: Boolean = false,
+)
 
 data class QualityOption(val id: String, val label: String, val detail: String, val direct: Boolean)
 

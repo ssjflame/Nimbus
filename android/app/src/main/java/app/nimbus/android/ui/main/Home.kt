@@ -140,12 +140,14 @@ class PagedRow(
     val row: MediaRow,
     /** A section of the For You page: instead of numbered pages, asks for more titles given the ids already here. */
     private val source: (suspend (app.nimbus.android.data.NimbusApi, Set<String>) -> List<Title>)? = null,
+    /** Numbered pages from somewhere other than the catalogue row (the filters' `/api/catalog/filter`): (api, page) → (titles, total pages). */
+    private val pager: (suspend (app.nimbus.android.data.NimbusApi, Int) -> Pair<List<Title>, Int>)? = null,
 ) {
     val items = mutableStateListOf<Title>().apply { addAll(row.items.distinctBy { it.id }) }
     private val ids = HashSet(items.map { it.id })
     val grid = LazyGridState()
     var loading by mutableStateOf(false); private set
-    var done by mutableStateOf(source == null && (row.top10 || row.key in setOf("recent", "continue") || row.key.isBlank())); private set
+    var done by mutableStateOf(source == null && pager == null && (row.top10 || row.key in setOf("recent", "continue") || row.key.isBlank())); private set
     var failed by mutableStateOf(false); private set
     companion object {
         /** Whether the grid should fetch another page now (kept as a function so the rule is unit-tested). */
@@ -156,6 +158,7 @@ class PagedRow(
     /** How this row gets its next page from [api]: the catalogue's numbered pages, or [source] (which ends the row
      *  the first time it brings nothing new, or at 600 titles). */
     fun fetcher(api: app.nimbus.android.data.NimbusApi): suspend (String, Int) -> Pair<List<Title>, Int> {
+        pager?.let { pg -> return { _: String, n: Int -> pg(api, n) } }
         val src = source ?: return { k: String, n: Int -> api.catalogRowPage(k, n) }
         return { _: String, n: Int -> val got = src(api, ids.toSet()); got to (if (got.none { it.id !in ids } || ids.size >= 600) n else n + 1) }
     }
@@ -186,26 +189,44 @@ class PagedRow(
 }
 
 @Composable
-internal fun MoreGrid(p: PagedRow, layout: Layout, open: (Title) -> Unit) {
+internal fun MoreGrid(p: PagedRow, layout: Layout, filter: BrowseFilter? = null, open: (Title) -> Unit) {
     val api = app().api
     val scope = rememberCoroutineScope()
+    // the "View more" grid's own filters: what the row's titles carry decides (see BrowseFilter.matches)
+    val shown by remember(p, filter) { derivedStateOf { if (filter == null || !filter.active && filter.type == "all") p.items.toList() else p.items.filter(filter::matches) } }
+    // a filter that hides most titles: stop asking for more after 4 pages in a row add nothing visible (Load more takes over)
+    var dry by remember(p, filter) { mutableStateOf(0) }
     // ask for the next page while about two screens of titles are still below
-    val near by remember(p) { derivedStateOf {
+    val near by remember(p, filter) { derivedStateOf {
         val info = p.grid.layoutInfo; val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-        last >= p.items.size - 1 - 2 * info.visibleItemsInfo.size.coerceAtLeast(layout.gridCols() * 3)
+        dry < 4 && last >= shown.size - 1 - 2 * info.visibleItemsInfo.size.coerceAtLeast(layout.gridCols() * 3)
     } }
     // one collector for the page's life: a key that changes while loading would cancel the request it started.
     // snapshotFlow only emits when its value CHANGES, and a page that leaves the end of the list still near (a short
     // page, a wide grid, titles we already had) puts it straight back to `true`: so keep fetching here until the list
     // reaches well past the screen, instead of waiting for an emission that never comes (the spinner then stayed forever).
-    LaunchedEffect(p, api) {
+    LaunchedEffect(p, api, filter) {
         if (api != null) snapshotFlow { near && !p.failed && !p.done }.collect { go ->
-            if (go) p.fill({ near }, fetch = p.fetcher(api))
+            if (go) {
+                val fetch = p.fetcher(api)
+                if (filter == null) p.fill({ near }, fetch = fetch)
+                else while (PagedRow.wantsMore(near, p.failed, p.done)) {      // count pages that add nothing the filter lets through
+                    val before = shown.size
+                    p.more(fetch)
+                    if (shown.size == before) dry++ else dry = 0
+                    delay(30)
+                }
+            }
         }
     }
-    TitleGrid(p.items, layout, state = p.grid, open = open, footer = if (p.done && !p.failed) null else ({
+    if (filter != null && p.done && !p.failed && shown.isEmpty()) {
+        Text("None of these match your filters.", Modifier.fillMaxWidth().padding(24.dp), color = Nimbus.Dim, textAlign = TextAlign.Center)
+        return
+    }
+    TitleGrid(shown, layout, state = p.grid, open = open, footer = if (p.done && !p.failed) null else ({
         Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
-            if (p.failed) Text("Couldn't load more · Try again", color = Nimbus.Dim, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(50)).clickable { if (api != null) scope.launch { p.more(api) } }.padding(horizontal = 14.dp, vertical = 8.dp))
+            if (dry >= 4 && !p.failed && !p.loading) Text("Load more", color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clip(RoundedCornerShape(50)).background(Nimbus.SurfaceHigh).clickable { dry = 0 }.padding(horizontal = 16.dp, vertical = 8.dp))
+            else if (p.failed) Text("Couldn't load more · Try again", color = Nimbus.Dim, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(50)).clickable { if (api != null) scope.launch { p.more(api) } }.padding(horizontal = 14.dp, vertical = 8.dp))
             else CircularProgressIndicator(Modifier.size(24.dp), color = Nimbus.Dim, strokeWidth = 2.5.dp)
         }
     }))
@@ -240,15 +261,18 @@ private fun HomeTopBar(solid: Boolean, layout: Layout, onProfile: () -> Unit) {
 
 /** Shows / Films / On my server, between the hero's buttons and Continue Watching: centred under the centred phone hero,
  *  on wider windows left-aligned on the same edge as the hero's Play / My List buttons. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CategoryStrip(filter: String, layout: Layout, onFilter: (String) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(top = 14.dp).then(if (layout.compact) Modifier else Modifier.padding(start = layout.gutter + 8.dp)),
+private fun CategoryStrip(filter: String, layout: Layout, filters: BrowseFilter? = null, onFilters: () -> Unit = {}, onFilter: (String) -> Unit) {
+    FlowRow(      // wraps onto a second line on the narrowest screens (the fold's outer display) instead of running off
+        Modifier.fillMaxWidth().padding(top = 14.dp).then(if (layout.compact) Modifier.padding(horizontal = layout.gutter) else Modifier.padding(start = layout.gutter + 8.dp)),
         horizontalArrangement = if (layout.compact) Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally) else Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         FilterChip("Shows", filter == "show", Modifier.tvLeftToRail()) { onFilter(if (filter == "show") "all" else "show") }
         FilterChip("Films", filter == "movie") { onFilter(if (filter == "movie") "all" else "movie") }
         FilterChip("On my server", filter == "mine") { onFilter(if (filter == "mine") "all" else "mine") }
+        if (filters != null) FiltersButton(filters, onClick = onFilters)      // genres, age rating, year, length, language… (the web's filter bar)
     }
 }
 
@@ -261,13 +285,17 @@ fun HomeScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit, onProfil
     // Home stays alive under "View more" (not drawn, not focusable), so Back returns to the same row at the same scroll position
     Box(Modifier.fillMaxSize().keepAlive(more == null)) { HomeBody(data, layout, open, onProfile) { returnTo = TvFocus.mark(); more = it } }
     more?.let { r ->
+        var mf by remember(r) { mutableStateOf(BrowseFilter()) }      // this grid's own filters
+        var mfSheet by remember(r) { mutableStateOf(false) }
         BackHandler { more = null }
+        if (mfSheet) FilterSheet(mf, catalogue = false, onChange = { mf = it }) { mfSheet = false }
         Column(Modifier.fillMaxSize().background(Nimbus.Bg).statusBarsPadding().tvSafe(h = 48).tvEnter(r.key)) {
-            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(56.dp).padding(end = layout.gutter), verticalAlignment = Alignment.CenterVertically) {
                 if (layout.tv) Spacer(Modifier.width(layout.gutter)) else IconButton(onClick = { more = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Nimbus.Text) }
-                Text(r.title, style = MaterialTheme.typography.titleLarge, color = Nimbus.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(r.title, style = MaterialTheme.typography.titleLarge, color = Nimbus.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                FiltersButton(mf) { mfSheet = true }
             }
-            MoreGrid(remember(r) { pages.getOrPut(r.key + ":" + r.items.size) { PagedRow(r) } }, layout, open)
+            MoreGrid(remember(r) { pages.getOrPut(r.key + ":" + r.items.size) { PagedRow(r) } }, layout, filter = mf.takeIf { it.active }, open = open)
         }
     }
 }
@@ -279,6 +307,22 @@ private fun HomeBody(data: BrowseData, layout: Layout, open: (Title) -> Unit, on
     @Suppress("UNUSED_VARIABLE") val v = data.version
     if (rows == null) { HomeSkeleton(layout); return }
     var filter by rememberSaveable { mutableStateOf("all") }
+    var browse by remember { mutableStateOf(BrowseFilter()) }      // the Filters sheet's choices
+    var sheet by remember { mutableStateOf(false) }
+    if (sheet) FilterSheet(browse, catalogue = filter != "mine", onChange = { browse = it }) { sheet = false }
+    if (browse.active) {
+        // filters on: one grid of everything that matches (your titles first, then the catalogue), like the web
+        BackHandler { browse = browse.cleared() }
+        Box(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().padding(top = 52.dp)) {
+                CategoryStrip(filter, layout, browse, { sheet = true }) { filter = it }
+                Spacer(Modifier.height(8.dp))
+                FilteredGrid(browse.copy(type = when (filter) { "show" -> "show"; "movie" -> "movie"; else -> "all" }), data.library, filter == "mine", layout, onClear = { browse = browse.cleared() }, open = open)
+            }
+            HomeTopBar(true, layout, onProfile)
+        }
+        return
+    }
     fun keep(t: Title) = when (filter) { "show" -> t.isShow; "movie" -> !t.isShow; "mine" -> t.available; else -> true }
     val prefs = app.session.state.collectAsState().value
     val mineFirst = prefs.flag("mineFirst", false); val hideUpcoming = prefs.flag("hideUpcoming", false)
@@ -301,7 +345,7 @@ private fun HomeBody(data: BrowseData, layout: Layout, open: (Title) -> Unit, on
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = 28.dp + LocalBarInset.current)) {
             item("hero") { if (hero != null) Hero(hero, data, layout, open, onFocus = { if (layout.tv) heroScope.launch { state.animateScrollToItem(0) } }) else Spacer(Modifier.statusBarsPadding().height(64.dp)) }
-            item("filters") { CategoryStrip(filter, layout) { filter = it } }
+            item("filters") { CategoryStrip(filter, layout, browse, { sheet = true }) { filter = it } }
             if (continuing.isNotEmpty()) item("continue") {
                 RowSection(MediaRow("continue", "Continue Watching for ${app.session.current.profileName ?: "you"}", continuing, false), layout.card, layout.gutter, { progressOf(app, it) }, open)
             }
