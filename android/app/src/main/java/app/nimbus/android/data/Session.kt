@@ -22,6 +22,7 @@ data class Session(
     val urls: List<String> = emptyList(),          // every address of the server (home Wi-Fi, internet, Tailscale): the app uses whichever answers
     val prefs: Map<String, String> = emptyMap(),   // appearance + advanced settings, e.g. accent, bar, gridCard, subSize
     val p2pId: String? = null, val p2pRelay: String? = null,   // zero-setup tunnel (iroh): used when no address answers
+    val secure: Boolean = false,                   // the server has answered over pinned https: plain http on a network is never used for it again
 ) {
     fun pref(key: String, default: String): String = prefs[key] ?: default
     fun flag(key: String, default: Boolean): Boolean = prefs[key]?.let { it == "1" } ?: default
@@ -47,14 +48,17 @@ class SessionStore(private val ctx: Context, private val scope: CoroutineScope, 
             dev = "android-" + UUID.randomUUID().toString().take(12)
             ctx.store.edit { it[k("deviceId")] = dev }
         }
+        val storedToken = p[k("token")]
+        // tokens from before they were encrypted at rest: sealed with the Keystore key right away
+        if (storedToken != null && !Vault.isSealed(storedToken)) Vault.seal(storedToken)?.let { sealed -> if (sealed != storedToken) ctx.store.edit { it[k("token")] = sealed } }
         _state.value = Session(
-            baseUrl = p[k("baseUrl")], token = p[k("token")], fingerprint = p[k("fingerprint")],
+            baseUrl = p[k("baseUrl")], token = Vault.open(storedToken), fingerprint = p[k("fingerprint")],
             serverName = p[k("serverName")], serverId = p[k("serverId")], userName = p[k("userName")], role = p[k("role")],
             profileId = p[k("profileId")], profileName = p[k("profileName")], deviceId = dev,
             profileKids = p[k("profileKids")] == "1", gridColumns = p[k("gridColumns")]?.toIntOrNull() ?: 0,
             profileAvatar = p[k("profileAvatar")],
             urls = (p[k("urls")] ?: "").split('\n').filter { it.startsWith("http") },
-            p2pId = p[k("p2pId")], p2pRelay = p[k("p2pRelay")],
+            p2pId = p[k("p2pId")], p2pRelay = p[k("p2pRelay")], secure = p[k("secure")] == "1",
             prefs = (p[k("prefs")] ?: "").split('\n').mapNotNull { l -> l.indexOf('=').takeIf { it > 0 }?.let { l.substring(0, it) to l.substring(it + 1) } }.toMap(),
         )
     }
@@ -66,13 +70,13 @@ class SessionStore(private val ctx: Context, private val scope: CoroutineScope, 
         scope.launch {
             ctx.store.edit { e ->
                 fun put(n: String, v: String?) { if (v == null) e.remove(k(n)) else e[k(n)] = v }
-                put("baseUrl", s.baseUrl); put("token", s.token); put("fingerprint", s.fingerprint)
+                put("baseUrl", s.baseUrl); put("token", Vault.seal(s.token)); put("fingerprint", s.fingerprint)
                 put("serverName", s.serverName); put("serverId", s.serverId); put("userName", s.userName); put("role", s.role)
                 put("profileId", s.profileId); put("profileName", s.profileName); put("deviceId", s.deviceId)
                 put("profileKids", if (s.profileKids) "1" else null); put("gridColumns", s.gridColumns.toString())
                 put("profileAvatar", s.profileAvatar)
                 put("urls", s.urls.joinToString("\n").ifEmpty { null })
-                put("p2pId", s.p2pId); put("p2pRelay", s.p2pRelay)
+                put("p2pId", s.p2pId); put("p2pRelay", s.p2pRelay); put("secure", if (s.secure) "1" else null)
                 put("prefs", s.prefs.entries.joinToString("\n") { it.key + "=" + it.value.replace("\n", " ") })
             }
         }

@@ -13,13 +13,37 @@ object Failover {
     /** The tunnel's local address (also what "Nimbus on this phone" uses, which never comes through here). */
     fun isTunnel(url: String?): Boolean = url != null && (url.startsWith("http://127.0.0.1:") || url.startsWith("http://localhost:"))
 
-    /** Real addresses to try, best first. Only a server with a tunnel id (`p2pId`) has a tunnel address to skip:
-     *  without one a loopback address is a real server on this device (tests, the emulator). */
-    fun order(base: String?, urls: List<String>, p2pId: String?): List<String> {
+    /** Real addresses to try, best first: encrypted (https) ones before plain ones, the address in use first within
+     *  each. Only a server with a tunnel id (`p2pId`) has a tunnel address to skip: without one a loopback address is
+     *  a real server on this device (tests, the emulator).
+     *  `secure`: this server has answered over https with the certificate we pinned, so plain http that would cross
+     *  a network in the clear is never used for it again (see [privateHttp]). */
+    fun order(base: String?, urls: List<String>, p2pId: String?, secure: Boolean = false): List<String> {
         val tun = { u: String -> p2pId != null && isTunnel(u) }
         val real = urls.filter { it.startsWith("http") && !tun(it) }
-        return if (base == null || tun(base)) real.distinct() else (listOf(base) + real).distinct()
+        val all = if (base == null || tun(base)) real.distinct() else (listOf(base) + real).distinct()
+        // the server's own order of places (home Wi-Fi, internet, Tailscale) stays; at each place https goes first
+        val hosts = all.map { hostOf(it) }.distinct()
+        return all.filter { !secure || it.startsWith("https://") || privateHttp(it) }
+            .sortedWith(compareBy({ hosts.indexOf(hostOf(it)) }, { if (it.startsWith("https://")) 0 else 1 }))
     }
+
+    /** "192.168.1.20" from "http://192.168.1.20:8080/x"; IPv6 without its brackets. */
+    fun hostOf(url: String): String {
+        val rest = url.substringAfter("://").substringBefore('/')
+        return (if (rest.startsWith("[")) rest.substringAfter('[').substringBefore(']') else rest.substringBefore(':')).lowercase()
+    }
+
+    /** Plain http that never crosses a network unencrypted: this device itself, or Tailscale (WireGuard encrypts it). */
+    fun privateHttp(url: String): Boolean {
+        if (!url.startsWith("http://")) return false
+        val host = hostOf(url)
+        if (host == "localhost" || host == "::1" || host.startsWith("127.") || host.endsWith(".ts.net") || host.startsWith("fd7a:115c:a1e0:")) return true
+        val p = host.split('.').mapNotNull { it.toIntOrNull() }
+        return p.size == 4 && host.count { it == '.' } == 3 && p[0] == 100 && p[1] in 64..127      // 100.64.0.0/10
+    }
+
+    private fun lanHost(h: String): Boolean = h.endsWith(".local") || h.startsWith("192.168.") || h.startsWith("10.") || Regex("""172\.(1[6-9]|2\d|3[01])\..*""").matches(h)
 
     /** The address list to keep: never the tunnel's (its port changes every time), at most 8. */
     fun keep(urls: List<String>, p2pId: String?): List<String> = urls.filter { p2pId == null || !isTunnel(it) }.distinct().take(8)
@@ -35,7 +59,7 @@ object Failover {
             "relay" -> "From anywhere · via a Nimbus relay"
             else -> "From anywhere · connecting"
         }
-        fingerprint != null -> "Encrypted"
+        base?.startsWith("https://") == true && fingerprint != null -> if (lanHost(hostOf(base))) "Home network · encrypted" else "Encrypted"
         else -> "Home network"
     }
 }

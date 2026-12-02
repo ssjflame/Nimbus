@@ -137,7 +137,7 @@ class NimbusApp : Application(), ImageLoaderFactory {
     /** Makes this phone its own library and signs the app in to it. Keeps whatever was set up here before. */
     fun startStandalone() {
         session.update {
-            it.copy(baseUrl = "http://127.0.0.1:${local.port}", token = local.token, fingerprint = null, urls = emptyList(), serverName = "This phone",
+            it.copy(baseUrl = "http://127.0.0.1:${local.port}", token = local.token, fingerprint = null, secure = false, urls = emptyList(), serverName = "This phone",
                 serverId = "local-" + local.token.take(12), userName = "", role = "owner", profileId = null, profileName = null, profileAvatar = null)
         }
         ensureLocal()
@@ -189,9 +189,9 @@ class NimbusApp : Application(), ImageLoaderFactory {
         } catch (e: Exception) { }
     }
 
-    fun clientFor(baseUrl: String, fingerprint: String?, connectSeconds: Long = 8, token: () -> String?): NimbusApi {
+    fun clientFor(baseUrl: String, fingerprint: String?, connectSeconds: Long = 8, secure: () -> Boolean = { false }, token: () -> String?): NimbusApi {
         lateinit var api: NimbusApi
-        val client = Http.client(fingerprint, { api.host }, token, { session.current.profileId }, connectSeconds)
+        val client = Http.client(fingerprint, { api.host }, token, { session.current.profileId }, connectSeconds, secure)
         api = NimbusApi(baseUrl, client)
         return api
     }
@@ -209,7 +209,8 @@ class NimbusApp : Application(), ImageLoaderFactory {
         if (s.standalone) { ensureLocal(); return@withLock true }
         val base = s.baseUrl ?: return@withLock false
         lastReconnect = System.currentTimeMillis()
-        val real = Failover.order(base, s.urls, s.p2pId).filter { !(it.startsWith("https://") && s.fingerprint == null) }
+        // https first; once this server has answered over https, plain http on a network is never used for it again
+        val real = Failover.order(base, s.urls, s.p2pId, s.secure).filter { !(it.startsWith("https://") && s.fingerprint == null) }
         run {
             // every address at once (a few seconds at most, not a few seconds each); on mobile data the tunnel starts
             // alongside, since the home addresses almost never answer there
@@ -219,7 +220,8 @@ class NimbusApp : Application(), ImageLoaderFactory {
             for ((i, u) in real.withIndex()) {
                 if (!probes[i].await()) continue
                 probes.forEach { it.cancel() }
-                if (u != base) session.update { it.copy(baseUrl = u) }
+                val pinned = u.startsWith("https://") && s.fingerprint != null
+                if (u != base || (pinned && !s.secure)) session.update { it.copy(baseUrl = u, secure = it.secure || pinned) }
                 if (Failover.isTunnel(base) || warm != null) stopTunnelLater()
                 refreshServerInfo()
                 return@run true
@@ -323,7 +325,7 @@ class NimbusApp : Application(), ImageLoaderFactory {
             val base = s.baseUrl ?: return null
             val key = base to s.fingerprint
             if (apiFor != key || cachedApi == null) {
-                cachedApi = clientFor(base, s.fingerprint) { session.current.token }
+                cachedApi = clientFor(base, s.fingerprint, secure = { session.current.secure }) { session.current.token }
                 apiFor = key
             }
             return cachedApi

@@ -19,7 +19,7 @@ data class SavedServer(
     val profileUuid: String?, val pColor: String?, val pFace: String?,
     /** Relay bookkeeping for the roaming profile: cursors per direction and the changes already carried across. */
     val cursors: Map<String, String> = emptyMap(), val relayed: List<String> = emptyList(),
-    val p2pId: String? = null, val p2pRelay: String? = null,
+    val p2pId: String? = null, val p2pRelay: String? = null, val secure: Boolean = false,
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("key", key); put("baseUrl", baseUrl); put("token", token); put("fingerprint", fingerprint); put("serverName", serverName)
@@ -27,14 +27,14 @@ data class SavedServer(
         put("profileId", profileId); put("profileName", profileName); put("profileAvatar", profileAvatar); put("profileKids", profileKids)
         put("profileUuid", profileUuid); put("pColor", pColor); put("pFace", pFace)
         put("cursors", JsonObject(cursors.mapValues { JsonPrimitive(it.value) })); put("relayed", JsonArray(relayed.map { JsonPrimitive(it) }))
-        put("p2pId", p2pId); put("p2pRelay", p2pRelay)
+        put("p2pId", p2pId); put("p2pRelay", p2pRelay); put("secure", secure)
     }
 
     /** The session to switch to; device id and this device's own settings stay as they are. */
     fun toSession(now: Session): Session = now.copy(
         baseUrl = baseUrl, token = token, fingerprint = fingerprint, serverName = serverName, serverId = serverId, userName = userName, role = role,
         urls = urls, profileId = profileId, profileName = profileName, profileAvatar = profileAvatar, profileKids = profileKids,
-        p2pId = p2pId, p2pRelay = p2pRelay,
+        p2pId = p2pId, p2pRelay = p2pRelay, secure = secure,
         prefs = now.prefs + listOfNotNull(pColor?.let { "pColor" to it }, pFace?.let { "pFace" to it }),
     )
 
@@ -50,7 +50,7 @@ data class SavedServer(
                 keyOf(s), base, token, s.fingerprint, s.serverName, s.serverId, s.userName, s.role, s.urls,
                 s.profileId, s.profileName, s.profileAvatar, s.profileKids,
                 uuid ?: (if (old != null && old.profileId == s.profileId) old.profileUuid else null), s.prefs["pColor"], s.prefs["pFace"],
-                old?.cursors ?: emptyMap(), old?.relayed ?: emptyList(), s.p2pId, s.p2pRelay,
+                old?.cursors ?: emptyMap(), old?.relayed ?: emptyList(), s.p2pId, s.p2pRelay, s.secure,
             )
         }
 
@@ -62,7 +62,7 @@ data class SavedServer(
                 o["urls"].arr().mapNotNull { it.str() }, o.s("profileId"), o.s("profileName"), o.s("profileAvatar"), o["profileKids"].bool(),
                 o.s("profileUuid"), o.s("pColor"), o.s("pFace"),
                 o["cursors"].obj()?.mapNotNull { (k, v) -> v.str()?.let { k to it } }?.toMap() ?: emptyMap(),
-                o["relayed"].arr().mapNotNull { it.str() }, Failover.cleanId(o.s("p2pId")), o.s("p2pRelay"),
+                o["relayed"].arr().mapNotNull { it.str() }, Failover.cleanId(o.s("p2pId")), o.s("p2pRelay"), o["secure"].bool(),
             )
         }
     }
@@ -72,14 +72,18 @@ data class SavedServer(
 class ServerBook(private val file: File?) {
     private var list: List<SavedServer> = load()
 
+    /** Tokens are encrypted on disk ([Vault]); a file from before that is read as it is and written back sealed. */
     private fun load(): List<SavedServer> = try {
         val text = file?.takeIf { it.exists() }?.readText() ?: return emptyList()
-        parse(text)
+        val raw = parse(text)
+        val out = raw.mapNotNull { s -> Vault.open(s.token)?.let { s.copy(token = it) } }
+        if (raw.any { !Vault.isSealed(it.token) }) { list = out; save() }
+        out
     } catch (e: Exception) { emptyList() }
 
     private fun save() {
         val f = file ?: return
-        try { val tmp = File(f.path + ".tmp"); tmp.writeText(dump(list)); tmp.renameTo(f) } catch (e: Exception) { }
+        try { val tmp = File(f.path + ".tmp"); tmp.writeText(dump(list.map { it.copy(token = Vault.seal(it.token) ?: it.token) })); tmp.renameTo(f) } catch (e: Exception) { }
     }
 
     @Synchronized fun all(): List<SavedServer> = list
