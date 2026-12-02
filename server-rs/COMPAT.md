@@ -338,7 +338,7 @@ app and the Mac app use them to show which core runs), and an `/api/` route the 
 | `/media/` | limits.py, server.py | rust-lib | written | accounts (ranged streaming with a token) + media |
 | `/subs/` | limits.py, server.py | rust-lib | written | media |
 
-Rust only (no Python equivalent): `/api/catalog`, `/api/catalog/available-rows`, `/api/prowlarr/`, `/api/stream/{}/master.m3u8`, `/api/stream/{}/v-{}.m3u8`, `/media/{}`, `/subs/{}{}`
+Rust only (no Python equivalent): `/api/catalog`, `/api/catalog/available-rows`, `/api/catalog/row`, `/api/diag/inflight`, `/api/prowlarr/`, `/api/stream/{}/master.m3u8`, `/api/stream/{}/v-{}.m3u8`, `/media/{}`, `/subs/{}{}`
 
 </details>
 <!-- parity:end -->

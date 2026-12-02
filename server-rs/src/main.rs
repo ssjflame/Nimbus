@@ -39,6 +39,7 @@ mod presence;
 mod prowlarr;
 mod qr;
 mod remote;
+mod reqlog;
 mod routes;
 mod security;
 mod selfcheck;
@@ -544,10 +545,13 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
     };
     let app2 = app.clone();
     let up_len = req.body.len();
+    let running = reqlog::begin(&req.method, &req.path, &peer_ip);
     let mut resp = match tokio::task::spawn_blocking(move || handle_sync(&app2, &req)).await {
         Ok(r) => r,
         Err(_) => Resp::error(500, "Something went wrong on the server."),
     };
+    running.done(resp.status);
+    drop(running);
     memtune::note(up_len.max(match &resp.body { Body::Bytes(b) => b.len(), _ => 0 }));
     if let Some(f) = spool {
         let _ = std::fs::remove_file(f);

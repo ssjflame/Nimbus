@@ -185,6 +185,9 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
     suspend fun catalogRowPage(key: String, page: Int): Pair<List<Title>, Int> {
         val o = get("/api/catalog/row?key=${enc(key)}&page=$page")
         val items = (o["results"].arr().ifEmpty { o["items"].arr() }).mapNotNull { it.obj()?.let(Title::from) }
+        // TMDB unreachable / erroring is answered as 200 {"error": ...} with no titles: that is "try again", not "the row ended"
+        val err = o.s("error")
+        if (err != null && items.isEmpty()) throw ApiException(if (err == "offline" || err.startsWith("TMDB")) 503 else 400, if (err == "offline") "Couldn't reach TMDB" else err)
         return items to (o["total_pages"].int() ?: o["totalPages"].int() ?: page)
     }
 
