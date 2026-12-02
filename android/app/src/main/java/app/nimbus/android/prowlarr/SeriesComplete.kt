@@ -76,6 +76,7 @@ import app.nimbus.android.data.str
 import app.nimbus.android.ui.theme.Nimbus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -95,16 +96,41 @@ import kotlinx.serialization.json.put
 data class SeriesFilter(val values: Map<String, String> = emptyMap()) {
     operator fun get(k: String): String? = values[k]?.takeIf { it.isNotEmpty() }
     fun with(k: String, v: String?): SeriesFilter = SeriesFilter(if (v.isNullOrEmpty()) values - k else values + (k to v))
-    val moreCount: Int get() = listOf("codec", "channels", "language", "minSeeders", "maxSize", "include", "exclude").count { get(it) != null }
+    val moreCount: Int get() = listOf("codec", "channels", "language", "minSeeders", "maxSize", "maxTotal", "include", "exclude").count { get(it) != null } + (if (strict.isNotEmpty()) 1 else 0)
+    /** Filters are preferences (best available at or below); these keys must match exactly. Only keys with a pick count. */
+    val strict: Set<String> get() = get("strict").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() && get(it) != null }.toSet()
+    fun strict(k: String, on: Boolean): SeriesFilter = with("strict", (if (on) strict + k else strict - k).sorted().joinToString(","))
+    /** Which quick choice these filters are, if any. */
+    val preset: SeriesPreset? get() = SeriesPreset.values().firstOrNull { p -> PresetKeys.all { get(it) == p.values[it] } && strict.isEmpty() }
+    fun preset(p: SeriesPreset): SeriesFilter = SeriesFilter(values.filterKeys { it !in PresetKeys && it != "strict" && it != "smaller" } + p.values)
     fun json(): JsonObject = buildJsonObject {
         values.forEach { (k, v) ->
             if (v.isEmpty()) return@forEach
-            if (k in setOf("minSeeders", "maxSize", "minSize")) v.toDoubleOrNull()?.let { put(k, it) } else put(k, v)
+            when (k) {
+                "minSeeders", "maxSize", "minSize", "maxTotal" -> v.toDoubleOrNull()?.let { put(k, it) }
+                "smaller" -> put(k, v == "true")
+                "strict" -> { val a = strict; if (a.isNotEmpty()) put(k, JsonArray(a.sorted().map { JsonPrimitive(it) })) }
+                else -> put(k, v)
+            }
         }
     }
     companion object {
-        fun from(o: JsonObject?): SeriesFilter = SeriesFilter(o?.entries?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() }?.let { k to it } }?.toMap() ?: emptyMap())
+        val PresetKeys = listOf("resolution", "source", "range", "audio", "codec", "channels", "language", "maxSize", "maxTotal", "minSize")
+        fun from(o: JsonObject?): SeriesFilter = SeriesFilter(o?.entries?.mapNotNull { (k, v) ->
+            when (v) {
+                is JsonArray -> v.mapNotNull { (it as? JsonPrimitive)?.content }.joinToString(",").takeIf { it.isNotEmpty() }?.let { k to it }
+                is JsonPrimitive -> v.content.takeIf { it.isNotEmpty() && it != "false" && it != "null" }?.let { c -> k to (c.toDoubleOrNull()?.takeIf { k in setOf("maxSize", "maxTotal", "minSize", "minSeeders") }?.let { d -> if (d == Math.floor(d)) d.toLong().toString() else d.toString() } ?: c) }
+                else -> null
+            }
+        }?.toMap() ?: emptyMap())
     }
+}
+
+/** The quick choices, the same three as the web app (prowlarr.js PRESETS). */
+enum class SeriesPreset(val label: String, val hint: String, val values: Map<String, String>) {
+    Best("Best quality", "The highest quality there is", emptyMap()),
+    Balanced("Balanced", "1080p, up to 4 GB an episode", mapOf("resolution" to "1080p", "maxSize" to "4")),
+    Save("Save space", "720p, small HEVC files", mapOf("resolution" to "720p", "codec" to "HEVC / H.265", "maxSize" to "1.5", "smaller" to "true")),
 }
 
 class SeriesUi(val title: Title) {
@@ -181,7 +207,10 @@ fun SeriesCompleteScreen(t: Title, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as NimbusApp
     val scope = rememberCoroutineScope()
-    val ui = remember(t.id) { SeriesUi(t) }
+    val filtersKey = "sercomp.filters." + (app.session.current.profileId ?: "_")
+    val ui = remember(t.id) { SeriesUi(t).also { u -> u.filter = try { SeriesFilter.from(Json.parseToJsonElement(app.session.current.pref(filtersKey, "{}")).obj()) } catch (_: Exception) { SeriesFilter() } } }
+    // remembered per profile, so the next series starts with the same choices
+    LaunchedEffect(ui.filter) { val v = ui.filter.json().toString(); if (v != app.session.current.pref(filtersKey, "{}")) app.session.setPref(filtersKey, v) }
     fun failText(e: Exception) = e.message ?: "Something went wrong. Try again."
     fun handle(e: Exception) { if (e is NeedsRust) ui.needsRust = true else ui.toast = failText(e) }
     fun replan(body: JsonObject.() -> JsonObject) {
@@ -239,7 +268,8 @@ fun SeriesCompleteScreen(t: Title, onDismiss: () -> Unit) {
                         Text(listOfNotNull(t.title, t.year?.toString()).joinToString("  ·  "), color = Nimbus.Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (!ui.needsRust && ui.labels.isNotEmpty()) Filters(ui) { f -> ui.filter = f; if (ui.state != null) replan { plus("filter", f.json()).plus("overrides", JsonArray(emptyList())) } }
+                fun setFilter(f: SeriesFilter) { ui.filter = f; if (ui.state != null) replan { plus("filter", f.json()).plus("overrides", JsonArray(emptyList())) } }
+                if (!ui.needsRust && ui.labels.isNotEmpty()) Filters(ui, ::setFilter)
                 Box(Modifier.weight(1f)) {
                     when {
                         ui.needsRust -> Message("This needs the Rust core", "Completing a whole series runs on Nimbus's Rust server. Switch it on in Settings → This server → Server core on the computer running Nimbus.")
@@ -252,7 +282,10 @@ fun SeriesCompleteScreen(t: Title, onDismiss: () -> Unit) {
                         else -> PlanView(ui, onFix = { ui.fix = true }, onSearchMore = {
                             val api = app.api; val job = ui.job
                             if (api != null && job != null) scope.launch { try { ui.state = api.seriesAction("search", job) } catch (e: Exception) { handle(e) } }
-                        })
+                        }, onSkip = { eps ->
+                            val skip = buildJsonArray { ui.state?.get("skip").arr().forEach { add(it) }; eps.forEach { add(it) } }
+                            replan { plus("skip", skip) }
+                        }, onFilter = { f -> setFilter(f) })
                     }
                 }
                 ui.state?.let { st ->
@@ -319,9 +352,21 @@ fun SeriesCompleteScreen(t: Title, onDismiss: () -> Unit) {
 @Composable
 private fun Filters(ui: SeriesUi, onChange: (SeriesFilter) -> Unit) {
     val f = ui.filter
+    // quick choices; the chips fine-tune them. Each chip is a preference: the best available at or below it.
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val cur = f.preset
+        SeriesPreset.values().forEach { p ->
+            val on = cur == p
+            Text(
+                p.label, Modifier.clip(RoundedCornerShape(50)).background(if (on) Nimbus.Sky.copy(alpha = 0.16f) else Color.Transparent)
+                    .border(1.dp, if (on) Nimbus.Sky else Nimbus.Line, RoundedCornerShape(50)).clickable { onChange(f.preset(p)) }.padding(horizontal = 13.dp, vertical = 7.dp),
+                color = Nimbus.Text, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+            )
+        }
+    }
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("resolution" to "Resolution", "source" to "Source", "range" to "HDR", "audio" to "Audio").forEach { (k, label) ->
-            Chip(label, f[k], ui.labels[k] ?: emptyList()) { onChange(f.with(k, it)) }
+            Chip(label, f[k], ui.labels[k] ?: emptyList(), anyLabel = "Best available") { onChange(f.with(k, it)) }
         }
         Chip("Downloads", f["pack"], ui.packs, anyLabel = "Best mix", texts = PackText) { onChange(f.with("pack", it)) }
         val n = f.moreCount + (if (ui.specials) 1 else 0)
@@ -343,7 +388,20 @@ private fun MoreFilters(ui: SeriesUi, onDone: (SeriesFilter, Boolean) -> Unit) {
                     listOf("codec" to "Codec", "channels" to "Channels", "language" to "Language").forEach { (k, label) -> Chip(label, f[k], ui.labels[k] ?: emptyList()) { f = f.with(k, it) } }
                 }
                 OutlinedTextField(f["minSeeders"] ?: "", { f = f.with("minSeeders", it.filter(Char::isDigit)) }, label = { Text("At least this many seeders") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(f["maxSize"] ?: "", { f = f.with("maxSize", it.filter { c -> c.isDigit() || c == '.' }) }, label = { Text("Largest size per episode (GB)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(f["maxSize"] ?: "", { f = f.with("maxSize", it.filter { c -> c.isDigit() || c == '.' }) }, label = { Text("Max size per episode (GB)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(f["maxTotal"] ?: "", { f = f.with("maxTotal", it.filter { c -> c.isDigit() || c == '.' }) }, label = { Text("Max total size (GB)") }, supportingText = { Text("Nimbus steps the quality down only as far as it has to.") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                val picked = listOf("resolution" to "Resolution", "source" to "Source", "range" to "HDR", "audio" to "Audio", "codec" to "Codec", "channels" to "Channels", "language" to "Language").filter { f[it.first] != null }
+                if (picked.isNotEmpty()) {
+                    Text("Must match exactly", color = Nimbus.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Otherwise episodes without it get the next best release instead of none.", color = Nimbus.Faint, fontSize = 12.sp)
+                    picked.forEach { (k, label) ->
+                        val on = k in f.strict
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { f = f.strict(k, !on) }, verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(on, { f = f.strict(k, it) })
+                            Text("$label: ${f[k]}", color = Nimbus.Text, fontSize = 14.sp)
+                        }
+                    }
+                }
                 OutlinedTextField(f["include"] ?: "", { f = f.with("include", it) }, label = { Text("Name must include") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(f["exclude"] ?: "", { f = f.with("exclude", it) }, label = { Text("Leave out names with") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { specials = !specials }, verticalAlignment = Alignment.CenterVertically) {
@@ -395,7 +453,7 @@ private fun Progress(ui: SeriesUi, stop: String, onStop: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PlanView(ui: SeriesUi, onFix: () -> Unit, onSearchMore: () -> Unit) {
+private fun PlanView(ui: SeriesUi, onFix: () -> Unit, onSearchMore: () -> Unit, onSkip: (JsonArray) -> Unit = {}, onFilter: (SeriesFilter) -> Unit = {}) {
     val st = ui.state ?: return
     val plan = st["plan"].obj() ?: return
     val counts = plan["counts"].obj()
@@ -414,6 +472,41 @@ private fun PlanView(ui: SeriesUi, onFix: () -> Unit, onSearchMore: () -> Unit) 
                 Text("${plural(plan["torrents"].int() ?: 0, "download")} · ${sizeText(plan["totalSize"].long())} · fills $planned of $missing", color = Nimbus.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 val extra = listOfNotNull(busy.takeIf { it > 0 }?.let { "$it already downloading" }, st["freeSpace"].long()?.let { "${sizeText(it)} free" }).joinToString("  ·  ")
                 if (extra.isNotEmpty()) Text(extra, color = Nimbus.Faint, fontSize = 12.sp)
+            }
+        }
+        // "38 episodes in 2160p / 4K, 4 in 1080p (no 2160p / 4K found), 1 not found": what the best available came to
+        plan["quality"].obj()?.let { q ->
+            val groups = q["groups"].arr().mapNotNull { it.obj() }
+            if (groups.size > 1 || groups.any { it["short"].bool() }) item(key = "qual") {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Nimbus.Surface).padding(14.dp)) {
+                    Text(q.s("text") ?: "", color = Nimbus.Text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    groups.forEach { g ->
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${g["count"].int() ?: 0} in ${g.s("label")}" + (g.s("why")?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""), color = Nimbus.Text, fontSize = 13.sp)
+                                Text(g.s("covers") ?: "", color = Nimbus.Faint, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (g["short"].bool()) TextButton(onClick = { onSkip(g["episodes"].arr().let { JsonArray(it) }) }) { Text("Skip these", color = Nimbus.Sky) }
+                        }
+                    }
+                }
+            }
+        }
+        plan["limited"].obj()?.let { l -> item(key = "lim") { Text(l.s("text") ?: "", color = Nimbus.Dim, fontSize = 13.sp) } }
+        // doesn't fit: never drop quality silently, offer the ways out with their sizes
+        plan["storage"].obj()?.takeIf { !it["fits"].bool() }?.let { sto ->
+            item(key = "sto") {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0x1FFF5A5A)).border(1.dp, Color(0x73FF5A5A), RoundedCornerShape(14.dp)).padding(14.dp)) {
+                    Text("Needs ${sizeText(sto["needs"].long())}, ${sizeText(sto["free"].long())} free", color = Nimbus.Text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    val opts = sto["options"].arr().mapNotNull { it.obj() }
+                    if (opts.isEmpty()) Text("Free up space or pick another place to download to.", color = Nimbus.Dim, fontSize = 13.sp)
+                    opts.forEach { o ->
+                        Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(10.dp)).background(Nimbus.SurfaceHigh).clickable { onFilter(SeriesFilter.from(o["filter"].obj())) }.padding(12.dp)) {
+                            Text(o.s("text") ?: "", color = Nimbus.Sky, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(sizeText(o["bytes"].long()) + (if (o["fits"].bool()) " · fits" else " · still too big") + ((o["lost"].int() ?: 0).takeIf { it > 0 }?.let { " · $it episodes not found that way" } ?: ""), color = Nimbus.Faint, fontSize = 12.sp)
+                        }
+                    }
+                }
             }
         }
         if (ui.phase == "done") item(key = "done") {
@@ -454,6 +547,7 @@ private fun PlanView(ui: SeriesUi, onFix: () -> Unit, onSearchMore: () -> Unit) 
                             Spacer(Modifier.height(6.dp))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Tag(p.s("kind") ?: "", strong = true)
+                                if (p["short"].arr().isNotEmpty()) Tag("Next best", strong = true)
                                 Tag(p.s("covers") ?: "")
                                 val tags = p["tags"].obj()
                                 listOf("resolution", "source", "range", "codec").forEach { k -> tags?.get(k).arr().firstOrNull()?.str()?.let { Tag(it.replace(" / 4K", "").replace("Any HDR", "HDR")) } }
