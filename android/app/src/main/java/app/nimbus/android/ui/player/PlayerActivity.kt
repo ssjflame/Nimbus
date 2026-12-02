@@ -43,6 +43,7 @@ import app.nimbus.android.data.Vtt
 import app.nimbus.android.data.VttCue
 import app.nimbus.android.data.arr
 import app.nimbus.android.data.str
+import app.nimbus.android.data.libPerms
 import app.nimbus.android.data.s
 import app.nimbus.android.data.autoSyncSub
 import app.nimbus.android.data.downloadSub
@@ -202,6 +203,7 @@ class PlayerActivity : ComponentActivity() {
                         override fun setFill(v: Boolean) { ui.fill = v; engine.setZoom(v) }
                         override fun setQuality(id: String) { changeQuality(id) }
                         override fun setUpscale(key: String, value: String) { upscaler?.set(key, value) }
+                        override fun editMarker(what: String) { editMarkerHere(what) }
                         override fun pickVersion(path: String) {
                             if (path == videoPath) return
                             saveProgress()
@@ -408,6 +410,7 @@ class PlayerActivity : ComponentActivity() {
                 range("intro")?.let { intro = it }; range("recap")?.let { recap = it }
                 m["credits"].obj()?.get("start").dbl()?.takeIf { it > 0 }?.let { credits = it }
                 markersPending = m["pending"].bool()
+                ui.markerIntro = intro; ui.markerCredits = credits; ui.markerDraftStart = null; ui.markerNote = null
                 android.util.Log.i("NimbusPlayer", "markers intro=$intro recap=$recap credits=$credits pending=$markersPending at=${engine.positionMs / 1000}s")
             } catch (e: ApiException) {
                 if (videoPath == path) markersPending = e.code != 404 && e.code != 403       // a hiccup: try again; no such endpoint: stop asking
@@ -421,7 +424,7 @@ class PlayerActivity : ComponentActivity() {
     private fun refreshTracksOnly() {
         val converted = hlsSession != null
         // a converted stream carries one sound track: offer the file's tracks from the server's list instead
-        ui.audio = if (converted && serverAudio.size > 1) serverAudio.map { TrackOption("srv:${it.index}", it.label, it.index == (chosenAudio ?: serverAudio.firstOrNull { a -> a.selected }?.index ?: 0)) }
+        ui.audio = if (converted && serverAudio.size > 1) serverAudio.map { TrackOption("srv:${it.index}", it.label, it.index == (chosenAudio ?: serverAudio.firstOrNull { a -> a.selected }?.index ?: 0), it.lang) }
                    else engine.tracks(TRACK_AUDIO)
         if (!audioChosen && applyPreferredAudio()) return
         val text = engine.tracks(TRACK_TEXT)
@@ -530,6 +533,44 @@ class PlayerActivity : ComponentActivity() {
         val m = AudioLang.remember(langPrefs().perShow, showKey(), lang) ?: return
         app.sync?.set("pref/perShowAudio", kotlinx.serialization.json.JsonObject(m.mapValues { kotlinx.serialization.json.JsonPrimitive(it.value) }))
         app.syncNow()
+    }
+
+    /** The web's "Intro & credits" corrections: saved on the server, so everyone's Skip intro / Next episode moves too. */
+    private fun editMarkerHere(what: String) {
+        val app = application as NimbusApp
+        val api = app.api ?: return
+        val path = videoPath
+        val now = Math.round(engine.positionMs / 100.0) / 10.0
+        val body: kotlinx.serialization.json.JsonObject = when (what) {
+            "istart" -> {
+                val end = intro?.second
+                if (end != null && end > now) kotlinx.serialization.json.buildJsonObject { put("intro", kotlinx.serialization.json.buildJsonObject { put("start", now); put("end", end) }) }
+                else { ui.markerDraftStart = now; ui.markerNote = "Intro start set — play to its end and press “Intro ends here”"; return }
+            }
+            "iend" -> {
+                val st = ui.markerDraftStart ?: intro?.first ?: 0.0
+                if (now <= st) { ui.markerNote = "The end has to come after the start"; return }
+                kotlinx.serialization.json.buildJsonObject { put("intro", kotlinx.serialization.json.buildJsonObject { put("start", st); put("end", now) }) }
+            }
+            "cstart" -> kotlinx.serialization.json.buildJsonObject { put("credits", kotlinx.serialization.json.buildJsonObject { put("start", now) }) }
+            "iclear" -> kotlinx.serialization.json.buildJsonObject { put("intro", kotlinx.serialization.json.JsonNull) }
+            "cclear" -> kotlinx.serialization.json.buildJsonObject { put("credits", kotlinx.serialization.json.JsonNull) }
+            else -> return
+        }
+        lifecycleScope.launch {
+            try {
+                api.post("/api/markers", kotlinx.serialization.json.JsonObject(body + ("id" to kotlinx.serialization.json.JsonPrimitive(path))))
+                if (videoPath != path) return@launch
+                when (what) {
+                    "istart", "iend" -> { val o = body["intro"].obj(); intro = (o?.get("start").dbl() ?: 0.0) to (o?.get("end").dbl() ?: now) }
+                    "cstart" -> credits = now
+                    "iclear" -> intro = null
+                    "cclear" -> credits = null
+                }
+                skippedIntro = false
+                ui.markerIntro = intro; ui.markerCredits = credits; ui.markerDraftStart = null; ui.markerNote = "Saved ✓"
+            } catch (e: Exception) { ui.markerNote = e.message ?: "Couldn't save" }
+        }
     }
 
     private fun canEditSubs(): Boolean = (application as NimbusApp).session.current.role.let { it == null || it == "owner" || it == "admin" || it == "coowner" }
@@ -855,6 +896,8 @@ class PlayerActivity : ComponentActivity() {
         autoDirect = false; wasPlaying = false; stalls.clear(); stallStart = 0L; convertedForFormat = false; convLoadedAt = 0L; autoStep = 0; serverAudio = emptyList(); serverPics = emptyList(); chosenAudio = null; chosenBurn = null
         audioChosen = false; origAskedAt = android.os.SystemClock.elapsedRealtime(); loadOriginalLanguage()
         loadJob?.cancel()
+        ui.markerIntro = null; ui.markerCredits = null; ui.markerDraftStart = null; ui.markerNote = null
+        if (!app.session.current.standalone) lifecycleScope.launch { ui.canEditMarkers = try { app.api?.libPerms()?.editLibrary ?: false } catch (_: Exception) { false } }
         loadMarkers(path)       // asked for straight away, alongside the stream itself, so Skip intro is ready at second 0
         ui.qualityId = "original"; ui.qualities = emptyList(); ui.sourceHeight = 0; ui.playingHeight = 0; ui.local = app.downloads.localFile(path) != null
         app.titles[titleId]?.let { t -> ui.versions = if (t.isShow) emptyList() else t.versions; ui.isShow = t.isShow

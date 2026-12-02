@@ -37,16 +37,26 @@ object Motion {
     const val Slow = 300      // panels and pages sliding in
 }
 
+/** Settings → Appearance → Animations, like the web: "full", "subtle" (gentle fades, smaller presses) or "off".
+ *  The older "Reduce motion" switch counts as Off. */
+fun motionModeOf(pref: (String, String) -> String): String =
+    pref("motion", "").takeIf { it in setOf("full", "subtle", "off") } ?: if (pref("reduceMotion", "0") == "1") "off" else "full"
+
 @Composable
-fun reduceMotion(): Boolean = app().session.state.collectAsState().value.flag("reduceMotion", false)
+fun motionMode(): String { val s = app().session.state.collectAsState().value; return motionModeOf { k, d -> s.pref(k, d) } }
+
+@Composable
+fun reduceMotion(): Boolean = motionMode() == "off"
 
 /** Cards and buttons give under the finger, the same as the web and Mac apps: a quick dip (90 ms) while held and a
  *  soft spring back on release. Small controls 0.955, cards 0.975, wide rows 0.985. */
 fun Modifier.pressScale(src: MutableInteractionSource, to: Float = 0.96f): Modifier = composed {
     val pressed by src.collectIsPressedAsState()
-    val still = reduceMotion()
+    val mode = motionMode()
+    val still = mode == "off"
+    val depth = if (mode == "subtle") 1f - (1f - to) / 2f else to
     val s by animateFloatAsState(
-        if (pressed && !still) to else 1f,
+        if (pressed && !still) depth else 1f,
         if (pressed) tween(90, easing = FastOutSlowInEasing) else spring(dampingRatio = 0.62f, stiffness = 520f),
         label = "press",
     )
@@ -56,11 +66,13 @@ fun Modifier.pressScale(src: MutableInteractionSource, to: Float = 0.96f): Modif
 /** Content arrives with a fade and a slight rise. `key` restarts it (a new page, a new title). */
 @Composable
 fun Appear(key: Any?, modifier: Modifier = Modifier, rise: Float = 28f, content: @Composable () -> Unit) {
-    val still = reduceMotion()
+    val mode = motionMode()
+    val still = mode == "off"
+    val lift = if (mode == "subtle") 0f else rise
     var shown by remember(key) { mutableStateOf(still) }
     LaunchedEffect(key) { shown = true }
     val a by animateFloatAsState(if (shown) 1f else 0f, tween(if (still) 0 else Motion.Base), label = "appear")
-    Box(modifier.graphicsLayer { alpha = a; translationY = (1f - a) * rise }) { content() }
+    Box(modifier.graphicsLayer { alpha = a; translationY = (1f - a) * lift }) { content() }
 }
 
 /** A soft light sweeping across placeholders while something loads. */
@@ -83,7 +95,7 @@ object CardOrigin { var rect: androidx.compose.ui.geometry.Rect? = null }
  */
 @Composable
 fun GrowFrom(key: Any?, content: @Composable () -> Unit) {
-    val still = reduceMotion()
+    val still = motionMode() != "full"      // Subtle: a plain fade, nothing grows
     val from = remember(key) { CardOrigin.rect.also { CardOrigin.rect = null } }
     if (from == null || still) { Appear(key, rise = 40f, content = content); return }
     var shown by remember(key) { mutableStateOf(false) }

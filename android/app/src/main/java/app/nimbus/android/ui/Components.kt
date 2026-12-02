@@ -159,8 +159,10 @@ fun TitleCard(t: Title, width: Dp, rank: Int? = null, progress: Float? = null, p
                 .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(8.dp))
                 .tvRemember().pressScale(src).combinedClickable(interactionSource = src, indication = null, onLongClick = { SaveTo.title = t }) { CardOrigin.rect = bounds[0]; onClick() },      // hold a card: Save to…
         ) {
-            AsyncImage(model = api?.abs(if (usePoster) t.poster else t.wide), contentDescription = t.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            if (!usePoster && t.cardLogo != null) CardLogo(api?.abs(t.cardLogo), t.title)      // clean art: the title's logo goes on top
+            var shown by remember(t.id, usePoster) { mutableStateOf(false) }
+            AsyncImage(model = api?.abs(if (usePoster) t.poster else t.wide), contentDescription = t.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), onSuccess = { shown = true })
+            if (usePoster && !shown) CardTitleText(t.title)      // poster still loading, or it failed: never a blank tile
+            else if (!usePoster && t.cardLogo != null) CardLogo(api?.abs(t.cardLogo), t.title)      // clean art: the title's logo goes on top
             else if (!usePoster && (t.card == null || t.cardNeedsTitle)) CardTitleText(t.title)   // plain backdrop: no title baked in, so write it
             if (rank != null) Text("$rank", Modifier.align(Alignment.TopStart).padding(8.dp).background(Color(0xCC000000), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp), color = Color.White, fontWeight = FontWeight.Black, fontSize = 16.sp)
             if (t.recommended && tag) Text("RECOMMENDED", Modifier.align(Alignment.TopStart).padding(8.dp).background(Color(0xB3000000), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
