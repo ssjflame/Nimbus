@@ -23,6 +23,8 @@ WORK = B.WORK / "scrollkeep"
 WAYS = ("outside", "x", "esc", "back")
 PAGES = ("#/", "#/movies")
 
+# The card's own hover/press transform (motion.css) moves its box a few px; that isn't the page or row moving.
+REST = "window.rest=window.rest||function(c){const t=c.style.transform,tr=c.style.transition;c.style.transition='none';c.style.transform='none';const r=c.getBoundingClientRect();c.style.transform=t;c.style.transition=tr;return r};"
 PICK = """(scrollTo)=>{window.scrollTo(0,scrollTo);
   const vis=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.top>90&&r.bottom<innerHeight-40&&r.left>8&&r.right<innerWidth-8};
   const row=[...document.querySelectorAll('#app section.row')].find(r=>{const t=r.getBoundingClientRect();return t.top>90&&t.top<innerHeight-260&&r.querySelector('.slider-btn.right:not(.hidden)')});
@@ -30,8 +32,8 @@ PICK = """(scrollTo)=>{window.scrollTo(0,scrollTo);
 CARD = """()=>{const vis=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.top>90&&r.bottom<innerHeight-40&&r.left>8&&r.right<innerWidth-8};
   const c=[...document.querySelectorAll('#app .card:not(.sk)')].find(e=>vis(e)&&!e.closest('.clone'));
   if(!c) return null; document.querySelectorAll('[data-sk-probe]').forEach(x=>x.removeAttribute('data-sk-probe')); c.setAttribute('data-sk-probe','1');
-  const r=c.getBoundingClientRect(); return {x:r.left+r.width/2, y:r.top+r.height/2, left:r.left, top:r.top, label:c.getAttribute('aria-label')}}"""
-STATE = """()=>{const c=document.querySelector('[data-sk-probe]');const r=c?c.getBoundingClientRect():null;
+  const r=rest(c); return {x:r.left+r.width/2, y:r.top+r.height/2, left:r.left, top:r.top, label:c.getAttribute('aria-label')}}"""
+STATE = """()=>{const c=document.querySelector('[data-sk-probe]');const r=c?rest(c):null;
   return {y:scrollY, open:!!document.querySelector('#modalWrap.open'), left:r?r.left:null, top:r?r.top:null,
           focusOnCard: !!c && document.activeElement===c, locked: document.body.classList.contains('no-scroll')}}"""
 
@@ -47,6 +49,7 @@ async def settle_rows(pg):
 async def one(b, base, pid, page, way, engine):
     ctx = await b.new_context(viewport={"width": 1440, "height": 900})
     await ctx.add_init_script(E.INIT % pid)
+    await ctx.add_init_script(REST)
     pg = await ctx.new_page()
     try:
         await pg.goto(base + "/" + page)
@@ -57,6 +60,7 @@ async def one(b, base, pid, page, way, engine):
             await pg.wait_for_timeout(900)
         card = await pg.evaluate(CARD)
         if not card: return "no visible card on %s" % page
+        await pg.wait_for_timeout(400)
         before = await pg.evaluate(STATE)
         await pg.mouse.click(card["x"], card["y"])
         for _ in range(30):
@@ -70,6 +74,8 @@ async def one(b, base, pid, page, way, engine):
         elif way == "esc": await pg.keyboard.press("Escape")
         else: await pg.go_back()
         await pg.wait_for_timeout(1300)
+        await pg.mouse.move(720, 30)
+        await pg.wait_for_timeout(400)
         after = await pg.evaluate(STATE)
         bad = []
         if after["open"]: bad.append("window still open")
