@@ -375,10 +375,21 @@ async function loadLibrary() {
   if (j && Array.isArray(j.titles)) LIBKEEP.put(j, libSig(j));
   applyLibrary(j || {});
 }
+/* redraw the page you're on with fresh data without losing your place: same scroll position (waiting for rows that
+   are still filling in) and every row stays on the card it was showing */
+async function redrawInPlace() {
+  const y = pageY();
+  const rows = new Map();
+  $$("#app section.row[data-row]").forEach((r) => { if (typeof r._pos === "function") rows.set(r.dataset.row, r._pos()); });
+  renderedHash = null;
+  await renderPage(location.hash || "#/");
+  restoreScroll(y);
+  if (rows.size) $$("#app section.row[data-row]").forEach((r) => { const i = rows.get(r.dataset.row); if (i && typeof r._goto === "function") r._goto(i); });
+}
 /* redraw the current page with fresher data, keeping the scroll position; waits while a window or the player is open */
 function redrawWhenIdle() {
   const busy = () => $("#player").classList.contains("open") || $("#modalWrap").classList.contains("open") || document.body.classList.contains("gated") || !PROFILE;
-  const go = async () => { if (busy()) return setTimeout(go, 1500); const y = scrollY; renderedHash = null; await renderPage(location.hash || "#/"); scrollTo(0, y); };
+  const go = async () => { if (busy()) return setTimeout(go, 1500); await redrawInPlace(); };
   setTimeout(go, 50);
 }
 function applyLibrary(j) {
@@ -1564,6 +1575,20 @@ function rowEl(title, items, opts = {}) {
   });
   L.onclick = () => pageBy(-1);
   R.onclick = () => pageBy(1);
+  // position as a card index (loop copies excluded), so a redraw can put the new row back on the same card
+  row._pos = () => { const st = step(); return st ? Math.max(0, Math.round((offset - (LP.on ? LP.base : 0)) / st)) : 0; };
+  row._goto = (i) => {
+    const t0 = performance.now();
+    const go = () => {
+      const st = step();
+      if (!track.isConnected || !st) { if (performance.now() - t0 < 1500) return setTimeout(go, 60); return; }
+      if (!LP.on && i * st > maxOff() + 2 && !LP.done && performance.now() - t0 < 1500) { loadMore(); return setTimeout(go, 120); }
+      LP.moved = i > 0 || LP.moved;
+      offset = LP.on ? LP.base + i * st : clamp(i * st);
+      apply(false);
+    };
+    requestAnimationFrame(go);
+  };
   row.addEventListener("pointerenter", () => { for (let i = 0, c = track.firstElementChild; c && i < 14; i++, c = c.nextElementSibling) nearLoad(c); }, { passive: true });
   requestAnimationFrame(() => { apply(false); buildLoop(); });
   rowOnResize(track, () => {
@@ -1853,7 +1878,7 @@ function addFileFlow(t, btn) {
       await loadLibrary();
       toast(`“${t.title}” is ready to watch 🎉`);
       const local = BYID.get(id) || OWNED.get(ownedKey(t));
-      const y = scrollY; renderedHash = null; await renderPage(location.hash || "#/"); scrollTo(0, y);
+      await redrawInPlace();
       if (local) openModal(local, true);
     } catch (e) { toast(e.message); btn.disabled = false; btn.innerHTML = orig; }
   };
@@ -2884,19 +2909,33 @@ let NAV_POP_AT = 0;
 addEventListener("popstate", () => { NAV_POP_AT = performance.now(); }, true);
 const PAGEKEEP = new Map();
 const keepable = (hash) => /^(#?\/?$|#\/(shows|movies|new|mylist|browse|person)(\b|[/?]))/.test(hash || "");
+/* scroll back to y, waiting (up to 2.5 s) for rows that are still filling in to make the page tall enough; gives up as
+   soon as you scroll or tap yourself, so it never fights you */
+let RESTORE_GEN = 0;
 function restoreScroll(y) {
-  const t0 = performance.now();
+  if (!(y > 0)) return jumpTo(0);
+  const gen = ++RESTORE_GEN, t0 = performance.now();
+  let you = false;
+  const mine = () => { you = true; };
+  const evs = ["wheel", "touchstart", "keydown", "pointerdown"];
+  evs.forEach((e) => addEventListener(e, mine, { passive: true, once: true, capture: true }));
+  const stop = () => evs.forEach((e) => removeEventListener(e, mine, { capture: true }));
   const tick = () => {
-    if (document.documentElement.scrollHeight - innerHeight >= y - 4) return scrollTo(0, y);
-    scrollTo(0, y);
-    if (performance.now() - t0 < 2500) setTimeout(tick, 80);
+    if (you || gen !== RESTORE_GEN) return stop();
+    if (LOCK_Y != null) { LOCK_Y = y; document.body.style.top = -y + "px"; return stop(); }   // pinned behind a window: unlock puts it back
+    jumpTo(y);
+    if (Math.abs(scrollY - y) <= 2 || performance.now() - t0 >= 2500) return stop();
+    setTimeout(tick, 80);
   };
   tick();
 }
+/* browser Back/Forward: the app puts the scroll back itself (rows load after the page is drawn, and WebKit restored a
+   stale position for the title window's history entry) */
+try { if ("scrollRestoration" in history) history.scrollRestoration = "manual"; } catch {}
 async function renderPage(hash) {
   const app = $("#app");
   const sameAsBefore = renderedHash === hash;
-  const y = scrollY;
+  const y = pageY();
   const prev = renderedHash;
   if (prev) SCROLL[prev] = y;
   const backFromBrowse = prev && (prev.startsWith("#/browse") || prev.startsWith("#/person")) && !(hash.startsWith("#/browse") && prev.startsWith("#/browse")) && SCROLL[hash] != null;
@@ -2949,8 +2988,11 @@ async function renderPage(hash) {
     case "settings": MANAGE_PARAMS = params; if (parts[1]) MANAGE_PARAMS.set("tab", parts[1]); if (parts[2]) MANAGE_PARAMS.set("card", parts[2]); renderManage(app, "settings"); break;   // #/settings/<group>/<card> (setnav.js)
     default: renderBrowse(app, null);
   }
-  window.scrollTo(0, sameAsBefore ? y : 0);
-  if (backFromBrowse) restoreScroll(SCROLL[hash]);
+  const popped = performance.now() - NAV_POP_AT < 1500;   // Back/Forward (the app restores scroll itself: scrollRestoration is manual)
+  if (sameAsBefore) restoreScroll(y);   // redrawn in place: same spot, even while rows are still filling in
+  else if (backFromBrowse) restoreScroll(SCROLL[hash]);
+  else if (popped && SCROLL[hash] != null) restoreScroll(SCROLL[hash]);
+  else jumpTo(0);
   if (reopen) setTimeout(() => openModal(reopen.t, false, reopen.scroll), 30);
   app.classList.remove("page-in"); void app.offsetWidth; if (!sameAsBefore) app.classList.add("page-in");
   onScroll();
@@ -2975,11 +3017,30 @@ function closeOverlays() {
   return any;
 }
 addEventListener("hashchange", () => { closeOverlays(); if ($("#modalWrap").classList.contains("open")) { M_PUSHED = false; closeModal(true); } });
-/** lock the page behind an overlay without it jumping (keeps the scrollbar's width) */
+/** lock the page behind an overlay without it jumping (keeps the scrollbar's width and the exact scroll position).
+   The page is pinned in place (body position:fixed, top = -scroll) rather than relying on overflow:hidden: WebKit (the
+   Mac app's window) and some Chromium builds dropped the scroll position when the root's overflow changed, so closing
+   a title window used to land on the top of the page. Unlocking scrolls straight back to where you were. */
+let LOCK_Y = null;
+const pageY = () => (LOCK_Y != null ? LOCK_Y : scrollY);   // the page's scroll position, also while it's pinned
+function jumpTo(y) { try { scrollTo({ top: y, left: 0, behavior: "instant" }); } catch { scrollTo(0, y); } }
 function lockScroll(on) {
   const b = document.body;
-  if (on) { if (b.classList.contains("no-scroll")) return; b.style.paddingRight = (innerWidth - document.documentElement.clientWidth) + "px"; b.classList.add("no-scroll"); $("#nav").style.paddingRight = `calc(var(--pad) + ${b.style.paddingRight})`; }
-  else { b.classList.remove("no-scroll"); b.style.paddingRight = ""; $("#nav").style.paddingRight = ""; }
+  if (on) {
+    if (b.classList.contains("no-scroll")) return;
+    const sb = innerWidth - document.documentElement.clientWidth;
+    LOCK_Y = scrollY;
+    b.style.paddingRight = sb + "px";
+    b.style.top = -LOCK_Y + "px";
+    b.classList.add("no-scroll");
+    $("#nav").style.paddingRight = `calc(var(--pad) + ${b.style.paddingRight})`;
+  } else {
+    if (!b.classList.contains("no-scroll")) return;
+    const y = LOCK_Y != null ? LOCK_Y : scrollY;
+    b.classList.remove("no-scroll"); b.style.paddingRight = ""; b.style.top = ""; $("#nav").style.paddingRight = "";
+    LOCK_Y = null;
+    jumpTo(y);
+  }
 }
 const SUB_ICON_OLD = '<svg class="md-cc" viewBox="0 0 24 24" aria-label="Subtitles"><rect x="3" y="5" width="18" height="13" rx="2"/><path d="M7 11h4M13 11h4M7 14.5h7M16 14.5h1"/></svg>';
 const SUB_ICON = (() => { try { return window.NimbusIcons?.badge?.("CC") || SUB_ICON_OLD; } catch { return SUB_ICON_OLD; } })();
@@ -3012,8 +3073,13 @@ function mdToolsMenu(t) {
   if (!items.length) return "";
   return `<span class="md-more-wrap"><button class="round-btn md-more-btn" data-a="tools" title="More" aria-haspopup="menu">${DOTS}</button><div class="md-tools" role="menu">${items.join("")}</div></span>`;
 }
+let MODAL_OPENER = null;   // the card that opened the title window: focus goes back to it on close (without scrolling)
 function openModal(t, keepScroll, scrollTo) {
   t = resolve(t);
+  if (!$("#modalWrap").classList.contains("open")) {
+    const ae = document.activeElement;
+    MODAL_OPENER = ae && ae !== document.body && !ae.closest("#modalWrap") && ae.closest("#app, #nav") ? ae : null;
+  }
   hidePreview(true);
   stopPreviews();
   killTrailers();
@@ -3340,7 +3406,14 @@ function closeModal(instant) {
   if (!instant) SFX.close();
   modalTitle = null;
   wrap.classList.remove("visible");
-  const done = () => { wrap.classList.remove("open"); if (!$("#player").classList.contains("open")) { lockScroll(false); overlayPauseHero(false); } };
+  const opener = MODAL_OPENER; MODAL_OPENER = null;
+  const done = () => {
+    wrap.classList.remove("open");
+    if (!$("#player").classList.contains("open")) {
+      lockScroll(false); overlayPauseHero(false);
+      if (opener && opener.isConnected && !opener.closest(".clone")) { try { opener.focus({ preventScroll: true }); } catch {} }
+    }
+  };
   instant ? done() : setTimeout(done, 250);
 }
 $("#modalWrap").addEventListener("click", (e) => { if (e.target.id === "modalWrap") closeModal(); });
@@ -4874,7 +4947,7 @@ let searchFrom = "#/";
   };
   document.addEventListener("click", () => dd.classList.remove("open"));
 })();
-function onScroll() { $("#nav").classList.toggle("solid", scrollY > 30); }
+function onScroll() { if (LOCK_Y != null) return; $("#nav").classList.toggle("solid", scrollY > 30); }
 addEventListener("scroll", onScroll, { passive: true });
 (() => {
   const box = $("#search"), input = $("#searchInput");
@@ -5912,8 +5985,7 @@ function titleEditor(t, startTab) {
   const refreshAfter = async (id, again) => {
     await loadLibrary();
     const fresh = BYID.get(id) || t;
-    const y = scrollY;
-    renderedHash = null; await renderPage(location.hash || "#/"); scrollTo(0, y);
+    await redrawInPlace();
     if (modalTitle && (modalTitle.id === t.id || modalTitle.id === id)) openModal(fresh, true);
     if (again) titleEditor(fresh, again);
   };
