@@ -3,6 +3,7 @@ package app.nimbus.android.ui.main
 import app.nimbus.android.data.Anywhere
 import app.nimbus.android.data.Failover
 import app.nimbus.android.ui.people.PeoplePage
+import app.nimbus.android.ui.admin.*
 import app.nimbus.android.ui.people.AllDevicesPage
 import app.nimbus.android.ui.people.ServersPage
 import app.nimbus.android.ui.people.ThisDeviceCard
@@ -152,6 +153,13 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
         "people" -> PeoplePage(back)
         "alldevices" -> AllDevicesPage(back)
         "servers" -> ServersPage(back)
+        "linked" -> LinkedDevicesPage(back)
+        "parental" -> ParentalLimitsPage(back)
+        "security" -> SecurityPage(back)
+        "backups" -> BackupsPage(back)
+        "serverstatus" -> ServerStatusPage(back)
+        "dlsetup" -> DownloadSetupPage(back)
+        "remote" -> RemoteAccessPage(back)
         "addprofile" -> BringProfile(first = false, onDone = { page = ""; app.session.update { it.copy(profileId = null, profileName = null, profileAvatar = null) } }, onClose = back)
         else -> Column(Modifier.fillMaxSize().statusBarsPadding().tvSafe(h = 16).tvEnter(scope = "you", steal = false).verticalScroll(rememberScrollState()).padding(bottom = 28.dp + LocalBarInset.current)) {
             val ratings = remember(data.version) { app.sync?.keys("rating/")?.size ?: 0 }
@@ -194,6 +202,7 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                 if (!s.standalone) {
                     Hairline(); Item(Icons.Outlined.NotificationsNone, "Requests") { page = "requests" }
                     Hairline(); Item(Icons.Outlined.Person, "Account & server", Failover.describe(s.baseUrl, s.fingerprint, path, s.p2pId)) { page = "account" }
+                    Hairline(); Item(Icons.Outlined.Lock, "Sign-in security", "Two-factor sign-in, recent sign-ins") { page = "security" }
                 }
             }
             Group("Playback") {
@@ -217,15 +226,26 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                         Hairline()
                         Item(Icons.Outlined.Devices, "All devices", "Limits and profiles for each device") { page = "alldevices" }
                         Hairline()
+                        Item(Icons.Outlined.Lock, "Parental controls", "Age limits, blocked titles and PINs for each profile") { page = "parental" }
+                        Hairline()
                     }
                     Item(Icons.Outlined.Person, "Add one of my profiles to this device") { page = "addprofile" }
                 }
                 Group("Sharing & remote") {
                     Item(Icons.Outlined.Devices, "Servers", "Switch, add or remove a server") { page = "servers" }
+                    if (admin) {
+                        Hairline(); Item(Icons.Outlined.Devices, "Linked devices", "Pool several libraries into one") { page = "linked" }
+                        Hairline(); Item(Icons.Outlined.Devices, "Remote access", "Works anywhere, how the server is reached") { page = "remote" }
+                    }
                 }
             }
             Group("Downloads") {
                 Item(Icons.Outlined.Download, "Downloads", "Wi-Fi only, storage on this device") { page = "downloads" }
+                if (admin && !s.standalone) { Hairline(); Item(Icons.Outlined.Download, "Prowlarr & VPN", "Search connection, indexers, VPN") { page = "dlsetup" } }
+            }
+            if (admin && !s.standalone) Group("This server") {
+                Item(Icons.Outlined.Devices, "Server status", "Release, core, what it can do, who's connected") { page = "serverstatus" }
+                Hairline(); Item(Icons.Outlined.Download, "Backups", "Export or restore profiles, progress and settings") { page = "backups" }
             }
             }
             // About: which app this is, and which Nimbus (release, Python or Rust core) the server runs. Plain text, not a row.
@@ -603,9 +623,16 @@ internal fun settingsIndex(standalone: Boolean, admin: Boolean): List<SettingEnt
         list += SettingEntry("Add one of my profiles to this device", "People & devices", "addprofile", Icons.Outlined.Person, "profile hand off bring my profile add profile")
         list += SettingEntry("Servers", "Sharing & remote", "servers", Icons.Outlined.Devices, "servers switch server add server remove join")
         list += SettingEntry("Manage the library", "Library", "managelib", Icons.Outlined.Devices, "library review unmatched match tidy upload shrink convert encode compress delete remove files")
+        list += SettingEntry("Sign-in security", "You", "security", Icons.Outlined.Lock, "two factor 2fa authenticator totp recovery codes sign ins security password")
         if (admin) {
             list += SettingEntry("People", "People & devices", "people", Icons.Outlined.Person, "people users invite roles admin member owner permissions pin")
             list += SettingEntry("All devices", "People & devices", "alldevices", Icons.Outlined.Devices, "limits device limits kids device allowed profiles")
+            list += SettingEntry("Parental controls", "People & devices", "parental", Icons.Outlined.Lock, "parental controls age rating kids limits block allow titles pin children")
+            list += SettingEntry("Linked devices", "Sharing & remote", "linked", Icons.Outlined.Devices, "linked devices link pool libraries nas share exclude hide restore grant code")
+            list += SettingEntry("Remote access", "Sharing & remote", "remote", Icons.Outlined.Devices, "remote access works anywhere mobile data tailscale port forwarding relay p2p")
+            list += SettingEntry("Prowlarr & VPN", "Downloads", "dlsetup", Icons.Outlined.Download, "prowlarr indexers torrent vpn protonvpn search api key")
+            list += SettingEntry("Server status", "This server", "serverstatus", Icons.Outlined.Devices, "diagnostics status version release rust python core ffmpeg tmdb connected selfcheck")
+            list += SettingEntry("Backups", "This server", "backups", Icons.Outlined.Download, "backup export import restore")
         }
     }
     return list
