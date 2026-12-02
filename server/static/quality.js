@@ -181,7 +181,7 @@
   function goSettings() {
     const menu = document.querySelector("#player .pl-menu"); if (menu) menu.className = "pl-menu";
     if (typeof closePlayer === "function") closePlayer();
-    setTimeout(() => { location.hash = "#/settings?tab=playback"; }, 50);
+    setTimeout(() => { location.hash = "#/settings/playback/quality"; }, 50);
   }
 
   function openMenu(anchor) {

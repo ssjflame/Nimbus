@@ -1858,7 +1858,7 @@ final class PlayerModel: ObservableObject {
     /// Settings → Playback (the page's Quality card), from the Quality menu.
     func openQualitySettings() {
         showQualityMenu = false
-        bridge?.evaluate("location.hash = '#/settings?tab=playback'")
+        bridge?.evaluate("location.hash = '#/settings/playback/quality'")
         close()
     }
 
