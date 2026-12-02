@@ -390,6 +390,21 @@ private fun AppearancePage(onBack: () -> Unit) {
             }
             Hairline()
             Choice("Background", listOf("navy" to "Navy", "graphite" to "Graphite", "black" to "True black"), s.pref("bg", "navy")) { app.session.setPref("bg", it) }
+            Hairline()
+            val tvHere = LocalContext.current.isTv()
+            val glassOn = s.pref("glass", "0") == "1"
+            Toggle("Transparent", if (tvHere) "Panels turn see-through over the artwork. This device only."
+                else "Your wallpaper shows through Nimbus, like a see-through window. This device only.", glassOn) { app.session.setPref("glass", if (it) "1" else "0") }
+            if (glassOn) {
+                Hairline()
+                Choice("Background opacity", listOf("40" to "40%", "55" to "55%", "65" to "65%", "75" to "75%", "85" to "85%"), s.pref("glassOpacity", "65"),
+                    "Lower shows more of what's behind. Text always keeps a darker layer under it.") { app.session.setPref("glassOpacity", it) }
+                val act = LocalContext.current as? android.app.Activity
+                if (!tvHere && act != null && app.nimbus.android.ui.theme.GlassWindow.canBlur(act)) {
+                    Hairline()
+                    Toggle("Blur what's behind", null, s.pref("glassBlur", "1") == "1") { app.session.setPref("glassBlur", if (it) "1" else "0") }
+                }
+            }
         }
         Group("Layout") {
             Choice("Grid columns", listOf("0" to "Auto", "1" to "1", "2" to "2", "3" to "3", "4" to "4"), s.gridColumns.coerceIn(0, 4).toString(), "Search, My List, More like this and the grids on Home. Auto is 3 on phones.") { v -> app.session.update { it.copy(gridColumns = v.toInt()) } }
