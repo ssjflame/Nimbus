@@ -11,7 +11,7 @@
    Uses globals from app.js: $, $$, h, esc, I, toast, mediaInfo, qualityBadges, BYID, CAN_MANAGE (read at call time). */
 (() => {
   "use strict";
-  const g = (name) => { try { return eval(name); } catch { return undefined; } };   // late-bound app.js globals (const/let live in the global lexical scope)
+  const g = (name) => { try { return window.__nimbusGlobals ? window.__nimbusGlobals[name] : undefined; } catch { return undefined; } };   // late-bound app.js globals (exposed by app.js; no eval, so a strict CSP works)
   const escH = (s) => (g("esc") || ((x) => String(x ?? "")))(s);
   const ico = (k) => (g("I") || {})[k] || "";
   const say = (m) => { const t = g("toast"); if (t) t(m); };

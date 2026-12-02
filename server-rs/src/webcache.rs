@@ -122,6 +122,13 @@ fn ctype_of(path: &Path) -> String {
     if textual { format!("{}; charset=utf-8", m) } else { m.to_string() }
 }
 
+/// The web app's Content-Security-Policy, sent with index.html (same as server/webcache.py): scripts only from this
+/// server, so text from TMDB, file names or other people can never run even if it slipped into the page unescaped.
+pub const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; \
+media-src * data: blob:; connect-src * data: blob: ipc: http://ipc.localhost; font-src 'self' data:; \
+frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com; worker-src 'self' blob:; \
+object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'";
+
 /// Answer a GET for a web-app file; None = use the ordinary file path (Range, HEAD, unreadable file).
 pub fn serve(req: &Req, path: &Path, static_dir: &Path, is_index: bool) -> Option<Resp> {
     if req.method != "GET" || req.has_header("range") {
@@ -136,12 +143,13 @@ pub fn serve(req: &Req, path: &Path, static_dir: &Path, is_index: bool) -> Optio
         let versioned = req.query.split('&').any(|kv| kv.starts_with("v="));
         (e.raw.clone(), e.etag.clone(), ctype_of(path), if versioned { "public, max-age=31536000, immutable" } else { "no-cache" })
     };
+    let csp = |r: Resp| if is_index { r.with_header("Content-Security-Policy", CSP) } else { r };
     if req.header("if-none-match") == etag {
         let mut r = Resp::bytes(Vec::new(), &ctype);
         r.status = 304;
-        return Some(r.with_header("ETag", &etag).with_header("Cache-Control", cache));
+        return Some(csp(r.with_header("ETag", &etag).with_header("Cache-Control", cache)));
     }
-    Some(Resp::bytes((*raw).clone(), &ctype).with_header("ETag", &etag).with_header("Cache-Control", cache).with_header("Vary", "Accept-Encoding"))
+    Some(csp(Resp::bytes((*raw).clone(), &ctype).with_header("ETag", &etag).with_header("Cache-Control", cache).with_header("Vary", "Accept-Encoding")))
 }
 
 #[cfg(test)]

@@ -65,6 +65,16 @@ def index_html(static_dir):
     return html
 
 
+# The web app's Content-Security-Policy (index.html only). Scripts come only from this server, so even if some text
+# from TMDB, a file name or another person ever slipped into the page unescaped it could not run. Pictures, video and
+# requests may go anywhere (TMDB images, linked devices, Prowlarr results); trailers are YouTube iframes; `ipc:` and
+# ipc.localhost are the Windows/Linux app's bridge.
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; "
+       "media-src * data: blob:; connect-src * data: blob: ipc: http://ipc.localhost; font-src 'self' data:; "
+       "frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com; worker-src 'self' blob:; "
+       "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
+
+
 def _accepts_gzip(h):
     h = (h or "").lower()
     return "gzip" in h and "gzip;q=0" not in h.replace(" ", "")
@@ -95,6 +105,8 @@ def send(handler, path, query, static_dir, is_index):
         handler.send_response(304)
         handler.send_header("ETag", etag)
         handler.send_header("Cache-Control", cache)
+        if is_index:
+            handler.send_header("Content-Security-Policy", CSP)
         handler.end_headers()
         return True
     body, enc = raw, None
@@ -108,6 +120,8 @@ def send(handler, path, query, static_dir, is_index):
     handler.send_header("Vary", "Accept-Encoding")
     if enc:
         handler.send_header("Content-Encoding", enc)
+    if is_index:
+        handler.send_header("Content-Security-Policy", CSP)
     handler.end_headers()
     handler.wfile.write(body)
     return True
