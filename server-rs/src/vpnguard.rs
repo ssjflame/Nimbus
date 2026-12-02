@@ -689,6 +689,24 @@ fn qbt_status(app: &App) -> Value {
     Value::Object(out)
 }
 
+/// qBittorrent's torrent list (name, progress 0..1, state, size), for the episode list's "Downloading 42%".
+/// None when qBittorrent isn't set up in Settings → Downloads · VPN or can't be reached.
+pub fn qbt_torrents(app: &App) -> Option<Vec<Value>> {
+    let q = qbt_cfg(app);
+    if !truthy(q.get("url")) {
+        return None;
+    }
+    let body = Qbt::open(&q).and_then(|mut s| s.call("torrents/info", None)).ok()?;
+    let list: Value = serde_json::from_slice(&body).ok()?;
+    Some(
+        list.as_array()?
+            .iter()
+            .map(|t| json!({"name": t.get("name").cloned().unwrap_or(json!("")), "progress": t.get("progress").cloned().unwrap_or(json!(0)),
+                             "state": t.get("state").cloned().unwrap_or(json!("")), "size": t.get("size").cloned().unwrap_or(Value::Null)}))
+            .collect(),
+    )
+}
+
 /// Point qBittorrent at the VPN's network interface (or back at "any" with unbind).
 fn qbt_bind(app: &App, unbind: bool) -> Result<Value, VErr> {
     let q = qbt_cfg(app);

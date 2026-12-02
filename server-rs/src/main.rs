@@ -12,6 +12,7 @@ mod bars;
 mod browse;
 mod catalog;
 mod encode;
+mod epget;
 mod episodes;
 mod features;
 mod guard;
