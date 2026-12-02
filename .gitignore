@@ -23,3 +23,7 @@ __pycache__/
 .buildlogs/
 # zero-setup remote access library for the Android app (tools/fetch-p2p-libs.sh puts it here)
 android/app/src/main/jniLibs/
+
+# copied from shaders/upscale by tools/fetch-uosc.sh
+desktop/src-tauri/mpv/shaders/*
+!desktop/src-tauri/mpv/shaders/README.md

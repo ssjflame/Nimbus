@@ -121,7 +121,9 @@
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   // Upscaling (device setting, schema in API_NOTES "Upscaling settings schema"): phones default to "only while charging".
   function upscaleNow() {
-    return { mode: lsGet("upscale.mode") || "auto", preset: lsGet("upscale.preset") || "auto", when: lsGet("upscale.when") || "always" };
+    var U = window.NimbusUpscale && window.NimbusUpscale.settings && window.NimbusUpscale.settings();
+    if (U && U.mode) return { mode: U.mode, preset: U.preset || "auto", when: U.when || "always" };
+    return { mode: lsGet("nimbus.upscale.mode") || "auto", preset: lsGet("nimbus.upscale.preset") || "auto", when: lsGet("nimbus.upscale.when") || "always" };
   }
   var orig = window.openPlayer;
   if (typeof orig !== "function") return;

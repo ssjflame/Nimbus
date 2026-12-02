@@ -154,7 +154,8 @@ def main():
         check(ev.wait("ready", 8) is not None, "nimbus.lua says it's ready")
         items = [{"title": "Test", "subtitle": "S1:E1"}, {"title": "Test", "subtitle": "S1:E2"}]
         cmd.cmd("script-message-to", "nimbus", "init", json.dumps({"items": items, "index": 0, "type": "show", "quality": "auto", "uosc": uosc,
-                                                                  "subStyle": {"size": 100, "bg": "box"}, "upscale": {"mode": "off"}}))
+                                                                  "subStyle": {"size": 100, "bg": "box"}, "upscale": {"mode": "off"},
+                                                                  "shaderDir": os.path.join(CONF, "shaders")}))
         # --- the adaptive ladder
         rend = [{"id": "720p", "label": "720p", "height": 720, "kbps": 2000}, {"id": "480p", "label": "480p", "height": 480, "kbps": 800}]
         cmd.cmd("script-message-to", "nimbus", "item", json.dumps({"index": 0, "mode": "ladder", "renditions": rend, "current": "720p", "quality": "auto"}))
@@ -184,6 +185,17 @@ def main():
         pos_before = cmd.get("time-pos") or 0
         time.sleep(2)
         check((cmd.get("time-pos") or 0) > pos_before, "…and keeps playing")
+        # --- upscaling (shaders copied from shaders/upscale by tools/fetch-uosc.sh)
+        if os.path.exists(os.path.join(CONF, "shaders", "presets.json")):
+            cmd.cmd("script-message-to", "nimbus", "upscale", json.dumps({"mode": "always", "preset": "natural", "when": "always"}))
+            check(wait_until(lambda: any("ravu" in str(x) for x in (cmd.get("glsl-shaders") or [])), 5), "Upscaling Natural sets the RAVU shader live")
+            cmd.cmd("script-message-to", "nimbus", "upscale", json.dumps({"mode": "always", "preset": "animation"}))
+            check(wait_until(lambda: any("Anime4K" in str(x) for x in (cmd.get("glsl-shaders") or [])), 5), "…Animation switches to Anime4K")
+            check((cmd.get("time-pos") or 0) > 1.0 and not cmd.get("idle-active"), "…while the stream keeps playing")
+            cmd.cmd("script-message-to", "nimbus", "upscale", json.dumps({"mode": "off"}))
+            check(wait_until(lambda: not (cmd.get("glsl-shaders") or []), 5), "Upscaling Off clears the shaders")
+        else:
+            print("  (no presets.json: upscaling checks skipped)")
         os.makedirs(SHOTS, exist_ok=True)
         cmd.cmd("script-message-to", "nimbus", "quality", "original")
         m = ev.wait("load", 5)

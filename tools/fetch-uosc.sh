@@ -15,3 +15,10 @@ echo "uosc ${VER} from github.com/tomasklaen/uosc releases, sha256 ${SHA}. Licen
 rm -rf "$TMP"
 test -f "$DEST/scripts/uosc/main.lua"
 echo "bundled uosc ${VER} (${SHA})"
+# Upscaling presets: the same shader set the Mac app ships (repo shaders/upscale, licences alongside).
+SRC="$(cd "$(dirname "$0")/.." && pwd)/shaders/upscale"
+if [ -f "$SRC/presets.json" ]; then
+  find "$DEST/shaders" -mindepth 1 ! -name README.md -delete 2>/dev/null || true
+  cp "$SRC"/*.glsl "$SRC"/*.hook "$SRC"/presets.json "$SRC"/LICENSE.* "$DEST/shaders/"
+  echo "bundled upscaling shaders: $(ls "$DEST/shaders" | wc -l) files"
+fi
