@@ -136,12 +136,16 @@ fun TitleGrid(items: List<Title>, layout: Layout, modifier: Modifier = Modifier,
  * Continue Watching) just shows what it has.
  */
 @Stable
-class PagedRow(val row: MediaRow) {
+class PagedRow(
+    val row: MediaRow,
+    /** A section of the For You page: instead of numbered pages, asks for more titles given the ids already here. */
+    private val source: (suspend (app.nimbus.android.data.NimbusApi, Set<String>) -> List<Title>)? = null,
+) {
     val items = mutableStateListOf<Title>().apply { addAll(row.items.distinctBy { it.id }) }
     private val ids = HashSet(items.map { it.id })
     val grid = LazyGridState()
     var loading by mutableStateOf(false); private set
-    var done by mutableStateOf(row.top10 || row.key in setOf("recent", "continue") || row.key.isBlank()); private set
+    var done by mutableStateOf(source == null && (row.top10 || row.key in setOf("recent", "continue") || row.key.isBlank())); private set
     var failed by mutableStateOf(false); private set
     companion object {
         /** Whether the grid should fetch another page now (kept as a function so the rule is unit-tested). */
@@ -149,7 +153,14 @@ class PagedRow(val row: MediaRow) {
     }
     private var next = 1        // page 1 too: Home drops titles that another row already showed, the full page fills those gaps
 
-    suspend fun more(api: app.nimbus.android.data.NimbusApi) = more { k, n -> api.catalogRowPage(k, n) }
+    /** How this row gets its next page from [api]: the catalogue's numbered pages, or [source] (which ends the row
+     *  the first time it brings nothing new, or at 600 titles). */
+    fun fetcher(api: app.nimbus.android.data.NimbusApi): suspend (String, Int) -> Pair<List<Title>, Int> {
+        val src = source ?: return { k: String, n: Int -> api.catalogRowPage(k, n) }
+        return { _: String, n: Int -> val got = src(api, ids.toSet()); got to (if (got.none { it.id !in ids } || ids.size >= 600) n else n + 1) }
+    }
+
+    suspend fun more(api: app.nimbus.android.data.NimbusApi) = more(fetcher(api))
 
     /** Fetch pages until the list no longer wants more ([near] false), the row ends, or a page fails. */
     suspend fun fill(near: () -> Boolean, pause: Long = 30, fetch: suspend (String, Int) -> Pair<List<Title>, Int>) {
@@ -189,7 +200,7 @@ internal fun MoreGrid(p: PagedRow, layout: Layout, open: (Title) -> Unit) {
     // reaches well past the screen, instead of waiting for an emission that never comes (the spinner then stayed forever).
     LaunchedEffect(p, api) {
         if (api != null) snapshotFlow { near && !p.failed && !p.done }.collect { go ->
-            if (go) p.fill({ near }) { k, n -> api.catalogRowPage(k, n) }
+            if (go) p.fill({ near }, fetch = p.fetcher(api))
         }
     }
     TitleGrid(p.items, layout, state = p.grid, open = open, footer = if (p.done && !p.failed) null else ({

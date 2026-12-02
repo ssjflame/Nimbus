@@ -4,6 +4,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.text.font.FontWeight
+import app.nimbus.android.data.Row as MediaRow
+import app.nimbus.android.ui.tv.keepAlive
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,7 +66,7 @@ import kotlinx.coroutines.launch
 
 /** One headed grid on the Recommended page. */
 @Stable
-class RecSection(val key: String, val title: String, items: List<Title>) {
+class RecSection(val key: String, val title: String, items: List<Title>, /** the `/api/recs` row "View more" keeps loading from */ val row: String = "for-you") {
     val items = mutableStateListOf<Title>().apply { addAll(items) }
 }
 
@@ -88,6 +98,9 @@ class RecsState {
     val sections = mutableStateListOf<RecSection>()
     val more = mutableStateListOf<Title>()         // the last grid: keeps loading while you scroll
     val grid = LazyGridState()
+    /** "View more" pages by section, and the one that is open: kept here so a title opened from one comes back to it. */
+    val pages = HashMap<String, PagedRow>()
+    var open by mutableStateOf<String?>(null)
     private val ids = HashSet<String>()
     var loaded by mutableStateOf(false); private set
     var loading by mutableStateOf(false); private set
@@ -113,9 +126,9 @@ class RecsState {
             ids.clear(); dry = 0
             val out = ArrayList<RecSection>()
             groupByReason(fresh(forYou), cols).forEach { (title, items) -> out.add(RecSection("for:$title", title, items)) }
-            fresh(trending).takeIf { it.isNotEmpty() }?.let { out.add(RecSection("trending", "Trending for you", it)) }
-            fresh(popular).takeIf { it.isNotEmpty() }?.let { out.add(RecSection("popular", "Popular with your taste", it)) }
-            sections.clear(); sections.addAll(out); more.clear()
+            fresh(trending).takeIf { it.isNotEmpty() }?.let { out.add(RecSection("trending", "Trending for you", it, "trending")) }
+            fresh(popular).takeIf { it.isNotEmpty() }?.let { out.add(RecSection("popular", "Popular with your taste", it, "popular")) }
+            sections.clear(); sections.addAll(out); more.clear(); pages.clear(); open = null
             done = out.isEmpty(); failed = false; loaded = true
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = e.message ?: "Couldn't load recommendations"; if (!loaded) done = true }
@@ -180,7 +193,9 @@ fun RecommendedScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
             if (go) st.fill({ near }) { st.next(api, profile) }
         }
     }
-    Column(Modifier.fillMaxSize()) {
+    val page = st.open?.let { st.pages[it] }
+    // the page stays alive under "View more" (not drawn), so Back returns to the same place
+    Column(Modifier.fillMaxSize().keepAlive(page == null)) {
         PageTitle("For You", layout)
         PullToRefreshBox(isRefreshing = st.refreshing, onRefresh = { if (api != null && profile != null) scope.launch { st.load(api, profile, cols, refresh = true) } }, modifier = Modifier.fillMaxSize()) {
             LazyVerticalGrid(
@@ -188,13 +203,23 @@ fun RecommendedScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                 contentPadding = PaddingValues(start = layout.gutter, end = layout.gutter, top = 4.dp, bottom = 28.dp + LocalBarInset.current),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                fun header(key: String, text: String) = item(key = "h:$key", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
-                    Text(text, Modifier.padding(top = 14.dp, bottom = 2.dp), style = MaterialTheme.typography.titleMedium, color = Nimbus.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // every section opens into its own full grid ("View more", as on Home) that keeps loading
+                fun header(key: String, text: String, items: List<Title>, row: String?) = item(key = "h:$key", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+                    Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = Nimbus.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("View more", color = Nimbus.Dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                            st.pages.getOrPut(key) {
+                                val r = MediaRow("recs:$key", text, items.toList(), false)
+                                if (row == null || profile == null) PagedRow(r, source = { _, _ -> emptyList() }) else PagedRow(r) { a, have -> a.recs(profile, row, 40, have) }
+                            }
+                            st.open = key
+                        }.padding(horizontal = 6.dp, vertical = 4.dp))
+                    }
                 }
                 fun tiles(key: String, list: List<Title>) = items(list, key = { "$key:${it.id}" }, contentType = { "tile" }) { t ->
                     TitleCard(t, 0.dp, progress = progressOf(app, t), poster = layout.poster, fill = true) { open(t) }
                 }
-                if (mine.isNotEmpty()) { header("mine", "In your library"); tiles("mine", mine.take(wholeLines(mine.size, cols, 3))) }
+                if (mine.isNotEmpty()) { header("mine", "In your library", mine, null); tiles("mine", mine.take(wholeLines(mine.size, cols, 3))) }
                 if (!st.loaded && st.error == null) {
                     // grey tiles in the shape of what is coming, under whatever of yours is already there
                     item(key = "h:skeleton", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
@@ -204,8 +229,8 @@ fun RecommendedScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                         Box(Modifier.fillMaxWidth().aspectRatio(if (layout.poster) 2f / 3f else 16f / 9f).clip(RoundedCornerShape(8.dp)).background(Nimbus.SurfaceHigh).shimmer())
                     }
                 }
-                st.sections.forEach { s -> header(s.key, s.title); tiles(s.key, s.items.take(wholeLines(s.items.size, cols, 4))) }
-                if (st.more.isNotEmpty()) { header("more", "More for you"); tiles("more", st.more) }
+                st.sections.forEach { s -> header(s.key, s.title, s.items, s.row); tiles(s.key, s.items.take(wholeLines(s.items.size, cols, 4))) }
+                if (st.more.isNotEmpty()) { header("more", "More for you", st.more, "for-you"); tiles("more", st.more) }
                 val problem = st.error
                 when {
                     problem != null && st.sections.isEmpty() -> item(key = "error", span = { GridItemSpan(maxLineSpan) }) {
@@ -227,6 +252,16 @@ fun RecommendedScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                     }
                 }
             }
+        }
+    }
+    if (page != null) {
+        BackHandler { st.open = null }
+        Column(Modifier.fillMaxSize().background(Nimbus.Bg).statusBarsPadding()) {
+            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { st.open = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Nimbus.Text) }
+                Text(page.row.title, style = MaterialTheme.typography.titleLarge, color = Nimbus.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            MoreGrid(page, layout, open)
         }
     }
 }
