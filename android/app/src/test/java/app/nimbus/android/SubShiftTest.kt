@@ -19,9 +19,9 @@ class SubShiftTest {
     }
 
     @Test fun earlier_dropsCuesThatEndBeforeTheStart_andNeverGoesNegative() {
-        val out = SubShift.shiftVtt(vtt, -2.0)
+        val out = SubShift.shiftVtt(vtt, -3.0)
         assertFalse("a cue that would end before 0 goes, with its text", out.contains("Hello"))
-        assertTrue(out.contains("00:01:08.250 --> 00:01:10.000\nTwo\nlines"))
+        assertTrue(out.contains("00:01:07.250 --> 00:01:09.000\nTwo\nlines"))
         val half = SubShift.shiftVtt(vtt, -1.5)
         assertTrue(half.contains("00:00:00.000 --> 00:00:01.000 line:85%\nHello"))
     }
