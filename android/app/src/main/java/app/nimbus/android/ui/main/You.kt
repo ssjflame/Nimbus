@@ -160,7 +160,7 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                     Text(s.profileName ?: "You", style = MaterialTheme.typography.titleLarge, color = Nimbus.Text)
                     if (s.profileKids) { Spacer(Modifier.width(8.dp)); KidsBubble() }
                 }
-                Text(listOfNotNull(s.userName?.ifBlank { null }, s.serverName).joinToString("  ·  "), color = Nimbus.Faint, fontSize = 13.sp)
+                Text(listOfNotNull(s.userName?.ifBlank { null }, s.serverName).joinToString("  ·  "), Modifier.padding(horizontal = 24.dp), color = Nimbus.Faint, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)  // long server names stay inside the screen, centred
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Switch profile", color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
