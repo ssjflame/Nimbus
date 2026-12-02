@@ -588,6 +588,8 @@ class FakeSession:
         self.stopped = True
 
 
+check("a file name can't break or extend the subtitle burn-in filter",
+      transcode._filter_path("/lib/It's [a],b;c:d.mkv") == "/lib/It\\'\\''s \\[a\\]\\,b\\;c\\:d.mkv", transcode._filter_path("/lib/It's [a],b;c:d.mkv"))
 now = time.time()
 a1, a2 = FakeSession("u:mallory", now - 1), FakeSession("u:mallory", now)
 live = [a1, a2]

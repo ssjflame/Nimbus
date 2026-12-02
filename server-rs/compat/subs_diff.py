@@ -93,7 +93,7 @@ try:
     same("offset traversal", "POST", O, {"path": "../../etc/passwd", "offset": 1})
     same("offset that is not a number", "POST", O, {"path": EN, "offset": "soon"}, loose=True)
     same("offset null path", "POST", O, {"offset": 1})
-    same("offset from another device is allowed (everyone shares the fix)", "POST", O, {"path": EN, "offset": 3.21}, visitor)
+    same("offset from another device answers ok but is not saved (the shared timing is the host's)", "POST", O, {"path": EN, "offset": 3.21}, visitor)
     same("delete something that is not a subtitle", "POST", D, {"path": "movies/Plain (2020)/notes.txt", "video": V})
     same("delete traversal", "POST", D, {"path": "../../etc/passwd", "video": V})
     same("delete an embedded track is refused", "POST", D, {"path": EMB, "video": V})

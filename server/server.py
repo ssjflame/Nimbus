@@ -8503,9 +8503,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return False
         if load_config().get("allow_remote_manage"):
             return True
-        if self.headers.get("Tailscale-Funnel-Request"):
-            return False
-        return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+        # this computer itself: a loopback peer that isn't relayed (a reverse proxy on this machine passes strangers on
+        # from 127.0.0.1 with X-Forwarded-For), asked for by a loopback name, and not another site's page posting here
+        return accounts.is_loopback(self)
 
     # ---- routing
     def do_HEAD(self):

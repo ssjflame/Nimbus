@@ -197,6 +197,14 @@ struct Ladder {
     last: Mutex<f64>,
 }
 
+/// A file path as the value of a quoted ffmpeg filter option (subtitles=filename='…'). Two parsers read it: the filter
+/// graph (inside quotes everything is literal, so an apostrophe must leave the quotes: '\\'') and then the option
+/// (which wants \\ before : ' , [ ] ; and itself). Without the apostrophe step a name like "It's…" broke the burn-in,
+/// and whoever named the file could add filter options of their own.
+fn filter_path(p: &str) -> String {
+    p.replace('\\', "\\\\").replace(':', "\\:").replace('\'', "\\'\\''").replace(',', "\\,").replace('[', "\\[").replace(']', "\\]").replace(';', "\\;")
+}
+
 /// Whose conversion gives way when every slot is being watched: among the people other than `mine` who hold more than
 /// one, the one holding the most (first such), and of theirs the least recently used. None when nobody is greedy.
 fn greedy_victim(others: &[(String, f64)], mine: &str) -> Option<usize> {
@@ -944,8 +952,7 @@ impl Transcoder {
         let text_burn = s.burn.map(|b| b >= 0 && (b as usize) < subs.len() && truthy(subs[b as usize].get("text"))).unwrap_or(false);
         if text_burn {
             // the subtitles filter reads the file from zero: give frames their real time, draw, then rebase
-            let esc = s.f.to_string_lossy().replace('\\', "\\\\").replace(':', "\\:").replace('\'', "\\'").replace(',', "\\,")
-                .replace('[', "\\[").replace(']', "\\]").replace(';', "\\;");
+            let esc = filter_path(&s.f.to_string_lossy());
             chain.push(format!("setpts=PTS+{:.3}/TB", start));
             chain.push(format!("subtitles=filename='{}':si={}", esc, s.burn.unwrap_or(0)));
             chain.push("setpts=PTS-STARTPTS".into());
@@ -1667,6 +1674,12 @@ pub fn route_post(tc: &Transcoder, lib: &crate::library::Library, path: &str, bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filter_path_survives_apostrophes() {
+        assert_eq!(filter_path("/lib/It's [a],b;c:d.mkv"), "/lib/It\\'\\''s \\[a\\]\\,b\\;c\\:d.mkv");
+        assert_eq!(filter_path("C:\\x"), "C\\:\\\\x");
+    }
 
     #[test]
     fn make_room_one_person_cant_hold_every_slot() {
