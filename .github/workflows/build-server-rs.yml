@@ -146,6 +146,12 @@ jobs:
           cargo ndk -t arm64-v8a -t x86_64 -o "$PWD/jniLibs" build --release -p nimbus-p2p --features android --lib
           "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded jniLibs/*/*.so || true
           ls -lR jniLibs
+      - name: The whole server for arm64 Android (does nimbus-server build for phones/TV boxes?)
+        continue-on-error: true
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          cargo ndk -t arm64-v8a build --release --bin nimbus-server
+          ls -lh target/aarch64-linux-android/release/nimbus-server
       - uses: actions/upload-artifact@v4
         with:
           name: nimbus-p2p-android-jniLibs

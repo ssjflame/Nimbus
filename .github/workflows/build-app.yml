@@ -118,6 +118,14 @@ jobs:
           command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; }
           export PATH="$HOME/.cargo/bin:$PATH"
           cargo build --release --bin nimbus-server
+          # universal (Apple Silicon + Intel), like the remote-access helper; Apple Silicon only if the Intel slice fails
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null 2>&1 || true
+          if cargo build --release --bin nimbus-server --target aarch64-apple-darwin && cargo build --release --bin nimbus-server --target x86_64-apple-darwin; then
+            lipo -create -output target/release/nimbus-server target/aarch64-apple-darwin/release/nimbus-server target/x86_64-apple-darwin/release/nimbus-server
+          else
+            echo "::warning::the Rust core is Apple Silicon only in this build (the Intel slice didn't build)"
+          fi
+          lipo -info target/release/nimbus-server || true
           APP="$GITHUB_WORKSPACE/app/build/Build/Products/Release/Nimbus.app"
           mkdir -p "$APP/Contents/Resources/server-rs"
           cp target/release/nimbus-server "$APP/Contents/Resources/server-rs/nimbus-server"
