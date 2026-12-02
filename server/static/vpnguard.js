@@ -48,17 +48,36 @@ window.NimbusVPN = (() => {
   async function refresh() { try { remember(await api("status")); } catch (e) { if (e.status === 403) last = null; } return last; }
 
   // ---------------------------------------------------------------- pill in the Prowlarr sheets
+  let pillBusy = false;
+  const canTap = () => !!(last && !last.active && last.canConnect && onHost());
   function paintPill(p) {
     if (!last || last.mode === "off" && !last.active) { p.hidden = true; return; }
     p.hidden = false;
     p.classList.toggle("on", !!last.active);
-    p.innerHTML = `${SHIELD}<span>${esc(label(last))}</span>`;
-    p.title = last.active ? "Downloads go out through your VPN." : "Your VPN is off. Nimbus checks it again when you press Download.";
+    p.classList.toggle("busy", pillBusy);
+    p.classList.toggle("tap", !pillBusy && canTap());
+    p.disabled = pillBusy || !canTap();
+    p.innerHTML = `${SHIELD}<span>${pillBusy ? "Connecting…" : esc(label(last))}</span>`;
+    p.title = last.active ? "Downloads go out through your VPN."
+      : canTap() ? `Your VPN is off. Click to switch on ${last.target ? last.target.name : "your VPN"}.`
+      : "Your VPN is off. Nimbus checks it again when you press Download.";
+    p.setAttribute("aria-label", p.title);
+  }
+  async function tapPill() {
+    if (pillBusy || !canTap()) return;
+    pillBusy = true; document.querySelectorAll(".vpn-pill").forEach(paintPill);
+    try {
+      const j = await api("connect", {});
+      pillBusy = false; remember(j);
+      if (!j.active) say(j.tried ? why(j) : "No VPN is connected.");
+    } catch (e) { say(e.message); }
+    finally { pillBusy = false; document.querySelectorAll(".vpn-pill").forEach(paintPill); }
   }
   function addPill(sheet) {
     const h2 = sheet.querySelector(".prow-head h2");
     if (!h2 || sheet.querySelector(".vpn-pill")) return;
-    const p = el(`<span class="vpn-pill" role="status" hidden></span>`);
+    const p = el(`<button type="button" class="vpn-pill" aria-live="polite" hidden></button>`);
+    p.addEventListener("click", tapPill);
     h2.after(p);
     paintPill(p);
     refresh();

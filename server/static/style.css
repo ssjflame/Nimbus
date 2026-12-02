@@ -19,7 +19,13 @@ body {
 }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
-svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* Icons fill the box their parent gives them. An svg written with its own width/height (a shield in a pill,
+   a small X) keeps that size: CSS beats size attributes, so before this a 14px icon grew to fill whatever held it.
+   The icon-set svgs (.ni) carry width="24" only as a fallback and still fill their box. :where() keeps all of
+   this at plain-`svg` specificity, so every `.thing svg { width: … }` rule still wins. */
+svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+svg:where(:not([width]), .ni) { width: 100%; }
+svg:where(:not([height]), .ni) { height: 100%; }
 svg.fill { fill: currentColor; stroke: none; }
 body.no-scroll { overflow: hidden; }
 
@@ -363,6 +369,7 @@ body.no-scroll { overflow: hidden; }
 .pl-time { font-size: 15px; margin-left: 14px; min-width: 60px; text-align: right; font-variant-numeric: tabular-nums; }
 .pl-controls { display: flex; align-items: center; gap: 22px; margin-top: 10px; }
 .pl-btn { width: 40px; height: 40px; padding: 4px; position: relative; transition: transform .15s; }
+.pl-btn > svg { width: 100%; height: 100%; }   /* icons written with a size (the markers flag) fill the button like the rest */
 .pl-btn:hover { }
 .pl-btn .num { position: absolute; inset: 0; display: grid; place-items: center; font-size: 10px; font-weight: 700; padding-top: 3px; }
 .pl-name { flex: 1; text-align: center; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
