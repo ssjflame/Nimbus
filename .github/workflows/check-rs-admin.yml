@@ -9,6 +9,10 @@ concurrency:
   group: rs-admin-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege: jobs only read the repo unless they say otherwise (screenshot/library branches).
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest

@@ -11,6 +11,10 @@ concurrency:
   group: build-app-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege: jobs only read the repo unless they say otherwise (screenshot/library branches).
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: macos-15

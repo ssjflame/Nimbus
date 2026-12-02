@@ -17,6 +17,10 @@ concurrency:
   group: server-rs-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# Least privilege: jobs only read the repo unless they say otherwise (screenshot/library branches).
+permissions:
+  contents: read
+
 jobs:
   build:
     name: build + unit tests
