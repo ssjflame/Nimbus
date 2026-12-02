@@ -28,6 +28,7 @@ mod markers;
 mod memtune;
 mod netmon;
 mod media;
+mod quietio;
 mod tmdb;
 mod p2p;
 mod parental;
@@ -653,6 +654,7 @@ fn send_stream(status: u16, headers: Vec<(String, String)>, reader: Box<dyn std:
 fn main() {
     // allocator settings must be in place before tokio starts its threads (memtune.rs)
     memtune::init();
+    quietio::init(); // a log file on a full disk must not stop the server (prints would panic)
     tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime").block_on(async_main());
 }
 
