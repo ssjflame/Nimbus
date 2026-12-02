@@ -9,7 +9,7 @@
 //!   instead of growing the heap (glibc otherwise raises the threshold after the first big free);
 //! - `malloc_trim(0)` shortly after a large answer or upload, which hands free pages back to the system.
 //!
-//! macOS / musl / Windows: nothing to do here (their allocators already return memory); all calls are no-ops.
+//! macOS: only the trim (malloc_zone_pressure_relief); musl / Windows: nothing to do here, all calls are no-ops.
 //! `NIMBUS_MALLOC_TUNE=0` turns it off.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,7 +45,24 @@ mod sys {
     pub const ACTIVE: bool = true;
 }
 
-#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+// macOS's allocator keeps freed memory in per-thread magazines and its zones' free lists after a burst of big answers
+// (the bench measured 652 MB after a 2,000-title library hit by 32 clients, against Python's 293 MB). Its "pressure
+// relief" call hands that back to the system, the counterpart of malloc_trim; there are no arena knobs to set.
+#[cfg(target_os = "macos")]
+mod sys {
+    extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+    pub fn init() {}
+    pub fn trim() {
+        unsafe {
+            malloc_zone_pressure_relief(std::ptr::null_mut(), 0); // every zone, as much as it can
+        }
+    }
+    pub const ACTIVE: bool = true;
+}
+
+#[cfg(not(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos")))]
 mod sys {
     pub fn init() {}
     pub fn trim() {}
