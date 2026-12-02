@@ -70,6 +70,8 @@ class LocalLibrary(private val ctx: Context) {
     var tmdbKey: String
         get() = cfg.s("tmdbKey") ?: ""
         set(v) { saveCfg { it["tmdbKey"] = JsonPrimitive(v.trim()) } }
+    /** The key lookups use: the one typed in here, else one a server shared with this person's devices (KeyVault). */
+    val lookupKey: String get() = tmdbKey.ifEmpty { app.nimbus.android.data.KeyVault.get(ctx, "tmdb_api_key") }
     /** A random secret other apps on the phone don't know: the loopback server only answers requests that carry it. */
     val token: String get() = cfg.s("token") ?: java.util.UUID.randomUUID().toString().replace("-", "").also { t -> saveCfg { it["token"] = JsonPrimitive(t) } }
     var port: Int
@@ -198,9 +200,12 @@ class LocalLibrary(private val ctx: Context) {
 
     // ---- optional: artwork and descriptions straight from TMDB with the user's own key (nothing goes through anyone's server)
     private fun tmdb(path: String, query: String = ""): JsonObject? {
-        val key = tmdbKey.ifEmpty { return null }
+        val key = lookupKey.ifEmpty { return null }
         return try {
-            http.newCall(Request.Builder().url("https://api.themoviedb.org/3$path?api_key=${enc(key)}$query").build()).execute().use { r ->
+            // a server may hold TMDB's long "read access token" instead of the short key: that one goes in a header
+            val rq = if (key.length > 40) Request.Builder().url("https://api.themoviedb.org/3$path?${query.removePrefix("&")}").header("Authorization", "Bearer $key")
+                     else Request.Builder().url("https://api.themoviedb.org/3$path?api_key=${enc(key)}$query")
+            http.newCall(rq.build()).execute().use { r ->
                 if (r.code == 401) throw IllegalStateException("TMDB didn't accept that key")
                 if (!r.isSuccessful) null else Json.parseToJsonElement(r.body?.string() ?: "").obj()
             }
@@ -218,7 +223,7 @@ class LocalLibrary(private val ctx: Context) {
 
     /** Looks up every title that has no details yet (a few a second), then rebuilds. Stops quietly without a key or a connection. */
     @Synchronized fun enrich() {
-        if (tmdbKey.isEmpty()) return
+        if (lookupKey.isEmpty()) return
         var changed = 0
         try {
             for (t in titles) {

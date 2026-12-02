@@ -105,3 +105,5 @@
 /api/autothumb	rest
 /api/reveal	rest
 /api/profiles/	rest (profile pictures) + handoff (export / import / find)
+/api/keys	keyshare
+/api/keys/share	keyshare

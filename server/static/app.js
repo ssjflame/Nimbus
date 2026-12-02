@@ -6165,6 +6165,19 @@ function manageSettings(body) {
     }
     catch (err) { toast(err.message); }
   };
+  // who may copy these keys to their own devices (a phone that is also a server needs them): the owner decides
+  fetch("/api/keys").then((r) => r.json()).then((k) => {
+    const f = $("#cfg"); if (!f || !k || (!k.canChange && k.share !== "off") || $("#keyShare")) return;
+    const row = document.createElement("label"); row.className = "set-row key-share";
+    row.innerHTML = `<span><b>Copy API keys to devices</b><br><small>A signed-in device can fetch these keys so it doesn't need them typed in again. Members never can.</small></span>
+      <select id="keyShare"><option value="owner">My devices only</option><option value="admins">My devices and admins' devices</option><option value="off">No device</option></select>`;
+    f.insertAdjacentElement("afterend", row);
+    const sel = row.querySelector("select"); sel.value = k.share || "owner";
+    sel.addEventListener("change", async () => {
+      try { await api("/api/keys/share", { share: sel.value }); toast("Saved ✓"); }
+      catch (err) { toast(err.message); }
+    });
+  }).catch(() => {});
 }
 
 /* =====================================================================

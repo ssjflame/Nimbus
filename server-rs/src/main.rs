@@ -15,6 +15,7 @@ mod encode;
 mod episodes;
 mod features;
 mod handoff;
+mod keyshare;
 mod http;
 mod legacystream;
 mod libmeta;
