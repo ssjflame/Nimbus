@@ -1,0 +1,115 @@
+# Replacing the Python server with the Rust core
+
+Written 2 Dec 2026 by the rust-default agent. Where this stands: Rust answers 183/183 of Python's routes;
+`server-rs/COMPAT.md` has the verified count and the deliberate differences.
+
+## Stage 1 — what still depends on Python today
+
+| Where | What depends on Python | After stage 2 (on main) | In `python-free` |
+|---|---|---|---|
+| **Mac app** `app/Sources/Nimbus/Server/ServerController.swift`, `ServerCore.swift` | Started `python3 server.py` by default; Rust only in Nimbus-rust.app or when picked in Settings | Rust is the default (no `server-core-default` file = Rust). Python only when Rust isn't bundled, won't start, doesn't answer in 20 s, or stops twice. Reason shown in Settings and kept in `data/core-fallback.log` | Python launch code, `PythonLocator`, the "Python 3 isn't installed" state and the core picker go |
+| Mac: first start with an old Nimbus folder (`NIMBUS_MIGRATE_FROM`, `AppModel.swift`) | That first start is forced onto Python, because only server.py copies data over from an old folder | unchanged (still Python for that one start) | **Blocker:** Rust must do this copy (or the app does it in Swift) before Python can go |
+| Mac: "Use a Nimbus folder" (external folder, `useFolder`) | Always runs that folder's own `server.py` | unchanged | Needs a decision: drop the feature, or run the Rust core on that folder's data |
+| Mac: stale-server check (`bundledBuild`, `differentCode`) | The build id is a hash of the Python files | unchanged (only used when Python runs) | Replace with the Rust binary's build id (`/api/status.build`) |
+| Mac: bundle step (`app/project.yml` "Bundle Nimbus server") | Copies `server/*.py` + `server/static` into `Resources/server` | unchanged | Copy only the web app (`web/` → `Resources/web`), no `.py` |
+| Mac: `Resources/p2p/nimbus-p2p-gateway` | Helper only the Python server needs for remote access (Rust has it built in) | unchanged | Not built, not bundled. `nimbus-p2p-proxy` (client side) stays |
+| Mac system Python (3.9 on LibreSSL) | The whole "Server tests (Mac system Python)" workflow and the LibreSSL shim exist for it | unchanged | Workflow and shim deleted |
+| **Windows/Linux** `desktop/src-tauri/src/server.rs` | Linux preferred Python when the computer had 3.9+; Windows was always Rust | Rust first everywhere; Python only as the fallback on Linux, told why (`NIMBUS_CORE_FALLBACK`) | `Kind::Python`, `find_python`, the bundled `server/` folder and the gateway helper go |
+| Desktop bundles | `.deb`/AppImage/Windows zip ship `server/*.py` (about 1.3 MB) | unchanged | Only the web app is shipped |
+| **Android** `android/.../local/LocalServer.kt` | Nothing. The phone-as-server is Kotlin (NanoHTTPD), not Python | n/a | n/a. Later: embed the Rust core there too (its own project) |
+| **Web app** `server/static` (2.6 MB) | Lives inside the Python folder; Rust serves it via `NIMBUS_STATIC` | unchanged | Stays at `server/static` for now (three apps and ~40 test scripts know that path); the Python files around it leave. Renaming it to `web/` is a later, separate change |
+| **Tests** `server/tests/*.py` (16 files) | 7 import Python modules directly (sync, parental, portmap/TOTP, vpn, remote, intros, write_json); 9 drive a server over HTTP, of which 3 already also run against Rust (awkward, catalog_tv, upgrade) | unchanged | See "Coverage" below |
+| **Compat suites** `server-rs/compat` (39 suites) | 28 scripts start a Python server as the *oracle* and diff Rust against it; 29 need no Python server | unchanged | Python is frozen as a test-only oracle (`server-rs/compat/oracle/`), never shipped |
+| **CI** | `test-server.yml` (Python-only), build-app's "bundled Python server starts" smoke check, py_compile; **Android's integration tests start `python3 server/server.py`** as the server the app talks to | unchanged, plus: desktop smoke test now requires the default server to be Rust | `test-server.yml` removed; Mac smoke checks start the Rust core only and fail the build if it isn't bundled; Android's tests use the oracle copy until that job builds the Rust core |
+| **Tooling** | `tools/shadow_diff.py` + `tools/mac-buildloop.sh` shadow run compare against the installed Python app; `server/nimbus.sh`, `start.command`, `start.bat`, `host.command` start server.py | unchanged | Shadow run retired (nothing to compare with); launch scripts start `nimbus-server` |
+| **Docs** | README "run it: `python3 server.py`", `server/README.md`, CONTRIBUTING (Python 3.9 rules), `app/README.md`, `desktop/README.md` | desktop + app README updated | Rewritten for the Rust core |
+
+Things that look like Python but aren't a runtime dependency: `tools/release-notes.py`, `server-rs/compat/*.py`
+(test scripts) and `server-rs/bench/*.py` are developer tools and stay.
+
+## Stage 2 — on main now
+
+- Mac: Rust is the default core in the standard Nimbus.app. Settings → This server → Server core still switches.
+- Windows/Linux: Rust first on every platform.
+- When Python runs as the fallback, the app passes the reason to it; `/api/status` carries `fallback`; Settings →
+  About says "Python core (fallback)" plus the reason and a "Tell us why" link, on web, Mac, desktop and Android.
+- Fallback triggers (Mac): Rust not bundled · couldn't be started · no answer in 20 s · stopped while starting ·
+  stopped twice. (Desktop): not bundled · couldn't be started · stopped while starting · no answer in 40 s.
+- Data: both cores read and write the same files. The `switch`, `state`, `upgrade` and `workers` compat suites
+  (rust-100) are the proof for switching cores on one data folder; this change adds no second copy of that test.
+
+## Stage 3 — branch `python-free` (not merged)
+
+Made by `tools/python-free.sh`, so it can be re-made on top of main on the day (main moves too fast for a
+hand-edited branch to stay mergeable). What the script does:
+
+1. Moves `server/*.py` and `server/tests` to `server-rs/compat/oracle/`: a frozen reference the diff suites compare
+   the Rust core with. Test-only, never shipped. `oracle/static` is a link to the web app.
+2. Leaves the web app at `server/static`.
+3. Mac and desktop bundles copy the web app only; CI fails a Mac build that still contains a `.py` file or has no
+   Rust core.
+4. Deletes `test-server.yml`, the "bundled Python server starts" checks and the Python launch scripts
+   (`start.command`, `nimbus.sh`, `start.bat`, …).
+5. Points the compat scripts, `parity.py`, the bench and Android's CI at the oracle.
+
+Checked locally on the branch: `parity.py --check` passes (183/183), and oracle tests run from their new place
+(`test_sync_unit` 44/0, `test_csp` 77/0, `sec_tests` 30/0 against the oracle).
+
+Not done by the script (hand work, in the checklist): deleting the Python launch code from the Mac and desktop
+apps (it is inert once no `server.py` is bundled), the old-folder migration, the `nimbus-p2p-gateway` helper (still
+built and bundled; only Python used it), and turning oracle suites into recorded answers so the oracle can go too.
+
+### Coverage: where each Python-only test goes
+
+| Python test | What it covers | Rust side |
+|---|---|---|
+| test_sync_unit | merge rules of the sync log | port to a black-box suite over `/api/sync` (sync_diff/sync_http cover most) |
+| test_parental_decide | 89 allow/deny decisions | `parental_walk.py` + `parental_http.py` already run on Rust; add the missing table rows |
+| test_portmap_totp | NAT-PMP/UPnP + TOTP vectors | `portmap` + `security` suites; add the RFC 6238 vectors as a cargo unit test |
+| test_vpn_unit | VPN detection on recorded outputs | cargo unit test over the same recorded files (`fixtures/`) |
+| test_remote, test_remote2_http | TLS, modes, fingerprint | `remote` suite; LibreSSL cases no longer apply |
+| test_p2p_gateway | the Python-only gateway helper | goes with the helper; `p2p` + `p2p_relay` suites cover Rust's built-in gateway |
+| test_libdelete | delete + type-to-confirm | `libdelete_test.py` already runs on both |
+| test_write_json_race | atomic state writes | cargo unit test (Rust has its own writer) |
+| test_intros_unit | marker maths | `markers` suite + cargo unit tests |
+| test_csp | no inline script in the web app | core-neutral already (checks `web/`); runs against Rust |
+| **test_redteam** | hostile member, 132 checks + 10k-request invariant | **must run against Rust before merging** (sec-server is porting it) |
+| test_robustness | corrupt state, no ffmpeg, unplugged drives | run against the Rust binary (needs a `NIMBUS_SERVER_BIN` switch like test_upgrade has) |
+| test_upgrade, test_awkward_names, test_catalog_tv | | already run on Rust |
+
+### Sizes and start-up
+
+| | With Python (today) | Python-free |
+|---|---|---|
+| `server/*.py` shipped in every app | 1.3 MB (31 files, 28,570 lines) | 0 |
+| Web app | 2.6 MB | 2.6 MB |
+| Rust core binary (macOS arm64 release, from the Mac build loop) | 19 MB | 19 MB (universal is about double) |
+| Mac: `nimbus-p2p-gateway` helper (universal) | bundled | not bundled |
+| Server start to first answer (release bench, ubuntu) | Python 227 ms | Rust 16 ms |
+| Needs on the computer | Mac: Apple's Python 3.9 (Xcode tools). Linux: Python 3.9+ for the Python path | nothing |
+
+The Mac bundle sizes before/after come from CI's `ls -lh`/zip sizes on the `python-free` run; see the report.
+
+## Stage 4 — go / no-go for merging `python-free`
+
+All must be true on the commit being merged:
+
+1. **Parity:** COMPAT.md says 183/183 written **and** 183/183 verified; every remaining difference is listed under
+   "Deliberate differences".
+2. **Every compat suite green on Rust** in "Build server-rs", on Linux and macOS, with no `retry` rescue.
+3. **Red team on Rust:** `test_redteam` (132 checks + the 10,000-request invariant) passes against the Rust binary;
+   sec-server's audit has no open High/Medium item for Rust.
+4. **Switch safety:** `switch`, `state`, `upgrade` (data from every release since v0.1.4) and `workers` suites green.
+5. **Albert's real library:** shadow run N/N identical (or every difference explained in writing), on a release build.
+6. **The paging hang is fixed** (grids stop after two pages on the phone against the Rust core) with its 10-page
+   regression suite green on both cores.
+7. **Speed:** Rust ≤ Python on every row of `shots/bench_rust_vs_python.md`, including first Home on an empty cache;
+   memory ≤ Python on Linux and measured on macOS.
+8. **A week on Rust as the default** (stage 2) with no fallback reported: `data/core-fallback.log` empty on Albert's
+   Mac, no "Tell us why" issues.
+9. **No Python-only path left in the apps:** old-folder migration works without Python; "Use a Nimbus folder" decided;
+   Mac build id check uses the Rust build; release workflow fails (not warns) when the Rust core doesn't build.
+10. **Platforms:** Mac (universal), Windows, Linux `.deb` + AppImage all start the Rust core on a machine with no
+    Python; Android unaffected.
+11. **One release ships with Rust default + Python fallback first** (v0.3.0), and the python-free build is the one
+    after it.
