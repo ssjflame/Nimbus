@@ -18,6 +18,10 @@ on:
         description: "Library size (titles)"
         type: string
         default: "60"
+      ffmpeg:
+        description: "pinned (tools/ffmpeg.lock) or btbn (BtbN's moving 'latest' build, as bench-compare.yml uses)"
+        type: string
+        default: "pinned"
       flow:
         description: "short = play then seek; full = Home cold/warm/reload first; compare = exactly compare.py's browser round"
         type: string
@@ -56,10 +60,10 @@ jobs:
       - name: Tools (ffmpeg, playwright)
         shell: bash
         run: |
-          bash tools/fetch-ffmpeg.sh linux64 "$HOME/ffmpeg" && echo "$HOME/ffmpeg" >> "$GITHUB_PATH" || {
+          if [ "${{ inputs.ffmpeg }}" = "pinned" ] && bash tools/fetch-ffmpeg.sh linux64 "$HOME/ffmpeg"; then echo "$HOME/ffmpeg" >> "$GITHUB_PATH"; else
             mkdir -p "$HOME/ffmpeg"
             curl -fsSL --retry 3 https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz \
-              | tar -xJ --strip-components=2 -C "$HOME/ffmpeg" --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' && echo "$HOME/ffmpeg" >> "$GITHUB_PATH"; }
+              | tar -xJ --strip-components=2 -C "$HOME/ffmpeg" --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' && echo "$HOME/ffmpeg" >> "$GITHUB_PATH"; fi
           python3 -m pip install --quiet psutil playwright
           python3 -m playwright install --with-deps chromium
       - name: Build each commit
