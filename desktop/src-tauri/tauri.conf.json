@@ -30,7 +30,10 @@
     "resources": {
       "../../server/": "server/",
       "bin/": "bin/",
-      "mpv/": "mpv/"
+      "mpv/": "mpv/",
+      "../../LICENSE": "licenses/LICENSE",
+      "../../THIRD_PARTY_NOTICES.md": "licenses/THIRD_PARTY_NOTICES.md",
+      "../../PRIVACY.md": "licenses/PRIVACY.md"
     },
     "windows": {
       "nsis": {

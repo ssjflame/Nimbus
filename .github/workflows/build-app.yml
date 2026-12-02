@@ -3,7 +3,7 @@ name: Build Nimbus.app
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'server/**', 'server-rs/**', '.github/workflows/build-app.yml']
+    paths: ['app/**', 'server/**', 'server-rs/**', 'tools/ffmpeg.lock', 'tools/fetch-ffmpeg.sh', '.github/workflows/build-app.yml']
   pull_request:
   workflow_dispatch:
 
@@ -182,8 +182,30 @@ jobs:
         if: steps.p2pgw.outcome != 'success'
         run: echo "::warning::The remote-access helper wasn't bundled in this build (no zero-setup remote access)."
 
+      # ffmpeg + ffprobe inside the app (Resources/ffmpeg), so a fresh Mac converts, makes thumbnails and finds
+      # intros with nothing installed. Pinned universal build from the toolchain release (tools/ffmpeg.lock).
+      - name: Bundle ffmpeg
+        id: ffmpeg
+        continue-on-error: true
+        run: |
+          set -e
+          FF=build/Build/Products/Release/Nimbus.app/Contents/Resources/ffmpeg
+          ../tools/fetch-ffmpeg.sh mac "$FF"
+          lipo -info "$FF/ffmpeg"
+          T=$(mktemp -d)
+          "$FF/ffmpeg" -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=24 -t 4 -c:v libx264 -pix_fmt yuv420p "$T/in.mp4"
+          "$FF/ffprobe" -hide_banner -loglevel error -show_entries stream=codec_name -of csv=p=0 "$T/in.mp4"
+          "$FF/ffmpeg" -hide_banner -loglevel error -i "$T/in.mp4" -c:v libx264 -preset veryfast -f hls -hls_time 2 "$T/o.m3u8"
+          ls "$T"/*.ts | wc -l
+          du -sh "$FF"
+
+      - name: ffmpeg status
+        if: steps.ffmpeg.outcome != 'success'
+        run: echo "::warning::ffmpeg wasn't bundled in this build (a fresh Mac would need Homebrew ffmpeg)."
+
       - name: Ad-hoc sign (Apple Silicon needs a signature to launch)
         run: |
+          for b in build/Build/Products/Release/Nimbus.app/Contents/Resources/ffmpeg/ff*; do [ -f "$b" ] && codesign --force --sign - "$b"; done
           codesign --force --deep --sign - build/Build/Products/Release/Nimbus.app
           codesign --verify --deep --strict --verbose=2 build/Build/Products/Release/Nimbus.app
 

@@ -181,6 +181,21 @@ jobs:
         if: steps.p2pgw.outcome != 'success'
         run: echo "::warning::The remote-access helper wasn't bundled in this build (no zero-setup remote access)."
 
+      # ffmpeg + ffprobe inside the app (Resources/ffmpeg): a release always ships them, so a fresh Mac converts,
+      # makes thumbnails and finds intros with nothing installed. Pinned build, checked against tools/ffmpeg.lock.
+      - name: Bundle ffmpeg
+        run: |
+          set -e
+          FF="$GITHUB_WORKSPACE/app/build/Build/Products/Release/Nimbus.app/Contents/Resources/ffmpeg"
+          tools/fetch-ffmpeg.sh mac "$FF"
+          lipo -info "$FF/ffmpeg" | grep -q arm64 && lipo -info "$FF/ffmpeg" | grep -q x86_64
+          T=$(mktemp -d)
+          "$FF/ffmpeg" -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=24 -t 4 -c:v libx264 -pix_fmt yuv420p "$T/in.mp4"
+          "$FF/ffprobe" -hide_banner -loglevel error -show_entries stream=codec_name -of csv=p=0 "$T/in.mp4"
+          "$FF/ffmpeg" -hide_banner -loglevel error -i "$T/in.mp4" -c:v libx264 -preset veryfast -f hls -hls_time 2 "$T/o.m3u8"
+          for b in "$FF"/ff*; do [ -f "$b" ] && codesign --force --sign - "$b"; done
+          du -sh "$FF"
+
       # Licence texts travel inside the app (GPL-3.0 for Nimbus, notices for mpv, FFmpeg, iroh, the shaders, …).
       - name: Bundle licence texts
         run: |

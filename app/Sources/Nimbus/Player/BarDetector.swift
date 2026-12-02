@@ -52,7 +52,7 @@ enum ViewMode: String, CaseIterable {
     }
 }
 
-/// Finds black bars burned into the picture with ffmpeg's cropdetect (Homebrew ffmpeg on this Mac).
+/// Finds black bars burned into the picture with ffmpeg's cropdetect (the app's own ffmpeg, else Homebrew).
 enum BarDetector {
     struct Crop: Equatable {
         let w: Int, h: Int, x: Int, y: Int
@@ -63,9 +63,9 @@ enum BarDetector {
     /// scenes — those answers are wrong, so they are discarded.
     private static let cacheKey = "encodedCrops3"    // path|size → "WxH+X+Y" or "none"
 
+    /// The ffmpeg shipped inside the app (Contents/Resources/ffmpeg) first, then Homebrew / PATH.
     static func ffmpegPath() -> String? {
-        ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"]
-            .first { FileManager.default.isExecutableFile(atPath: $0) }
+        Shell.which("ffmpeg")
     }
 
     /// One detection at a time, app-wide. Starting a new one (or `cancelAll`) cancels the previous job and kills its
