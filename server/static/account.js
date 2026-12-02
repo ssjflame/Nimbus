@@ -231,7 +231,7 @@
         server: () => {
           const guess = (window.NimbusApp && window.NimbusApp.deviceName) || "";
           const el = h(`<section class="acct-card"><button type="button" class="acct-back" aria-label="Back">${ICON.back}<span>Back</span></button>
-            <p class="acct-kicker">Step 1 of 1</p><h2>Set up your server</h2>
+            <p class="acct-kicker">Step 1 of 3 · Your account</p><h2>Set up your server</h2>
             <p class="acct-sub">Create the owner account. You'll use it to sign in on your phone, TV or laptop.</p>
             <form novalidate>
               <label class="acct-field"><span>Server name</span><input name="serverName" type="text" maxlength="40" placeholder="Living room Mac" value="${esc(guess)}" required autofocus></label>
@@ -378,9 +378,9 @@
           const el = h(`<section class="acct-card acct-done"><div class="acct-tick">${ICON.check}</div>
             <h2>${data.made ? "Your server is ready" : "You're in"}</h2>
             <p class="acct-sub">${data.made
-              ? `<b>${esc(data.server.name || "This device")}</b> is now a Nimbus server. To watch on another device, open <b>Settings → People &amp; devices → Add one of my devices</b>.`
+              ? `<b>${esc(data.server.name || "This device")}</b> is now a Nimbus server. Next: make your profile, then add the folder your films and shows are in.`
               : `Signed in${data.user.name ? ` as <b>${esc(data.user.name)}</b>` : ""}${data.server.name ? ` on <b>${esc(data.server.name)}</b>` : ""}. This device stays signed in.`}</p>
-            <button type="button" class="acct-primary" autofocus>Start watching${ICON.arrow}</button></section>`);
+            <button type="button" class="acct-primary" autofocus>${data.made ? "Continue" : "Start watching"}${ICON.arrow}</button></section>`);
           el.querySelector("button").onclick = () => data.finish(true);
           return el;
         },

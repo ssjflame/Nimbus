@@ -5236,7 +5236,7 @@ function manageLibrary(body, opts = {}) {
     }
   };
   const box = body.querySelector(".lib-list");
-  if (!items.length) box.innerHTML = `<p class="search-empty" style="padding:0">No titles yet.</p>`;
+  if (!items.length) box.innerHTML = `<p class="search-empty" style="padding:0">No titles yet. ${CAN_ADMIN ? "Add the folder your films and shows are in with <b>Add folder</b> above, or put files in the built-in Library folder and press <b>Rescan folders</b>." : "The owner hasn't added any films or shows yet."}</p>`;
   items.forEach((t) => {
     const img = landscapeImg(t);
     const el = h(`<div class="lib-item">
