@@ -52,7 +52,8 @@ hand-edited branch to stay mergeable). What the script does:
    (`start.command`, `nimbus.sh`, `start.bat`, …).
 5. Points the compat scripts, `parity.py`, the bench and Android's CI at the oracle.
 
-Checked locally on the branch: `parity.py --check` passes (183/183), and oracle tests run from their new place
+Checked in CI on the branch (2 Dec): Mac app builds with no `.py` inside and the Rust core answering; Windows and Linux
+apps build and start on the Rust core; Android builds and passes its tests. Checked locally on the branch: `parity.py --check` passes (183/183), and oracle tests run from their new place
 (`test_sync_unit` 44/0, `test_csp` 77/0, `sec_tests` 30/0 against the oracle).
 
 Not done by the script (hand work, in the checklist): deleting the Python launch code from the Mac and desktop
@@ -88,7 +89,8 @@ built and bundled; only Python used it), and turning oracle suites into recorded
 | Server start to first answer (release bench, ubuntu) | Python 227 ms | Rust 16 ms |
 | Needs on the computer | Mac: Apple's Python 3.9 (Xcode tools). Linux: Python 3.9+ for the Python path | nothing |
 
-The Mac bundle sizes before/after come from CI's `ls -lh`/zip sizes on the `python-free` run; see the report.
+Mac app zip from CI (Apple-silicon runner, same day): 57.1 MB with Python, 56.2 MB Python-free. The saving is small because
+the Rust binary and mpv are most of the app; the gain is one engine to maintain and no need for Python on the computer.
 
 ## Stage 4 — go / no-go for merging `python-free`
 
