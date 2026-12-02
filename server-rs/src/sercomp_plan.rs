@@ -43,6 +43,11 @@ pub struct Filter {
     pub min_seeders: Option<i64>,
     pub include: Vec<String>,
     pub exclude: Vec<String>,
+    /// label keys that must match exactly ("strict"); every other set label is a preference: the best release that
+    /// exists at or below it is taken, then anything above it, so a series gets "most in 4K, the rest the next best"
+    pub strict: BTreeSet<String>,
+    /// equal quality: prefer the smaller download (HEVC / AV1 first) over more seeders
+    pub smaller: bool,
 }
 
 pub const LABEL_KEYS: [&str; 7] = ["resolution", "source", "range", "audio", "codec", "channels", "language"];
@@ -71,11 +76,8 @@ pub fn matches(c: &Cand, f: &Filter, eps_in_release: usize) -> bool {
     if !f.tier_ok(c.tier) {
         return false;
     }
-    for k in LABEL_KEYS {
-        let want = f.label(k);
-        if !want.is_empty() && !c.tags.get(k).map(|v| v.iter().any(|x| x == want)).unwrap_or(false) {
-            return false;
-        }
+    if quality(c, f).is_none() {
+        return false;
     }
     match f.remux.as_str() {
         "only" if !c.remux => return false,
@@ -115,6 +117,99 @@ pub fn matches(c: &Cand, f: &Filter, eps_in_release: usize) -> bool {
     true
 }
 
+
+/// Best to worst, for the labels that have a natural order. Codec and language have none.
+fn order_of(key: &str) -> &'static [&'static str] {
+    match key {
+        "resolution" => &["2160p / 4K", "1080p", "720p", "SD"],
+        "source" => &["Blu-ray", "WEB-DL", "WEBRip", "WEB (unspecified)", "HDTV", "DVD"],
+        "range" => &["Dolby Vision", "HDR10+", "HDR10", "Any HDR", "SDR"],
+        "audio" => &["Atmos", "TrueHD", "FLAC", "DTS", "DD+ / E-AC-3", "AC-3", "AAC"],
+        "channels" => &["7.1", "5.1", "Stereo"],
+        _ => &[],
+    }
+}
+
+/// Which keys count for "is this pack as good as the best singles": what you see. Audio, channels and codec only
+/// break ties, so a season pack isn't thrown away for one single episode with a better audio track.
+pub const COARSE: usize = 3;
+/// The order the quality vector is built in (most important first).
+pub const RANK_KEYS: [&str; 7] = ["resolution", "source", "range", "audio", "channels", "codec", "language"];
+
+const HDR_LABELS: [&str; 4] = ["Dolby Vision", "HDR10+", "HDR10", "Any HDR"];
+
+/// How far one release is from what the person asked for, per key (0 = exactly what was asked, or no preference).
+/// Higher = worse: first everything below the wanted label, best first, then unknown, then anything above it.
+/// None = the release can't be used (a strict key that doesn't match, or a different language only).
+pub fn rank(c: &Cand, f: &Filter, key: &str) -> Option<u16> {
+    let want = f.label(key);
+    let have: &[String] = c.tags.get(key).map(|v| v.as_slice()).unwrap_or(&[]);
+    if want.is_empty() {
+        // nothing asked: the highest quality there is (best label first; a name that doesn't say comes last)
+        let order = order_of(key);
+        if order.is_empty() {
+            return Some(0);
+        }
+        return Some(have.iter().filter_map(|x| order.iter().position(|o| o == x)).min().unwrap_or(order.len()) as u16);
+    }
+    let exact = have.iter().any(|x| x == want) || (key == "range" && want == "Any HDR" && have.iter().any(|x| HDR_LABELS.contains(&x.as_str())));
+    if exact {
+        return Some(0);
+    }
+    if f.strict.contains(key) {
+        return None;
+    }
+    let order = order_of(key);
+    if order.is_empty() {
+        // codec: anything else is fine, just not preferred; language: unknown is fine, another language only isn't
+        if key == "language" && !have.is_empty() {
+            return None;
+        }
+        return Some(1);
+    }
+    let n = order.len() as u16;
+    let p = order.iter().position(|x| *x == want).unwrap_or(0) as u16;
+    let q = have.iter().filter_map(|x| order.iter().position(|o| o == x)).min().map(|v| v as u16).unwrap_or(n);
+    Some(if q > p {
+        q - p // below what was asked (q == n: the name doesn't say)
+    } else {
+        n + 1 + (p - q) // above what was asked: still used, but only when nothing at or below exists
+    })
+}
+
+/// The release's quality vector (smaller = better), or None when it can't be used at all.
+pub fn quality(c: &Cand, f: &Filter) -> Option<Vec<u16>> {
+    RANK_KEYS.iter().map(|k| rank(c, f, k)).collect()
+}
+
+/// How far a release is from what was explicitly asked for (keys left on Any count as 0): what "short" means.
+pub fn shortfall(c: &Cand, f: &Filter) -> Option<Vec<u16>> {
+    // better than asked (a 4K copy when 1080p was asked) isn't short either
+    RANK_KEYS
+        .iter()
+        .map(|k| {
+            let n = order_of(k).len();
+            rank(c, f, k).map(|r| if f.label(k).is_empty() || (n > 0 && r as usize > n) { 0 } else { r })
+        })
+        .collect()
+}
+
+/// Did this release fall short of what was asked on any key that counts? (which keys)
+pub fn short_keys(q: &[u16]) -> Vec<&'static str> {
+    RANK_KEYS.iter().zip(q.iter()).filter(|(_, r)| **r > 0).map(|(k, _)| *k).collect()
+}
+
+fn coarse(q: &[u16]) -> &[u16] {
+    &q[..COARSE.min(q.len())]
+}
+
+/// The picture part used to judge "is this pack as good as the best singles": the resolution always, source and
+/// HDR only when the person asked for them (left on Any they only break ties, so a pack isn't thrown away because
+/// one single episode's name happens to say HDR).
+fn picture(q: &[u16], f: &Filter) -> [u16; 3] {
+    [q[0], if f.label("source").is_empty() { 0 } else { q[1] }, if f.label("range").is_empty() { 0 } else { q[2] }]
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pick {
     pub cand: usize,
@@ -131,6 +226,12 @@ pub struct Plan {
     pub unmatched: Vec<Ep>,
     /// episodes skipped on purpose
     pub skipped: Vec<Ep>,
+    /// planned episodes whose release falls short of what was asked on a key that counts (picture: resolution,
+    /// source, HDR): worth a single-episode search in case a better copy exists
+    pub short: Vec<Ep>,
+    /// planned episodes worth a single-episode search: short, or covered with a worse picture than the best copy
+    /// seen of any episode of the show (a 720p season pack when other episodes exist in 4K)
+    pub upgradeable: Vec<Ep>,
 }
 
 /// Inputs that don't change between re-plans.
@@ -151,12 +252,19 @@ pub struct Override {
 }
 
 /// Better first: has seeders, more seeders, then smaller per-episode size (same quality by filter), then earlier.
-fn better(w: &World, a: usize, b: usize) -> bool {
+fn better(w: &World, f: &Filter, a: usize, b: usize) -> bool {
     let ca = &w.cands[a];
     let cb = &w.cands[b];
     let live = |c: &Cand| c.seeders.map(|s| s > 0).unwrap_or(false);
     if live(ca) != live(cb) {
         return live(ca);
+    }
+    if f.smaller {
+        let za = per_episode_gb(ca, w.release_eps[a]).unwrap_or(f64::MAX);
+        let zb = per_episode_gb(cb, w.release_eps[b]).unwrap_or(f64::MAX);
+        if (za - zb).abs() > 1e-9 {
+            return za < zb;
+        }
     }
     let sa = ca.seeders.unwrap_or(0);
     let sb = cb.seeders.unwrap_or(0);
@@ -172,12 +280,38 @@ fn better(w: &World, a: usize, b: usize) -> bool {
 }
 
 /// One planning pass over `todo` with one filter. Returns picks; removes what they fill from `todo`.
+/// Quality first: for every episode, the best quality any usable release offers is worked out; a pack is only taken
+/// when its picture (resolution, source, HDR) is as good as that for every episode it would fill, otherwise single
+/// episodes are taken. Among equally good releases: fewest downloads, then seeders / size.
 /// `fallback` = when no single episodes exist, a pack may be used even for a few episodes.
 fn pass(w: &World, f: &Filter, todo: &mut BTreeSet<Ep>, used: &HashSet<usize>, fallback: bool) -> Vec<Pick> {
     let mut picks: Vec<Pick> = Vec::new();
     let mut taken: HashSet<usize> = used.clone();
-    let ok: Vec<bool> = w.cands.iter().enumerate().map(|(i, c)| !c.busy && matches(c, f, w.release_eps[i])).collect();
+    let qual: Vec<Option<Vec<u16>>> = w.cands.iter().enumerate().map(|(i, c)| if !c.busy && matches(c, f, w.release_eps[i]) { quality(c, f) } else { None }).collect();
+    let ok: Vec<bool> = qual.iter().map(|q| q.is_some()).collect();
+    // best quality on offer per still-open episode
+    let mut best_q: HashMap<Ep, Vec<u16>> = HashMap::new();
+    for (i, c) in w.cands.iter().enumerate() {
+        if let Some(q) = &qual[i] {
+            for e in &c.covers {
+                if todo.contains(e) {
+                    let slot = best_q.entry(*e).or_insert_with(|| q.clone());
+                    if q < slot {
+                        *slot = q.clone();
+                    }
+                }
+            }
+        }
+    }
     let gain = |i: usize, todo: &BTreeSet<Ep>| -> Vec<Ep> { w.cands[i].covers.iter().filter(|e| todo.contains(e)).cloned().collect() };
+    // a pack is acceptable for what it would fill when its picture is as good as the best on offer for each of them
+    let good_enough = |i: usize, todo: &BTreeSet<Ep>| -> bool {
+        let q = match &qual[i] {
+            Some(q) => q,
+            None => return false,
+        };
+        gain(i, todo).iter().all(|e| best_q.get(e).map(|b| picture(q, f) <= picture(b, f)).unwrap_or(true))
+    };
     let take = |i: usize, todo: &mut BTreeSet<Ep>, picks: &mut Vec<Pick>, taken: &mut HashSet<usize>| {
         let fills = gain(i, todo);
         if fills.is_empty() {
@@ -195,15 +329,26 @@ fn pass(w: &World, f: &Filter, todo: &mut BTreeSet<Ep>, used: &HashSet<usize>, f
         let size = *w.season_size.get(&s).unwrap_or(&n);
         n > 0 && (n * 2 >= size.max(1) || n >= 8)
     };
+    // better pack: more filled, then better quality, then better(); a, i are both acceptable
+    let pick_better = |a: usize, i: usize, todo: &BTreeSet<Ep>| -> bool {
+        let (ga, gi) = (gain(a, todo).len(), gain(i, todo).len());
+        if ga != gi {
+            return ga > gi;
+        }
+        if qual[a] != qual[i] {
+            return qual[a] < qual[i];
+        }
+        better(w, f, a, i)
+    };
 
     // 1. a complete-series pack, when half or more of what's missing is in it
     if !todo.is_empty() {
         let total = todo.len();
         let best = (0..w.cands.len())
             .filter(|&i| ok[i] && !taken.contains(&i) && w.cands[i].tier == 0)
-            .filter(|&i| gain(i, todo).len() * 2 >= total)
+            .filter(|&i| gain(i, todo).len() * 2 >= total && good_enough(i, todo))
             .fold(None, |acc: Option<usize>, i| match acc {
-                Some(a) if gain(a, todo).len() > gain(i, todo).len() || (gain(a, todo).len() == gain(i, todo).len() && better(w, a, i)) => Some(a),
+                Some(a) if pick_better(a, i, todo) => Some(a),
                 _ => Some(i),
             });
         if let Some(i) = best {
@@ -217,10 +362,10 @@ fn pass(w: &World, f: &Filter, todo: &mut BTreeSet<Ep>, used: &HashSet<usize>, f
             .filter(|&i| {
                 let g = gain(i, todo);
                 let seasons: BTreeSet<i64> = g.iter().map(|e| e.0).collect();
-                !g.is_empty() && seasons.len() >= 2 && seasons.iter().all(|s| worth_season(*s, todo))
+                !g.is_empty() && seasons.len() >= 2 && seasons.iter().all(|s| worth_season(*s, todo)) && good_enough(i, todo)
             })
             .fold(None, |acc: Option<usize>, i| match acc {
-                Some(a) if gain(a, todo).len() > gain(i, todo).len() || (gain(a, todo).len() == gain(i, todo).len() && better(w, a, i)) => Some(a),
+                Some(a) if pick_better(a, i, todo) => Some(a),
                 _ => Some(i),
             });
         match best {
@@ -236,7 +381,7 @@ fn pass(w: &World, f: &Filter, todo: &mut BTreeSet<Ep>, used: &HashSet<usize>, f
         }
         let best = (0..w.cands.len())
             .filter(|&i| ok[i] && !taken.contains(&i) && (w.cands[i].tier == 2 || w.cands[i].tier == 1))
-            .filter(|&i| gain(i, todo).iter().any(|e| e.0 == s))
+            .filter(|&i| gain(i, todo).iter().any(|e| e.0 == s) && good_enough(i, todo))
             .fold(None, |acc: Option<usize>, i| {
                 let gi = gain(i, todo).iter().filter(|e| e.0 == s).count();
                 match acc {
@@ -245,7 +390,7 @@ fn pass(w: &World, f: &Filter, todo: &mut BTreeSet<Ep>, used: &HashSet<usize>, f
                         // prefer a plain season pack over a bigger range for the same season
                         let ka = (ga, w.cands[a].tier == 2);
                         let ki = (gi, w.cands[i].tier == 2);
-                        if ka > ki || (ka == ki && better(w, a, i)) {
+                        if ka > ki || (ka == ki && (qual[a] < qual[i] || (qual[a] == qual[i] && better(w, f, a, i)))) {
                             Some(a)
                         } else {
                             Some(i)
@@ -258,27 +403,34 @@ fn pass(w: &World, f: &Filter, todo: &mut BTreeSet<Ep>, used: &HashSet<usize>, f
             take(i, todo, &mut picks, &mut taken);
         }
     }
-    // 4. single episodes (a double-episode file fills two at once: prefer the one that fills more)
+    // 4. single episodes: the best quality first (a double-episode file fills two at once), but only when no pack
+    //    offers a better picture for that episode (then step 5 takes the pack)
     let eps: Vec<Ep> = todo.iter().cloned().collect();
-    for e in eps {
-        if !todo.contains(&e) {
-            continue;
-        }
-        let best = (0..w.cands.len())
+    let single_for = |e: Ep, todo: &BTreeSet<Ep>, taken: &HashSet<usize>| -> Option<usize> {
+        (0..w.cands.len())
             .filter(|&i| ok[i] && !taken.contains(&i) && w.cands[i].tier == 3 && w.cands[i].covers.contains(&e))
             .fold(None, |acc: Option<usize>, i| match acc {
-                Some(a) if gain(a, todo).len() > gain(i, todo).len() || (gain(a, todo).len() == gain(i, todo).len() && better(w, a, i)) => Some(a),
+                Some(a) if qual[a] < qual[i] || (qual[a] == qual[i] && (gain(a, todo).len() > gain(i, todo).len() || (gain(a, todo).len() == gain(i, todo).len() && better(w, f, a, i)))) => Some(a),
                 _ => Some(i),
-            });
-        if let Some(i) = best {
-            take(i, todo, &mut picks, &mut taken);
+            })
+    };
+    for e in &eps {
+        if !todo.contains(e) {
+            continue;
+        }
+        if let Some(i) = single_for(*e, todo, &taken) {
+            let q = qual[i].as_ref().unwrap();
+            if best_q.get(e).map(|b| picture(q, f) <= picture(b, f)).unwrap_or(true) {
+                take(i, todo, &mut picks, &mut taken);
+            }
         }
     }
-    // 5. what's still open: any matching pack that holds it (a whole season for a few episodes beats nothing)
+    // 5. what's still open: the best matching pack that holds it (a whole season for a few episodes beats a worse
+    //    picture or nothing)
     if fallback {
         loop {
             let best = (0..w.cands.len())
-                .filter(|&i| ok[i] && !taken.contains(&i) && w.cands[i].tier < 3 && !gain(i, todo).is_empty())
+                .filter(|&i| ok[i] && !taken.contains(&i) && w.cands[i].tier < 3 && !gain(i, todo).is_empty() && good_enough(i, todo))
                 .fold(None, |acc: Option<usize>, i| {
                     // fewest wasted episodes per filled episode, then more filled
                     let gi = gain(i, todo).len();
@@ -290,7 +442,7 @@ fn pass(w: &World, f: &Filter, todo: &mut BTreeSet<Ep>, used: &HashSet<usize>, f
                             // compare wa/ga vs wi/gi without division
                             let lhs = wa * gi;
                             let rhs = wi * ga;
-                            if lhs < rhs || (lhs == rhs && (ga > gi || (ga == gi && better(w, a, i)))) {
+                            if lhs < rhs || (lhs == rhs && (ga > gi || (ga == gi && better(w, f, a, i)))) {
                                 Some(a)
                             } else {
                                 Some(i)
@@ -303,6 +455,16 @@ fn pass(w: &World, f: &Filter, todo: &mut BTreeSet<Ep>, used: &HashSet<usize>, f
                 Some(i) => take(i, todo, &mut picks, &mut taken),
                 None => break,
             }
+        }
+    }
+    // 6. still open (no pack allowed or none usable): the best single there is, whatever its picture
+    let eps: Vec<Ep> = todo.iter().cloned().collect();
+    for e in eps {
+        if !todo.contains(&e) {
+            continue;
+        }
+        if let Some(i) = single_for(e, todo, &taken) {
+            take(i, todo, &mut picks, &mut taken);
         }
     }
     picks
@@ -342,7 +504,44 @@ pub fn plan(w: &World, f: &Filter, overrides: &[Override], skip: &BTreeSet<Ep>, 
         rest.extend(t);
     }
     out.unmatched = rest.into_iter().collect();
+    // which planned episodes came out below what was asked (on what you see), with whichever filter planned them
+    // the best resolution seen for any episode of the show
+    let show_best: Option<u16> = w.cands.iter().enumerate().filter(|(i, c)| !c.busy && matches(c, f, w.release_eps[*i])).filter_map(|(_, c)| quality(c, f)).map(|q| q[0]).min();
+    for p in &out.picks {
+        let filt = overrides.iter().find(|o| p.fills.iter().any(|e| o.eps.contains(e))).map(|o| &o.filter).unwrap_or(f);
+        let c = &w.cands[p.cand];
+        let short = shortfall(c, filt).map(|q| coarse(&q).iter().any(|r| *r > 0)).unwrap_or(false);
+        if short {
+            out.short.extend(p.fills.iter().cloned());
+        }
+        let below_best = match (quality(c, f), show_best) {
+            (Some(q), Some(b)) => q[0] > b,
+            _ => false,
+        };
+        if short || below_best {
+            out.upgradeable.extend(p.fills.iter().cloned());
+        }
+    }
+    out.short.sort();
+    out.upgradeable.sort();
     out
+}
+
+/// The plan, kept within `max_total` bytes when a limit is set: the original plan when it fits, otherwise the best
+/// option of `storage_options` that does (same quality with smaller files first, then a lower picture). Returns the
+/// plan and the filter it was made with (the person's own filter when nothing had to change).
+pub fn plan_within(w: &World, f: &Filter, overrides: &[Override], skip: &BTreeSet<Ep>, fallback: bool, max_total: Option<i64>) -> (Plan, Filter) {
+    let p = plan(w, f, overrides, skip, fallback);
+    let limit = match max_total {
+        Some(l) if plan_bytes(w, &p) > l => l,
+        _ => return (p, f.clone()),
+    };
+    for o in storage_options(w, f, overrides, skip, limit) {
+        if o.fits {
+            return (plan(w, &o.filter, overrides, skip, fallback), o.filter);
+        }
+    }
+    (p, f.clone())
 }
 
 /// "Allow X for these episodes -> finds N": for each filter that is set, try the alternatives seen among releases
@@ -378,8 +577,14 @@ pub fn suggestions(w: &World, f: &Filter, unmatched: &[Ep]) -> Vec<Suggestion> {
     };
     for k in LABEL_KEYS {
         let cur = f.label(k).to_string();
-        if cur.is_empty() {
+        // only a strict label can leave episodes unmatched; a preferred one already falls back to the next best
+        if cur.is_empty() || !f.strict.contains(k) {
             continue;
+        }
+        {
+            let mut g = f.clone();
+            g.strict.remove(k);
+            push("prefer", k, try_filter(&g));
         }
         // each alternative label seen on a relevant release
         let mut alts: BTreeSet<String> = BTreeSet::new();
@@ -399,6 +604,7 @@ pub fn suggestions(w: &World, f: &Filter, unmatched: &[Ep]) -> Vec<Suggestion> {
         }
         let mut g = f.clone();
         g.labels.remove(k);
+        g.strict.remove(k);
         push(k, "", try_filter(&g));
     }
     if !f.remux.is_empty() {
@@ -443,8 +649,65 @@ pub fn suggestions(w: &World, f: &Filter, unmatched: &[Ep]) -> Vec<Suggestion> {
         push("protocol", "", try_filter(&g));
     }
     // most episodes found first; a specific alternative before "Any" when they find the same
-    out.sort_by(|a, b| b.finds.len().cmp(&a.finds.len()).then_with(|| a.value.is_empty().cmp(&b.value.is_empty())));
+    out.sort_by(|a, b| {
+        b.finds.len().cmp(&a.finds.len()).then_with(|| (b.key == "prefer").cmp(&(a.key == "prefer"))).then_with(|| a.value.is_empty().cmp(&b.value.is_empty()))
+    });
     out.truncate(6);
+    out
+}
+
+
+/// Bytes a plan would download (releases with no known size count as 0).
+pub fn plan_bytes(w: &World, p: &Plan) -> i64 {
+    p.picks.iter().filter_map(|x| w.cands[x.cand].size).sum()
+}
+
+/// A way to make the plan fit the free space, worked out but never applied unless the person picks it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StorageOption {
+    /// "smaller" (same quality, smaller files), "resolution" (step the picture down)
+    pub kind: String,
+    /// the resolution stepped down to (kind "resolution")
+    pub value: String,
+    pub filter: Filter,
+    pub bytes: i64,
+    pub fits: bool,
+    /// episodes that would no longer be planned with this option (should be none; listed when there are)
+    pub lost: usize,
+}
+
+/// When the plan doesn't fit in `free` bytes: smaller files at the same quality, then the picture stepped down one
+/// or two resolutions; each with what it would download. Options that don't save space are left out.
+pub fn storage_options(w: &World, f: &Filter, overrides: &[Override], skip: &BTreeSet<Ep>, free: i64) -> Vec<StorageOption> {
+    let now = plan(w, f, overrides, skip, true);
+    let bytes = plan_bytes(w, &now);
+    if bytes <= free {
+        return vec![];
+    }
+    let planned = |p: &Plan| p.picks.iter().map(|x| x.fills.len()).sum::<usize>();
+    let base_n = planned(&now);
+    let mut out: Vec<StorageOption> = Vec::new();
+    let mut add = |kind: &str, value: &str, g: Filter| {
+        let p = plan(w, &g, overrides, skip, true);
+        let b = plan_bytes(w, &p);
+        if b < bytes && !out.iter().any(|o: &StorageOption| o.bytes == b) {
+            out.push(StorageOption { kind: kind.into(), value: value.into(), filter: g, bytes: b, fits: b <= free, lost: base_n.saturating_sub(planned(&p)) });
+        }
+    };
+    let mut g = f.clone();
+    g.smaller = true;
+    add("smaller", "", g.clone());
+    // the best resolution the plan uses now, then each one below it
+    let order = order_of("resolution");
+    let top = now.picks.iter().filter_map(|x| w.cands[x.cand].tags.get("resolution").and_then(|v| v.iter().filter_map(|l| order.iter().position(|o| o == l)).min())).min();
+    if let Some(t) = top {
+        for res in order.iter().skip(t + 1).take(2) {
+            let mut h = g.clone();
+            h.labels.insert("resolution".into(), (*res).into());
+            h.strict.remove("resolution");
+            add("resolution", res, h);
+        }
+    }
     out
 }
 
@@ -625,13 +888,14 @@ mod tests {
         let rel = vec![1; 5];
         let mut f = f_res("2160p / 4K");
         f.labels.insert("source".into(), "Blu-ray".into());
+        f.strict = ["resolution", "source"].iter().map(|s| s.to_string()).collect();
         let w = world(&missing, &sizes, &cands, &rel);
         let p = plan(&w, &f, &[], &BTreeSet::new(), true);
         assert_eq!(p.unmatched, vec![(1, 3), (1, 4), (1, 5)]);
         let s = suggestions(&w, &f, &p.unmatched);
-        assert_eq!(s[0].key, "resolution");
-        assert_eq!(s[0].value, "1080p");
+        assert_eq!((s[0].key.as_str(), s[0].value.as_str()), ("prefer", "resolution"));
         assert_eq!(s[0].finds, vec![(1, 3), (1, 4)]);
+        assert!(s.iter().any(|x| x.key == "resolution" && x.value == "1080p" && x.finds == vec![(1, 3), (1, 4)]));
         assert!(s.iter().any(|x| x.key == "source" && x.value == "WEB-DL" && x.finds == vec![(1, 5)]));
         // accept "Allow 1080p for these 2"
         let mut g = f.clone();
@@ -672,5 +936,200 @@ mod tests {
         let p = plan(&w, &f, &[], &BTreeSet::new(), true);
         assert_eq!(p.unmatched, vec![(1, 1)]);
         assert_eq!(suggestions(&w, &f, &p.unmatched)[0].key, "minSeeders");
+    }
+
+    fn f_pref(r: &str) -> Filter {
+        f_res(r)
+    }
+
+    #[test]
+    fn prefer_takes_the_next_best_per_episode() {
+        // 4K wanted (a preference): 1, 2 and 5 exist in 4K, 3 and 4 only in 1080p -> everything planned, 3 and 4 marked short
+        let missing = season(1, 5);
+        let sizes: HashMap<i64, usize> = [(1, 20)].into_iter().collect();
+        let cands = vec![
+            cand(3, vec![(1, 1)], 9, 5.0, "2160p / 4K", "WEB-DL"),
+            cand(3, vec![(1, 1)], 99, 2.0, "1080p", "WEB-DL"),
+            cand(3, vec![(1, 2)], 9, 5.0, "2160p / 4K", "WEB-DL"),
+            cand(3, vec![(1, 3)], 9, 2.0, "1080p", "WEB-DL"),
+            cand(3, vec![(1, 4)], 9, 1.0, "720p", "WEB-DL"),
+            cand(3, vec![(1, 4)], 9, 2.0, "1080p", "WEB-DL"),
+            cand(3, vec![(1, 5)], 9, 5.0, "2160p / 4K", "WEB-DL"),
+        ];
+        let rel = vec![1; cands.len()];
+        let w = world(&missing, &sizes, &cands, &rel);
+        let p = plan(&w, &f_pref("2160p / 4K"), &[], &BTreeSet::new(), true);
+        assert!(p.unmatched.is_empty());
+        let chosen: BTreeSet<usize> = p.picks.iter().map(|x| x.cand).collect();
+        // 4K over a better-seeded 1080p for episode 1; 1080p over 720p for episode 4
+        assert_eq!(chosen, [0, 2, 3, 5, 6].into_iter().collect());
+        assert_eq!(p.short, vec![(1, 3), (1, 4)]);
+    }
+
+    #[test]
+    fn worse_pack_loses_to_better_singles() {
+        // season 2 (8 episodes, all missing): a 720p season pack, and every episode as a 4K single
+        let missing = season(2, 8);
+        let sizes: HashMap<i64, usize> = [(2, 8)].into_iter().collect();
+        let mut cands = vec![cand(2, season(2, 8), 500, 6.0, "720p", "WEB-DL")];
+        cands.extend((1..=8).map(|e| cand(3, vec![(2, e)], 20, 6.0, "2160p / 4K", "WEB-DL")));
+        let rel: Vec<usize> = std::iter::once(8).chain(std::iter::repeat(1).take(8)).collect();
+        let w = world(&missing, &sizes, &cands, &rel);
+        let p = plan(&w, &f_pref("2160p / 4K"), &[], &BTreeSet::new(), true);
+        assert_eq!(p.picks.len(), 8);
+        assert!(p.picks.iter().all(|x| x.cand != 0));
+        assert!(p.short.is_empty());
+        // with nothing asked for, the highest quality is the default: the 4K singles still win
+        let p = plan(&w, &f_pref(""), &[], &BTreeSet::new(), true);
+        assert_eq!(p.picks.len(), 8);
+        assert!(p.short.is_empty());
+        // asking for 720p makes the pack the best fit (fewest downloads)
+        let p = plan(&w, &f_pref("720p"), &[], &BTreeSet::new(), true);
+        assert_eq!(p.picks.len(), 1);
+        // two episodes have no 4K single: 6 singles, and the pack only for the other 2 (the best there is for them)
+        let missing2 = season(2, 8);
+        let mut c2 = vec![cand(2, season(2, 8), 500, 6.0, "720p", "WEB-DL")];
+        c2.extend((1..=6).map(|e| cand(3, vec![(2, e)], 20, 6.0, "2160p / 4K", "WEB-DL")));
+        let rel2: Vec<usize> = std::iter::once(8).chain(std::iter::repeat(1).take(6)).collect();
+        let w2 = world(&missing2, &sizes, &c2, &rel2);
+        let p = plan(&w2, &f_pref("2160p / 4K"), &[], &BTreeSet::new(), true);
+        assert_eq!(p.picks.len(), 7);
+        assert!(p.unmatched.is_empty());
+        assert_eq!(p.short, vec![(2, 7), (2, 8)]);
+    }
+
+    #[test]
+    fn equally_good_pack_beats_singles() {
+        let missing = season(1, 6);
+        let sizes: HashMap<i64, usize> = [(1, 6)].into_iter().collect();
+        let mut cands = vec![cand(2, season(1, 6), 30, 12.0, "1080p", "Blu-ray")];
+        cands.extend((1..=6).map(|e| cand(3, vec![(1, e)], 90, 2.0, "1080p", "Blu-ray")));
+        let rel: Vec<usize> = std::iter::once(6).chain(std::iter::repeat(1).take(6)).collect();
+        let p = plan(&world(&missing, &sizes, &cands, &rel), &f_pref("1080p"), &[], &BTreeSet::new(), true);
+        assert_eq!(p.picks.len(), 1);
+        assert_eq!(p.picks[0].cand, 0);
+    }
+
+    #[test]
+    fn strict_vs_prefer() {
+        let missing = season(1, 2);
+        let sizes: HashMap<i64, usize> = [(1, 10)].into_iter().collect();
+        let cands = vec![cand(3, vec![(1, 1)], 9, 5.0, "2160p / 4K", ""), cand(3, vec![(1, 2)], 9, 2.0, "1080p", "")];
+        let rel = vec![1, 1];
+        let w = world(&missing, &sizes, &cands, &rel);
+        let mut f = f_res("2160p / 4K");
+        assert!(plan(&w, &f, &[], &BTreeSet::new(), true).unmatched.is_empty());
+        f.strict.insert("resolution".into());
+        assert_eq!(plan(&w, &f, &[], &BTreeSet::new(), true).unmatched, vec![(1, 2)]);
+    }
+
+    #[test]
+    fn below_the_target_before_above_it() {
+        // 1080p wanted: 720p is "the next best", 4K only when nothing at or below exists
+        let missing = season(1, 2);
+        let sizes: HashMap<i64, usize> = [(1, 10)].into_iter().collect();
+        let cands = vec![
+            cand(3, vec![(1, 1)], 9, 8.0, "2160p / 4K", ""),
+            cand(3, vec![(1, 1)], 9, 1.0, "720p", ""),
+            cand(3, vec![(1, 2)], 9, 8.0, "2160p / 4K", ""),
+        ];
+        let rel = vec![1, 1, 1];
+        let p = plan(&world(&missing, &sizes, &cands, &rel), &f_res("1080p"), &[], &BTreeSet::new(), true);
+        let chosen: BTreeSet<usize> = p.picks.iter().map(|x| x.cand).collect();
+        assert_eq!(chosen, [1, 2].into_iter().collect());
+    }
+
+    #[test]
+    fn smaller_files_when_asked() {
+        let missing = vec![(1, 1)];
+        let sizes: HashMap<i64, usize> = [(1, 1)].into_iter().collect();
+        let cands = vec![cand(3, vec![(1, 1)], 100, 10.0, "1080p", ""), cand(3, vec![(1, 1)], 20, 3.0, "1080p", "")];
+        let rel = vec![1, 1];
+        let w = world(&missing, &sizes, &cands, &rel);
+        let mut f = f_res("1080p");
+        assert_eq!(plan(&w, &f, &[], &BTreeSet::new(), true).picks[0].cand, 0);
+        f.smaller = true;
+        assert_eq!(plan(&w, &f, &[], &BTreeSet::new(), true).picks[0].cand, 1);
+    }
+
+    #[test]
+    fn another_language_only_is_not_the_next_best() {
+        let missing = season(1, 2);
+        let sizes: HashMap<i64, usize> = [(1, 10)].into_iter().collect();
+        let mut fr = cand(3, vec![(1, 1)], 99, 2.0, "1080p", "");
+        fr.tags.insert("language".into(), vec!["French".into()]);
+        let mut en = cand(3, vec![(1, 2)], 9, 2.0, "1080p", "");
+        en.tags.insert("language".into(), vec!["English".into(), "French".into()]);
+        let unknown = cand(3, vec![(1, 1)], 3, 2.0, "1080p", "");
+        let cands = vec![fr, en, unknown];
+        let rel = vec![1, 1, 1];
+        let mut f = f_res("");
+        f.labels.insert("language".into(), "English".into());
+        let p = plan(&world(&missing, &sizes, &cands, &rel), &f, &[], &BTreeSet::new(), true);
+        let chosen: BTreeSet<usize> = p.picks.iter().map(|x| x.cand).collect();
+        assert_eq!(chosen, [1, 2].into_iter().collect());
+    }
+
+    #[test]
+    fn storage_limited_offers_smaller_and_lower() {
+        let missing = season(1, 4);
+        let sizes: HashMap<i64, usize> = [(1, 4)].into_iter().collect();
+        let mut cands = Vec::new();
+        for e in 1..=4 {
+            cands.push(cand(3, vec![(1, e)], 90, 10.0, "2160p / 4K", "")); // AVC 4K
+            cands.push(cand(3, vec![(1, e)], 10, 6.0, "2160p / 4K", "")); // HEVC 4K, fewer seeders
+            cands.push(cand(3, vec![(1, e)], 50, 2.0, "1080p", ""));
+            cands.push(cand(3, vec![(1, e)], 50, 1.0, "720p", ""));
+        }
+        let rel = vec![1; cands.len()];
+        let w = world(&missing, &sizes, &cands, &rel);
+        let f = f_res("2160p / 4K");
+        let now = plan(&w, &f, &[], &BTreeSet::new(), true);
+        assert_eq!(plan_bytes(&w, &now), 40_000_000_000);
+        // 30 GB free: plenty -> nothing offered
+        assert!(storage_options(&w, &f, &[], &BTreeSet::new(), 50_000_000_000).is_empty());
+        let o = storage_options(&w, &f, &[], &BTreeSet::new(), 30_000_000_000);
+        assert_eq!(o[0].kind, "smaller");
+        assert_eq!(o[0].bytes, 24_000_000_000);
+        assert!(o[0].fits && o[0].lost == 0);
+        assert!(o.iter().any(|x| x.kind == "resolution" && x.value == "1080p" && x.bytes == 8_000_000_000));
+        assert!(o.iter().any(|x| x.kind == "resolution" && x.value == "720p" && x.bytes == 4_000_000_000));
+        // the plan itself is untouched: never dropped for size unless picked
+        assert_eq!(plan_bytes(&w, &plan(&w, &f, &[], &BTreeSet::new(), true)), 40_000_000_000);
+    }
+
+    #[test]
+    fn upgradeable_when_other_episodes_exist_better() {
+        // only a 720p pack found so far for season 2, but season 1 exists in 4K: season 2 is worth single searches
+        let missing: Vec<Ep> = [season(1, 2), season(2, 2)].concat();
+        let sizes: HashMap<i64, usize> = [(1, 2), (2, 2)].into_iter().collect();
+        let cands = vec![cand(2, season(1, 2), 9, 10.0, "2160p / 4K", ""), cand(2, season(2, 2), 9, 2.0, "720p", "")];
+        let rel = vec![2, 2];
+        let p = plan(&world(&missing, &sizes, &cands, &rel), &f_res(""), &[], &BTreeSet::new(), true);
+        assert!(p.short.is_empty());
+        assert_eq!(p.upgradeable, season(2, 2));
+    }
+
+    #[test]
+    fn max_total_picks_the_best_option_that_fits() {
+        let missing = season(1, 2);
+        let sizes: HashMap<i64, usize> = [(1, 2)].into_iter().collect();
+        let mut cands = Vec::new();
+        for e in 1..=2 {
+            cands.push(cand(3, vec![(1, e)], 90, 10.0, "2160p / 4K", ""));
+            cands.push(cand(3, vec![(1, e)], 10, 7.0, "2160p / 4K", ""));
+            cands.push(cand(3, vec![(1, e)], 50, 2.0, "1080p", ""));
+        }
+        let rel = vec![1; cands.len()];
+        let w = world(&missing, &sizes, &cands, &rel);
+        let f = f_res("");
+        let (p, g) = plan_within(&w, &f, &[], &BTreeSet::new(), true, Some(15_000_000_000));
+        assert_eq!(plan_bytes(&w, &p), 14_000_000_000);
+        assert!(g.smaller);
+        let (p, g) = plan_within(&w, &f, &[], &BTreeSet::new(), true, Some(5_000_000_000));
+        assert_eq!(plan_bytes(&w, &p), 4_000_000_000);
+        assert_eq!(g.labels.get("resolution").map(|s| s.as_str()), Some("1080p"));
+        let (p, _) = plan_within(&w, &f, &[], &BTreeSet::new(), true, None);
+        assert_eq!(plan_bytes(&w, &p), 20_000_000_000);
     }
 }
