@@ -408,7 +408,8 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                         BarButton(Icons.Filled.Forward10, "Forward ${ui.seekStep} seconds", true) { act.seekBy(ui.seekStep); poke++ }
                         Text(clock(pos) + "  /  " + clock(ui.duration), Modifier.padding(start = 8.dp), color = Color.White, fontSize = z.time.sp, maxLines = 1)
                         Spacer(Modifier.weight(1f))
-                        val icons = cfg.screenWidthDp < (if (ui.episodes.size > 1 && ui.hasNext) 1040 else 900) || cfg.fontScale > 1.15f      // a phone on its side has no room for words (all six labels need ~1040dp)
+                        val labelRoom = if (ui.episodes.size > 1 && ui.hasNext) 1040 else 900
+                        val icons = (cfg.screenWidthDp < labelRoom) || (cfg.fontScale > 1.15f)      // a phone on its side has no room for words (all six labels need ~1040dp)
                         // series: Next episode is always the last button, Episodes just before it
                         BarButton(Icons.Outlined.AspectRatio, if (ui.fill) "Fill" else "Fit", icons, key = "Fit") { act.setFill(!ui.fill); poke++ }
                         QualityButton(quality) { sheet = "more" }
