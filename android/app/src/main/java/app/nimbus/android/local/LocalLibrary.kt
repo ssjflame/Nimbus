@@ -46,6 +46,8 @@ class LocalLibrary(private val ctx: Context) {
     @Volatile var lastScanCount = -1
         private set
     var onChange: (() -> Unit)? = null
+    /** Library files kept somewhere else (Storage: moved to Google Drive and kept in the library): path, size, modified. */
+    var remoteFiles: () -> List<Triple<String, Long, Long>> = { emptyList() }
 
     private var cfg: JsonObject = try { Json.parseToJsonElement(cfgFile.readText()).obj() ?: JsonObject(emptyMap()) } catch (e: Exception) { JsonObject(emptyMap()) }
     private val meta = ConcurrentHashMap<String, JsonObject>()
@@ -90,13 +92,16 @@ class LocalLibrary(private val ctx: Context) {
     }
 
     fun addFolder(tree: Uri) {
-        try { ctx.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (e: Exception) { }
+        // write too when the picker allowed it, so Storage can copy into it and move files out of it
+        try { ctx.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+        catch (e: Exception) { try { ctx.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (e2: Exception) { } }
         if (folders.none { it == tree }) saveCfg { it["folders"] = JsonArray((folders + tree).map { u -> JsonPrimitive(u.toString()) }) }
     }
 
     fun removeFolder(tree: Uri) {
         saveCfg { it["folders"] = JsonArray(folders.filter { u -> u != tree }.map { u -> JsonPrimitive(u.toString()) }) }
-        try { ctx.contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (e: Exception) { }
+        try { ctx.contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+        catch (e: Exception) { try { ctx.contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (e2: Exception) { } }
     }
 
     // ---- scanning
@@ -137,6 +142,14 @@ class LocalLibrary(private val ctx: Context) {
                 walk(tree, root, found)
             }
             uris.clear(); found.forEach { uris[it.path] = it.uri }
+            val here = found.mapTo(HashSet()) { it.path }
+            try {
+                remoteFiles().forEach { (path, size, modified) ->
+                    if (path in here) return@forEach
+                    val parsed = NameParser.parse(path.substringAfter('/', path)) ?: return@forEach
+                    found += Found(path, Uri.EMPTY, size, modified, parsed)        // not in [uris]: it plays through LocalServer's /media
+                }
+            } catch (e: Exception) { }
             lastScanCount = found.size
             build(found)
             try {
