@@ -8,7 +8,11 @@ The full licence texts are in each project's repository (linked) and, where a fi
 |---|---|---|
 | [mpv / libmpv](https://mpv.io/) | Mac player (via MPVKit), Windows/Linux player | GPL-2.0-or-later (built with GPL parts) |
 | [MPVKit](https://github.com/mpvkit/MPVKit) — libmpv, FFmpeg, libplacebo, MoltenVK as xcframeworks | Mac app | LGPL/GPL (per component); MoltenVK Apache-2.0 |
-| [FFmpeg](https://ffmpeg.org/) | Mac player (inside MPVKit); the server runs the `ffmpeg`/`ffprobe` programs found on the computer | LGPL-2.1-or-later / GPL-2.0-or-later depending on the build |
+| [FFmpeg](https://ffmpeg.org/) `ffmpeg` / `ffprobe` programs | Shipped with the apps for conversion, thumbnails and intro detection: Mac (`Contents/Resources/ffmpeg`, built from source by `tools/build-ffmpeg-mac.sh`), Windows/Linux (`bin/ffmpeg`, the static GPL builds from [BtbN FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)). Exact sources in `SOURCES.txt` next to them; versions pinned in `tools/ffmpeg.lock`. Not used on Android. | GPL (built with `--enable-gpl`) — `LICENSE.ffmpeg.txt` next to them |
+| FFmpeg libraries | Mac player (inside MPVKit) | LGPL-2.1-or-later / GPL-2.0-or-later depending on the build |
+| [x264](https://www.videolan.org/developers/x264.html), [x265](https://x265.org/) | Inside the shipped ffmpeg (Shrink, converting) | GPL-2.0-or-later |
+| [dav1d](https://code.videolan.org/videolan/dav1d), [Opus](https://opus-codec.org/), [zimg](https://github.com/sekrit-twc/zimg), [libass](https://github.com/libass/libass), [FreeType](https://freetype.org/), [FriBidi](https://github.com/fribidi/fribidi), [HarfBuzz](https://harfbuzz.github.io/) | Inside the shipped ffmpeg (AV1, Opus, HDR tone-mapping, burned-in subtitles) | BSD-2-Clause, BSD-3-Clause, WTFPL, ISC, FreeType License, LGPL-2.1-or-later, MIT (old-style) |
+| [uosc](https://github.com/tomasklaen/uosc) | Windows/Linux player controls | LGPL-2.1-only |
 | [Anime4K](https://github.com/bloc97/Anime4K) shaders | "Animation" upscaling preset | MIT — [`shaders/upscale/LICENSE.Anime4K`](shaders/upscale/LICENSE.Anime4K) |
 | [RAVU (mpv-prescalers)](https://github.com/bjin/mpv-prescalers) | "Natural" / "Sharp" upscaling presets | LGPL-3.0 — [`shaders/upscale/LICENSE.mpv-prescalers`](shaders/upscale/LICENSE.mpv-prescalers) |
 | [iroh](https://github.com/n0-computer/iroh) | Remote access from anywhere (Rust server, p2p helper, Android library) | MIT OR Apache-2.0 |
