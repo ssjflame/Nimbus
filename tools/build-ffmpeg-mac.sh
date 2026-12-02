@@ -191,7 +191,9 @@ for b in ffmpeg ffprobe; do
   chmod 755 "$OUT/$b"
   lipo -info "$OUT/$b"
   # only system libraries: anything else would be missing on the user's Mac
-  bad="$(otool -L "$OUT/$b" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/)' || true)"
+  # (a universal file prints one "<file> (architecture …):" header per slice - those lines end in ':')
+  bad="$(otool -L "$OUT/$b" | grep -v ':$' | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/)' || true)"
+  otool -L "$OUT/$b" | grep -v ':$' | awk '{print "  links " $1}' | sort -u
   if [ -n "$bad" ]; then echo "::error::$b links to non-system libraries:"; echo "$bad"; exit 1; fi
 done
 
