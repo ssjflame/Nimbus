@@ -264,6 +264,11 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
             Group("Downloads") {
                 Item(Icons.Outlined.Download, "Downloads", "Wi-Fi only, storage on this device") { page = "downloads" }
                 if (admin && !s.standalone) { Hairline(); Item(Icons.Outlined.Download, "Prowlarr & VPN", "Search connection, indexers, VPN") { page = "dlsetup" } }
+                if (!s.standalone) {
+                    Hairline()
+                    Toggle("Show 3 choices before downloading", "When you press Get on an episode or season. Off: Nimbus picks the best match and goes straight to “Download … to …?”",
+                        s.pref("epget.choices", "1") != "0") { on -> app.session.setPref("epget.choices", if (on) "1" else "0") }
+                }
             }
             if (admin && !s.standalone) Group("This server") {
                 Item(Icons.Outlined.Devices, "Server status", "Release, core, what it can do, who's connected") { page = "serverstatus" }
@@ -654,6 +659,7 @@ internal fun settingsIndex(standalone: Boolean, admin: Boolean): List<SettingEnt
         list += SettingEntry("Servers", "Sharing & remote", "servers", Icons.Outlined.Devices, "servers switch server add server remove join")
         list += SettingEntry("Manage the library", "Library", "managelib", Icons.Outlined.Devices, "library review unmatched match tidy upload shrink convert encode compress delete remove files")
         list += SettingEntry("Sign-in security", "You", "security", Icons.Outlined.Lock, "two factor 2fa authenticator totp recovery codes sign ins security password")
+        list += SettingEntry("Show 3 choices before downloading", "Downloads", "", Icons.Outlined.Download, "get episode season download choices three 3 quick best match automatic torrent missing not downloaded")
         list += SettingEntry("Hidden from my library", "Watching", "hidden", Icons.Outlined.VisibilityOff, "hidden hide restore linked devices unhide")
         if (admin) {
             list += SettingEntry("People", "People & devices", "people", Icons.Outlined.Person, "people users invite roles admin member owner permissions pin")
