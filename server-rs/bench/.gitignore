@@ -2,3 +2,5 @@ work/
 results.json
 results.md
 __pycache__/
+compare-out/
+work-compare/
