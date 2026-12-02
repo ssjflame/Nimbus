@@ -143,7 +143,8 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
         "requests" -> RequestsPage(back)
         "devices" -> SubPage("Devices", back) { Spacer(Modifier.height(8.dp)); Box(Modifier.padding(horizontal = 16.dp)) { DevicesCard() } }
         "appearance" -> AppearancePage(back)
-        "advanced" -> AdvancedPage(back)
+        "playback", "advanced" -> PlaybackPage(back)
+        "downloads" -> DownloadsPage(back)
         "account" -> AccountPage(back)
         "profile" -> ProfileEditPage(back)
         "library" -> LocalLibraryPage(back)
@@ -169,38 +170,58 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                         modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).tvFocusKey("Edit profile").clickable { page = "profile" }.padding(horizontal = 16.dp, vertical = 8.dp))
                 }
             }
-            Group {
-                Item(Icons.Outlined.StarBorder, "My ratings", if (ratings > 0) "$ratings" else null) { page = "ratings" }
-                if (!s.standalone) { Hairline(); Item(Icons.Outlined.NotificationsNone, "Requests") { page = "requests" } }
+            // the same groups, in the same order and with the same names, as Settings on the web and the Mac
+            val admin = s.role == "owner" || s.role == "admin" || s.role == "coowner"
+            var path by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(s.baseUrl) {     // how the tunnel is going, when the app is connected through it
+                while (s.p2pId != null && Failover.isTunnel(s.baseUrl)) {
+                    path = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Anywhere.path() }
+                    kotlinx.coroutines.delay(5000)
+                }
             }
-            Group("This device") {
+            var query by rememberSaveable { mutableStateOf("") }
+            if (!LocalTv.current) SettingsSearch(query) { query = it }
+            if (query.isNotBlank()) {
+                val hits = settingsIndex(standalone = s.standalone, admin = admin).filter { it.matches(query) }
+                if (hits.isEmpty()) Text("No settings match \u201c${query.trim()}\u201d. Try a word like quality, PIN or subtitles.", Modifier.padding(20.dp), color = Nimbus.Dim)
+                else Group("${hits.size} ${if (hits.size == 1) "match" else "matches"}") {
+                    hits.forEachIndexed { i, e -> if (i > 0) Hairline(); Item(e.icon, e.title, e.where) { page = e.page } }
+                }
+            } else {
+            Group("You") {
+                Item(Icons.Outlined.StarBorder, "My ratings", if (ratings > 0) "$ratings" else null) { page = "ratings" }
+                if (!s.standalone) {
+                    Hairline(); Item(Icons.Outlined.NotificationsNone, "Requests") { page = "requests" }
+                    Hairline(); Item(Icons.Outlined.Person, "Account & server", Failover.describe(s.baseUrl, s.fingerprint, path, s.p2pId)) { page = "account" }
+                }
+            }
+            Group("Playback") {
+                Item(Icons.Outlined.Tune, "Playback & subtitles", "Quality, upscaling, autoplay and subtitle style on this device") { page = "playback" }
+            }
+            Group("Appearance") {
                 Item(Icons.Outlined.Palette, "Appearance") { page = "appearance" }
-                Hairline()
-                Item(Icons.Outlined.Tune, "Advanced") { page = "advanced" }
             }
             if (s.standalone) Group("Library") {
                 Item(Icons.Outlined.Devices, "Library on this device", if (app.local.scanning) "Scanning…" else "${app.local.titles.size} titles") { page = "library" }
-            } else Group("Account") {
-                Item(Icons.Outlined.Devices, "Devices") { page = "devices" }
-                Hairline()
-                if (s.role == "owner" || s.role == "admin" || s.role == "coowner") {
-                    Item(Icons.Outlined.Person, "People", "Roles and what each person may do") { page = "people" }
+            } else {
+                Group("People & devices") {
+                    Item(Icons.Outlined.Devices, "Devices") { page = "devices" }
                     Hairline()
-                    Item(Icons.Outlined.Devices, "All devices", "Limits and profiles for each device") { page = "alldevices" }
-                    Hairline()
-                }
-                Item(Icons.Outlined.Person, "Add one of my profiles to this device") { page = "addprofile" }
-                Hairline()
-                Item(Icons.Outlined.Devices, "Servers", "Switch, add or remove a server") { page = "servers" }
-                Hairline()
-                var path by remember { mutableStateOf<String?>(null) }
-                LaunchedEffect(s.baseUrl) {     // how the tunnel is going, when the app is connected through it
-                    while (s.p2pId != null && Failover.isTunnel(s.baseUrl)) {
-                        path = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Anywhere.path() }
-                        kotlinx.coroutines.delay(5000)
+                    if (admin) {
+                        Item(Icons.Outlined.Person, "People", "Roles and what each person may do") { page = "people" }
+                        Hairline()
+                        Item(Icons.Outlined.Devices, "All devices", "Limits and profiles for each device") { page = "alldevices" }
+                        Hairline()
                     }
+                    Item(Icons.Outlined.Person, "Add one of my profiles to this device") { page = "addprofile" }
                 }
-                Item(Icons.Outlined.Person, "Account & server", Failover.describe(s.baseUrl, s.fingerprint, path, s.p2pId)) { page = "account" }
+                Group("Sharing & remote") {
+                    Item(Icons.Outlined.Devices, "Servers", "Switch, add or remove a server") { page = "servers" }
+                }
+            }
+            Group("Downloads") {
+                Item(Icons.Outlined.Download, "Downloads", "Wi-Fi only, storage on this device") { page = "downloads" }
+            }
             }
         }
     }
@@ -310,17 +331,25 @@ private fun AppearancePage(onBack: () -> Unit) {
             Hairline()
             Toggle("Labels under bottom bar icons", null, s.flag("barLabels", true)) { app.session.setPref("barLabels", if (it) "1" else "0") }
         }
-        Text("These only change this device. Everything else is under Advanced.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp)
+        val flag: (String, Boolean) -> Unit = { k, v -> app.session.setPref(k, if (v) "1" else "0") }
+        Group("Interface") {
+            Toggle("Reduce motion", "Turns off the drifting backgrounds and scale effects.", s.flag("reduceMotion", false)) { flag("reduceMotion", it) }
+            Hairline()
+            Toggle("Show what's on my server first", null, s.flag("mineFirst", false)) { flag("mineFirst", it) }
+            Hairline()
+            Toggle("Hide titles that aren't released yet", null, s.flag("hideUpcoming", false)) { flag("hideUpcoming", it) }
+        }
+        Text("These only change this device. Quality, upscaling and subtitles are under Playback & subtitles.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp)
     }
 }
 
 @Composable
-private fun AdvancedPage(onBack: () -> Unit) {
+private fun PlaybackPage(onBack: () -> Unit) {
     val app = app()
     val s = app.session.state.collectAsState().value
     fun set(k: String, v: String) = app.session.setPref(k, v)
     fun flag(k: String, v: Boolean) = app.session.setPref(k, if (v) "1" else "0")
-    SubPage("Advanced", onBack) {
+    SubPage("Playback & subtitles", onBack) {
         Group("Playback") {
             Toggle("Play the next episode automatically", null, s.flag("autoNext", true)) { flag("autoNext", it) }
             Hairline()
@@ -328,7 +357,7 @@ private fun AdvancedPage(onBack: () -> Unit) {
             Hairline()
             Choice("Double-tap skips", listOf("5" to "5 s", "10" to "10 s", "15" to "15 s", "30" to "30 s"), s.pref("seekStep", "10")) { set("seekStep", it) }
             Hairline()
-            Choice("Streaming quality", listOf("auto" to "Auto (never waits to load)", "highest" to "Highest available", "1080p" to "1080p", "720p" to "720p", "480p" to "480p", "saver" to "Data saver", "original" to "Original file"),
+            Choice("Streaming quality", listOf("auto" to "Auto (adapts to your connection)", "highest" to "Highest available", "1080p" to "1080p", "720p" to "720p", "480p" to "480p", "saver" to "Data saver", "original" to "Original file"),
                 s.pref("streamQuality", s.pref("quality", "original").takeIf { it != "original" } ?: "auto"),
                 "Auto moves between qualities as your connection changes, without pausing. Change it any time from the Quality button while watching.") { set("streamQuality", it) }
             Hairline()
@@ -355,22 +384,34 @@ private fun AdvancedPage(onBack: () -> Unit) {
             Hairline()
             Toggle("Subtitles on by default", null, s.flag("subsOn", true)) { flag("subsOn", it) }
         }
-        Group("Downloads") {
+        var reset by remember { mutableStateOf(false) }
+        Group {
+            Item(Icons.Filled.Refresh, "Reset this device's settings", "Appearance, playback and subtitles go back to how they started", danger = true) { reset = true }
+        }
+        if (reset) AlertDialog(
+            onDismissRequest = { reset = false }, containerColor = Nimbus.SurfaceHigh,
+            title = { Text("Reset this device's settings?") },
+            text = { Text("Appearance, playback and subtitle choices on this device go back to how they started. Your profiles, progress, lists and downloads aren't touched.") },
+            confirmButton = { TextButton(onClick = { reset = false; app.session.resetPrefs() }) { Text("Reset", color = Nimbus.Red) } },
+            dismissButton = { TextButton(onClick = { reset = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** Settings → Downloads (this device): when downloads may use mobile data, and whether this device keeps any. */
+@Composable
+private fun DownloadsPage(onBack: () -> Unit) {
+    val app = app()
+    val s = app.session.state.collectAsState().value
+    fun flag(k: String, v: Boolean) = app.session.setPref(k, if (v) "1" else "0")
+    SubPage("Downloads", onBack) {
+        Group("This device") {
             Toggle("Download on Wi-Fi only", null, s.flag("wifiOnly", true)) { flag("wifiOnly", it) }
             Hairline()
             val tvBox = LocalContext.current.isTv()
             Toggle("Don't store downloads on this device", "On by default on TV boxes, which have little storage.", s.flag("noDownloads", tvBox)) { flag("noDownloads", it) }
         }
-        Group("Interface") {
-            Toggle("Reduce motion", "Turns off the drifting backgrounds and scale effects.", s.flag("reduceMotion", false)) { flag("reduceMotion", it) }
-            Hairline()
-            Toggle("Show what's on my server first", null, s.flag("mineFirst", false)) { flag("mineFirst", it) }
-            Hairline()
-            Toggle("Hide titles that aren't released yet", null, s.flag("hideUpcoming", false)) { flag("hideUpcoming", it) }
-        }
-        Group {
-            Item(Icons.Filled.Refresh, "Reset appearance and advanced settings", danger = true) { app.session.resetPrefs() }
-        }
+        Text("Downloads stay on this device until you remove them. Prowlarr and the VPN check are set up on the server, in Settings → Downloads.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp)
     }
 }
 
@@ -494,5 +535,66 @@ private fun LocalLibraryPage(onBack: () -> Unit) {
         title = { Text("Connect to another device?") }, text = { Text("Nimbus goes back to the first screen so you can connect to a computer or NAS. Nothing on this device is removed.") },
         confirmButton = { TextButton(onClick = { leave = false; app.session.signOut() }) { Text("Continue", color = Nimbus.Sky) } },
         dismissButton = { TextButton(onClick = { leave = false }) { Text("Cancel") } },
+    )
+}
+
+
+/* ------------------------------------------------------------------ Settings search
+   One line per setting people look for, with the words they use for it. The same names and groups as the web. */
+internal class SettingEntry(val title: String, val where: String, val page: String, val icon: ImageVector, words: String) {
+    private val hay = norm("$title $where $words")
+    fun matches(q: String): Boolean { val ws = norm(q).split(' ').filter { it.isNotEmpty() }; return ws.isNotEmpty() && ws.all { hay.contains(it) } }
+    companion object {
+        fun norm(s: String): String = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "").lowercase().replace(Regex("[^a-z0-9+]+"), " ").trim()
+    }
+}
+
+internal fun settingsIndex(standalone: Boolean, admin: Boolean): List<SettingEntry> {
+    val pb = "Playback & subtitles"; val ap = "Appearance"
+    val list = mutableListOf(
+        SettingEntry("Streaming quality", pb, "playback", Icons.Outlined.Tune, "quality resolution 4k 1080p 720p 480p hd buffering data saver mobile data auto original"),
+        SettingEntry("Upscaling", pb, "playback", Icons.Outlined.Tune, "upscale ai sharpen sharper anime4k low resolution battery charging style natural animation"),
+        SettingEntry("Play the next episode automatically", pb, "playback", Icons.Outlined.Tune, "autoplay auto next episode binge"),
+        SettingEntry("Skip intros automatically", pb, "playback", Icons.Outlined.Tune, "skip intro opening credits"),
+        SettingEntry("Double-tap skips", pb, "playback", Icons.Outlined.Tune, "seek skip forward back 10 seconds"),
+        SettingEntry("Swipe for brightness and volume", pb, "playback", Icons.Outlined.Tune, "gestures swipe brightness volume"),
+        SettingEntry("Subtitle size and position", pb, "playback", Icons.Outlined.Tune, "subtitles subs captions size position background bigger smaller on by default"),
+        SettingEntry("Reset this device's settings", pb, "playback", Icons.Filled.Refresh, "reset defaults"),
+        SettingEntry("Accent colour and background", ap, "appearance", Icons.Outlined.Palette, "theme colour color accent background navy graphite black dark"),
+        SettingEntry("Grid columns and tiles", ap, "appearance", Icons.Outlined.Palette, "grid columns posters wide artwork layout"),
+        SettingEntry("Bottom bar", ap, "appearance", Icons.Outlined.Palette, "bottom bar floating minimal labels navigation"),
+        SettingEntry("Reduce motion", ap, "appearance", Icons.Outlined.Palette, "animations motion effects"),
+        SettingEntry("Hide titles that aren't released yet", ap, "appearance", Icons.Outlined.Palette, "upcoming unreleased coming soon"),
+        SettingEntry("Show what's on my server first", ap, "appearance", Icons.Outlined.Palette, "my library first own titles"),
+        SettingEntry("Download on Wi-Fi only", "Downloads", "downloads", Icons.Outlined.Download, "wifi mobile data offline downloads storage"),
+        SettingEntry("Don't store downloads on this device", "Downloads", "downloads", Icons.Outlined.Download, "storage space offline tv box"),
+        SettingEntry("My ratings", "You", "ratings", Icons.Outlined.StarBorder, "ratings rated stars scores"),
+    )
+    if (standalone) list += SettingEntry("Library on this device", "Library", "library", Icons.Outlined.Devices, "folders scan tmdb key storage")
+    else {
+        list += SettingEntry("Requests", "You", "requests", Icons.Outlined.NotificationsNone, "requests request cancel ask for title")
+        list += SettingEntry("Account & server", "You", "account", Icons.Outlined.Person, "account sign out log out delete account password connection remote anywhere personal device trusted pin")
+        list += SettingEntry("Devices", "People & devices", "devices", Icons.Outlined.Devices, "devices phone tv laptop remove sign out pair add device")
+        list += SettingEntry("Add one of my profiles to this device", "People & devices", "addprofile", Icons.Outlined.Person, "profile hand off bring my profile add profile")
+        list += SettingEntry("Servers", "Sharing & remote", "servers", Icons.Outlined.Devices, "servers switch server add server remove join")
+        if (admin) {
+            list += SettingEntry("People", "People & devices", "people", Icons.Outlined.Person, "people users invite roles admin member owner permissions pin")
+            list += SettingEntry("All devices", "People & devices", "alldevices", Icons.Outlined.Devices, "limits device limits kids device allowed profiles")
+        }
+    }
+    return list
+}
+
+@Composable
+internal fun SettingsSearch(query: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = query, onValueChange = onChange, singleLine = true,
+        placeholder = { Text("Search settings", color = Nimbus.Faint) },
+        leadingIcon = { Icon(Icons.Filled.Search, null, tint = Nimbus.Dim) },
+        trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, "Clear search", tint = Nimbus.Dim) } },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        shape = RoundedCornerShape(50),
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp).fillMaxWidth(),
     )
 }

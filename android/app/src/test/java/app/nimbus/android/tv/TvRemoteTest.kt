@@ -308,26 +308,29 @@ class TvRemoteTest {
 
     @Test fun you_pagesOpenAndBackReturnsToTheRow() {
         tv.show { MainShell(size, Tab.Settings) }
+        // the same groups as Settings on the web: You · Playback · Appearance · People & devices · Sharing & remote · Downloads
         at("rail:Settings"); at("My ratings", tv.right())
-        at("Requests", tv.down()); at("Appearance", tv.down()); at("Advanced", tv.down()); at("Devices", tv.down())
+        at("Requests", tv.down()); at("Account & server Home network", tv.down())
+        at("Playback & subtitles Quality, upscaling, autoplay and subtitle style on this device", tv.down())
+        at("Appearance", tv.down()); at("Devices", tv.down())
         at("People Roles and what each person may do", tv.down()); at("All devices Limits and profiles for each device", tv.down())
         at("Add one of my profiles to this device", tv.down()); at("Servers Switch, add or remove a server", tv.down())
-        at("Account & server Home network", tv.down()); at("Account & server Home network", tv.down())
-        tv.up(7); at("Appearance"); tv.ok()
+        at("Downloads Wi-Fi only, storage on this device", tv.down()); at("Downloads Wi-Fi only, storage on this device", tv.down())
+        tv.up(6); at("Appearance"); tv.ok()
         at("Nimbus")                                            // Appearance: focus on the first colour
         at("Navy", tv.down()); at("Graphite", tv.right()); tv.ok()
         assertEquals("graphite", tv.app.session.current.pref("bg", "navy"))
         at("Appearance", tv.back())                             // Back: the row that was opened, not the top of the page
-        at("Advanced", tv.down()); tv.ok()
+        at("Playback & subtitles Quality, upscaling, autoplay and subtitle style on this device", tv.up()); tv.ok()
         at("Play the next episode automatically"); tv.ok()      // one press flips the switch
         assertFalse(tv.app.session.current.flag("autoNext", true))
         repeat(24) { tv.down() }
-        at("Reset appearance and advanced settings")            // the D-pad reaches the very bottom of a long page
-        at("Advanced", tv.back())
-        at("Devices", tv.down()); tv.ok()
+        at("Reset this device's settings Appearance, playback and subtitles go back to how they started")   // the D-pad reaches the very bottom of a long page
+        at("Playback & subtitles Quality, upscaling, autoplay and subtitle style on this device", tv.back())
+        tv.down(2); at("Devices"); tv.ok()
         assertTrue(tv.focused() in setOf("Remove", "Add another device"))
         at("Devices", tv.back())
-        tv.down(4); at("Account & server Home network", tv.down()); tv.ok()
+        tv.up(3); at("Account & server Home network"); tv.ok()
         at("Sign out of this device"); at("Delete my account", tv.down())
         at("Account & server Home network", tv.back())
         done()
