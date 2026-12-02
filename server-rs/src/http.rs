@@ -25,8 +25,12 @@ impl Req {
     }
 }
 
+/// An answer's bytes. Shared, not owned: a big answer kept in a cache (the library at 10,000 titles is tens of MB)
+/// goes to every caller as a reference-counted view instead of a fresh copy each.
+pub type Data = axum::body::Bytes;
+
 pub enum Body {
-    Bytes(Vec<u8>),
+    Bytes(Data),
     /// stream a file, honouring Range
     File { path: PathBuf, cache: bool },
     /// bytes produced as we go (an ffmpeg pipe, another server's answer): sent chunked, read only as fast as the
@@ -48,14 +52,14 @@ impl Resp {
                 ("Content-Type".into(), "application/json; charset=utf-8".into()),
                 ("Cache-Control".into(), "no-store".into()),
             ],
-            body: Body::Bytes(serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec())),
+            body: Body::Bytes(serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec()).into()),
         }
     }
     pub fn error(status: u16, msg: &str) -> Resp {
         Resp::json(&json!({ "error": msg }), status)
     }
     pub fn bytes(data: Vec<u8>, ctype: &str) -> Resp {
-        Resp { status: 200, headers: vec![("Content-Type".into(), ctype.into())], body: Body::Bytes(data) }
+        Resp { status: 200, headers: vec![("Content-Type".into(), ctype.into())], body: Body::Bytes(data.into()) }
     }
     pub fn file(path: PathBuf, cache: bool) -> Resp {
         Resp { status: 200, headers: vec![], body: Body::File { path, cache } }

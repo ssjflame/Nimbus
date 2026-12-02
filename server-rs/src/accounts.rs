@@ -1842,7 +1842,7 @@ impl Accounts {
                 return err(404, "That code isn't valid any more.");
             }
             let svg = crate::qr::svg(&self.pair_link(req, &code)).unwrap_or_default();
-            return Ok(Resp { status: 200, headers: vec![("Content-Type".into(), "image/svg+xml".into()), ("Cache-Control".into(), "no-store".into())], body: Body::Bytes(svg.into_bytes()) });
+            return Ok(Resp { status: 200, headers: vec![("Content-Type".into(), "image/svg+xml".into()), ("Cache-Control".into(), "no-store".into())], body: Body::Bytes(svg.into_bytes().into()) });
         }
 
         if path == "/api/pair/claim" && m == "POST" {

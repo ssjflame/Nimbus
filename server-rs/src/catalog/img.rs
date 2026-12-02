@@ -183,7 +183,7 @@ impl Catalog {
         let etag = format!("\"{}\"", h);
         let forever = "public, max-age=31536000, immutable";
         if req.header("if-none-match").trim() == etag {
-            return Resp { status: 304, headers: vec![("ETag".into(), etag), ("Cache-Control".into(), forever.into())], body: Body::Bytes(vec![]) };
+            return Resp { status: 304, headers: vec![("ETag".into(), etag), ("Cache-Control".into(), forever.into())], body: Body::Bytes(Default::default()) };
         }
         match self.img_get(&src, &h) {
             Ok((data, ctype)) => Resp::bytes(data, ctype).with_header("Cache-Control", forever).with_header("ETag", &etag).with_header("Access-Control-Allow-Origin", "*"),
