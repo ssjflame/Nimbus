@@ -11,7 +11,7 @@ on:
         description: 'Version to release, e.g. v0.2.0 (push the tag first if this release changes .github/workflows; otherwise it is created)'
         required: true
       mac_default_core:
-        description: 'Server core the main Mac download (Nimbus.app.zip) starts with: python (today) or rust. Empty = the repository variable NIMBUS_MAC_DEFAULT_CORE, else python.'
+        description: 'Server core the main Mac download (Nimbus.app.zip) starts with: python or rust. Empty = the repository variable NIMBUS_MAC_DEFAULT_CORE, else python.'
         required: false
         default: ''
         type: choice
@@ -197,7 +197,7 @@ jobs:
           set -e
           flavour() {   # flavour <core> <zip>
             rm -rf "f-$1" && mkdir -p "f-$1" && ditto Nimbus.app "f-$1/Nimbus.app"
-            if [ "$1" = rust ]; then echo rust > "f-$1/Nimbus.app/Contents/Resources/server-core-default"; else rm -f "f-$1/Nimbus.app/Contents/Resources/server-core-default"; fi
+            echo "$1" > "f-$1/Nimbus.app/Contents/Resources/server-core-default"   # explicit: with no file the app now starts Rust
             codesign --force --deep --sign - "f-$1/Nimbus.app"
             codesign --verify --deep --strict --verbose=2 "f-$1/Nimbus.app"
             ditto -c -k --keepParent "f-$1/Nimbus.app" "$GITHUB_WORKSPACE/$2"
