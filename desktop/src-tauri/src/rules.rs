@@ -170,6 +170,43 @@ pub fn tunnel_port(p2p: &str) -> u16 {
     47100 + (h % 800) as u16
 }
 
+/// A certificate fingerprint as pinned: the SHA-256 in lower-case hex (64 characters), or "" when it isn't one.
+pub fn clean_fp(v: &str) -> String {
+    let t: String = v.chars().filter(|c| c.is_ascii_hexdigit()).map(|c| c.to_ascii_lowercase()).collect();
+    if t.len() == 64 {
+        t
+    } else {
+        String::new()
+    }
+}
+
+/// The local port of the pinned-TLS proxy to one https address of a server: the same every time for that address and
+/// certificate (so the sign-in cookie for `http://127.0.0.1:<port>` keeps working between runs), in 48100–48899 -
+/// clear of the tunnel's range.
+pub fn pin_port(upstream: &str, fp: &str) -> u16 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in upstream.bytes().chain([0u8]).chain(fp.bytes()) {
+        h ^= b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    48100 + (h % 800) as u16
+}
+
+/// Addresses where plain http is still fine after a server has been seen over https: this computer and Tailscale
+/// (100.64.0.0/10 or a *.ts.net name), whose traffic is already encrypted.
+pub fn plain_ok(base: &str) -> bool {
+    let Ok(u) = Url::parse(base) else { return false };
+    match u.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback() || (ip.octets()[0] == 100 && (ip.octets()[1] & 0xc0) == 64),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Domain(d)) => {
+            let d = d.to_ascii_lowercase();
+            d == "localhost" || d.ends_with(".ts.net")
+        }
+        None => false,
+    }
+}
+
 /// Is release tag `latest` (e.g. "v0.3.1") newer than `current` ("0.3.0")?
 pub fn is_newer(latest: &str, current: &str) -> bool {
     fn parts(v: &str) -> Vec<u64> {
@@ -265,6 +302,22 @@ mod tests {
         assert!(server_base("ftp://host").is_none());
         assert!(server_base("http://u:p@host").is_none());
         assert!(server_base("http://host/?x=1").is_none());
+    }
+
+    #[test]
+    fn pinning_rules() {
+        let fp = "E9:38:9A:8F:D4:59:48:8C:A0:54:06:7F:AE:7E:03:AA:EE:DE:1F:89:A4:05:F6:32:8C:09:1D:3E:73:69:D7:39";
+        assert_eq!(clean_fp(fp), "e9389a8fd459488ca054067fae7e03aaeede1f89a405f6328c091d3e7369d739");
+        assert_eq!(clean_fp("AB12"), "");
+        let a = pin_port("https://192.168.1.5:8443", "aa");
+        assert_eq!(a, pin_port("https://192.168.1.5:8443", "aa"));
+        assert!((48100..48900).contains(&a));
+        assert!(plain_ok("http://127.0.0.1:8080"));
+        assert!(plain_ok("http://100.101.2.3:8080"));
+        assert!(plain_ok("http://mac.tail1234.ts.net:8080"));
+        assert!(!plain_ok("http://192.168.1.5:8080"));
+        assert!(!plain_ok("http://100.200.2.3:8080")); // outside 100.64.0.0/10
+        assert!(!plain_ok("http://nas.local:8080"));
     }
 
     #[test]

@@ -22,6 +22,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "2", default-features = false, features = ["tls"] }
 url = "2"
+# home-network https to a server's self-signed certificate, pinned by fingerprint (src/pinproxy.rs); the same rustls
+# and ring that ureq already uses
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+ring = "0.17"
 # zero-setup remote access to another device (src/anywhere.rs): the iroh client shared with Android and the Mac
 nimbus-p2p = { path = "../../server-rs/p2p-client" }
 
