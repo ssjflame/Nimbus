@@ -195,6 +195,8 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
         val o = get("/api/recs?p=${enc(profile)}&row=${enc(row)}&count=${count.coerceIn(1, 40)}" + if (ex.isEmpty()) "" else "&exclude=${enc(ex)}")
         return o["items"].arr().mapNotNull { it.obj()?.let(Title::from) }
     }
+    /** This server's API keys, when its owner lets this person's devices copy them (403 otherwise; see KeyVault). */
+    suspend fun sharedKeys(): JsonObject = get("/api/keys")
 
     suspend fun catalogRows(page: String): List<Row> = rows(get("/api/catalog/rows?page=${enc(page)}"))
     suspend fun library(): List<Title> = libraryFrom(get("/api/library"))

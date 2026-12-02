@@ -155,6 +155,12 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
                 try { rows0?.let { api.rowsFrom(it).takeIf { r -> r.isNotEmpty() }?.let { r -> data.rows = r } } } catch (_: Exception) {}
             }
         }
+        // API keys this server shares with this person's devices (owner / chosen admins): kept for "Nimbus on this phone"
+        if (!session.standalone) launch(kotlinx.coroutines.Dispatchers.IO) {
+            val before = app.nimbus.android.data.KeyVault.get(ctx, "tmdb_api_key")
+            app.nimbus.android.data.KeyVault.sync(ctx, api, server)
+            if (before.isEmpty() && app.nimbus.android.data.KeyVault.get(ctx, "tmdb_api_key").isNotEmpty() && app.local.tmdbKey.isEmpty() && app.local.configured) app.rescanLocal()
+        }
         // both asked for at once (they used to go one after the other)
         val libQ = async { try { Result.success(api.libraryJson()) } catch (e: Exception) { Result.failure(e) } }
         val rowsQ = async { try { Result.success(api.catalogRowsJson("home")) } catch (e: Exception) { Result.failure(e) } }

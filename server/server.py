@@ -8075,6 +8075,7 @@ import presence as nimbus_presence  # noqa: E402  (who is connected / streaming 
 nimbus_presence.init(classify=nimbus_remote.classify, peer_ip=nimbus_remote.peer_ip,
                      streams=lambda: transcode.status()["sessions"], remote_settings=nimbus_remote.settings,
                      is_setup=accounts.is_setup)
+import keyshare as nimbus_keyshare  # noqa: E402  (API keys for the owner's / chosen admins' devices)
 import awake as nimbus_awake  # noqa: E402  (should this device stay awake: one rule for every platform)
 
 
@@ -8554,6 +8555,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not self.is_local_host():   # other devices: just whether the server's VPN is on
                     st = {k: st[k] for k in ("active", "mode", "name", "canConnect", "platform") if k in st}
                 return self.send_json(st)
+            if path == "/api/keys":   # this server's API keys, for the owner's (and chosen admins') devices (keyshare.py)
+                a_ = getattr(self, "auth", None)
+                on_ = bool(a_ is not None and a_.active and a_.user)
+                st_, j_ = nimbus_keyshare.answer(a_.role if on_ else None, on_ and self.can_admin(), load_config())
+                return self.send_json(j_, st_)
             if path == "/api/awake":   # should this device stay awake right now (this computer only; awake.py)
                 if not self.is_this_computer():
                     return self.send_error_json(403, "Sleep is decided on the device running Nimbus.")
@@ -9014,6 +9020,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if path == "/api/remote/test":
                     return self.send_json(nimbus_remote.test_reachable())
                 return self.send_error_json(404, "Unknown remote endpoint")
+            if path == "/api/keys/share":   # who may copy the API keys: owner only (keyshare.py)
+                if n > 4096:
+                    self.close_connection = True
+                    return self.send_error_json(400, "Request too large.")
+                a_ = getattr(self, "auth", None)
+                on_ = bool(a_ is not None and a_.active and a_.user)
+                st_, j_, cfg_ = nimbus_keyshare.set_share(a_.role if on_ and self.can_admin() else None, self.read_body_json() if n else {}, load_config())
+                if cfg_ is not None:
+                    write_json(CONFIG_FILE, cfg_)
+                return self.send_json(j_, st_)
             if path in ("/api/awake/settings", "/api/awake/release"):   # keep-awake rule (this computer only)
                 if not self.is_this_computer() or n > 4096:
                     self.close_connection = True
