@@ -522,20 +522,39 @@ def _scale_q(path, scales=None):
     return f"?s={sc}" if sc and abs(sc - 1) > 1e-6 else ""
 
 
+_ACCENT_FOLD = str.maketrans("ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝàáâãäåçèéêëìíîïñòóôõöùúûüýÿĀāĂăĄąĆćĈĉĊċČčĎďĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĨĩĪīĬĭĮįİĴĵĶķĹĺĻļĽľŃńŅņŇňŌōŎŏŐőŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽž", "AAAAAACEEEEIIIINOOOOOUUUUYaaaaaaceeeeiiiinooooouuuuyyAaAaAaCcCcCcCcDdEeEeEeEeEeGgGgGgGgHhIiIiIiIiIJjKkLlLlLlNnNnNnOoOoOoRrRrRrSsSsSsSsTtTtUuUuUuUuUuUuWwYyYZzZzZz")
+
+
+def _fold_accents(s):
+    """'Pokémon' in either Unicode form -> 'Pokemon'. macOS file names are often decomposed (e + U+0301) while a
+    subtitle saved by a browser is composed, so the same-looking names don't compare equal. Same table as server-rs."""
+    return re.sub("[\u0300-\u036f]", "", s).translate(_ACCENT_FOLD)
+
+
+def _sub_rest(name, stem, fstem):
+    """What follows the video's name in a subtitle file name ('.en.srt'), or None when it isn't this video's."""
+    if name.startswith(stem):
+        return name[len(stem):]
+    fn = _fold_accents(name)
+    return fn[len(fstem):] if fstem != stem and fn.startswith(fstem) else None
+
+
 def subtitles_for(video):
     offs = sub_offsets()
     subs = []
     stem = video.stem
+    fstem = _fold_accents(stem)
     scs = sub_scales()
     names = _dir_files(video.parent)
     if names is not None:   # inside a scan: filter by name first (cheap), only build paths for actual matches
-        listing = [video.parent / n for n in sorted(names) if n.startswith(stem) and os.path.splitext(n)[1].lower() in SUB_EXT]
+        listing = [video.parent / n for n in sorted(names) if _sub_rest(n, stem, fstem) is not None and os.path.splitext(n)[1].lower() in SUB_EXT]
     else:
         listing = sorted(video.parent.iterdir())
     for f in listing:
+        rest = _sub_rest(f.name, stem, fstem)
         # "Show S01E1.en.srt" belongs to "Show S01E1.mkv" but "Show S01E10.en.srt" doesn't
-        if f.suffix.lower() in SUB_EXT and f.name.startswith(stem) and f.name[len(stem):len(stem) + 1] in (".", "-", "_", " "):
-            label = f.name[len(stem):-len(f.suffix)].strip(".-_ ") or "Subtitles"
+        if f.suffix.lower() in SUB_EXT and rest is not None and rest[:1] in (".", "-", "_", " "):
+            label = rest[:-len(f.suffix)].strip(".-_ ") or "Subtitles"
             parts = label.split(".")
             code = parts[0].lower()
             nice = LANG_NAMES.get(code, label)

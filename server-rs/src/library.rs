@@ -123,6 +123,20 @@ fn undot(s: &str) -> String {
     sub(re!(r"\s{2,}"), &s, " ").trim().to_string()
 }
 
+/// 'Pokémon' in either Unicode form -> 'Pokemon' (server.py _fold_accents, same table): drops combining marks and
+/// maps the precomposed Latin-1 / Latin Extended-A letters to their base letter.
+pub fn fold_accents(s: &str) -> String {
+    const SRC: &str = "ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝàáâãäåçèéêëìíîïñòóôõöùúûüýÿĀāĂăĄąĆćĈĉĊċČčĎďĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĨĩĪīĬĭĮįİĴĵĶķĹĺĻļĽľŃńŅņŇňŌōŎŏŐőŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽž";
+    const DST: &str = "AAAAAACEEEEIIIINOOOOOUUUUYaaaaaaceeeeiiiinooooouuuuyyAaAaAaCcCcCcCcDdEeEeEeEeEeGgGgGgGgHhIiIiIiIiIJjKkLlLlLlNnNnNnOoOoOoRrRrRrSsSsSsSsTtTtUuUuUuUuUuUuWwYyYZzZzZz";
+    s.chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .map(|c| match SRC.chars().position(|x| x == c) {
+            Some(i) => DST.chars().nth(i).unwrap_or(c),
+            None => c,
+        })
+        .collect()
+}
+
 /// "The Matrix (1999)" / "The.Matrix.1999" -> ("The Matrix", Some(1999))
 pub fn split_title_year(name: &str) -> (String, Option<i64>) {
     // Plex / Jellyfin names: "Dune (2021) {tmdb-438631}", "Heat [1995] [imdbid-tt0113277]", "{edition-Director's Cut}"
@@ -933,6 +947,7 @@ impl<'a> Scan<'a> {
 
     fn subtitles_for(&mut self, video: &Path) -> Vec<Value> {
         let stem = stem_of(video);
+        let fstem = fold_accents(&stem);
         let Some(parent) = video.parent() else { return vec![] };
         let mut names: Vec<String> = self.dir_files(parent).iter().cloned().collect();
         names.sort();
@@ -940,10 +955,20 @@ impl<'a> Scan<'a> {
         for name in names {
             let (_, suffix) = split_ext(&name);
             let ext = suffix.to_lowercase();
-            if (ext != ".vtt" && ext != ".srt") || !name.starts_with(&stem) {
+            if ext != ".vtt" && ext != ".srt" {
                 continue;
             }
-            let rest = &name[stem.len()..];
+            // the video's name in either Unicode form (macOS: decomposed "e + U+0301" vs a browser's composed "é")
+            let folded;
+            let rest: &str = if let Some(r) = name.strip_prefix(stem.as_str()) {
+                r
+            } else {
+                folded = fold_accents(&name);
+                match folded.strip_prefix(fstem.as_str()) {
+                    Some(r) if fstem != stem => r,
+                    _ => continue,
+                }
+            };
             if !matches!(rest.chars().next(), Some('.') | Some('-') | Some('_') | Some(' ')) {
                 continue;
             }

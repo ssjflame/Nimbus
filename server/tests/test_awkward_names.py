@@ -6,10 +6,11 @@ Regressions found by the bug hunt of 2 Dec:
   - double-episode files ("S01E16-E17") only counted as E16, so E17 showed as missing
   - a season pack used as the show folder ("Breaking.Bad.S02.1080p.BluRay.x264-ROVERS") was the show's title
   - "S01E05.PROPER.720p" got the episode title "PROPER"
+  - a subtitle whose name is in the other Unicode form than the video's (macOS: decomposed vs composed) wasn't found
   - Windows-1252 .srt files came out with U+FFFD instead of accents
   - no thumbnail for a .ts file, or for a file whose subtitle track runs past the end of the video (needs ffmpeg)
 Run with python3.9. Port: QA_PORT (default 8391)."""
-import http.client, json, os, shutil, subprocess, sys, tempfile, time, urllib.parse
+import http.client, json, os, shutil, subprocess, sys, tempfile, time, unicodedata, urllib.parse
 SRV = os.environ.get("NIMBUS_SERVER_DIR", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PY = os.environ.get("QA_PY", sys.executable)
 PORT = int(os.environ.get("QA_PORT", "8391"))
@@ -65,6 +66,9 @@ video("shows/Friends/Season 1/Friends.S01E18.mkv")
 video("shows/Friends/Season 1/Friends.S01E19E20.mkv")
 video("shows/Friends/Season 1/Friends.S01E21.720p.mkv")          # "720" is a resolution, not an episode range
 video("shows/Friends/Season 1/Friends.S01E22.PROPER.720p.mkv")
+NFD, NFC = (lambda x: unicodedata.normalize("NFD", x)), (lambda x: unicodedata.normalize("NFC", x))
+video(NFD("movies/Pokémon (1999)/Pokémon (1999).mkv"))                    # decomposed, like a Mac file name
+put(NFD("movies/Pokémon (1999)/") + NFC("Pokémon (1999).en.srt"), b"1\n00:00:01,000 --> 00:00:02,000\nPika\n")
 video("shows/Breaking.Bad.S02.1080p.BluRay.x264-ROVERS/Breaking.Bad.S02E01.1080p.BluRay.x264-ROVERS.mkv")
 
 json.dump({"library": lib}, open(data + "/config.json", "w"))
@@ -130,6 +134,12 @@ try:
     bb = titles.get("shows/Breaking.Bad.S02.1080p.BluRay.x264-ROVERS") or {}
     check("season-pack folder: show title is just the name", bb.get("title") == "Breaking Bad", bb.get("title"))
     check("season-pack folder: episodes are season 2", [e["key"] for e in bb.get("episodes", [])] == ["S02E01"], bb.get("episodes"))
+
+    poke = titles.get(NFD("movies/Pokémon (1999)")) or {}
+    check("subtitle in the other Unicode form is found", [x.get("lang") for x in poke.get("subtitles") or []] == ["en"], poke.get("subtitles"))
+    if poke.get("subtitles"):
+        st, b = get(poke["subtitles"][0]["url"], raw=True)
+        check("…and it loads", st == 200 and b"Pika" in b, (st, b[:80]))
 
     ts = titles.get("movies/Some Movie (2015).ts") or {}
     subs = ts.get("subtitles") or []
