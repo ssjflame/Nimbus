@@ -68,7 +68,7 @@ each exchange (so file comparisons still hold). Re-record with `tools/record-gol
 
 | Recorded and replay-checked against Python (same result as the live reference) | Still need the live oracle |
 |---|---|
-| misc, awake, handoff, img, keyshare, markers, rest, subs, cat, lib, state, titles | encode and subs_online (sizes and sync offsets measured by ffmpeg; CI uses a moving nightly ffmpeg, so pin it first — `tools/ffmpeg.lock` has no checksums yet), media and play (ffmpeg, stream processes), sync (its random traffic carries wall-clock times, so a recording can't be matched — keep the frozen oracle or give the suite a fake clock), and the "same test against either server" scripts that only need Python when run without `NIMBUS_SERVER_BIN` (those need nothing once Python is gone) |
+| misc, awake, handoff, img, keyshare, markers, rest, subs, cat, lib, state, titles, encode and subs_online (the last two with the pinned FFmpeg 8.1 from `tools/ffmpeg.lock`, which compat CI now installs) | media and play (ffmpeg, stream processes), sync (its random traffic carries wall-clock times, so a recording can't be matched — keep the frozen oracle or give the suite a fake clock), and the "same test against either server" scripts that only need Python when run without `NIMBUS_SERVER_BIN` (those need nothing once Python is gone) |
 
 The recorded suites run in replay against the Rust core in CI now, beside their live run; `tools/python-free.sh`
 keeps only the replay line.
