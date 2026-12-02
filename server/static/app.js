@@ -1815,7 +1815,7 @@ function rememberFranchise(key, name) {
 /** franchise popover body: search box (built-ins + live TMDB collections/studios/topics), recents, popular */
 function franchisePicker(current, onPick) {
   const el = h(`<div class="frp">
-    <label class="frp-search">${I.search}<input type="search" placeholder="Search any franchise, studio or film series" autocomplete="off" spellcheck="false" aria-label="Search franchises"></label>
+    <label class="frp-search">${I.search}<input type="search" placeholder="Search franchises and studios" autocomplete="off" spellcheck="false" aria-label="Search franchises"></label>
     <div class="frp-list"></div></div>`);
   const input = el.querySelector("input"), list = el.querySelector(".frp-list");
   let timer = null, ctl = null, seq = 0, remote = null, loading = false;
@@ -5934,7 +5934,7 @@ function manageSettings(body) {
     <section class="set-card"><h3>Catalogue · TMDB</h3>
       <p class="set-sub">A free themoviedb.org key shows every film and show, with posters, trailers and cast.</p>
       <form id="cfg" class="set-row" autocomplete="off">
-        <div class="field"><input name="key" placeholder="${TMDB ? "Saved — paste a new key to replace it" : "TMDB API key or read-access token"}"></div>
+        <div class="field"><input name="key" placeholder="${TMDB ? "Saved · paste a new key to change" : "TMDB API key or read-access token"}"></div>
         <button class="btn btn-accent" type="submit">Save</button>
       </form></section>
     <section class="set-card"><h3>Artwork · fanart.tv <span class="set-opt">optional</span></h3>
@@ -5958,9 +5958,9 @@ function manageSettings(body) {
     <section class="set-card"><h3>Subtitles <span class="set-opt">optional</span></h3>
       <p class="set-sub">Free keys from opensubtitles.com (API consumers) and/or subdl.com add “Find subtitles online”.</p>
       <form id="subsCfg" class="form subs-form" autocomplete="off">
-        <div class="field"><label>OpenSubtitles key ${SUBCFG.os ? "<span class='chip-ok'>● saved</span>" : ""}</label><input name="os_api_key" placeholder="${SUBCFG.os ? "Saved — paste a new one to replace it" : "API key"}"></div>
-        <div class="field"><label>SubDL key ${SUBCFG.subdl ? "<span class='chip-ok'>● saved</span>" : ""}</label><input name="subdl_api_key" placeholder="${SUBCFG.subdl ? "Saved — paste a new one to replace it" : "API key"}"></div>
-        <div class="field"><label>OpenSubtitles username ${SUBCFG.osUser ? "<span class='chip-ok'>● connected</span>" : ""}</label><input name="os_username" autocomplete="off" placeholder="Optional — 20 downloads/day instead of 5"></div>
+        <div class="field"><label>OpenSubtitles key ${SUBCFG.os ? "<span class='chip-ok'>● saved</span>" : ""}</label><input name="os_api_key" placeholder="${SUBCFG.os ? "Saved · paste a new one to change" : "API key"}"></div>
+        <div class="field"><label>SubDL key ${SUBCFG.subdl ? "<span class='chip-ok'>● saved</span>" : ""}</label><input name="subdl_api_key" placeholder="${SUBCFG.subdl ? "Saved · paste a new one to change" : "API key"}"></div>
+        <div class="field"><label>OpenSubtitles username ${SUBCFG.osUser ? "<span class='chip-ok'>● connected</span>" : ""}</label><input name="os_username" autocomplete="off" placeholder="Optional · 20 downloads a day, not 5"></div>
         <div class="field"><label>OpenSubtitles password</label><input name="os_password" type="password" autocomplete="new-password" placeholder="Optional"></div>
         <div class="field full"><label>Languages (first is used for auto-download)</label><div class="sub-langs"></div></div>
         <label class="check full"><input type="checkbox" name="sub_auto" ${SUBCFG.auto ? "checked" : ""}> Auto-download when a video has none</label>
@@ -5979,8 +5979,8 @@ function manageSettings(body) {
   const faState = (j) => {
     faChip.innerHTML = j.fanart ? `<span class="chip-ok">● fanart.tv on</span>` : `<span class="chip-na">off</span>`;
     fa.querySelectorAll(".fa-k").forEach((s) => { s.innerHTML = j[s.dataset.k] ? `<span class="chip-ok">saved</span>` : ""; });
-    fa.apiKey.placeholder = j.apiKey ? "Saved — paste a new one to replace it" : "Project API key";
-    fa.clientKey.placeholder = j.clientKey ? "Saved — paste a new one to replace it" : "Personal API key";
+    fa.apiKey.placeholder = j.apiKey ? "Saved · paste a new one to change" : "Project API key";
+    fa.clientKey.placeholder = j.clientKey ? "Saved · paste a new one to change" : "Personal API key";
   };
   const faLoad = () => fetch("/api/fanart/config", { cache: "no-store" }).then((r) => r.json()).then(faState)
     .catch(() => fetch("/api/status", { cache: "no-store" }).then((r) => r.json()).then((j) => faState({ fanart: !!j.fanart })).catch(() => faState({})));
