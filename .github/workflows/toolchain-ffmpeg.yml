@@ -30,7 +30,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build tools
         run: |
           export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
@@ -55,7 +55,7 @@ jobs:
           ./ffmpeg -version | head -1
       - name: Package
         run: tar -czf ffmpeg-mac.tar.gz -C out . && ls -l ffmpeg-mac.tar.gz && shasum -a 256 ffmpeg-mac.tar.gz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ffmpeg-mac
           path: ffmpeg-mac.tar.gz
@@ -67,7 +67,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Fetch BtbN GPL builds and check them
         run: |
           set -euo pipefail
@@ -112,7 +112,7 @@ jobs:
             -f hls -hls_time 2 -hls_playlist_type vod "$T/out.m3u8"
           ls "$T" | grep -c '\.ts$'
           $B/ffmpeg -hide_banner -filters | grep -E ' (zscale|tonemap|subtitles) '
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ffmpeg-win-linux
           path: ffmpeg-*.tar.gz
@@ -126,8 +126,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dl
           merge-multiple: true
