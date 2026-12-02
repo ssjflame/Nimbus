@@ -15,7 +15,7 @@ import json, os, shutil, signal, socket, stat, subprocess, sys, tempfile, time, 
 from pathlib import Path
 
 SRV = Path(os.environ.get("NIMBUS_SRC", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-PY = os.environ.get("QA_PY", sys.executable)
+PY = shutil.which(os.environ.get("QA_PY", sys.executable)) or os.environ.get("QA_PY", sys.executable)   # absolute: the no-ffmpeg case runs with a bare PATH
 ROOT = Path(tempfile.mkdtemp(prefix="robust-"))
 ok = bad = 0
 
