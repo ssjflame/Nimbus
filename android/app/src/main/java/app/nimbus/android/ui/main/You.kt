@@ -149,6 +149,7 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
         "audiolang" -> AudioLanguagePage(back)
         "recs" -> RecsSettingsPage(back)
         "hidden" -> HiddenTitlesPage(back)
+        "comments" -> CommentsSettingsPage(back)
         "activity" -> ActivityPage(back)
         "downloads" -> DownloadsPage(back)
         "account" -> AccountPage(back)
@@ -218,6 +219,7 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
             }
             Group("Watching") {
                 Item(Icons.Outlined.AutoAwesome, "Recommendations", "Allowed rows per movie/show, wild cards, genres to skip") { page = "recs" }
+                if (!s.standalone && !LocalTv.current) { Hairline(); Item(Icons.Outlined.Forum, "Comments", "Disqus under films, shows and episodes") { page = "comments" } }
                 if (!s.standalone) {
                     Hairline(); Item(Icons.Outlined.VisibilityOff, "Hidden from my library", "Titles from linked devices you hid") { page = "hidden" }
                     if (admin) { Hairline(); Item(Icons.Outlined.History, "Activity", "What people watched, downloaded, added and asked for") { page = "activity" } }
@@ -631,6 +633,7 @@ internal fun settingsIndex(standalone: Boolean, admin: Boolean): List<SettingEnt
         SettingEntry("Subtitle size and position", pb, "playback", Icons.Outlined.Tune, "subtitles subs captions size position background bigger smaller on by default"),
         SettingEntry("Reset this device's settings", pb, "playback", Icons.Filled.Refresh, "reset defaults"),
         SettingEntry("Audio language", "Playback", "audiolang", Icons.Outlined.Language, "audio language dub dubbed original japanese english anime subtitles foreign"),
+        SettingEntry("Comments", "Watching", "comments", Icons.Outlined.Forum, "comments disqus discussion talk chat spoilers community"),
         SettingEntry("Recommendations", "Watching", "recs", Icons.Outlined.AutoAwesome, "recommendations allowed rows per movie show own titles per row wild cards freshness maturity anime never recommend genres taste reset"),
         SettingEntry("Accent colour and background", ap, "appearance", Icons.Outlined.Palette, "theme colour color accent background navy graphite black dark"),
         SettingEntry("Grid columns and tiles", ap, "appearance", Icons.Outlined.Palette, "grid columns posters wide artwork layout"),

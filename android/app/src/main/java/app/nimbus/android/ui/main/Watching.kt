@@ -296,3 +296,62 @@ private fun SmallPick(text: String, on: Boolean, onClick: () -> Unit) {
 }
 
 private fun Modifier.horizontalScrollRow(): Modifier = composed { this.horizontalScroll(androidx.compose.foundation.rememberScrollState()) }
+
+/** Settings → Watching → Comments: Disqus under films, shows and episodes (comments.rs; the web's comments.js).
+    Everyone: this profile (synced) and this device. Owners / admins: the Disqus site, on / off, limited profiles. */
+@Composable
+internal fun CommentsSettingsPage(onBack: () -> Unit) {
+    val app = app()
+    val api = app.api
+    val scope = rememberCoroutineScope()
+    val pid = app.session.current.profileId
+    var cfg by remember { mutableStateOf<CommentsConfig?>(null) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    var tick by remember { mutableStateOf(0) }
+    @Suppress("UNUSED_VARIABLE") val t = tick
+    LaunchedEffect(api, pid) {
+        cfg = if (api == null || app.session.current.standalone) CommentsConfig.UNSUPPORTED
+        else try { api.commentsConfig(pid) } catch (e: Exception) { msg = e.message; CommentsConfig.UNSUPPORTED.copy(unsupported = false, reason = "error") }
+    }
+    fun save(shortname: String? = null, enabled: Boolean? = null, hide: Boolean? = null) = scope.launch {
+        msg = try { cfg = api?.setComments(shortname, enabled, hide); "Saved" } catch (e: Exception) { e.message ?: "Couldn't save that." }
+    }
+    val c = cfg
+    SubPage("Comments", onBack, ready = c != null) {
+        Text("Talk about films, shows and single episodes with everyone using the same Disqus site. Comments load only when you open them; " +
+            "that contacts Disqus, a third-party service that may use cookies and tracking.", Modifier.padding(20.dp), color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
+        if (c == null) return@SubPage
+        if (c.unsupported) {
+            Text(if (app.session.current.standalone) "Comments need a computer running Nimbus as the server." else "This needs the Rust core. Switch in This server → Server core on the computer running Nimbus.",
+                Modifier.padding(horizontal = 20.dp), color = Nimbus.Dim, fontSize = 14.sp, lineHeight = 20.sp)
+            return@SubPage
+        }
+        if (c.canChange) {
+            var short by remember(c.shortname) { mutableStateOf(c.shortname ?: "") }
+            Group("This server") {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Disqus shortname", color = Nimbus.Text, fontSize = 15.sp)
+                    Text("From your Disqus site's settings, like my-nimbus. Empty turns comments off.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(short, { short = it.trim().lowercase().take(80) }, Modifier.weight(1f), singleLine = true, placeholder = { Text("my-nimbus") })
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(onClick = { save(shortname = short) }, enabled = short != (c.shortname ?: "")) { Text("Save") }
+                    }
+                }
+                Hairline()
+                Toggle("Comments", "Show a Comments section on films, shows and episodes", c.enabled) { save(enabled = it) }
+                Hairline()
+                Toggle("Hide for limited profiles", "Profiles with parental limits never load Disqus", c.hideRestricted) { save(hide = it) }
+            }
+        }
+        Group("You") {
+            val profOff = app.sync?.get(Comments.PROFILE_PREF).bool() == true
+            Toggle("Show comments on this profile", "Your choice, on every device", !profOff) { setSyncPref(app, "commentsOff", JsonPrimitive(!it)); tick++ }
+            Hairline()
+            val devOff = app.session.current.pref(Comments.DEVICE_PREF, "0") == "1"
+            Toggle("Show comments on this device", "Only here", !devOff) { app.session.setPref(Comments.DEVICE_PREF, if (it) "0" else "1"); tick++ }
+        }
+        msg?.let { Text(it, Modifier.padding(horizontal = 20.dp), color = Nimbus.Faint, fontSize = 12.sp) }
+    }
+}

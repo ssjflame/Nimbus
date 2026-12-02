@@ -64,6 +64,12 @@
             android:supportsPictureInPicture="true"
             android:theme="@style/Theme.Nimbus.Player" />
         <activity
+            android:name=".ui.comments.CommentsActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
             android:name=".ui.trailer.TrailerActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
             android:exported="false"

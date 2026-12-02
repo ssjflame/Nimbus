@@ -1,5 +1,8 @@
 package app.nimbus.android.ui.main
 
+import app.nimbus.android.ui.comments.CommentsSection
+import app.nimbus.android.ui.comments.EpisodeCommentsLink
+import app.nimbus.android.ui.comments.rememberComments
 import app.nimbus.android.ui.trailer.TrailerActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -92,6 +95,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     var manage by remember(t0.id) { mutableStateOf(false) }                            // Manage: fix match, edit, episodes, shrink, delete (LibraryManage.kt)
     var copying by remember(t0.id) { mutableStateOf(false) }                           // Copy or move to Google Drive / a drive (ui/storage/CloudStorage.kt)
     val libPerms = rememberLibPerms()
+    val comments = rememberComments()      // Disqus threads (comments.rs); null while loading
     // linked devices: the same film on several devices ("versions"), which one plays, and hiding a linked title
     val versions = remember(t.id, t.versions) { if (t.isShow) emptyList() else t.versions.filter { it.online } }
     var chosen by remember(t.id) { mutableStateOf(versions.firstOrNull { it.selected }?.videoPath) }
@@ -294,6 +298,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                             Text("${e.episode}. ${e.title.ifBlank { "Episode ${e.episode}" }}", color = Nimbus.Text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             minutes(e.runtime)?.let { Text(it, color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp) }
                             if (e.description.isNotBlank()) Text(e.description, color = Nimbus.Dim, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            EpisodeCommentsLink(comments, t.tmdbId, t.title, e.season, e.episode, e.title, watched = app.sync?.get("progress/${e.videoPath}").obj()?.get("done").bool() == true, tv = layout.tv)
                         }
                         if (e.videoPath != null && app.canDownloadHere) IconButton(onClick = { download(e.videoPath, "S${e.season} E${e.episode} · ${e.title}") }, enabled = d == null || d.error != null) {
                             when {
@@ -352,6 +357,8 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                     }
                 }
             }
+
+            CommentsSection(comments, t.tmdbId, t.isShow, t.title, t.year, tv = layout.tv)
 
             if (similar.isNotEmpty()) {
                 Spacer(Modifier.height(24.dp))

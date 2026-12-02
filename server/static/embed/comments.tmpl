@@ -14,7 +14,9 @@ html,body{margin:0;padding:0;background:transparent;color:#ddd;font:14px/1.4 -ap
 (function () {
   "use strict";
   var p = {};
-  location.hash.replace(/^#/, "").split("&").forEach(function (kv) {
+  var raw = "__PARAMS__";   // the Android app fills this in (it loads the page itself); the server leaves it for the #fragment
+  if (raw.indexOf("__PAR") === 0) raw = location.hash.replace(/^#/, "");
+  raw.split("&").forEach(function (kv) {
     var i = kv.indexOf("="); if (i > 0) { try { p[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); } catch (e) {} }
   });
   var msg = document.getElementById("msg");
