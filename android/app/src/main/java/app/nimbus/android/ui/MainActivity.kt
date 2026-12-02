@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.collectAsState
@@ -24,15 +25,30 @@ import app.nimbus.android.ui.tv.TvHost
 import app.nimbus.android.ui.tv.isTv
 import kotlinx.coroutines.launch
 
+/** Set once the first real content is on screen (cached or fresh Home rows, or a message to show). */
+object FirstPaint { @Volatile var ready = false }
+
 class MainActivity : ComponentActivity() {
     private var loaded by mutableStateOf(false)
     private var pendingLink by mutableStateOf<PairLink?>(null)
 
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
+        // the launch screen (Nimbus mark) stays until there is something real to show — never an empty skeleton of
+        // Home — or 1.5 s at most, then fades into the content
+        val splash = androidx.core.splashscreen.SplashScreen.installSplashScreen(this)
+        val started = android.os.SystemClock.uptimeMillis()
+        val app = application as NimbusApp
+        splash.setKeepOnScreenCondition {
+            if (android.os.SystemClock.uptimeMillis() - started > 1500) return@setKeepOnScreenCondition false
+            val s = app.session.current
+            !(loaded && (!s.signedIn || s.profileId == null || FirstPaint.ready))
+        }
+        splash.setOnExitAnimationListener { v ->
+            v.view.animate().alpha(0f).setDuration(220).withEndAction { v.remove() }.start()
+        }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val app = application as NimbusApp
         lifecycleScope.launch { app.session.load(); kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.ensureLocal() }; loaded = true }
         handle(intent)
         setContent {
@@ -49,7 +65,7 @@ class MainActivity : ComponentActivity() {
                 val size = calculateWindowSizeClass(this)     // recalculated on fold / unfold / rotate / resize
                 TvHost {      // TV remotes: focus ring, focus never lost (no-op on phones)
                     when {
-                        !loaded -> Loading()
+                        !loaded -> androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize())     // under the launch screen
                         !session.signedIn -> Onboarding(pendingLink) { pendingLink = null }
                         session.profileId == null -> ProfilePicker()
                         else -> MainShell(size)
