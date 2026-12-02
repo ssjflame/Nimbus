@@ -122,7 +122,8 @@ _BIG = 1 << 20
 
 
 def _roots():
-    roots = {"CWD": os.getcwd()}
+    # the compat folder too: suites build their fixture libraries under compat/env, outside the reference's own folders
+    roots = {"CWD": os.getcwd(), "COMPAT": str(Q)}
     for k in ("NIMBUS_DATA_DIR", "NIMBUS_LIBRARY", "NIMBUS_TRASH_DIR"):
         v = os.environ.get(k)
         if v:

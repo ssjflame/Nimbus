@@ -11,12 +11,13 @@
 #   - every other suite must see NO ffmpeg at all. The Python server also looks in /usr/local/bin, /usr/bin and
 #     /opt/homebrew/bin, so on a machine with ffmpeg installed this script hides it in a private mount namespace
 #     (Linux, as root: unshare + overlay). Elsewhere it refuses rather than record the wrong answers.
-# Not recorded on purpose: media_diff and play_diff (stream processes) and sync_diff (its random traffic carries
+# Not recorded on purpose: media_diff and play_diff (stream processes), subs_online_diff (auto-sync measures a
+# slightly different offset on different machines even with the same ffmpeg) and sync_diff (its random traffic carries
 # wall-clock times, so a recording can't be matched).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/server-rs/compat"
-SUITES=(${@:-misc_diff awake_diff handoff_diff img_diff keyshare_diff markers_diff rest_diff subs_diff cat_diff state_diff titles_diff lib_diff encode_diff subs_online_diff})
+SUITES=(${@:-misc_diff awake_diff handoff_diff img_diff keyshare_diff markers_diff rest_diff subs_diff cat_diff state_diff titles_diff lib_diff encode_diff})
 export NIMBUS_SERVER_BIN="$PWD/fakebin/python-as-rust"
 FF="${NIMBUS_PINNED_FFMPEG:-$HOME/.cache/nimbus-ffmpeg}"
 
