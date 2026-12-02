@@ -111,13 +111,32 @@
     return { action: "play", v: 1, titleId: t.id, title: t.title || "", type: t.type, start: start, current: current, items: items,
              backdrop: abs(t.backdrop || null), logo: abs(t.logo || null), subStyle: subStyleNow(),
              audioPrefs: (window.NimbusLang && window.NimbusLang.bridgePrefs(t)) || null,
-             themeAccent: (window.NimbusTheme && window.NimbusTheme.accentHex) || null };
+             themeAccent: (window.NimbusTheme && window.NimbusTheme.accentHex) || null,
+             // desktop player (Windows / Linux): the device's quality default, upscaling settings, subtitle style mode
+             quality: (window.NimbusQuality && window.NimbusQuality.deviceDefault && window.NimbusQuality.deviceDefault()) || null,
+             upscale: upscaleNow(), subMode: lsGet("nimbus.subMode") === "nimbus" ? "nimbus" : "original",
+             animated: (t.genres || []).some(function (g) { return /^(animation|anime)$/i.test(String(g && g.name || g)); }),
+             profile: (function () { try { return (typeof PROFILE !== "undefined" && PROFILE && PROFILE.id) || null; } catch (e) { return null; } })() };
+  }
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  // Upscaling (device setting, schema in API_NOTES "Upscaling settings schema"): phones default to "only while charging".
+  function upscaleNow() {
+    return { mode: lsGet("upscale.mode") || "auto", preset: lsGet("upscale.preset") || "auto", when: lsGet("upscale.when") || "always" };
   }
   var orig = window.openPlayer;
   if (typeof orig !== "function") return;
+  var last = null;
+  // the native player couldn't play it (broken install, unsupported address): fall back to the web player
+  N.onFailed = function (info) {
+    try {
+      console.warn("[Nimbus app] native player failed — using the web player", info);
+      if (last) { var a = last; last = null; window.__nimbusSkipNative = true; try { window.openPlayer.apply(window, a); } finally { window.__nimbusSkipNative = false; } }
+    } catch (e) {}
+  };
   window.openPlayer = function (t, ep, from) {
     try {
-      if (enabled() && t && t.available) {
+      if (enabled() && !window.__nimbusSkipNative && t && t.available) {
+        last = [t, ep, from];
         var req = build(t, ep, from);
         if (req && post(req)) {
           try { if (typeof hidePreview === "function") hidePreview(true); } catch (e) {}

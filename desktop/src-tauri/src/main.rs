@@ -58,12 +58,14 @@ struct Inner {
     active: Option<Active>,
     also_serve: bool,
     player_stop: Arc<AtomicBool>,
+    player_ctl: Option<std::sync::mpsc::Sender<player::Control>>,
 }
 
 struct Shared {
     data: PathBuf,
     resources: PathBuf,
     mpv: Option<PathBuf>,
+    conf: player::Conf,
     tray: AtomicBool,
     inner: Mutex<Inner>,
 }
@@ -131,6 +133,8 @@ fn state_json(shared: &Shared, inner: &Inner) -> Value {
         "version": VERSION,
         "mpv": shared.mpv.is_some(),
         "nativePlayer": shared.mpv.is_some(),
+        "playerControls": if shared.conf.uosc { "uosc" } else { "mpv" },
+        "nativeUpscale": shared.conf.dir.as_ref().map(|d| d.join("shaders").join("presets.json").is_file()).unwrap_or(false),
         "deviceName": device_name(),
         "client": client,
         "alsoServe": inner.also_serve,
@@ -188,6 +192,8 @@ fn write_state_file(shared: &Shared, inner: &Inner) {
         "pid": std::process::id(), "version": VERSION, "build": BUILD_ID,
         "port": inner.server.as_ref().map(|s| s.port), "server": inner.server.as_ref().map(|s| s.kind.name()),
         "mpv": shared.mpv.as_ref().map(|p| p.to_string_lossy().to_string()),
+        "mpvConfig": shared.conf.dir.as_ref().map(|p| p.to_string_lossy().to_string()),
+        "uosc": shared.conf.uosc,
         "connectedTo": inner.link.as_ref().map(|l| l.url.clone()),
     });
     let _ = std::fs::write(shared.data.join("desktop-state.json"), v.to_string());
@@ -406,10 +412,12 @@ fn play(app: &AppHandle, shared: &Shared, window: &WebviewWindow, page: &str, ms
         Some(r) => r,
         None => return json!({"ok": false, "error": "Nothing to play"}),
     };
+    let (ctl_tx, ctl_rx) = std::sync::mpsc::channel();
     let (trusted_now, link, stop) = {
         let mut inner = shared.inner.lock().unwrap();
         inner.player_stop.store(true, Ordering::SeqCst); // close a player that is still open
         inner.player_stop = Arc::new(AtomicBool::new(false));
+        inner.player_ctl = Some(ctl_tx);
         let base = inner.active.as_ref().map(|a| a.base.clone()).or_else(|| inner.link.as_ref().map(|l| l.url.clone()));
         (trusted(&inner), base, inner.player_stop.clone())
     };
@@ -426,14 +434,17 @@ fn play(app: &AppHandle, shared: &Shared, window: &WebviewWindow, page: &str, ms
     if req.items.iter().any(|it| !player::playable_url(&it.url, &trusted_now)) {
         return json!({"ok": false, "error": "That address isn't part of this Nimbus library"});
     }
-    if let Some(base) = &link {
-        req.token = token_for(window, base);
-    }
+    req.origin = origin.clone();
+    req.token = token_for(window, &origin).or_else(|| link.as_ref().and_then(|b| token_for(window, b)));
     if let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) {
         req.geometry = Some((size.width, size.height, pos.x, pos.y));
     }
+    req.fullscreen = window.is_fullscreen().unwrap_or(false);
     let data = shared.data.clone();
+    let conf = shared.conf.clone();
     let win = window.clone();
+    let win2 = window.clone();
+    let win3 = window.clone();
     let _ = app;
     std::thread::spawn(move || {
         let report = |p: player::Progress| {
@@ -445,7 +456,13 @@ fn play(app: &AppHandle, shared: &Shared, window: &WebviewWindow, page: &str, ms
             js.push_str("})()");
             let _ = win.eval(&js);
         };
-        player::run(&mpv, &data, req, stop, &report);
+        let failed = |why: &str| {
+            let _ = win2.eval(&format!("(function(){{var N=window.NimbusNative;if(N&&typeof N.onFailed==='function')N.onFailed({});}})()", json!({"message": why})));
+        };
+        let setting = |k: &str, v: &str| {
+            let _ = win3.eval(&format!("try{{localStorage.setItem({},{})}}catch(e){{}}", rules::js_str(k), rules::js_str(v)));
+        };
+        player::run(&mpv, &conf, &data, req, stop, ctl_rx, &report, &failed, &setting);
     });
     json!({"ok": true})
 }
@@ -498,6 +515,26 @@ fn bridge(app: AppHandle, window: WebviewWindow, msg: Value) -> Value {
             }
         }
         "play" if !bundled => play(&app, shared, &window, &page, &msg),
+        // the upscaling settings changed in Settings while a film plays: apply them live
+        "playerUpscale" if !bundled => {
+            let u = msg.get("upscale").cloned().unwrap_or(Value::Null);
+            let inner = shared.inner.lock().unwrap();
+            let sent = u.is_object() && inner.player_ctl.as_ref().map(|t| t.send(player::Control::Upscale(u)).is_ok()).unwrap_or(false);
+            json!({"ok": sent})
+        }
+        // shader files (by name, from the bundled mpv/shaders folder only) — the hook for upscaling presets
+        "playerShaders" if !bundled => {
+            let dir = shared.conf.dir.as_ref().map(|d| d.join("shaders"));
+            let names: Vec<String> = msg.get("shaders").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+            let files: Option<Vec<String>> = dir.map(|d| {
+                names.iter().filter(|n| rules::plain_file_name(n)).map(|n| d.join(n)).filter(|p| p.is_file()).map(|p| p.to_string_lossy().to_string()).collect()
+            });
+            let inner = shared.inner.lock().unwrap();
+            match (files, inner.player_ctl.as_ref()) {
+                (Some(f), Some(t)) if f.len() == names.len() => json!({"ok": t.send(player::Control::Shaders(f)).is_ok()}),
+                _ => json!({"ok": false, "error": "Those shaders aren't part of this app"}),
+            }
+        }
         "connectServer" => {
             let mut c: Vec<String> = Vec::new();
             c.extend(rules::server_base(&text("url")));
@@ -652,10 +689,11 @@ fn main() {
             let (link, also_serve) = load_prefs(&data);
             let shared = Shared {
                 mpv: player::find_mpv(&resources),
+                conf: player::find_conf(&resources),
                 data,
                 resources,
                 tray: AtomicBool::new(false),
-                inner: Mutex::new(Inner { server: None, link, active: None, also_serve, player_stop: Arc::new(AtomicBool::new(false)) }),
+                inner: Mutex::new(Inner { server: None, link, active: None, also_serve, player_stop: Arc::new(AtomicBool::new(false)), player_ctl: None }),
             };
             let (script, target) = {
                 let mut inner = shared.inner.lock().unwrap();
