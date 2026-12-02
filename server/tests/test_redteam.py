@@ -8,7 +8,7 @@ be byte-for-byte what they were.
 
 Run: python3 test_redteam.py     (ports QA_PORT / default 8361; RT_N=2000 for a quicker pass; RT_SEED to replay)
 Only ever talks to the server it starts itself on 127.0.0.1."""
-import base64, glob, hashlib, http.client, json, os, random, re, shutil, socket, subprocess, sys, tempfile, time, urllib.parse
+import base64, errno, glob, hashlib, http.client, json, os, random, re, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.parse
 SRV = os.environ.get("NIMBUS_SERVER_DIR", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PY = os.environ.get("QA_PY", sys.executable)
 PORT = int(os.environ.get("QA_PORT", "8361"))
@@ -32,8 +32,25 @@ def check(name, cond, extra=""):
         print("  FAIL", name, str(extra)[:300])
 
 
+def _connect(timeout):
+    # Thousands of short connections leave this side's ports in TIME_WAIT; macOS has only ~16k of them, so
+    # the 10k-request pass used to run it dry ("Can't assign requested address") and broke every later suite.
+    # Closing with an RST (SO_LINGER 0) frees the port at once; a few retries cover a burst that still runs out.
+    for attempt in range(20):
+        c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
+        try:
+            c.connect()
+        except OSError as e:
+            if e.errno in (errno.EADDRNOTAVAIL, errno.EADDRINUSE) and attempt < 19:
+                time.sleep(0.25 * (attempt + 1))
+                continue
+            raise
+        c.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        return c
+
+
 def req(method, path, body=None, token=None, headers=None, raw=None, quote=True, timeout=30):
-    c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
+    c = _connect(timeout)
     hd = dict(headers or {})
     data = raw
     if raw is None and method in ("POST", "DELETE", "PATCH", "PUT"):
