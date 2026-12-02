@@ -32,6 +32,7 @@ struct NimbusWebView: NSViewRepresentable {
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsMagnification = false
         webView.underPageBackgroundColor = Theme.nsBackground
+        GlassStore.shared.apply(to: webView)                          // Transparent appearance (Glass.swift)
         webView.isInspectable = true                                  // Safari → Develop → Nimbus, for debugging
         webView.customUserAgent = nil
         context.coordinator.webView = webView
