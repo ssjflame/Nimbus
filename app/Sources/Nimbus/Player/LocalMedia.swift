@@ -31,7 +31,9 @@ final class LocalMedia {
     func resolve(_ item: PlayItem, baseURL: URL?) async -> Resolved {
         let http = Resolved(url: item.url, kind: .http)
         // Only the Nimbus server on this Mac can hand us usable paths.
-        guard let host = item.url.host, host == "127.0.0.1" || host == "localhost" || host == "::1" else { return http }
+        // In client mode 127.0.0.1 is the zero-setup tunnel to someone else's server, whose paths mean nothing here.
+        guard !RemoteAuth.isClient,
+              let host = item.url.host, host == "127.0.0.1" || host == "localhost" || host == "::1" else { return http }
 
         var candidates: [String] = []
         if let lp = item.localPath { candidates.append(lp) }
