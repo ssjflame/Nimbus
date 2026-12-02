@@ -142,6 +142,8 @@ struct Inner {
     replace_damaged: bool, // set by setup with replaceDamaged: the next save may replace a damaged accounts file
     fails: HashMap<(String, String), Vec<f64>>,
     pairs: HashMap<String, Pair>,
+    /// name key -> addresses this person signed in from successfully (newest last, at most 16)
+    known_ips: HashMap<String, Vec<String>>,
 }
 
 pub struct Accounts {
@@ -657,7 +659,7 @@ impl Accounts {
             brand: brand.to_string(),
             version,
             port,
-            inner: Mutex::new(Inner { cache: None, broken: false, replace_damaged: false, fails: HashMap::new(), pairs: HashMap::new() }),
+            inner: Mutex::new(Inner { cache: None, broken: false, replace_damaged: false, fails: HashMap::new(), pairs: HashMap::new(), known_ips: HashMap::new() }),
         }
     }
 
@@ -824,10 +826,35 @@ impl Accounts {
         self.lock().fails.remove(&(kind.to_string(), key.to_string()));
     }
 
+    fn known_ip(&self, name: &str, ip: &str) -> bool {
+        self.lock().known_ips.get(&name_key(name)).map(|v| v.iter().any(|x| x == ip)).unwrap_or(false)
+    }
+
+    fn remember_ip(&self, name: &str, ip: &str) {
+        let mut g = self.lock();
+        let k = name_key(name);
+        let v = g.known_ips.entry(k).or_default();
+        v.retain(|x| x != ip);
+        v.push(ip.to_string());
+        if v.len() > 16 {
+            let cut = v.len() - 16;
+            v.drain(..cut);
+        }
+        if g.known_ips.len() > 5000 {
+            if let Some(first) = g.known_ips.keys().next().cloned() {
+                g.known_ips.remove(&first);
+            }
+        }
+    }
+
     pub(crate) fn guard(&self, ip: &str, name: Option<&str>) -> Result<(), AuthError> {
         let mut wait = self.limited("ip", ip);
+        // The per-name limit stops guessing one person's password from many addresses. It doesn't apply where that
+        // person has signed in before, so a stranger hammering "Owner" can't lock the owner out of their own devices.
         if let Some(n) = name {
-            wait = std::cmp::max(wait, self.limited("user", &name_key(n)));
+            if !self.known_ip(n, ip) {
+                wait = std::cmp::max(wait, self.limited("user", &name_key(n)));
+            }
         }
         if wait > 0 {
             return Err(AuthError { code: 429, msg: "Too many attempts. Try again in a few minutes.".into(), retry: Some(wait), extra: None });
@@ -1127,7 +1154,33 @@ impl Accounts {
 
     // ---------------------------------------------------------------- the gate
     /// Call first for every request. Done = fully answered here; Pass = carry on with this identity.
+    /// A browser request that carries the sign-in cookie but comes from another page: another site, or another app
+    /// on this same machine / network address (SameSite=Lax treats a different port as the same site). Native apps
+    /// send a bearer token and no Origin, so they are never affected.
+    fn cross_site_cookie(req: &Req) -> bool {
+        let a = req.header("authorization");
+        if a.len() > 7 && a[..7].eq_ignore_ascii_case("bearer ") && !a[7..].trim().is_empty() {
+            return false;
+        }
+        let has_cookie = req.header("cookie").split(';').any(|p| p.trim().split('=').next().unwrap_or("") == TOKEN_COOKIE);
+        if !has_cookie {
+            return false;
+        }
+        let origin = req.header("origin").trim().to_ascii_lowercase();
+        let host = req.header("host").trim().to_ascii_lowercase();
+        if origin == "null" {
+            return true;
+        }
+        if !origin.is_empty() {
+            return origin != format!("http://{}", host) && origin != format!("https://{}", host);
+        }
+        matches!(req.header("sec-fetch-site").trim().to_ascii_lowercase().as_str(), "cross-site" | "same-site")
+    }
+
     pub fn gate(&self, req: &Req) -> Gate {
+        if !matches!(req.method.as_str(), "GET" | "HEAD" | "OPTIONS") && Self::cross_site_cookie(req) {
+            return Gate::Done(Resp::error(403, "Cross-site request refused."));
+        }
         let a = self.identify(req);
         crate::remote::set_caller(&req.peer, req.header("x-nimbus-via") == "p2p", a.user.is_some());
         let path = req.path.as_str();
@@ -1314,6 +1367,7 @@ impl Accounts {
                 return Err(AuthError { code: r.code, msg: r.msg, retry: None, extra: Some(r.extra) });
             }
             self.clear("user", &name_key(&name));
+            self.remember_ip(&name, ip);
             let (token, dev, user) = {
                 let mut g = self.lock();
                 let d = self.load(&mut g);
