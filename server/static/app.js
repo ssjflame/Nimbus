@@ -117,6 +117,9 @@ let CAN_MANAGE = false;
 let CAN_ADMIN = false, CAN_DELETE = false;   // server settings (owner / co-owner) · bulk delete — from /api/library
 const ON_HOST = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);   // the page is open on the computer running Nimbus
 let SUBCFG = { os: false, subdl: false, langs: ["en"], auto: false, single: true };
+/* boot's first calls, sent together before the sign-in check (see boot) */
+const EARLY = {};
+const earlyGet = (u) => fetch(u, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 async function loadSubsConfig() { try { SUBCFG = await (await fetch("/api/subs/config", { cache: "no-store" })).json(); } catch {} }
 let pending = {};
 let pendingTimer = null;
@@ -294,8 +297,9 @@ let TRAILER_MUTED = true;
 const muted = () => TRAILER_MUTED;
 
 async function loadLibrary() {
-  const r = await fetch("/api/library", { cache: "no-store" });
-  const j = await r.json();
+  const pre = EARLY.lib ? await EARLY.lib : null;   // boot's early copy, used once
+  EARLY.lib = null;
+  const j = pre && Array.isArray(pre.titles) ? pre : await (await fetch("/api/library", { cache: "no-store" })).json();
   LIB = j.titles || [];
   rebuildVersions();
   if (PROFILE) { try { sweepFinished(); shareVersionProgress(); } catch {} }
@@ -712,7 +716,18 @@ const inView = (el, pad = 0) => {
    in parallel); prefetches for cards just off screen get at most 2 and only while nothing visible is waiting; and a
    queued prefetch whose card has been scrolled far away is dropped (the card re-arms and loads when it comes back),
    so a fast scroll past 10 rows doesn't queue 100 pictures in front of the ones you stop on. (On-screen lane: 12 queued into the browser, which runs ~6 per host.) */
-const IMGQ = { hi: 0, lo: 0, q: [], active: new Set() };
+const IMGQ = { hi: 0, lo: 0, q: [], active: new Set(), so: 0, th: 0, paused: false };
+/* Pictures served by this server (/api/thumb, /img proxy, /media art) share the browser's ~6 connections per server with
+   the app's own calls. Keep at most 4 of them in flight (2 for /api/thumb, which the server makes 2 at a time), so a
+   slow picture never makes Play, the title window or a row wait for a free connection. */
+const IMG_SO_MAX = 4, IMG_TH_MAX = 2;
+const imgSameOrigin = (u) => typeof u === "string" && (u.startsWith("/") || u.startsWith(location.origin));
+const imgIsThumb = (u) => /\/api\/(?:ep)?thumb\b/.test(u || "");
+function pauseImgs(on) {   // the player is open: row pictures wait (and in-flight ones let go) so the video gets the connections
+  IMGQ.paused = !!on;
+  if (on) { for (const j of [...IMGQ.active]) if (j.host && j.host._lazy && !j.im.complete && imgSameOrigin(j.src)) j.cancel(); }
+  else pumpImg();
+}
 function viewDist(el) {   // 0 = on screen, otherwise distance in screens (vertical, or sideways within a row)
   if (!el || !el.isConnected) return 99;
   const r = el.getBoundingClientRect();
@@ -735,9 +750,14 @@ function reprioImg() {
 }
 function pumpImg() {
   for (;;) {
-    if (!IMGQ.q.length) return;
-    let bi = 0;
-    for (let i = 1; i < IMGQ.q.length; i++) if (IMGQ.q[i].d < IMGQ.q[bi].d) bi = i;
+    if (!IMGQ.q.length || IMGQ.paused) return;
+    let bi = -1;
+    for (let i = 0; i < IMGQ.q.length; i++) {   // nearest picture that fits the per-server limits
+      const c = IMGQ.q[i];
+      if (imgSameOrigin(c.src) && (IMGQ.so >= IMG_SO_MAX || (imgIsThumb(c.src) && IMGQ.th >= IMG_TH_MAX))) continue;
+      if (bi < 0 || c.d < IMGQ.q[bi].d) bi = i;
+    }
+    if (bi < 0) return;
     const j0 = IMGQ.q[bi];
     if (j0.d === 0) { if (IMGQ.hi >= 12) return; }
     else if (IMGQ.lo >= 3 || IMGQ.hi >= 6) return;
@@ -749,10 +769,11 @@ function pumpImg() {
       continue;
     }
     const lane = j.d === 0 ? "hi" : "lo";
-    IMGQ[lane]++;
+    const so = imgSameOrigin(j.src), th = so && imgIsThumb(j.src);
+    IMGQ[lane]++; if (so) IMGQ.so++; if (th) IMGQ.th++;
     IMGQ.active.add(j);
     let done = false;
-    const fin = () => { if (done) return; done = true; IMGQ[lane]--; IMGQ.active.delete(j); pumpImg(); };
+    const fin = () => { if (done) return; done = true; IMGQ[lane]--; if (so) IMGQ.so--; if (th) IMGQ.th--; IMGQ.active.delete(j); pumpImg(); };
     j.cancel = () => {
       j.im.onload = j.im.onerror = null;
       j.im.removeAttribute("srcset"); j.im.src = "data:,";
@@ -1091,6 +1112,7 @@ function showPreview(cardEl, t, opts = {}) {
   t = resolve(t);
   const pv = (PV.el = $("#preview"));
   hidePreview(true);
+  prefetchPlan(t);   // the hover card has a Play button: have its plan ready
   clearTimeout(PV.clearTimer); clearTimeout(PV.peTimer); pv.style.pointerEvents = "";
   PV.card = cardEl;
   const r = cardEl.getBoundingClientRect();
@@ -1597,7 +1619,10 @@ async function loadCatalog1(page) {
   if (!ONLINE) return [];
   try {
     const use = (rows) => { rows.forEach((r) => r.items.forEach((it) => CAT.set(it.id, it))); return (CAT_ROWS[page] = rows); };
-    const live = fetch("/api/catalog/rows?page=" + page).then((r) => r.json());
+    const pre = page === "home" ? EARLY.home : null;   // boot's early request (null when it was refused)
+    if (pre) EARLY.home = null;
+    const fresh = () => fetch("/api/catalog/rows?page=" + page).then((r) => r.json());
+    const live = pre ? pre.then((j) => j || fresh()) : fresh();
     // The last answer is kept on this device: when the server takes more than a moment (first launch of the day, a
     // slow link to TMDB) the page is drawn from it at once, and the fresh rows are used from the next visit on.
     const kept = store.get("rows." + page, null);
@@ -2887,6 +2912,7 @@ function openModal(t, keepScroll, scrollTo) {
   stopPreviews();
   killTrailers();
   modalTitle = t;
+  prefetchPlan(t);   // Play starts without waiting for the plan
   const wrap = $("#modalWrap"), m = $("#modal");
   const res = resumeInfo(t);
   const playLabel = res && res.pct > 0 ? "Resume" : res?.nextUp ? `Play S${res.ep.season}:E${res.ep.episode}` : "Play";
@@ -3195,6 +3221,7 @@ function openPlayer(t, ep, from) {
   clearTimers();
   const el = $("#player");
   el.className = "player open loading";
+  pauseImgs(true);
   overlayPauseHero(true);
   lockScroll(true);
   P.t = t; P.ep = ep; P.countingDown = false; P.lastMove = performance.now();
@@ -3333,7 +3360,30 @@ async function fetchPlan(path, opts = {}) {
   if (opts.audio != null) q.set("audio", opts.audio);
   if (opts.vt) q.set("vt", "1");
   if (opts.mse) q.set("mse", "1");   // quality.js: one MediaSource for the whole film, so quality can change without stopping
+  const key = q.toString(), hit = PLAN_CACHE.get(key);
+  if (hit && Date.now() - hit.at < 30000) { PLAN_CACHE.delete(key); return hit.p; }   // warmed by prefetchPlan: used once
   try { const r = await fetch("/api/play?" + q); return r.ok ? await r.json() : null; } catch { return null; }
+}
+/* The title window (and a hover card that stays put) asks for the play plan of what Play would start, so pressing Play
+   skips that round trip (the server probes the file for it). Used once, forgotten after 30 s. */
+const PLAN_CACHE = new Map();
+function prefetchPlan(t) {
+  try {
+    if (!t || !t.available || !window.fetch) return;
+    let ep = null;
+    if (t.type === "show") ep = resumeInfo(t)?.ep || firstEp(t);
+    const path = ep ? ep.videoPath : t.videoPath;
+    if (!path) return;
+    const opts = MSClass && window.NimbusQuality ? { mse: true } : {};
+    const q = new URLSearchParams({ v: path, caps: JSON.stringify(CAPS) });
+    const lang = STATE.prefs?.audioLang; if (lang) q.set("lang", lang);
+    if (opts.mse) q.set("mse", "1");
+    const key = q.toString(), hit = PLAN_CACHE.get(key);
+    if (hit && Date.now() - hit.at < 20000) return;
+    const p = fetch("/api/play?" + q).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    PLAN_CACHE.set(key, { at: Date.now(), p });
+    if (PLAN_CACHE.size > 8) PLAN_CACHE.delete(PLAN_CACHE.keys().next().value);
+  } catch {}
 }
 async function startPlayback(v, path, src, start, opts = {}) {
   const el = $("#player");
@@ -4095,6 +4145,7 @@ function closePlayer() {
   route(true);
 }
 function teardownPlayer() {
+  pauseImgs(false);
   saveProgress();
   flushState();
   clearTimers();
@@ -6030,6 +6081,9 @@ function avatarSVG(p) {
     <rect x="-2" y="-2" width="104" height="104" fill="url(#${id})" stroke="none"/><g fill="#fff" stroke="none">${AV_FACES[(p.face || 0) % AV_FACES.length]}</g></svg>`;
 }
 async function loadProfiles() {
+  const pre = EARLY.profiles ? await EARLY.profiles : null;
+  EARLY.profiles = null;
+  if (pre && Array.isArray(pre.profiles)) { PROFILES = pre.profiles; return; }
   try { PROFILES = (await (await fetch("/api/profiles", { cache: "no-store" })).json()).profiles || []; } catch { PROFILES = []; }
 }
 let BOOT_STATE = null;
@@ -6188,12 +6242,16 @@ function profileEditor(p) {
 /* ---------------------------------------------------------------- boot */
 addEventListener("hashchange", () => PROFILE && route());
 addEventListener("popstate", () => PROFILE && route());
+/* The first calls go out together, before the sign-in check finishes, instead of one after another: the library, the
+   profiles and (with a saved profile on Home) the home rows. A refused answer (sign-in needed) is simply asked again. */
 (async function boot() {
   const introDone = intro();
+  EARLY.lib = earlyGet("/api/library");
+  EARLY.profiles = earlyGet("/api/profiles");
+  if (store.get("profile", null) && /^#?\/?$/.test(location.hash || "")) EARLY.home = earlyGet("/api/catalog/rows?page=home");
   if (window.NimbusAccount) { try { await window.NimbusAccount.gate(); } catch (e) { console.warn("account gate", e); } }   // first-run welcome / sign-in (account.js)
-  try { await loadLibrary(); } catch { toast("Can't reach the server"); }
+  try { await Promise.all([loadLibrary(), loadProfiles()]); } catch { toast("Can't reach the server"); }
   loadSubsConfig();
-  await loadProfiles();
   const saved = store.get("profile", null);
   const p = PROFILES.find((x) => x.id === saved);
   // fetch the home rows while the intro plays instead of after it (they're the slowest call on a cold start)
