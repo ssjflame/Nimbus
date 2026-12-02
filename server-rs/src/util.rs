@@ -274,3 +274,60 @@ pub fn py_str(v: Option<&Value>) -> String {
 pub fn truncate_chars(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
+
+/// Folders an app ships ffmpeg/ffprobe in, checked before PATH: NIMBUS_FFMPEG_DIR (the desktop app sets it), then
+/// next to this binary's folder: Nimbus.app/Contents/Resources/server-rs/nimbus-server -> Resources/ffmpeg, and the
+/// desktop app's <data>/bin/nimbus-server -> <data>/bin/ffmpeg.
+pub fn bundled_tool_dirs() -> Vec<std::path::PathBuf> {
+    let mut v = vec![];
+    if let Some(d) = std::env::var_os("NIMBUS_FFMPEG_DIR").filter(|d| !d.is_empty()) {
+        v.push(std::path::PathBuf::from(d));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            v.push(dir.join("ffmpeg"));
+            if let Some(up) = dir.parent() {
+                v.push(up.join("ffmpeg"));
+            }
+        }
+    }
+    v.into_iter().filter(|d| d.is_dir()).collect()
+}
+
+fn exe_file(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
+    let cands: Vec<String> = if cfg!(windows) && !name.ends_with(".exe") { vec![format!("{}.exe", name), name.to_string()] } else { vec![name.to_string()] };
+    cands.into_iter().map(|n| dir.join(n)).find(|c| c.is_file())
+}
+
+/// A command-line tool: the app's own ffmpeg/ffprobe first, then PATH (with .exe on Windows), then the usual
+/// Homebrew / system folders that an app started from Finder doesn't have on its PATH.
+pub fn find_tool(name: &str) -> Option<std::path::PathBuf> {
+    if name == "ffmpeg" || name == "ffprobe" {
+        if let Some(p) = bundled_tool_dirs().iter().find_map(|d| exe_file(d, name)) {
+            return Some(p);
+        }
+    }
+    let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].iter().map(std::path::PathBuf::from));
+    dirs.iter().find_map(|d| exe_file(d, name))
+}
+
+/// Which ffmpeg the server uses, for Settings -> Diagnostics: path, first line of `-version`, shipped with the app?
+pub fn ffmpeg_info() -> Value {
+    static INFO: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    INFO.get_or_init(|| {
+        let ff = find_tool("ffmpeg");
+        let version = ff
+            .as_ref()
+            .and_then(|f| std::process::Command::new(f).args(["-hide_banner", "-version"]).output().ok())
+            .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").trim().to_string())
+            .unwrap_or_default();
+        let bundled = ff.as_ref().and_then(|f| f.parent().map(|p| p.to_path_buf())).map_or(false, |p| {
+            let p = p.canonicalize().unwrap_or(p);
+            bundled_tool_dirs().iter().any(|d| d.canonicalize().map_or(false, |d| d == p))
+        });
+        let s = |p: Option<std::path::PathBuf>| p.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        serde_json::json!({"path": s(ff), "version": version, "bundled": bundled, "ffprobe": s(find_tool("ffprobe"))})
+    })
+    .clone()
+}
