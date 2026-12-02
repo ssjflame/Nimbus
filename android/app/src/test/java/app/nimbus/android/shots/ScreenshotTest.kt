@@ -26,6 +26,9 @@ import app.nimbus.android.data.Title
 import app.nimbus.android.data.obj
 import app.nimbus.android.ui.main.BrowseData
 import app.nimbus.android.ui.main.DetailScreen
+import app.nimbus.android.ui.main.FilterSheetBody
+import app.nimbus.android.ui.main.AudioLanguagePage
+import app.nimbus.android.data.BrowseFilter
 import app.nimbus.android.ui.main.ListsScreen
 import app.nimbus.android.ui.main.MainShell
 import app.nimbus.android.ui.main.NimbusBottomBar
@@ -230,7 +233,7 @@ class ScreenshotTest {
     }
     // ---- browse filters, versions on the title page, Watching settings (Android parity)
     @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_20_filters() = shot("phone_20_filters") {
-        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) { app.nimbus.android.ui.main.FilterSheetBody(app.nimbus.android.data.BrowseFilter(genres = listOf("Comedy"), exclude = listOf("Horror"), certs = listOf("12"), score = 7).toggleDecade("2010"), catalogue = true, onChange = { }, onDismiss = { }, modifier = androidx.compose.ui.Modifier.fillMaxSize()) }
+        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) { FilterSheetBody(BrowseFilter(genres = listOf("Comedy"), exclude = listOf("Horror"), certs = listOf("12"), score = 7).toggleDecade("2010"), catalogue = true, onChange = { }, onDismiss = { }, modifier = androidx.compose.ui.Modifier.fillMaxSize()) }
     }
     @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_21_film_versions() = shot("phone_21_film_versions") {
         val t = titles(1..1, true)[0].copy(versions = listOf(
@@ -238,9 +241,9 @@ class ScreenshotTest {
             VideoVersion("1080p · Living-room NAS", "b.mkv", true, device = "Living-room NAS", quality = "1080p", size = 9_800_000_000L)))
         DetailScreen(t, data(), phone) { }
     }
-    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_22_audio_language() = shot("phone_22_audio_language") { app.nimbus.android.ui.main.AudioLanguagePage { } }
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_22_audio_language() = shot("phone_22_audio_language") { AudioLanguagePage { } }
     @Test @Config(qualifiers = "w344dp-h882dp-420dpi") fun stress_06_outer_filters() = shot("stress_06_outer_filters") {
-        app.nimbus.android.ui.main.FilterSheetBody(app.nimbus.android.data.BrowseFilter(), catalogue = true, onChange = { }, onDismiss = { }, modifier = androidx.compose.ui.Modifier.fillMaxSize())
+        FilterSheetBody(BrowseFilter(), catalogue = true, onChange = { }, onDismiss = { }, modifier = androidx.compose.ui.Modifier.fillMaxSize())
     }
     @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_18_setup_local() = shot("phone_18_setup_on_this_device") { Onboarding(null, startAt = 3) { } }
 
