@@ -49,6 +49,7 @@ mod transcode;
 mod unported;
 mod util;
 mod vpnguard;
+mod webcache;
 
 use accounts::{Accounts, Auth, Gate};
 use axum::body::Body as AxBody;
@@ -93,7 +94,7 @@ fn load_config(path: &Path) -> Value {
     read_json(path)
 }
 
-fn mime_for(path: &Path) -> &'static str {
+pub(crate) fn mime_for(path: &Path) -> &'static str {
     match path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default().as_str() {
         "html" | "htm" => "text/html",
         "js" | "mjs" => "application/javascript",
@@ -208,6 +209,9 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
         }
         if !f.is_file() {
             return Ok(Resp::error(404, "The web app's files are missing. Set NIMBUS_STATIC to the server/static folder."));
+        }
+        if let Some(r) = webcache::serve(req, &f, &app.static_dir, f == index || (f.ends_with("index.html") && f.parent() == app.static_dir.canonicalize().ok().as_deref())) {   // ETag / versioned scripts (webcache.rs)
+            return Ok(r);
         }
         return Ok(Resp::file(f, false));
     }

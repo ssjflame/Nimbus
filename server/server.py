@@ -50,6 +50,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # sibling modul
 import filters  # noqa: E402
 import avatars as nimbus_avatars  # noqa: E402
 import prowlarr  # noqa: E402
+import webcache  # noqa: E402  (web-app files: versioned URLs, ETag, gzip)
 import diag as nimbus_diag  # noqa: E402
 nimbus_diag.build_id()   # fingerprint the code as loaded, before an update can change the files
 import accounts  # noqa: E402  (users, device tokens, pairing; gates every request once an owner exists)
@@ -8847,6 +8848,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             f = (STATIC / path.lstrip("/")).resolve()
             if path == "/" or not str(f).startswith(str(STATIC.resolve()) + os.sep) or not f.is_file():
                 f = STATIC / "index.html"
+            if webcache.send(self, f, url.query, STATIC, f.name == "index.html" and f.parent == STATIC):   # ETag / gzip / versioned
+                return
             return self.send_file(f, cache=False)
         except (BrokenPipeError, ConnectionResetError):
             pass
