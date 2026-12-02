@@ -1,0 +1,130 @@
+name: Bench compare (Rust vs Python)
+
+# Manual. The Rust server (this commit, release build) against the Python server of the last Python-default release, on the
+# same runner, same data, alternating order (server-rs/bench/compare.py). One job per OS and part; the comparison is always
+# inside one job, never across runners. Results: job summary, the "bench-compare-*" artifacts, and as JSON in the log.
+on:
+  workflow_dispatch:
+    inputs:
+      py_ref:
+        description: "Tag or commit of the Python server to compare against"
+        type: string
+        default: "v0.2.4"
+      sizes:
+        description: "Library sizes (titles)"
+        type: string
+        default: "500,2000,10000"
+      rounds:
+        description: "Rounds per size (order alternates)"
+        type: string
+        default: "5"
+      only:
+        description: "Run only: all | linux | macos | api | e2e"
+        type: string
+        default: "all"
+
+# A group of its own per run: it never cancels (or is cancelled by) anything else.
+concurrency:
+  group: bench-compare-${{ github.run_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: ${{ matrix.os == 'macos-14' && 'macOS' || 'Linux' }} · ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-14]
+        part: [api, e2e]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    steps:
+      - name: Is this job wanted?
+        id: want
+        shell: bash
+        run: |
+          only="${{ inputs.only }}"; os="${{ matrix.os == 'macos-14' && 'macos' || 'linux' }}"; part="${{ matrix.part }}"
+          if [ "$only" = "all" ] || [ -z "$only" ] || [ "$only" = "$os" ] || [ "$only" = "$part" ] || [ "$only" = "$os-$part" ]; then echo "run=1" >> "$GITHUB_OUTPUT"; else echo "run=" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.want.outputs.run
+      - name: The Python server to compare against
+        if: steps.want.outputs.run
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.py_ref }}
+          path: baseline
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.want.outputs.run
+      - uses: Swatinem/rust-cache@v2
+        if: steps.want.outputs.run
+        with:
+          workspaces: server-rs
+          cache-on-failure: true
+          shared-key: bench-compare
+      - name: Python 3.9 for the Python server (Linux; the Mac uses its own /usr/bin/python3, as the Mac app does)
+        if: steps.want.outputs.run && runner.os == 'Linux'
+        id: py39
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - name: Python for the measuring script
+        if: steps.want.outputs.run
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the Rust server (release)
+        if: steps.want.outputs.run
+        working-directory: server-rs
+        run: cargo build --release
+      - name: ffmpeg
+        if: steps.want.outputs.run
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            mkdir -p "$HOME/ffmpeg"
+            curl -fsSL --retry 3 https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz \
+              | tar -xJ --strip-components=2 -C "$HOME/ffmpeg" --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' && echo "$HOME/ffmpeg" >> "$GITHUB_PATH" || true
+          else
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ffmpeg || true
+          fi
+      - name: Measuring tools
+        if: steps.want.outputs.run
+        shell: bash
+        run: |
+          python3 -m pip install --quiet psutil
+          if [ "${{ matrix.part }}" = "e2e" ]; then
+            python3 -m pip install --quiet playwright
+            if [ "$RUNNER_OS" = "Linux" ]; then python3 -m playwright install --with-deps chromium; else python3 -m playwright install chromium; fi
+          fi
+      - name: Sizes on disk
+        if: steps.want.outputs.run
+        shell: bash
+        run: |
+          echo "== Rust server binary"; ls -l server-rs/target/release/nimbus-server; file server-rs/target/release/nimbus-server || true
+          if [ "$RUNNER_OS" = "Linux" ]; then ldd server-rs/target/release/nimbus-server || true; else otool -L server-rs/target/release/nimbus-server || true; fi
+          echo "== Python server source"; find baseline/server -name '*.py' -not -path '*/tests/*' | xargs cat | wc -c
+          echo "== web UI"; du -sk server/static | cut -f1
+      - name: Run the comparison
+        if: steps.want.outputs.run
+        shell: bash
+        env:
+          CMP_PY_DIR: ${{ github.workspace }}/baseline/server
+          CMP_PY_LABEL: Python (${{ inputs.py_ref }})
+          CMP_PY_REF: ${{ inputs.py_ref }}
+          CMP_SIZES: ${{ inputs.sizes }}
+          CMP_ROUNDS: ${{ inputs.rounds }}
+          CMP_TAG: ${{ matrix.os == 'macos-14' && 'macos' || 'linux' }}-${{ matrix.part }}
+          LINUX_PY39: ${{ steps.py39.outputs.python-path }}
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then export BENCH_PY="$LINUX_PY39"; else export BENCH_PY=/usr/bin/python3; fi
+          "$BENCH_PY" -V
+          python3 server-rs/bench/compare.py ${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.want.outputs.run
+        with:
+          name: bench-compare-${{ matrix.os == 'macos-14' && 'macos' || 'linux' }}-${{ matrix.part }}
+          path: server-rs/bench/compare-out/
+          if-no-files-found: ignore
