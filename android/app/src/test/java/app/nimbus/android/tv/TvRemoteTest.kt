@@ -323,9 +323,10 @@ class TvRemoteTest {
         at("Add one of my profiles to this device", tv.down()); at("Servers Switch, add or remove a server", tv.down())
         at("Linked devices Pool several libraries into one", tv.down()); at("Remote access Works anywhere, how the server is reached", tv.down())
         at("Downloads Wi-Fi only, storage on this device", tv.down()); at("Prowlarr & VPN Search connection, indexers, VPN", tv.down())
+        at("Show 3 choices before downloading When you press Get on an episode or season. Off: Nimbus picks the best match and goes straight to “Download … to …?”", tv.down())
         at("Server status Release, core, what it can do, who's connected", tv.down())
         at("Backups Export or restore profiles, progress and settings", tv.down()); at("Backups Export or restore profiles, progress and settings", tv.down())
-        tv.up(12); at("Appearance"); tv.ok()
+        tv.up(13); at("Appearance"); tv.ok()
         at("Nimbus")                                            // Appearance: focus on the first colour
         at("Navy", tv.down()); at("Graphite", tv.right()); tv.ok()
         assertEquals("graphite", tv.app.session.current.pref("bg", "navy"))
