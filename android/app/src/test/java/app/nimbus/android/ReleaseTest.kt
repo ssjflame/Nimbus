@@ -9,6 +9,7 @@ import app.nimbus.android.prowlarr.ReleaseGroup
 import app.nimbus.android.prowlarr.ReleaseSort
 import app.nimbus.android.prowlarr.ReleaseTags
 import app.nimbus.android.prowlarr.isMagnet
+import app.nimbus.android.prowlarr.packOf
 import app.nimbus.android.prowlarr.sizeText
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -74,6 +75,25 @@ class ReleaseTest {
         assertEquals("2026-01-05", ReleaseFilters(sort = ReleaseSort.Newest).apply(list).first().date)
         assertEquals(3, ReleaseFilters(minSeeders = 5, maxGb = 15, indexer = "B").moreCount)
         assertFalse(ReleaseFilters().any); assertTrue(ReleaseFilters(minSeeders = 5).any)
+    }
+
+    @Test fun packsCodecsAndRememberedFilters() {
+        assertEquals("Season pack", packOf("Fool.Night.S03.1080p.WEB-PACK"))
+        assertEquals("Single episodes", packOf("Fool.Night.S03E03.2160p.WEB.H265-GRP"))
+        assertEquals("Complete series", packOf("Fool.Night.S01-S03.COMPLETE.1080p.BluRay.x265"))
+        assertEquals("Complete series", packOf("Fool_Night_Complete_Series_720p"))
+        assertEquals("", packOf("A.Film.2020.1080p"))
+        // the Rust core's parse wins over the name when it's there
+        val o = Json.parseToJsonElement("""{"results":[{"title":"Odd Name","tags":{"pack":"Season pack"}},{"title":"Show S02E01 1080p x265"}]}""").obj()!!
+        val list = Release.list(o)
+        assertEquals("Season pack", list[0].pack); assertEquals("Single episodes", list[1].pack)
+        assertEquals(1, ReleaseFilters(pack = "Season pack").apply(list).size)
+        assertEquals(listOf("Show S02E01 1080p x265"), ReleaseFilters(codec = "HEVC").apply(list).map { it.title })
+        val f = ReleaseFilters(resolution = "4K", pack = "Single episodes", codec = "HEVC", sort = ReleaseSort.Largest, minSeeders = 20, indexer = "TPB")
+        val back = ReleaseFilters.decode(f.encode())
+        assertEquals(f.copy(indexer = null), back)
+        assertEquals(ReleaseFilters(), ReleaseFilters.decode("resolution=8K;sort=Nope;junk"))
+        assertTrue(ReleaseFilters(pack = "Season pack").any); assertEquals(1, ReleaseFilters(codec = "AV1").moreCount)
     }
 
     @Test fun sizesAndMagnets() {

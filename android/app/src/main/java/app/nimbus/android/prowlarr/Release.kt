@@ -63,8 +63,12 @@ data class ReleaseTags(val resolution: String?, val source: String?, val hdr: Li
 data class Release(
     val title: String, val indexer: String, val protocol: String?, val size: Long?, val seeders: Int?, val leechers: Int?,
     val date: String?, val details: String?, val magnet: String?, val grab: String?, val chip: String? = null, val match: String? = null,
+    /** The Rust core's parse of the name (`tags`, see API_NOTES "Prowlarr release filters"); null on the Python core. */
+    val serverTags: JsonObject? = null,
 ) {
     val tags: ReleaseTags by lazy { ReleaseTags.parse(title) }
+    /** What one download of a series covers: "Complete series", "Season pack", "Single episodes" or "" (can't tell / not a series). */
+    val pack: String by lazy { serverTags?.s("pack") ?: packOf(title) }
     val canDownload: Boolean get() = !magnet.isNullOrEmpty() || !grab.isNullOrEmpty()
 
     companion object {
@@ -73,7 +77,7 @@ data class Release(
             return Release(
                 title = title, indexer = o.s("indexer") ?: "", protocol = o.s("protocol"), size = o["size"].long(), seeders = o["seeders"].int(),
                 leechers = o["leechers"].int(), date = o.s("date"), details = o.s("details"), magnet = o.s("magnet"), grab = o.s("grab"),
-                chip = o.s("chip"), match = o.s("match"),
+                chip = o.s("chip"), match = o.s("match"), serverTags = o["tags"].obj(),
             )
         }
 
@@ -104,16 +108,40 @@ data class AiredEpisode(val season: Int, val episode: Int, val title: String, va
     }
 }
 
+private val COMPLETE_RX = Regex("""\b(?:complete[ ._-]?series|the[ ._-]?complete|all[ ._-]?seasons|S\d{1,3}[ ._-]*(?:-|to)[ ._-]*S\d{1,3}|seasons?[ ._-]*\d{1,3}[ ._-]*(?:-|to)[ ._-]*\d{1,3})\b""", RegexOption.IGNORE_CASE)
+private val EP_RX = Regex("""\bS\d{1,3}[ ._-]?E\d{1,4}\b|\b\d{1,2}x\d{2,3}\b""", RegexOption.IGNORE_CASE)
+private val SEASON_RX = Regex("""\bS\d{1,3}\b|\bseason[ ._-]?\d{1,3}\b""", RegexOption.IGNORE_CASE)
+private val COMPLETE_WORD = Regex("""\bcomplete\b""", RegexOption.IGNORE_CASE)
+
+/** The same rule as the web app and the Rust core (src/reltags.rs), for rows from a Python core that sends names only. */
+fun packOf(name: String): String {
+    val t = name.replace('_', '.')
+    return when {
+        COMPLETE_RX.containsMatchIn(t) -> "Complete series"
+        EP_RX.containsMatchIn(t) -> "Single episodes"
+        SEASON_RX.containsMatchIn(t) -> "Season pack"
+        COMPLETE_WORD.containsMatchIn(t) -> "Complete series"
+        else -> ""
+    }
+}
+
 enum class ReleaseSort(val label: String) { Seeders("Most seeders"), Largest("Largest"), Smallest("Smallest"), Newest("Newest") }
 
 /** The filter chips over a result list. `null` = Any. */
 data class ReleaseFilters(
     val resolution: String? = null, val source: String? = null, val hdr: String? = null, val audio: String? = null,
     val sort: ReleaseSort = ReleaseSort.Seeders, val minSeeders: Int = 0, val maxGb: Int = 0, val indexer: String? = null,
+    /** Series only: "Season pack", "Single episodes" or "Complete series". */
+    val pack: String? = null, val codec: String? = null,
 ) {
     /** How many of the "More filters" are set (shown on the button). */
-    val moreCount: Int get() = (if (minSeeders > 0) 1 else 0) + (if (maxGb > 0) 1 else 0) + (if (indexer != null) 1 else 0)
-    val any: Boolean get() = resolution != null || source != null || hdr != null || audio != null || moreCount > 0
+    val moreCount: Int get() = (if (minSeeders > 0) 1 else 0) + (if (maxGb > 0) 1 else 0) + (if (indexer != null) 1 else 0) + (if (codec != null) 1 else 0)
+    val any: Boolean get() = resolution != null || source != null || hdr != null || audio != null || pack != null || moreCount > 0
+
+    /** Saved per profile on this device (the indexer isn't: it depends on what's on screen). */
+    fun encode(): String = listOf("resolution" to resolution, "source" to source, "hdr" to hdr, "audio" to audio, "pack" to pack, "codec" to codec,
+        "sort" to sort.name, "minSeeders" to minSeeders.takeIf { it > 0 }?.toString(), "maxGb" to maxGb.takeIf { it > 0 }?.toString())
+        .filter { it.second != null }.joinToString(";") { it.first + "=" + it.second!!.replace(";", "") }
 
     fun apply(list: List<Release>): List<Release> {
         val kept = list.filter { r ->
@@ -124,7 +152,9 @@ data class ReleaseFilters(
                 (audio == null || audio in t.audio) &&
                 (minSeeders <= 0 || (r.seeders ?: 0) >= minSeeders) &&
                 (maxGb <= 0 || (r.size ?: 0L) <= maxGb * 1_000_000_000L) &&
-                (indexer == null || r.indexer == indexer)
+                (indexer == null || r.indexer == indexer) &&
+                (pack == null || r.pack == pack) &&
+                (codec == null || t.codec == codec)
         }
         return when (sort) {
             ReleaseSort.Seeders -> kept.sortedByDescending { it.seeders ?: -1 }
@@ -135,6 +165,18 @@ data class ReleaseFilters(
     }
 
     companion object {
+        fun decode(s: String?): ReleaseFilters {
+            if (s.isNullOrBlank()) return ReleaseFilters()
+            val m = s.split(';').mapNotNull { kv -> kv.indexOf('=').takeIf { it > 0 }?.let { kv.substring(0, it) to kv.substring(it + 1) } }.toMap()
+            fun pick(k: String, allowed: List<String>) = m[k]?.takeIf { it in allowed }
+            return ReleaseFilters(
+                resolution = pick("resolution", Resolutions), source = pick("source", Sources), hdr = pick("hdr", Hdrs), audio = pick("audio", Audios),
+                pack = pick("pack", Packs), codec = pick("codec", Codecs), sort = ReleaseSort.values().firstOrNull { it.name == m["sort"] } ?: ReleaseSort.Seeders,
+                minSeeders = m["minSeeders"]?.toIntOrNull() ?: 0, maxGb = m["maxGb"]?.toIntOrNull() ?: 0,
+            )
+        }
+        val Packs = listOf("Season pack", "Single episodes", "Complete series")
+        val Codecs = listOf("HEVC", "AV1", "H.264")
         val Resolutions = listOf("4K", "1080p", "720p", "SD")
         val Sources = listOf("Remux", "BluRay", "WEB-DL", "WEBRip", "HDTV")
         val Hdrs = listOf("HDR", "DV", "SDR")
