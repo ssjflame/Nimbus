@@ -5,7 +5,7 @@ name: Build Nimbus desktop (Windows + Linux)
 on:
   push:
     branches: [main]
-    paths: ["desktop/**", "server-rs/**", "tools/ffmpeg.lock", "tools/fetch-ffmpeg.sh", "tools/nopython-smoke.sh", ".github/workflows/build-desktop.yml"]
+    paths: ["desktop/**", "server-rs/**", "tools/ffmpeg.lock", "tools/fetch-ffmpeg.sh", "tools/rclone.lock", "tools/fetch-rclone.sh", "tools/nopython-smoke.sh", ".github/workflows/build-desktop.yml"]
   workflow_dispatch:
     inputs:
       release_tag:
@@ -96,6 +96,7 @@ jobs:
           set -e
           FF=desktop/src-tauri/bin/ffmpeg
           tools/fetch-ffmpeg.sh linux64 "$FF"
+          tools/fetch-rclone.sh linux64 "$FF" && "$FF/rclone" version | head -1
           T=$(mktemp -d)
           "$FF/ffmpeg" -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=24 -t 4 -c:v libx264 -pix_fmt yuv420p "$T/in.mp4"
           "$FF/ffprobe" -hide_banner -loglevel error -show_entries stream=codec_name -of csv=p=0 "$T/in.mp4"
@@ -328,6 +329,7 @@ jobs:
           set -e
           FF=desktop/src-tauri/bin/ffmpeg
           tools/fetch-ffmpeg.sh win64 "$FF"
+          tools/fetch-rclone.sh win64 "$FF" && "$FF/rclone.exe" version | head -1
           T=$(mktemp -d)
           "$FF/ffmpeg.exe" -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=24 -t 4 -c:v libx264 -pix_fmt yuv420p "$T/in.mp4"
           "$FF/ffprobe.exe" -hide_banner -loglevel error -show_entries stream=codec_name -of csv=p=0 "$T/in.mp4"

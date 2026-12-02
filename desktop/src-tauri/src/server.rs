@@ -194,7 +194,10 @@ fn install_bin(resources: &Path, data: &Path, build_id: &str, name: &str) -> Opt
 /// folder once per build, like the server binary. The server finds them through NIMBUS_FFMPEG_DIR and PATH.
 fn ffmpeg_dir(resources: &Path, data: &Path, build_id: &str) -> Option<PathBuf> {
     let src = resources.join("bin").join("ffmpeg");
-    let tools = [exe_name("ffmpeg"), exe_name("ffprobe")];
+    let mut tools = vec![exe_name("ffmpeg"), exe_name("ffprobe")];
+    if src.join(exe_name("rclone")).is_file() {
+        tools.push(exe_name("rclone")); // Storage: copy / move to cloud storage
+    }
     if !src.join(&tools[0]).is_file() {
         return None;
     }
