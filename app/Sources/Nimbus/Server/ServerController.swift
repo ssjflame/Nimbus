@@ -133,9 +133,11 @@ final class ServerController: @unchecked Sendable {
             let status = Self.runningStatus(port: port)
             let running = status.version
             let ours = Self.runFilePort(runFile) == port
-            // Ours, but started before this copy of server.py was installed (an app update while it kept running).
+            // Ours, but started before this copy of the server was installed (an app update while it kept running):
+            // server.py for the Python core, the nimbus-server binary for the Rust core.
+            let codeFile = core == .rust ? (ServerCore.rustBinary ?? folder.appendingPathComponent("server.py")) : folder.appendingPathComponent("server.py")
             let stale = ours && (Self.runFileStarted(runFile).map { started in
-                Self.modified(folder.appendingPathComponent("server.py")).map { $0.timeIntervalSince1970 > started + 1 } ?? false
+                Self.modified(codeFile).map { $0.timeIntervalSince1970 > started + 1 } ?? false
             } ?? false)
             // The exact code check: the running server reports a hash of the files it loaded; ours is the hash of the
             // files in this app. Any difference (or a server too old to report one) means it is not this version.
@@ -146,7 +148,7 @@ final class ServerController: @unchecked Sendable {
             // The build hash is a hash of the Python files: it only says something about a running Python server.
             let differentCode = core == .python && runningCore == .python && bundledBuild != nil && status.answered && status.build != bundledBuild
             let older = (bundled != nil && running != nil && running! < bundled!)
-            if older || (stale && core == .python) || differentCode || otherCore {
+            if older || stale || differentCode || otherCore {
                 // Another version is still answering — typically left behind by an update, a crash or a force quit.
                 // Using it would run old code against your data (pages then fail with "Unknown endpoint"), so stop it.
                 var pids: [Int32] = []
