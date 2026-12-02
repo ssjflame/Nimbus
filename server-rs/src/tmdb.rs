@@ -211,7 +211,8 @@ pub fn gate_state() -> String {
     format!("calls {}/{} pageAnswers {}", n, FG_CONNS, FG.load(Ordering::SeqCst))
 }
 
-type Gate = Arc<(Mutex<Option<Result<Arc<Value>, TmdbError>>>, Condvar)>;
+/// One call on its way: its result once it lands, and whether its leader is background work.
+type Gate = Arc<(Mutex<Option<Result<Arc<Value>, TmdbError>>>, Condvar, bool)>;
 
 pub struct Tmdb {
     data: PathBuf,
@@ -412,13 +413,18 @@ impl Tmdb {
             match m.get(h) {
                 Some(g) => (g.clone(), false),
                 None => {
-                    let g: Gate = Arc::new((Mutex::new(None), Condvar::new()));
+                    let g: Gate = Arc::new((Mutex::new(None), Condvar::new(), is_background()));
                     m.insert(h.to_string(), g.clone());
                     (g, true)
                 }
             }
         };
-        let (lock, cv) = &*gate;
+        let (lock, cv, bg_leader) = &*gate;
+        if !leader && *bg_leader && !is_background() {
+            // A page somebody is waiting for never queues behind background warming: that leader is held to BG_CONNS
+            // and may still be waiting for a slot. Ask TMDB directly (one duplicate call) instead of sharing its wait.
+            return self.fetch_store(path, params, h);
+        }
         if !leader {
             let deadline = std::time::Instant::now() + Duration::from_secs(10);
             let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
