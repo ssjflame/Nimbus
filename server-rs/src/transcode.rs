@@ -95,6 +95,11 @@ fn run_out(mut cmd: Command, limit: Duration) -> Option<String> {
 }
 
 fn signal(pid: u32, sig: &str) {
+    // Unix only: on Windows a `kill` on PATH is Git's MSYS one, which takes MSYS pids, not Windows ones
+    if cfg!(not(unix)) {
+        let _ = (pid, sig);
+        return;
+    }
     let _ = Command::new("kill").arg(sig).arg(pid.to_string()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
 
@@ -873,6 +878,12 @@ impl Transcoder {
 
     /// A tiny helper that outlives a crash / force-quit of the server and removes its ffmpegs and temp files.
     fn ensure_watchdog(&self) {
+        // Unix only. On Windows `sh` is Git's MSYS shell when present: its `kill -0` doesn't know Windows pids, so the
+        // loop ended at once and `pkill -KILL -f <root>/` killed every conversion the moment it started (empty log,
+        // "Conversion stopped unexpectedly"). The desktop app ends the server's children itself there.
+        if cfg!(not(unix)) {
+            return;
+        }
         let mut w = lock(&self.watchdog);
         if let Some(c) = w.as_mut() {
             if matches!(c.try_wait(), Ok(None)) {
@@ -1509,6 +1520,12 @@ impl Session {
         };
         let Some(mut c) = p else { return };
         if matches!(c.try_wait(), Ok(None)) {
+            if cfg!(not(unix)) {
+                // no SIGTERM on Windows: end it straight away
+                let _ = c.kill();
+                let _ = c.wait();
+                return;
+            }
             signal(c.id(), "-CONT");
             signal(c.id(), "-TERM");
             let t0 = Instant::now();
