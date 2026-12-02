@@ -4,7 +4,7 @@
 # "PIN" lines and the SHA-256 lines it prints back here.
 
 # --- sources of the Mac build (tag + exact commit; the build fails if a tag moves)
-FFMPEG_TAG=n7.1.1
+FFMPEG_TAG=n8.1
 FFMPEG_COMMIT=
 X264_REF=stable
 X264_COMMIT=
@@ -24,6 +24,9 @@ HARFBUZZ_TAG=10.1.0
 HARFBUZZ_COMMIT=
 LIBASS_TAG=0.17.3
 LIBASS_COMMIT=
+
+# --- Windows/Linux: BtbN FFmpeg-Builds static GPL build of this FFmpeg release branch (same as the Mac build)
+BTBN_BRANCH=8.1
 
 # --- the published bundles the app builds download (GitHub release on this repo, prerelease, never an app release)
 TOOLCHAIN_TAG=toolchain-ffmpeg-r1
