@@ -7478,7 +7478,7 @@ def _audio_label(st):
     return lab.strip(), atmos
 
 
-def _hdr_of(v, frame_side):
+def _hdr_of(v, frame_side, frame_trc=""):
     sd = [x.get("side_data_type", "") for x in (v.get("side_data_list") or [])] + [x.get("side_data_type", "") for x in frame_side]
     dovi = next((x for x in (v.get("side_data_list") or []) if "DOVI" in x.get("side_data_type", "") or "Dolby Vision" in x.get("side_data_type", "")), None)
     if dovi:
@@ -7489,6 +7489,10 @@ def _hdr_of(v, frame_side):
     if any("2094-40" in x or "HDR10+" in x for x in sd):
         return "HDR10+"
     tr = v.get("color_transfer") or ""
+    if tr.lower() in ("", "unknown"):
+        # FFmpeg 8.1 reports the stream as "unknown" when only the bitstream (not the container) says PQ/HLG:
+        # the first frame's own tag decides then
+        tr = frame_trc or tr
     if tr == "smpte2084":
         return "HDR10"
     if tr == "arib-std-b67":
@@ -7502,7 +7506,7 @@ def media_info(vid, caps=None):
         raise ValueError("Unknown video")
     if not FFPROBE:
         raise ValueError("ffprobe isn't installed, so file details aren't available")
-    key = _file_key(f, "mi1")
+    key = _file_key(f, "mi2")   # mi2: the first frame's colour transfer is kept too
     raw = _mi_mem.get(key)
     cf = MEDIAINFO_DIR / (key + ".json")
     if raw is None and cf.exists():
@@ -7513,16 +7517,18 @@ def media_info(vid, caps=None):
         raw = json.loads(r.stdout or "{}")
         if not raw.get("streams"):
             raise ValueError("Couldn't read this file")
-        fs = []
-        try:   # HDR10+ lives in per-frame side data: read just the first video frame
+        fs, ftrc = [], ""
+        try:   # HDR10+ lives in per-frame side data (and the colour transfer may only be tagged there): read just the first frame
             r2 = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames",
-                                 "-show_entries", "frame=side_data_list", "-print_format", "json", str(f)],
+                                 "-show_entries", "frame=side_data_list,color_transfer", "-print_format", "json", str(f)],
                                 capture_output=True, text=True, timeout=60)
             for fr in json.loads(r2.stdout or "{}").get("frames", []) or []:
                 fs += fr.get("side_data_list") or []
+                ftrc = ftrc or (fr.get("color_transfer") or "")
         except Exception:
             pass
         raw["_frame_side"] = [{"side_data_type": x.get("side_data_type", "")} for x in fs]
+        raw["_frame_trc"] = ftrc
         MEDIAINFO_DIR.mkdir(parents=True, exist_ok=True)
         write_json(cf, raw)
     _mi_mem[key] = raw
@@ -7553,7 +7559,7 @@ def media_info(vid, caps=None):
             fps = round(float(num_) / float(den_), 3) if _num(den_) else None
             video = {"codec": st.get("codec_name"), "profile": st.get("profile") or "", "width": st.get("width"), "height": st.get("height"),
                      "label": _res_label(st.get("width"), st.get("height")), "fps": fps, "bitDepth": depth,
-                     "bitrate": int(br) if br else None, "hdr": _hdr_of(st, raw.get("_frame_side") or []),
+                     "bitrate": int(br) if br else None, "hdr": _hdr_of(st, raw.get("_frame_side") or [], raw.get("_frame_trc") or ""),
                      "colorPrimaries": st.get("color_primaries"), "colorTransfer": st.get("color_transfer"),
                      "_est": est}
         elif kind == "audio":

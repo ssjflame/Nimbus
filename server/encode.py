@@ -437,6 +437,38 @@ def _frac(v):
         return None
 
 
+_FRAME_TRC = {}   # (path, size, mtime) -> the first video frame's colour transfer
+
+
+def frame_trc(f, v):
+    """The first frame's colour transfer, asked only when the stream's tag is missing/'unknown' on a 10/12-bit picture:
+    FFmpeg 8.1 reports the stream as 'unknown' when only the bitstream (not the container) says PQ/HLG. Cached per file."""
+    trc = (v.get("color_transfer") or "").lower()
+    if trc not in ("", "unknown"):
+        return trc
+    pix = v.get("pix_fmt") or ""
+    if not ("10" in pix or "12" in pix or int(v.get("bits_per_raw_sample") or 0) >= 10):
+        return trc
+    try:
+        st = os.stat(f)
+        key = (str(f), st.st_size, int(st.st_mtime))
+    except OSError:
+        return trc
+    if key not in _FRAME_TRC:
+        got = ""
+        try:
+            r = subprocess.run([_fp(), "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1",
+                                "-show_entries", "frame=color_transfer", "-of", "default=nw=1:nk=1", str(f)],
+                               capture_output=True, text=True, timeout=60)
+            got = next((t.strip().lower() for t in r.stdout.splitlines() if t.strip()), "")
+        except Exception:
+            pass
+        if len(_FRAME_TRC) > 4096:
+            _FRAME_TRC.clear()
+        _FRAME_TRC[key] = got
+    return _FRAME_TRC[key] or trc
+
+
 def _hdr_meta(f):
     """Mastering display + content light level from the first video frame -> x265 strings (or {})."""
     try:
@@ -481,9 +513,10 @@ def analyse(f):
     if not fps or fps > 240 or fps < 1:
         fps = 24.0
     trc = (v.get("color_transfer") or "").lower()
+    eff = frame_trc(f, v)
     dovi = any("dovi" in (sd.get("side_data_type") or "").lower() or "dolby vision" in (sd.get("side_data_type") or "").lower()
                for sd in (v.get("side_data_list") or []))
-    hdr = "dv" if dovi else "hdr10" if trc == "smpte2084" else "hlg" if trc == "arib-std-b67" else None
+    hdr = "dv" if dovi else "hdr10" if eff == "smpte2084" else "hlg" if eff == "arib-std-b67" else None
     prim = 0
     for i, a in enumerate(audio):
         if (a.get("disposition") or {}).get("default"):
