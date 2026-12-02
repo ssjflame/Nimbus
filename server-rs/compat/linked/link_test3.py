@@ -14,9 +14,7 @@ def titles(n, hd=None): return get(n, "/api/library", headers=hd)[1].get("titles
 def by(n, title, hd=None): return next((t for t in titles(n, hd) if t["title"] == title), None)
 def peers_file(n): return json.loads((rig.Q / ("env/%s/data/linked.json" % n)).read_text())["peers"]
 def signed(to, frm_id, secret, method, pathq, body=None):
-    ts, nonce = str(int(time.time())), "abcdef012345"
-    sig = hmac.new(secret.encode(), ("req|%s|%s|%s|%s" % (method, pathq, ts, nonce)).encode(), hashlib.sha256).hexdigest()
-    return req(to, method, pathq, body, headers={"X-Nimbus-Link": "%s.%s.%s.%s" % (frm_id, ts, nonce, sig)})
+    return req(to, method, pathq, body, headers=rig.link_headers(frm_id, secret, method, pathq, body))
 
 rig.build()
 try:

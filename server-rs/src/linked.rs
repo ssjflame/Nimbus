@@ -380,10 +380,32 @@ fn sig(secret: &str, parts: &[&str]) -> String {
     hex(&linkpake::hmac_sha256(secret.as_bytes(), parts.join("|").as_bytes()))
 }
 
-fn auth_header(peer: &Value, method: &str, pathq: &str) -> String {
+/// X-Nimbus-Link (older peers check this one) and X-Nimbus-Link2, which also covers the body: without it someone on
+/// the path could swap a request's body (a re-key's public value, a download) under a valid signature. Both carry
+/// the same fresh nonce; the receiver accepts each nonce once. Same as linked.py `_auth_headers`.
+fn auth_headers(peer: &Value, method: &str, pathq: &str, data: &[u8]) -> (String, String) {
     let ts = (now() as i64).to_string();
-    let nonce = crate::util::token_hex(6);
-    format!("{}.{}.{}.{}", my_id(), ts, nonce, sig(s_of(peer, "secret"), &["req", &method.to_uppercase(), pathq, &ts, &nonce]))
+    let nonce = crate::util::token_hex(8);
+    let (me, m, sec) = (my_id(), method.to_uppercase(), s_of(peer, "secret"));
+    let bh = hex(&Sha256::digest(data));
+    (format!("{}.{}.{}.{}", me, ts, nonce, sig(sec, &["req", &m, pathq, &ts, &nonce])),
+     format!("{}.{}.{}.{}", me, ts, nonce, sig(sec, &["req2", &m, pathq, &ts, &nonce, &bh])))
+}
+
+/// (peer id, nonce) -> when it was used: a signed request is accepted once.
+fn nonce_fresh(pid: &str, nonce: &str) -> bool {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), f64>>> = std::sync::OnceLock::new();
+    let mut m = SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    let t = now();
+    if m.len() > 20000 || m.values().any(|&u| t - u > 4.0 * SKEW) {
+        m.retain(|_, u| t - *u <= 2.0 * SKEW + 5.0);
+    }
+    let k = (pid.to_string(), nonce.to_string());
+    if m.contains_key(&k) {
+        return false;
+    }
+    m.insert(k, t);
+    true
 }
 
 fn secrets_of(p: &Value) -> Vec<String> {
@@ -398,20 +420,37 @@ fn secrets_of(p: &Value) -> Vec<String> {
     out
 }
 
-/// The peer a signed request comes from and the key that signed it, or None.
-fn check_header(value: &str, method: &str, pathq: &str) -> Option<(Value, String)> {
-    let parts: Vec<&str> = value.split('.').collect();
+/// The peer a signed request comes from and the key that signed it, or None. `v2` = the X-Nimbus-Link2 value (signs
+/// the body too); once a peer has sent one it must always send one. Each nonce is accepted once.
+fn check_header(value: &str, method: &str, pathq: &str, body: &[u8], v2: &str) -> Option<(Value, String)> {
+    let parts: Vec<&str> = (if v2.is_empty() { value } else { v2 }).split('.').collect();
     if parts.len() != 4 {
         return None;
     }
     let (pid, ts, nonce, sg) = (parts[0], parts[1], parts[2], parts[3]);
     let p = peer(pid)?;
     let t: i64 = ts.trim().parse().ok()?;
-    if (now() - t as f64).abs() > SKEW {
+    if (now() - t as f64).abs() > SKEW || !(8..=64).contains(&nonce.len()) {
         return None;
     }
+    if v2.is_empty() && truthy(p.get("v2")) {
+        return None; // this peer signs bodies: an unsigned body is someone else
+    }
+    let bh = hex(&Sha256::digest(body));
+    let m = method.to_uppercase();
     for sec in secrets_of(&p) {
-        if crate::util::ct_eq(sg, &sig(&sec, &["req", &method.to_uppercase(), pathq, ts, nonce])) {
+        let want = if v2.is_empty() { sig(&sec, &["req", &m, pathq, ts, nonce]) } else { sig(&sec, &["req2", &m, pathq, ts, nonce, &bh]) };
+        if crate::util::ct_eq(sg, &want) {
+            if !nonce_fresh(pid, nonce) {
+                return None;
+            }
+            if !v2.is_empty() && !truthy(p.get("v2")) {
+                let mut s = st();
+                if let Some(q) = peers_map(&mut s).get_mut(pid) {
+                    q["v2"] = json!(true);
+                    save(&s);
+                }
+            }
             return Some((p, sec));
         }
     }
@@ -569,14 +608,16 @@ fn open(p: &Value, method: &str, pathq: &str, body: Option<&Value>, headers: &[(
     let mut last = String::new();
     for attempt in 0..2 {
         let Some(base) = base_of(p, attempt == 1) else { break };
+        let data = body.map(|b| serde_json::to_vec(b).unwrap_or_default());
+        let (h1, h2) = auth_headers(p, method, pathq, data.as_deref().unwrap_or(b""));
         let mut rq = agent(s_of(p, "fingerprint"), secs)
             .request(method, &format!("{}{}", base, pathq))
-            .set("X-Nimbus-Link", &auth_header(p, method, pathq))
+            .set("X-Nimbus-Link", &h1)
+            .set("X-Nimbus-Link2", &h2)
             .set("Accept-Encoding", "identity");
         for (k, v) in headers {
             rq = rq.set(k, v);
         }
-        let data = body.map(|b| serde_json::to_vec(b).unwrap_or_default());
         if data.is_some() {
             rq = rq.set("Content-Type", "application/json");
         }
@@ -2497,10 +2538,12 @@ pub fn pre(app: &App, req: &Req) -> Pre {
     let path = req.path.as_str();
     let method = if req.method == "HEAD" { "GET" } else { req.method.as_str() };
     let sg = req.header("x-nimbus-link");
-    if !sg.is_empty() {
+    let sg2 = req.header("x-nimbus-link2");
+    if !sg.is_empty() || !sg2.is_empty() {
         let raw = req.header(RAW_PQ);
         let pq = if raw.is_empty() { if req.query.is_empty() { path.to_string() } else { format!("{}?{}", path, req.query) } } else { raw.to_string() };
-        let Some((p, used)) = check_header(sg, method, &pq) else {
+        let body: &[u8] = if req.method == "POST" { &req.body } else { b"" };
+        let Some((p, used)) = check_header(sg, method, &pq, body, sg2) else {
             return Pre::Done(Resp::json(&json!({"error": "These servers aren't linked.", "link": "unknown"}), 401));
         };
         if path == "/api/link/rekey" && method == "POST" && active(&p) {
@@ -2653,7 +2696,7 @@ fn reach_err(e: &str) -> Resp {
 /// Every request after the sign-in gate (`routes::dispatch`).
 pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
     let path = c.path;
-    if c.req.has_header("x-nimbus-link") || (path.starts_with("/media/") && c.query.contains("lt=")) {
+    if c.req.has_header("x-nimbus-link") || c.req.has_header("x-nimbus-link2") || (path.starts_with("/media/") && c.query.contains("lt=")) {
         return None; // a linked device's own request: `pre` checked it, the normal handler answers
     }
     if let Some(after) = path.strip_prefix(URL_PREFIX) {

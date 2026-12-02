@@ -127,3 +127,16 @@ def wait(fn, t=15, step=0.3):
             pass
         time.sleep(step)
     return None
+
+def link_headers(frm, secret, method, pathq, body=None, ts=None, v1_only=False):
+    """What a linked server sends: X-Nimbus-Link (old peers) and X-Nimbus-Link2 (also signs the body), one fresh nonce."""
+    import hashlib, hmac, secrets as _s
+    ts = str(ts or int(time.time())); nonce = _s.token_hex(8)
+    data = b"" if body is None else json.dumps(body).encode()
+    s1 = hmac.new(secret.encode(), ("req|%s|%s|%s|%s" % (method, pathq, ts, nonce)).encode(), hashlib.sha256).hexdigest()
+    out = {"X-Nimbus-Link": "%s.%s.%s.%s" % (frm, ts, nonce, s1)}
+    if not v1_only:
+        bh = hashlib.sha256(data).hexdigest()
+        s2 = hmac.new(secret.encode(), ("req2|%s|%s|%s|%s|%s" % (method, pathq, ts, nonce, bh)).encode(), hashlib.sha256).hexdigest()
+        out["X-Nimbus-Link2"] = "%s.%s.%s.%s" % (frm, ts, nonce, s2)
+    return out

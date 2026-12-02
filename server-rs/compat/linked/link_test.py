@@ -97,9 +97,7 @@ try:
 
     print("== what a linked server may ask for (signed requests)")
     def signed(to, method, pathq, secret=secretA, frm=idA, ts=None, body=None):
-        ts = str(ts or int(time.time())); nonce = "aabbccddeeff"
-        sig = hmac.new(secret.encode(), ("req|%s|%s|%s|%s" % (method, pathq, ts, nonce)).encode(), hashlib.sha256).hexdigest()
-        return req(to, method, pathq, body=body, headers={"X-Nimbus-Link": "%s.%s.%s.%s" % (frm, ts, nonce, sig)}, raw=True)
+        return req(to, method, pathq, body=body, headers=rig.link_headers(frm, secret, method, pathq, body, ts), raw=True)
     allowed = [("GET", "/api/link/hello"), ("GET", "/api/link/library"), ("GET", q), ("GET", "/api/subs/list?video=" + urllib.parse.quote(path[7:])),
                ("GET", "/api/bars?video=" + urllib.parse.quote(path[7:])), ("GET", "/api/stream/qualities?video=" + urllib.parse.quote(path[7:]))]
     for m, pq in allowed:
@@ -117,6 +115,16 @@ try:
     ok("bad signature -> 401", signed("B", "GET", "/api/link/hello", secret="y" * 43)[0] == 401)
     ok("unknown server id -> 401", signed("B", "GET", "/api/link/hello", frm="deadbeefdeadbeef")[0] == 401)
     ok("old timestamp -> 401", signed("B", "GET", "/api/link/hello", ts=int(time.time()) - 4000)[0] == 401)
+    hd = rig.link_headers(idA, secretA, "GET", "/api/link/hello")
+    ok("signed request works once", req("B", "GET", "/api/link/hello", headers=hd, raw=True)[0] == 200)
+    ok("the same signed request played again -> 401 (nonce already used)", req("B", "GET", "/api/link/hello", headers=hd, raw=True)[0] == 401)
+    keyB = json.loads((rig.Q / "env/B/data/linked.json").read_text())["peers"][idA]["secret"]
+    hd = rig.link_headers(idA, secretA, "POST", "/api/link/rekey", {"x": "AAAA"})
+    ok("a body swapped under a valid signature -> 401", req("B", "POST", "/api/link/rekey", body={"x": "BBBB"}, headers=hd, raw=True)[0] == 401)
+    ok("...and B's link key is unchanged", json.loads((rig.Q / "env/B/data/linked.json").read_text())["peers"][idA]["secret"] == keyB)
+    hd = rig.link_headers(idA, secretA, "POST", "/api/link/rekey", {"x": "AAAA"}, v1_only=True)
+    ok("once a peer signs bodies, an old-style signature (no body) -> 401", req("B", "POST", "/api/link/rekey", body={"x": "BBBB"}, headers=hd, raw=True)[0] == 401)
+    ok("...and B's link key is still unchanged", json.loads((rig.Q / "env/B/data/linked.json").read_text())["peers"][idA]["secret"] == keyB)
     libB = json.loads(signed("B", "GET", "/api/link/library")[1])
     ok("B's export holds only B's own titles (no transitive sharing)", sorted(t["title"] for t in libB["titles"]) == ["Beta", "No Id Film", "Peer Show", "Shared Film", "Split Show"], str([t["title"] for t in libB["titles"]]))
     ok("export has no linked ids", "linked:" not in json.dumps(libB))

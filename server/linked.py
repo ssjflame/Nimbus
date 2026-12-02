@@ -229,6 +229,32 @@ def _auth_header(peer, method, pathq):
     return "%s.%s.%s.%s" % (my_info()["id"], ts, nonce, _sig(peer["secret"], "req", method.upper(), pathq, ts, nonce))
 
 
+def _auth_headers(peer, method, pathq, data=b""):
+    """X-Nimbus-Link (older peers check this one) and X-Nimbus-Link2, which also covers the body: without it someone
+    on the path could swap a request's body (a re-key's public value, a download) while keeping a valid signature.
+    Both carry the same fresh nonce; the receiver refuses a nonce it has already seen."""
+    ts, nonce = str(int(time.time())), secrets.token_hex(8)
+    me, m = my_info()["id"], method.upper()
+    bh = hashlib.sha256(data or b"").hexdigest()
+    return {"X-Nimbus-Link": "%s.%s.%s.%s" % (me, ts, nonce, _sig(peer["secret"], "req", m, pathq, ts, nonce)),
+            "X-Nimbus-Link2": "%s.%s.%s.%s" % (me, ts, nonce, _sig(peer["secret"], "req2", m, pathq, ts, nonce, bh))}
+
+
+_nonces = {}          # (peer id, nonce) -> when it was used: a signed request is accepted once
+
+
+def _nonce_fresh(pid, nonce):
+    now = time.time()
+    with _lock:
+        if len(_nonces) > 20000 or (_nonces and now - min(_nonces.values()) > 4 * SKEW):
+            for k in [k for k, t in _nonces.items() if now - t > 2 * SKEW + 5]:
+                del _nonces[k]
+        if (pid, nonce) in _nonces:
+            return False
+        _nonces[(pid, nonce)] = now
+        return True
+
+
 def _secrets_of(peer):
     """The link key, then the previous one while it is still honoured (after a re-key)."""
     out = [peer.get("secret")] if peer.get("secret") else []
@@ -238,15 +264,29 @@ def _secrets_of(peer):
     return out
 
 
-def _check_header(value, method, pathq, want_secret=False):
-    """The peer a signed request comes from, or None. With want_secret: (peer, the key that signed it)."""
+def _check_header(value, method, pathq, want_secret=False, body=None, v2=None):
+    """The peer a signed request comes from, or None. With want_secret: (peer, the key that signed it).
+    v2 = the X-Nimbus-Link2 value (signature over the body too); once a peer has sent one, it must always send one.
+    Each nonce is accepted once (a recorded request can't be played again)."""
     try:
-        pid, ts, nonce, sig = str(value).split(".")
+        pid, ts, nonce, sig = str(v2 or value).split(".")
         peer = _peer(pid)
-        if not peer or abs(time.time() - int(ts)) > SKEW:
+        if not peer or abs(time.time() - int(ts)) > SKEW or not (8 <= len(nonce) <= 64):
             return None
+        if not v2 and peer.get("v2"):
+            return None                                    # this peer signs bodies: an unsigned body is someone else
+        bh = hashlib.sha256(body or b"").hexdigest() if v2 else None
         for sec in _secrets_of(peer):
-            if hmac.compare_digest(sig, _sig(sec, "req", method.upper(), pathq, ts, nonce)):
+            want = _sig(sec, "req2", method.upper(), pathq, ts, nonce, bh) if v2 else _sig(sec, "req", method.upper(), pathq, ts, nonce)
+            if hmac.compare_digest(sig, want):
+                if not _nonce_fresh(pid, nonce):
+                    return None
+                if v2 and not peer.get("v2"):
+                    with _lock:
+                        q = _load()["peers"].get(pid)
+                        if q is not None and not q.get("v2"):
+                            q["v2"] = True
+                            _save()
                 return (peer, sec) if want_secret else peer
         return None
     except (ValueError, TypeError):
@@ -341,11 +381,11 @@ def _open(peer, method, pathq, body=None, headers=None, timeout=20):
             break
         try:
             c = _connect(base, peer.get("fingerprint", ""), timeout)
-            hd = {"X-Nimbus-Link": _auth_header(peer, method, pathq), "Accept-Encoding": "identity"}
+            data = json.dumps(body).encode("utf-8") if body is not None else None
+            hd = _auth_headers(peer, method, pathq, data or b"")
+            hd["Accept-Encoding"] = "identity"
             hd.update(headers or {})
-            data = None
-            if body is not None:
-                data = json.dumps(body).encode("utf-8")
+            if data is not None:
                 hd["Content-Type"] = "application/json"
                 hd["Content-Length"] = str(len(data))
             c.request(method, pathq, body=data, headers=hd)
@@ -1488,9 +1528,11 @@ def pre(h):
     path = urllib.parse.unquote(url.path)
     method = "GET" if h.command == "HEAD" else h.command
     sig = h.headers.get("X-Nimbus-Link")
+    sig2 = h.headers.get("X-Nimbus-Link2")
     try:
-        if sig:
-            hit = _check_header(sig, method, raw, want_secret=True)
+        if sig or sig2:
+            body = _raw_body(h, 9 * 1024 * 1024) if h.command == "POST" else b""
+            hit = _check_header(sig, method, raw, want_secret=True, body=body, v2=sig2)
             if not hit:
                 _send(h, {"error": "These servers aren't linked.", "link": "unknown"}, 401)
                 return True

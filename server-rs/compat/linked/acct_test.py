@@ -18,9 +18,7 @@ try:
     secret = json.loads((rig.Q / "env/A/data/linked.json").read_text())["peers"][idB]["secret"]
     LAN = {"Host": "192.168.1.50:8642"}     # not this computer: the sign-in gate applies
     def signed(method, pathq, hd=None):
-        ts = str(int(time.time())); nonce = "aabbccddeeff"
-        sig = hmac.new(secret.encode(), ("req|%s|%s|%s|%s" % (method, pathq, ts, nonce)).encode(), hashlib.sha256).hexdigest()
-        return req("B", method, pathq, headers=dict(LAN, **{"X-Nimbus-Link": "%s.%s.%s.%s" % (idA, ts, nonce, sig)}, **(hd or {})), raw=True)
+        return req("B", method, pathq, headers=dict(LAN, **rig.link_headers(idA, secret, method, pathq), **(hd or {})), raw=True)
     path = "/media/movies/Beta%20%282002%29/Beta%20%282002%29.mkv"
     ok("unsigned stranger on the network: 401", req("B", "GET", path, headers=LAN, raw=True)[0] == 401)
     ok("unsigned: library 401", req("B", "GET", "/api/library", headers=LAN, raw=True)[0] == 401)
