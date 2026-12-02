@@ -539,7 +539,7 @@ private struct TrackMenu: View {
                     .padding(.horizontal, 10)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle(depth: 0.97))
                 .fixedSize()
             }
             Spacer(minLength: 0)
@@ -549,7 +549,7 @@ private struct TrackMenu: View {
                     .frame(width: 24, height: 24)
                     .background(Circle().fill(Color.white.opacity(0.08)))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle(depth: 0.97))
             .help("Close (Esc)")
         }
         .padding(.horizontal, 12).padding(.top, 14)
@@ -563,7 +563,7 @@ private struct TrackMenu: View {
                 .font(.nimbus(12.5))
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.45)) }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableButtonStyle(depth: 0.97))
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
@@ -822,7 +822,7 @@ private struct SubtitleFooter: View {
                     Image(systemName: "arrow.counterclockwise").font(.nimbus(11.5, weight: .semibold))
                         .foregroundStyle(.white.opacity(model.subtitleRaise == 0 ? 0.3 : 0.7))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle(depth: 0.97))
                 .disabled(model.subtitleRaise == 0)
                 .help("Default height")
             }
@@ -844,7 +844,7 @@ private struct SubtitleFooter: View {
                         Image(systemName: "arrow.counterclockwise").font(.nimbus(11.5, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.7))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableButtonStyle(depth: 0.97))
                     .help("Reset timing")
                 }
             }
@@ -865,7 +865,7 @@ private struct StepChip: View {
                 .padding(.horizontal, 8).padding(.vertical, 4)
                 .background(Capsule().fill(Color.white.opacity(hover ? 0.16 : 0.09)))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle(depth: 0.97))
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
     }
 }
@@ -897,7 +897,7 @@ private struct PillSegment<T: Hashable>: View {
                         }
                         .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle(depth: 0.97))
             }
         }
         .padding(2)
@@ -949,7 +949,7 @@ private struct PanelRow: View {
             )
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle(depth: 0.97))
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
     }
 }
@@ -970,7 +970,7 @@ private struct SkipButton: View {
                 .background(RoundedRectangle(cornerRadius: 4).fill(hover ? Color.white : Color.black.opacity(0.45)))
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.85), lineWidth: 1.5))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle(depth: 0.97))
         .onHover { hover = $0 }
         .help("Skip (S)")
     }
@@ -1023,9 +1023,9 @@ private struct NextEpisodeCard: View {
                         .background(Color.white)
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableButtonStyle(depth: 0.97))
                     Button("Watch Credits", action: watchCredits)
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableButtonStyle(depth: 0.97))
                         .font(.nimbus(13, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.8))
                 }
@@ -1275,7 +1275,7 @@ private struct EpisodeRow: View {
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(fill))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle(depth: 0.97))
         .onHover { hovering = $0 }
     }
 
@@ -1442,7 +1442,7 @@ private struct QualityMenu: View {
                         .frame(width: 24, height: 24)
                         .background(Circle().fill(Color.white.opacity(0.08)))
                 }
-                .buttonStyle(.plain).help("Close (Esc)")
+                .buttonStyle(PressableButtonStyle(depth: 0.97)).help("Close (Esc)")
             }
             .padding(.leading, 16).padding(.trailing, 10).padding(.top, 12).padding(.bottom, 4)
 
@@ -1464,7 +1464,7 @@ private struct QualityMenu: View {
                 .padding(.horizontal, 16).padding(.vertical, 11)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle(depth: 0.97))
             .help("Settings → Playback")
         }
         .frame(width: 292)
@@ -1513,19 +1513,20 @@ private struct QualityRow: View {
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(hover ? 0.07 : 0)))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle(depth: 0.97))
         .padding(.horizontal, 6)
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
     }
 }
 
+/// Player icon buttons: the same press as everywhere else in Nimbus (quick dip, spring back — PressFeedback),
+/// a little deeper because the targets are small.
 struct IconButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.6 : 1)
-            .scaleEffect(configuration.isPressed ? 0.94 : 1)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .modifier(PressFeedback(pressed: configuration.isPressed, depth: 0.9))
     }
 }
 
@@ -1564,7 +1565,7 @@ private struct UpscaleSection: View {
                     }
                     .padding(.horizontal, 16).padding(.vertical, 8).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle(depth: 0.97))
             }
             if let why = upscaler.reason {
                 Text(why).font(.nimbus(11)).foregroundStyle(.white.opacity(0.5))
