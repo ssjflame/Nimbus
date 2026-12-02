@@ -78,8 +78,9 @@ fun Wordmark(size: Int = 34, modifier: Modifier = Modifier) {
 
 @Composable
 fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
     Button(
-        onClick = onClick, enabled = enabled && !busy, modifier = modifier.widthIn(max = 360.dp).height(50.dp),
+        onClick = onClick, enabled = enabled && !busy, modifier = modifier.widthIn(max = 360.dp).height(50.dp).pressScale(src, 0.97f), interactionSource = src,
         shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0F1218), disabledContainerColor = Color(0x33FFFFFF)),
     ) {
         if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = Nimbus.Blue, strokeWidth = 2.5.dp)
@@ -89,8 +90,9 @@ fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean 
 
 @Composable
 fun QuietButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
     OutlinedButton(
-        onClick = onClick, modifier = modifier.widthIn(max = 360.dp).height(50.dp), shape = RoundedCornerShape(12.dp),
+        onClick = onClick, modifier = modifier.widthIn(max = 360.dp).height(50.dp).pressScale(src, 0.97f), interactionSource = src, shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, Nimbus.Line), colors = ButtonDefaults.outlinedButtonColors(contentColor = Nimbus.Text),
     ) { Text(text, style = MaterialTheme.typography.labelLarge) }
 }
@@ -239,7 +241,8 @@ fun Avatar(name: String, color: Int, face: Int, imageUrl: String?, size: Dp, mod
 /** A quiet icon + tiny label action (My List, Rate, Request…) for the row under the main buttons. */
 @Composable
 fun IconAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier = Modifier, tint: Color = Nimbus.Text, onClick: () -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val src = remember { MutableInteractionSource() }
+    Column(modifier.pressScale(src, 0.94f).clip(RoundedCornerShape(12.dp)).clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         androidx.compose.material3.Icon(icon, label, tint = tint, modifier = Modifier.size(24.dp))
         Spacer(Modifier.height(4.dp))
         Text(label, color = Nimbus.Dim, fontSize = 11.sp, maxLines = 1)
@@ -255,8 +258,9 @@ fun AgeBadge(text: String) {
 /** Wide rounded button with an icon, for Play / Download on details. */
 @Composable
 fun WideButton(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, primary: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
     Button(
-        onClick = onClick, enabled = enabled, modifier = modifier.height(50.dp), shape = RoundedCornerShape(12.dp),
+        onClick = onClick, enabled = enabled, modifier = modifier.height(50.dp).pressScale(src, 0.97f), interactionSource = src, shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(containerColor = if (primary) Color.White else Nimbus.SurfaceHigh, contentColor = if (primary) Color(0xFF0F1218) else Nimbus.Text, disabledContainerColor = Nimbus.SurfaceHigh, disabledContentColor = Nimbus.Dim),
         contentPadding = PaddingValues(horizontal = 14.dp),
     ) {
