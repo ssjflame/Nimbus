@@ -1,0 +1,101 @@
+/* Season pills + "Not downloaded" episodes + the Get sheet (epget.js, app.js seasonPicker) */
+
+/* ---- season picker: a scrollable row of pills, arrows on desktop, "All seasons" list for long shows */
+.md-section-head { gap: 12px; min-width: 0; }
+.md-section-head > h3 { flex: none; }
+.season-pick { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; justify-content: flex-end; }
+.season-pick.single .sp-arrow { display: none; }
+.sp-strip { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  min-width: 0; padding: 4px 2px; overscroll-behavior-x: contain;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 0, #000 100%, transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 0, #000 100%, transparent 100%); }
+.sp-strip::-webkit-scrollbar { display: none; }
+.season-pick.can-l .sp-strip { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 28px, #000 100%); mask-image: linear-gradient(90deg, transparent 0, #000 28px, #000 100%); }
+.season-pick.can-r .sp-strip { -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 28px), transparent 100%); mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 28px), transparent 100%); }
+.season-pick.can-l.can-r .sp-strip { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%); }
+.sp-pill { flex: none; scroll-snap-align: center; display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 7px 14px;
+  border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text, #fff); font-size: 14px; font-weight: 600;
+  line-height: 1.15; white-space: nowrap; cursor: pointer; transition: background .15s ease, border-color .15s ease; }
+.sp-pill em { font-style: normal; font-size: 11px; font-weight: 500; color: var(--text-dim); }
+.sp-pill.none span { color: var(--text-dim); }
+.sp-pill.on { background: #fff; color: #000; border-color: #fff; }
+.sp-pill.on em { color: rgba(0, 0, 0, .6); }
+.sp-pill.on.none span { color: #000; }
+.sp-pill:hover:not(.on) { border-color: var(--text-dim); }
+.sp-arrow { flex: none; width: 30px; height: 30px; border-radius: 50%; display: none; align-items: center; justify-content: center;
+  background: var(--surface-2, var(--surface)); border: 1px solid var(--border); color: var(--text, #fff); cursor: pointer; }
+.sp-arrow svg { width: 16px; height: 16px; }
+@media (hover: hover) and (pointer: fine) {
+  .season-pick.can-l .sp-l, .season-pick.can-r .sp-r { display: inline-flex; }
+}
+.season-pick .season-dd { flex: none; }
+.season-pick .sd-btn { padding: 7px 12px; font-size: 14px; }
+/* the long list scrolls (style.css later set overflow:hidden on it for the rounded corners, which stopped it scrolling) */
+.sd-pop { max-height: min(60vh, 420px); overflow-y: auto !important; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+@media (max-width: 600px) {
+  .md-section-head { flex-wrap: wrap; }
+  .season-pick { flex-basis: 100%; justify-content: flex-start; }
+}
+
+/* ---- "Not downloaded" episodes */
+.episode.eg-missing .ep-thumb img, .episode.eg-missing .ep-thumb .poster-fallback { filter: grayscale(1) brightness(.55); }
+.episode.eg-missing .ep-top span:first-child { color: var(--text-dim); }
+.episode.eg-missing { cursor: default; }
+.eg-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 8px; }
+.eg-chip { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; letter-spacing: .02em;
+  border: 1px dashed var(--text-dim); color: var(--text-dim); white-space: nowrap; }
+.eg-state { font-size: 13px; color: var(--accent); font-weight: 600; }
+.eg-state:empty { display: none; }
+.eg-get, .eg-ask, .eg-season-get { padding: 6px 14px; font-size: 13px; gap: 6px; min-height: 32px; white-space: nowrap; }
+.eg-get svg, .eg-season-get svg { width: 15px; height: 15px; flex: none; }
+.episode.eg-pending .eg-chip { border-style: solid; border-color: var(--accent); color: var(--accent); }
+.md-season-line { flex-wrap: wrap; row-gap: 6px; }
+.eg-sum { font-size: 13px; color: var(--text-dim); font-weight: 600; margin-left: 4px; }
+.eg-sum.none { color: #f0b35a; }
+.eg-sum.all { color: #5fd38a; }
+.eg-season-get { margin-left: auto; }
+
+/* ---- the Get sheet */
+.eg-wrap { position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center; padding: 16px;
+  background: rgba(0, 0, 0, .55); opacity: 0; transition: opacity .18s ease; }
+.eg-wrap.open { opacity: 1; }
+.eg-sheet { position: relative; width: min(560px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; border-radius: var(--r-xl, 18px);
+  background: var(--surface-2, #1c1f26); border: 1px solid var(--border); padding: 24px; box-shadow: 0 24px 80px rgba(0, 0, 0, .5);
+  transform: translateY(8px) scale(.98); transition: transform .2s cubic-bezier(.2, .8, .2, 1); }
+.eg-wrap.open .eg-sheet { transform: none; }
+.eg-sheet h3 { margin: 0 40px 2px 0; font-size: 22px; }
+.eg-x { position: absolute; top: 14px; right: 14px; }
+.eg-sub { margin: 0 0 14px; color: var(--text-dim); font-size: 14px; }
+.eg-status { color: var(--text-dim); font-size: 14px; margin: 0 0 12px; }
+.eg-err { color: #ff8f8f; }
+.eg-choices { display: grid; gap: 10px; }
+.eg-choice { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; text-align: left; padding: 14px 16px; border-radius: var(--r-lg, 14px);
+  background: var(--surface); border: 1px solid var(--border); color: inherit; cursor: pointer; min-width: 0; }
+.eg-choice:hover:not([disabled]), .eg-choice:focus-visible { border-color: var(--accent); outline: none; }
+.eg-choice.nofit { opacity: .55; cursor: not-allowed; }
+.eg-q { font-weight: 700; font-size: 16px; }
+.eg-meta { font-size: 13px; color: var(--text-dim); text-align: right; white-space: nowrap; }
+.eg-why { grid-column: 1 / -1; font-size: 13px; color: var(--accent); }
+.eg-choice.nofit .eg-why { color: #ff8f8f; }
+.eg-name { grid-column: 1 / -1; font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.eg-name-c { display: block; margin: 0 0 16px; }
+.eg-sk { min-height: 78px; cursor: default; background: linear-gradient(90deg, var(--surface) 0%, var(--surface-2, #2a2d35) 50%, var(--surface) 100%);
+  background-size: 200% 100%; animation: eg-sk 1.2s linear infinite; margin-bottom: 10px; }
+@keyframes eg-sk { to { background-position: -200% 0; } }
+.eg-foot { display: flex; justify-content: space-between; margin-top: 14px; }
+.eg-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.eg-actions .btn { min-height: 40px; }
+.eg-confirm { font-size: 17px; line-height: 1.5; margin: 4px 0 8px; }
+.eg-dest { position: relative; display: inline-flex; align-items: center; gap: 2px; font-weight: 700; color: var(--accent); cursor: pointer;
+  border-bottom: 1px dashed var(--accent); }
+.eg-dest select { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; font-size: 16px; }
+.eg-dest svg { width: 14px; height: 14px; }
+.eg-toggle { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+.eg-toggle input { margin-top: 4px; width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+.eg-toggle small { color: var(--text-dim); }
+@media (max-width: 600px) {
+  .eg-wrap { align-items: flex-end; padding: 0; }
+  .eg-sheet { border-radius: var(--r-xl, 18px) var(--r-xl, 18px) 0 0; width: 100%; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); }
+  .eg-meta { text-align: left; grid-column: 1 / -1; }
+  .eg-choice { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) { .eg-wrap, .eg-sheet { transition: none; } .eg-sk { animation: none; } }

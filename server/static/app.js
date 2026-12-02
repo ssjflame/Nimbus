@@ -3181,6 +3181,7 @@ function renderModalBody(t, d) {
   if (t.type === "show") window.NimbusProwlarr?.missingBanner(t, body);   // "N new episodes" banner, inside the modal only
   window.NimbusRequests?.banner(t, body);   // "because you asked" / "X asked for this" (requests.js)
   if (t.type === "show") {
+    t._tmdbSeasons = d?.tmdbSeasons || t._tmdbSeasons || null;   // every season TMDB knows, downloaded or not (episode list)
     if (t.episodes?.length) renderEpisodes(t, res?.ep?.season ?? seasonOrder(t)[0]);
     else if (d?.tmdbSeasons?.length) renderCatalogEpisodes(t, d, d.tmdbSeasons[0].season);
     else $("#mdEpisodes").remove();
@@ -3224,19 +3225,43 @@ function fillSequels(body, t, d) {
   if (grid.children.length) sec.style.display = "";
 }
 function seasonPicker(seasons, cur, onPick) {
-  // a Netflix-style dropdown: outlined box with the season name and a caret
-  const box = h(`<div class="season-dd"><button class="sd-btn" type="button"><span></span><i>${I.down}</i></button><div class="sd-pop"></div></div>`);
+  // a scrollable row of season pills (swipe on phones, arrows on desktop) + an "All seasons" list for long-running shows.
+  // Each season may carry have/total ("3 of 10 downloaded"): the pill shows a small count or "Not downloaded".
   const name = (s) => s.name || "Season " + s.season;
-  const curS = seasons.find((s) => s.season === cur) || seasons[0];
-  box.querySelector(".sd-btn span").textContent = name(curS);
-  const pop = box.querySelector(".sd-pop");
+  const meta = (s) => s.total ? (s.have == null ? `${s.total} ep` : s.have >= s.total ? "" : s.have ? `${s.have}/${s.total}` : "Not downloaded") : "";
+  const box = h(`<div class="season-pick${seasons.length < 2 ? " single" : ""}">
+    <button type="button" class="sp-arrow sp-l" aria-label="Earlier seasons" tabindex="-1">${I.left}</button>
+    <div class="sp-strip" role="tablist" aria-label="Seasons"></div>
+    <button type="button" class="sp-arrow sp-r" aria-label="Later seasons" tabindex="-1">${I.right}</button>
+    ${seasons.length >= 10 ? `<div class="season-dd"><button class="sd-btn" type="button" aria-label="All seasons"><span>All seasons</span><i>${I.down}</i></button><div class="sd-pop"></div></div>` : ""}
+  </div>`);
+  const strip = box.querySelector(".sp-strip"), pop = box.querySelector(".sd-pop");
   seasons.forEach((s) => {
-    const b = h(`<button type="button" class="${s.season === cur ? "on" : ""}">${esc(name(s))}${s.count ? ` <em>(${s.count} Episode${s.count === 1 ? "" : "s"})</em>` : ""}</button>`);
-    b.onclick = (e) => { e.stopPropagation(); box.classList.remove("open"); onPick(s.season); };
-    pop.append(b);
+    const m = meta(s);
+    const b = h(`<button type="button" role="tab" class="sp-pill${s.season === cur ? " on" : ""}${s.have === 0 ? " none" : ""}" aria-selected="${s.season === cur}">
+      <span>${esc(name(s))}</span>${m ? `<em>${esc(m)}</em>` : ""}</button>`);
+    b.onclick = (e) => { e.stopPropagation(); onPick(s.season); };
+    strip.append(b);
+    if (pop) {
+      const o = h(`<button type="button" class="${s.season === cur ? "on" : ""}">${esc(name(s))}${s.total || s.count ? ` <em>(${s.have != null && s.total ? `${s.have} of ${s.total} downloaded` : `${s.total || s.count} Episode${(s.total || s.count) === 1 ? "" : "s"}`})</em>` : ""}</button>`);
+      o.onclick = (e) => { e.stopPropagation(); box.querySelector(".season-dd").classList.remove("open"); onPick(s.season); };
+      pop.append(o);
+    }
   });
-  box.querySelector(".sd-btn").onclick = (e) => { e.stopPropagation(); box.classList.toggle("open"); };
-  if (seasons.length < 2) box.classList.add("single");
+  box.querySelector(".sd-btn")?.addEventListener("click", (e) => { e.stopPropagation(); const dd = box.querySelector(".season-dd"); dd.classList.toggle("open"); dd.querySelector(".on")?.scrollIntoView({ block: "nearest" }); });
+  const edges = () => {
+    const max = strip.scrollWidth - strip.clientWidth - 2;
+    box.classList.toggle("can-l", strip.scrollLeft > 2); box.classList.toggle("can-r", strip.scrollLeft < max);
+  };
+  strip.addEventListener("scroll", edges, { passive: true });
+  box.querySelector(".sp-l").onclick = (e) => { e.stopPropagation(); strip.scrollBy({ left: -strip.clientWidth * 0.8, behavior: "smooth" }); };
+  box.querySelector(".sp-r").onclick = (e) => { e.stopPropagation(); strip.scrollBy({ left: strip.clientWidth * 0.8, behavior: "smooth" }); };
+  // once it's on the page: bring the current season into view (without moving the page) and set the edge fades
+  requestAnimationFrame(() => {
+    const on = strip.querySelector(".on");
+    if (on) strip.scrollLeft = Math.max(0, on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2);
+    edges();
+  });
   return box;
 }
 async function renderCatalogEpisodes(t, d, season) {
@@ -3258,6 +3283,7 @@ async function renderCatalogEpisodes(t, d, season) {
       <div class="ep-main"><div class="ep-top"><span>${esc(ep.title)}</span><span class="ep-rt">${ep.runtime ? fmtMins(ep.runtime) : ""}</span></div>
       <div class="ep-desc">${esc(ep.description || "")}</div></div></div>`)));
   if (!j.episodes?.length) list.innerHTML = `<p class="search-empty" style="padding:0">No episode info yet.</p>`;
+  window.NimbusEpGet?.decorate(t, season, box, { owned: [], tmdb: j.episodes || [] });   // "Not downloaded" + Get (epget.js)
 }
 document.addEventListener("click", () => $$(".season-dd.open, .md-more-wrap.open").forEach((x) => x.classList.remove("open")));
 function renderEpisodes(t, season) {
@@ -3267,7 +3293,7 @@ function renderEpisodes(t, season) {
   prefetchMarkers(t, season);
   box.innerHTML = `<div class="md-section-head"><h3>Episodes</h3></div>
     <div class="md-season-line"><b>${seasonName(season)}:</b>${ratingBadge(certOf(t), "sm")}<span class="md-season-src">${srcChip(t, "sm")}</span></div><div class="ep-list"></div>`;
-  box.querySelector(".md-section-head").append(seasonPicker(seasonOrder(t).map((s) => ({ season: s, name: seasonName(s), count: t.episodes.filter((e) => e.season === s).length })), season, (s) => renderEpisodes(t, s)));
+  box.querySelector(".md-section-head").append(seasonPicker(allSeasons(t), season, (s) => renderEpisodes(t, s)));
   const list = box.querySelector(".ep-list");
   eps.forEach((ep) => {
     const p = getProg(ep.videoPath);
@@ -3283,7 +3309,21 @@ function renderEpisodes(t, season) {
     </div>`);
     if (!thumb) needThumb(row.querySelector(".ep-thumb"), t, ep);
     row.onclick = (e) => { if (e.target.closest(".reveal-btn, [data-copy]")) return; playTitle(t, ep); };
+    row.dataset.ep = ep.episode; if (ep.episodeEnd) row.dataset.epEnd = ep.episodeEnd;
     list.append(row);
+  });
+  window.NimbusEpGet?.decorate(t, season, box, { owned: eps });   // missing episodes as "Not downloaded" rows + Get (epget.js)
+}
+// The seasons you have plus every season TMDB knows (so a show's later seasons show up as "Not downloaded"), Specials last.
+function allSeasons(t) {
+  const have = new Map(seasonOrder(t).map((s) => [s, t.episodes.filter((e) => e.season === s).reduce((n, e) => n + 1 + Math.max(0, (e.episodeEnd || e.episode) - e.episode), 0)]));
+  const tm = new Map((t._tmdbSeasons || []).map((x) => [x.season, x]));
+  const all = [...new Set([...have.keys(), ...tm.keys()])].filter((s) => s !== 0 || have.has(0));
+  all.sort((a, b) => (a === 0) - (b === 0) || a - b);
+  return all.map((s) => {
+    const x = tm.get(s), total = x ? (x.episodes || x.episodeCount || 0) : 0;
+    return { season: s, name: x?.name && !/^Season \d+$/.test(x.name) ? x.name : seasonName(s), count: have.get(s) || 0,
+             have: have.get(s) || 0, total: total ? Math.max(total, have.get(s) || 0) : 0 };
   });
 }
 function closeModal(instant) {
@@ -5010,6 +5050,7 @@ function renderManage(app, tab) {
   window.NimbusUpscale?.mountSettings(body);   // Settings → Playback · upscaling: this device only (upscale.js)
   if (CAN_ADMIN) window.NimbusEncode?.mountDefaults(body);   // Settings → Shrinking · languages & subtitles (encode.js)
   if (CAN_MANAGE) window.NimbusVPN?.mountSettings(body, MANAGE_PARAMS.get("section") === "vpn");   // Settings → Downloads · VPN (vpnguard.js)
+  window.NimbusEpGet?.mountSettings(body);   // Settings → Downloads · getting episodes: 3 choices or straight to the confirmation (epget.js)
   window.NimbusAccount?.mountSettings(body);   // first card: Settings → Account · Devices · People (account.js)
   const foot = h(`<p class="set-foot"><button type="button" class="link-btn">Keyboard shortcuts</button> · press <kbd>?</kbd> anywhere · <a class="link-btn" href="/about.html" target="_blank" rel="noopener">About, licences &amp; privacy</a></p>`);
   foot.querySelector("button").onclick = () => showShortcuts();
