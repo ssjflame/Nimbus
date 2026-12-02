@@ -624,6 +624,10 @@
         <div class="acct-invite"><code>${esc(inv.code || "")}</code><button type="button" class="acct-ghost sm" data-a="copy">Copy</button></div>
         <p class="acct-pair-addr">Server address: <b>${esc(location.host)}</b>${inv.expires ? ` · valid until ${esc(new Date(inv.expires > 1e11 ? inv.expires : inv.expires * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}` : ""}</p>
         <div class="acct-dlg-btns"><button type="button" class="acct-primary sm" data-a="done">Done</button></div>`;
+      if (/^(localhost|127\.|\[::1\])/.test(location.host)) api("GET", "/api/remote/status").then((r) => {   // made on the server itself: "127.0.0.1" is no use to the person invited
+        const ip = r.ok && r.j && (r.j.lanIp || (r.j.tailscale && r.j.tailscale.ip)), a = w.querySelector(".acct-pair-addr b");
+        if (ip && a) a.textContent = ip + (location.port ? ":" + location.port : "");
+      });
       w.querySelector('[data-a="copy"]').onclick = (ev) => { try { navigator.clipboard.writeText(inv.code || ""); ev.target.textContent = "Copied"; } catch {} };
       w.querySelector('[data-a="done"]').onclick = () => w.close();
       refreshMounted();
@@ -717,8 +721,9 @@
         box.append(row);
       });
     });
+    const usersBox = el.querySelector(".acct-users");   // found now: Settings moves these cards into its groups, out of `el`
     if (admin) api("GET", "/api/users").then((res) => {
-      const box = el.querySelector(".acct-users");
+      const box = usersBox;
       if (!box) return;
       const list = Array.isArray(res.j) ? res.j : res.j.users || [];
       if (!res.ok) { box.innerHTML = `<p class="acct-empty">Couldn't load people.</p>`; return; }
