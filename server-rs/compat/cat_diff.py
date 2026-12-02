@@ -50,7 +50,8 @@ def start(cmd, cwd, name, port):
     mb = f"http://127.0.0.1:{PORT_MOCK}"
     env = dict(os.environ, PORT=str(port), NIMBUS_DATA_DIR=str(fx / "data"), NIMBUS_CONFIG=str(fx / "config.json"),
                NIMBUS_LIBRARY=str(fx / "library"), NIMBUS_STATIC=str(SERVER_DIR / "static"), NIMBUS_P2P="0", TZ="UTC",
-               TMDB_BASE=mb + "/3", TMDB_IMG=mb + "/t/p/", FANART_BASE=mb + "/fanart/v3")
+               TMDB_BASE=mb + "/3", TMDB_IMG=mb + "/t/p/", FANART_BASE=mb + "/fanart/v3",
+               NIMBUS_NO_WARM="1")
     log = open(fx / "server.log", "w")
     PROCS.append(subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=log, stderr=subprocess.STDOUT))
     wait(f"http://127.0.0.1:{port}/api/status")
