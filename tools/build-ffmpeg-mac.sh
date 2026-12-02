@@ -30,6 +30,7 @@ OUT="$(cd "$OUT" && pwd)"
 need() { command -v "$1" || { echo "missing tool: $1 (brew install $2)" >&2; exit 1; }; }
 need nasm nasm; need meson meson; need ninja ninja; need cmake cmake; need autoreconf autoconf; need pkg-config pkgconf
 command -v glibtoolize || command -v libtoolize || { echo "missing tool: libtool" >&2; exit 1; }
+command -v libtoolize >/dev/null || export LIBTOOLIZE=glibtoolize   # Homebrew names GNU libtoolize "glibtoolize"
 
 PINS_OK=1
 fetch() {   # name url tag lock-sha
@@ -108,6 +109,8 @@ EOF
       --extra-cflags="$CF" --extra-ldflags="$LDFLAGS" && make -s -j"$JOBS" && make install )
 
   echo "== [$arch] x265"
+  # x265 4.1 still asks for two policies' OLD behaviour, which CMake 4 refuses; NEW is what it gets anyway
+  sed -i '' -E 's/cmake_policy\(SET (CMP0025|CMP0054) OLD\)//' "$WORK/src/x265/source/CMakeLists.txt"
   "${CMAKE[@]}" -S "$WORK/src/x265/source" -B "$B/x265" -DENABLE_SHARED=OFF -DENABLE_CLI=OFF -DENABLE_LIBNUMA=OFF
   cmake --build "$B/x265" -j"$JOBS" && cmake --install "$B/x265"
   # x265.pc: static users need the C++ runtime
