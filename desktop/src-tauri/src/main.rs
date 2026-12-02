@@ -686,7 +686,21 @@ fn main() {
                 let h = handle.clone();
                 awake::start(move || h.state::<Shared>().inner.lock().ok().and_then(|inner| local_origin(&inner)));
             }
+            let nav = handle.clone();
             let win = WebviewWindowBuilder::new(app, "main", url)
+                // The window only ever shows the start page, this computer's server or the connected server. A
+                // script, form or redirect trying to take it to any other site is refused (links to other sites go
+                // through the bridge's openExternal into the normal browser). Trailers are iframes from YouTube.
+                .on_navigation(move |u| {
+                    let trusted_now = nav.try_state::<Shared>().and_then(|sh| sh.inner.lock().ok().map(|i| trusted(&i))).unwrap_or_default();
+                    let ok = rules::navigation_allowed(u.as_str(), &trusted_now);
+                    if !ok {
+                        if let Some(sh) = nav.try_state::<Shared>() {
+                            server::log(&sh.data, &format!("navigation refused: {}", rules::origin_of(u.as_str()).unwrap_or_else(|| u.scheme().to_string())));
+                        }
+                    }
+                    ok
+                })
                 .title("Nimbus")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(820.0, 560.0)
