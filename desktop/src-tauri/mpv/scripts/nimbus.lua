@@ -61,7 +61,13 @@ local function variantTracks()
   for _, t in ipairs(mp.get_property_native("track-list") or {}) do
     if t.type == "video" and not t.albumart then out[#out + 1] = t end
   end
-  table.sort(out, function(a, b) return num(a["hls-bitrate"], 0) > num(b["hls-bitrate"], 0) end)
+  -- older mpv (0.34) has no hls-bitrate: fall back to the stream's bitrate, then its height
+  local function rank(t) return num(t["hls-bitrate"], 0) * 1e6 + num(t["demux-bitrate"], 0) + num(t["demux-h"], 0) * 1e3 end
+  table.sort(out, function(a, b)
+    local ra, rb = rank(a), rank(b)
+    if ra == rb then return a.id < b.id end
+    return ra > rb
+  end)
   return out
 end
 

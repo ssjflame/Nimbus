@@ -17,8 +17,13 @@ SHOTS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "shots")
 ok = fail = 0
 
 
+EV = None
+
+
 def check(cond, what):
     global ok, fail
+    if not cond and EV is not None:
+        print("       script messages so far:", EV.msgs)
     if cond:
         ok += 1
         print("  ok  ", what)
@@ -138,6 +143,8 @@ def main():
         cmd = Ipc(sock)
         ev = Events(sock)
         ev.start()
+        global EV
+        EV = ev
         check(ev.wait("ready", 8) is not None, "nimbus.lua says it's ready")
         items = [{"title": "Test", "subtitle": "S1:E1"}, {"title": "Test", "subtitle": "S1:E2"}]
         cmd.cmd("script-message-to", "nimbus", "init", json.dumps({"items": items, "index": 0, "type": "show", "quality": "auto", "uosc": uosc,
@@ -150,7 +157,7 @@ def main():
         tracks = [t for t in (cmd.get("track-list") or []) if t.get("type") == "video"]
         print("  video tracks:", [(t.get("id"), t.get("hls-bitrate"), t.get("demux-h")) for t in tracks])
         check(len(tracks) >= 2, "mpv lists both variants as video tracks")
-        low = min(tracks, key=lambda t: t.get("hls-bitrate") or 0) if tracks else {}
+        low = min(tracks, key=lambda t: ((t.get("hls-bitrate") or 0), (t.get("demux-bitrate") or 0), (t.get("demux-h") or 0))) if tracks else {}
         cmd.cmd("script-message-to", "nimbus", "quality", "480p")
         check(wait_until(lambda: cmd.get("vid") == low.get("id"), 5), "Quality 480p switches the variant (vid %s)" % low.get("id"))
         time.sleep(0.5)
@@ -159,11 +166,6 @@ def main():
         time.sleep(1.5)
         check((cmd.get("time-pos") or 0) > pos_before, "…and keeps playing")
         os.makedirs(SHOTS, exist_ok=True)
-        cmd.cmd("script-message-to", "nimbus", "quality-menu")
-        time.sleep(1.2)
-        cmd.cmd("screenshot-to-file", os.path.join(SHOTS, "desktop_player_menu_linux.png"), "window")
-        if uosc:
-            cmd.cmd("script-message-to", "uosc", "close-menu")
         cmd.cmd("script-message-to", "nimbus", "quality", "original")
         m = ev.wait("load", 5)
         check(m is not None and m[1].get("quality") == "original", "Original file from the ladder asks the app to reload")
@@ -183,14 +185,25 @@ def main():
         cmd.cmd("screenshot-to-file", os.path.join(SHOTS, "desktop_player_next_linux.png"), "window")
         m = ev.wait("ended", 12)
         check(m is not None, "the end of the file is reported (nimbus-ended)")
+        # the Quality menu, for the screenshot (last: an open menu takes the keys)
+        cmd.cmd("loadfile", base + "/film.mkv", "replace")
+        wait_until(lambda: (cmd.get("time-pos") or 0) > 0.5, 10)
+        cmd.cmd("script-message-to", "nimbus", "quality-menu")
+        time.sleep(1.2)
+        cmd.cmd("screenshot-to-file", os.path.join(SHOTS, "desktop_player_menu_linux.png"), "window")
+        print("  script messages left over:", ev.msgs)
         cmd.cmd("quit")
-        mpv.wait(10)
+        try:
+            mpv.wait(10)
+        except subprocess.TimeoutExpired:
+            check(False, "mpv quits when told to")
+            mpv.kill()
         log.close()
         text = open(os.path.join(d, "mpv.log")).read()
         bad = [l for l in text.splitlines() if "nimbus" in l.lower() and ("error" in l.lower() or "stack traceback" in l.lower())]
         check(not bad, "no Lua errors from nimbus.lua")
-        if bad or fail:
-            print(text[-4000:])
+        print("---- mpv log (tail) ----")
+        print(text[-6000:])
     finally:
         os.chdir("/")
         shutil.rmtree(d, ignore_errors=True)
