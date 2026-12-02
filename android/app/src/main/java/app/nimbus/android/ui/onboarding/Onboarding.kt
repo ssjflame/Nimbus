@@ -182,7 +182,19 @@ fun Onboarding(pendingLink: PairLink?, startAt: Int = 0, onLinkUsed: () -> Unit)
             busy = false
         }
     }
-    LaunchedEffect(pendingLink) { if (pendingLink != null) { step = Step.Connect; onLinkUsed(); claim(pendingLink) } }
+    // A link opened from a browser or another app could come from anyone: say where it leads and ask first.
+    var confirmLink by remember { mutableStateOf<PairLink?>(null) }
+    LaunchedEffect(pendingLink) { if (pendingLink != null) { step = Step.Connect; onLinkUsed(); confirmLink = pendingLink } }
+    confirmLink?.let { link ->
+        val where = link.urls.firstOrNull()?.substringAfter("://")?.substringBefore('/') ?: "a server over the internet"
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmLink = null },
+            title = { Text("Connect to this server?") },
+            text = { Text("This link connects your device to $where. Only continue if you asked for it, from someone you know.") },
+            confirmButton = { TextButton(onClick = { confirmLink = null; claim(link) }) { Text("Connect") } },
+            dismissButton = { TextButton(onClick = { confirmLink = null }) { Text("Cancel") } },
+        )
+    }
     BackHandler(step != Step.Welcome) { step = if (step == Step.SignIn) Step.Connect else Step.Welcome; error = null }
 
     if (step == Step.Welcome) {
