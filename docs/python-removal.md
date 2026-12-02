@@ -68,7 +68,7 @@ each exchange (so file comparisons still hold). Re-record with `tools/record-gol
 
 | Recorded and replay-checked against Python (same result as the live reference) | Still need the live oracle |
 |---|---|
-| misc, awake, handoff, img, keyshare, markers, rest, subs | encode and subs_online (sizes and sync offsets measured by ffmpeg; CI uses a moving nightly ffmpeg, so pin it first), play (stream/ffmpeg process checks, 13 MB of media), cat, lib (has its own golden), media, state, sync, titles, and the "same test against either server" scripts that only need Python when run without `NIMBUS_SERVER_BIN` (those need nothing once Python is gone) |
+| misc, awake, handoff, img, keyshare, markers, rest, subs, cat, lib, state, titles | encode and subs_online (sizes and sync offsets measured by ffmpeg; CI uses a moving nightly ffmpeg, so pin it first — `tools/ffmpeg.lock` has no checksums yet), media and play (ffmpeg, stream processes), sync (its random traffic carries wall-clock times, so a recording can't be matched — keep the frozen oracle or give the suite a fake clock), and the "same test against either server" scripts that only need Python when run without `NIMBUS_SERVER_BIN` (those need nothing once Python is gone) |
 
 The recorded suites run in replay against the Rust core in CI now, beside their live run; `tools/python-free.sh`
 keeps only the replay line.
@@ -123,8 +123,10 @@ All must be true on the commit being merged:
 8. **A week on Rust as the default** (stage 2) with no fallback reported: `data/core-fallback.log` empty on Albert's
    Mac, no "Tell us why" issues.
 9. **No Python-only path left in the apps:** ~~old-folder migration works without Python~~ (done); ~~"Use a Nimbus
-   folder" decided~~ (done: runs Rust); Mac build id check uses the Rust build; release workflow fails (not warns)
-   when the Rust core doesn't build.
+   folder" decided~~ (done: runs Rust); ~~Mac build id check uses the Rust build~~ (done: `nimbus-server --build-id`,
+   a hash of its sources); ~~release workflow fails when the Rust core doesn't build~~ (done for Rust-default
+   releases, including a missing Intel slice); ~~Python launch code marked for removal~~ (done: `python-fallback`
+   blocks, removed by `tools/python-free.sh` step 8, which also stops building `nimbus-p2p-gateway`).
 10. **Platforms:** Mac (universal), Windows, Linux `.deb` + AppImage all start the Rust core on a machine with no
     Python; Android unaffected.
 11. **One release ships with Rust default + Python fallback first** (v0.3.0), and the python-free build is the one

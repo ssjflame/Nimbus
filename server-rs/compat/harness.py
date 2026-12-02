@@ -47,6 +47,7 @@ def make_app(name, mock_port, subs_base=None, extra_cfg=None, fresh=True):
     (app / "config.json").write_text(json.dumps(cfg))
     env = {"TMDB_BASE": mb + "/3", "TMDB_IMG": mb + "/t/p/", "FANART_BASE": mb + "/fanart/v3"}
     return app, env
+REFERENCE = False   # diff suites set this while starting their Python side (see oracle.py)
 def start_server(app, env, port, library=None, extra_env=None):
     e = dict(os.environ, PORT=str(port), NIMBUS_LIBRARY=str(library or (ENV / "library")), **env)
     e.pop("NIMBUS_P2P", None); e.update(extra_env or {})
@@ -55,6 +56,9 @@ def start_server(app, env, port, library=None, extra_env=None):
         e.setdefault("NIMBUS_P2P", "0")              # iroh off unless a test asks for it (it talks to relay servers)
         e["NIMBUS_STATIC"] = str(app / "static")
         cmd = [str(Path(BIN).resolve())]
+    elif REFERENCE:
+        import oracle   # the reference side of a diff suite: the Python server or its recorded answers
+        cmd = oracle.py_cmd(app / "server.py", PY)
     else:
         cmd = [PY, "server.py", "--no-browser"]
     if os.environ.get("QA_LAN"):   # tests that reach the server from another address on this machine

@@ -31,7 +31,8 @@ _ID_HEADERS = ("authorization", "cookie", "x-nimbus-device", "x-forwarded-for", 
 
 
 def _suite():
-    return Path(sys.argv[0]).stem or "suite"
+    # a suite run several times with different arguments (sync_diff's seeds) names each recording itself
+    return os.environ.get("NIMBUS_ORACLE_SUITE") or Path(sys.argv[0]).stem or "suite"
 
 
 def golden_path(suite, n):
