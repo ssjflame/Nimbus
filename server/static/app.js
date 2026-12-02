@@ -119,12 +119,38 @@ const ON_HOST = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 let SUBCFG = { os: false, subdl: false, langs: ["en"], auto: false, single: true };
 /* boot's first calls, sent together before the sign-in check (see boot) */
 const EARLY = {};
+let DATA_GEN = 0;   // goes up when the library, the profile or its watch state changes (see PAGEKEEP)
 const earlyGet = (u) => fetch(u, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+/* The last library answer is kept on this device (IndexedDB, per server + sign-in + profile) so a reload paints Home at
+   once from it while the fresh copy loads; when the fresh one differs the page is redrawn in place. The server still
+   decides what anyone may see or do: the kept copy only fills the screen for a moment. */
+const LIBKEEP = (() => {
+  let dbp = null;
+  const db = () => dbp || (dbp = new Promise((res) => {
+    try { const r = indexedDB.open("nimbus-cache", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => res(null); }
+    catch { res(null); }
+  }));
+  const key = () => {
+    let tok = ""; try { tok = localStorage.getItem("nimbus.token") || ""; } catch {}
+    let hsh = 0; for (let i = 0; i < tok.length; i++) hsh = (hsh * 31 + tok.charCodeAt(i)) | 0;
+    return "lib:" + location.host + ":" + (tok ? hsh.toString(36) : "here") + ":" + (store.get("profile", "") || "");
+  };
+  const op = async (mode, fn) => { const d = await db(); if (!d) return null; return new Promise((res) => {
+    try { const tx = d.transaction("kv", mode); const rq = fn(tx.objectStore("kv")); tx.oncomplete = () => res(rq.result ?? null); tx.onerror = tx.onabort = () => res(null); }
+    catch { res(null); } }); };
+  return {
+    async get() { const k = key(); const v = await Promise.race([op("readonly", (st) => st.get(k)), new Promise((r) => setTimeout(() => r(null), 250))]);
+      return v && v.v === APP_VERSION && Date.now() - v.at < 3 * 86400e3 && v.j && Array.isArray(v.j.titles) ? v : null; },
+    put(j, sig) { const k = key(); op("readwrite", (st) => st.put({ v: APP_VERSION, at: Date.now(), sig, j }, k)); },
+  };
+})();
+const libSig = (j) => { try { return JSON.stringify(j.titles).length + ":" + (j.titles || []).length + ":" + (j.canManage ? 1 : 0) + (j.canAdmin ? 1 : 0) + (j.canDelete ? 1 : 0); } catch { return ""; } };
 async function loadSubsConfig() { try { SUBCFG = await (await fetch("/api/subs/config", { cache: "no-store" })).json(); } catch {} }
 let pending = {};
 let pendingTimer = null;
 function queueState(patch) {
   if (!PROFILE) return;
+  DATA_GEN++;
   if (patch.progress) pending.progress = { ...(pending.progress || {}), ...patch.progress };
   for (const k of ["mylist", "likes", "plays"]) if (k in patch) pending[k] = patch[k];
   if (patch.prefs) pending.prefs = { ...(pending.prefs || {}), ...patch.prefs };
@@ -297,9 +323,38 @@ let TRAILER_MUTED = true;
 const muted = () => TRAILER_MUTED;
 
 async function loadLibrary() {
-  const pre = EARLY.lib ? await EARLY.lib : null;   // boot's early copy, used once
-  EARLY.lib = null;
-  const j = pre && Array.isArray(pre.titles) ? pre : await (await fetch("/api/library", { cache: "no-store" })).json();
+  const early = EARLY.lib; EARLY.lib = null;   // boot's early copy, used once
+  const kept = EARLY.libKept ? await EARLY.libKept : null; EARLY.libKept = null;
+  const fetchFresh = () => fetch("/api/library", { cache: "no-store" }).then((r) => r.json());
+  const live = early ? early.then((pre) => (pre && Array.isArray(pre.titles) ? pre : fetchFresh())) : fetchFresh();
+  if (kept) {   // paint from the kept copy if the server doesn't answer in a moment; swap in the fresh one when it lands
+    const first = await Promise.race([live.catch(() => null), new Promise((res) => setTimeout(() => res("slow"), 120))]);
+    if (first === "slow") {
+      applyLibrary(kept.j);
+      live.then((j) => {
+        if (!j || !Array.isArray(j.titles)) return;
+        const sig = libSig(j);
+        LIBKEEP.put(j, sig);
+        if (sig === kept.sig && JSON.stringify(j.titles) === JSON.stringify(kept.j.titles)) return;
+        applyLibrary(j);
+        redrawWhenIdle();
+      }).catch(() => {});
+      return;
+    }
+    if (first && Array.isArray(first.titles)) { LIBKEEP.put(first, libSig(first)); return applyLibrary(first); }
+  }
+  const j = await live;
+  if (j && Array.isArray(j.titles)) LIBKEEP.put(j, libSig(j));
+  applyLibrary(j || {});
+}
+/* redraw the current page with fresher data, keeping the scroll position; waits while a window or the player is open */
+function redrawWhenIdle() {
+  const busy = () => $("#player").classList.contains("open") || $("#modalWrap").classList.contains("open") || document.body.classList.contains("gated") || !PROFILE;
+  const go = async () => { if (busy()) return setTimeout(go, 1500); const y = scrollY; renderedHash = null; await renderPage(location.hash || "#/"); scrollTo(0, y); };
+  setTimeout(go, 50);
+}
+function applyLibrary(j) {
+  DATA_GEN++;
   LIB = j.titles || [];
   rebuildVersions();
   if (PROFILE) { try { sweepFinished(); shareVersionProgress(); } catch {} }
@@ -2795,6 +2850,12 @@ async function route(force) {
   await renderPage(location.hash || "#/");
 }
 const SCROLL = {};
+/* Back / Forward to a page you just left puts the same page back (kept off-screen, nothing rebuilt) when nothing it
+   shows has changed since: DATA_GEN goes up whenever the library, the profile or its watch state changes. */
+let NAV_POP_AT = 0;
+addEventListener("popstate", () => { NAV_POP_AT = performance.now(); }, true);
+const PAGEKEEP = new Map();
+const keepable = (hash) => /^(#?\/?$|#\/(shows|movies|new|mylist|browse|person)(\b|[/?]))/.test(hash || "");
 function restoreScroll(y) {
   const t0 = performance.now();
   const tick = () => {
@@ -2816,7 +2877,12 @@ async function renderPage(hash) {
   hidePreview(true);
   stopPreviews();
   $$(".hero").forEach((x) => clearTimeout(x._heroTimer));
-  app.innerHTML = "";
+  if (prev && !sameAsBefore && keepable(prev) && app.firstChild) {   // keep the page you're leaving for a quick Back
+    const frag = document.createDocumentFragment();
+    while (app.firstChild) frag.append(app.firstChild);
+    PAGEKEEP.delete(prev); PAGEKEEP.set(prev, { frag, y, gen: DATA_GEN, at: Date.now() });
+    while (PAGEKEEP.size > 4) PAGEKEEP.delete(PAGEKEEP.keys().next().value);
+  } else app.innerHTML = "";
   renderedHash = hash;
   const { parts, params } = parseHash();
   const pageName = parts[0] || "home";
@@ -2827,6 +2893,17 @@ async function renderPage(hash) {
   const bdm = $("#browseDd .bd-menu");
   if (bdm) bdm.querySelectorAll("a").forEach((a) => a.classList.toggle("active", a.dataset.route === pageName));
   if (pageName !== "search") { $("#searchInput").value = ""; if (document.activeElement !== $("#searchInput")) $("#search").classList.remove("open"); }
+  const kept = PAGEKEEP.get(hash);
+  if (kept) PAGEKEEP.delete(hash);
+  if (kept && !sameAsBefore && performance.now() - NAV_POP_AT < 1500 && kept.gen === DATA_GEN && Date.now() - kept.at < 10 * 60e3) {
+    app.append(kept.frag);
+    restoreScroll(kept.y);
+    $$("#app .hero").forEach((x) => { if (x._begin) x._heroTimer = setTimeout(x._begin, 700); });
+    if (reopen) setTimeout(() => openModal(reopen.t, false, reopen.scroll), 30);
+    app.classList.remove("page-in");
+    onScroll();
+    return;
+  }
   switch (pageName) {
     case "shows": renderBrowse(app, "show"); break;
     case "movies": renderBrowse(app, "movie"); break;
@@ -6107,11 +6184,13 @@ async function selectProfile(p, quiet) {
   if (!quiet) SFX.select();
   flushState();
   PROFILE = p;
+  DATA_GEN++; PAGEKEEP.clear();
   store.set("profile", p.id);
   try {
     const pre = BOOT_STATE && BOOT_STATE.id === p.id ? BOOT_STATE.req : null;   // boot fetched it during the intro
     BOOT_STATE = null;
-    STATE = await (pre || fetch("/api/state?p=" + encodeURIComponent(p.id), { cache: "no-store" }).then((r) => r.json()));
+    const early = pre ? await pre.catch(() => null) : null;   // an early answer that was refused (sign-in) is asked again
+    STATE = early && typeof early === "object" && !early.error ? early : await fetch("/api/state?p=" + encodeURIComponent(p.id), { cache: "no-store" }).then((r) => r.json());
   }
   catch { STATE = { progress: {}, mylist: [], likes: {}, plays: {}, prefs: {} }; }
   STATE.prefs = STATE.prefs || {};
@@ -6268,6 +6347,12 @@ addEventListener("popstate", () => PROFILE && route());
   if (signedHere || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || (window.NimbusApp && window.NimbusApp.native)) {
     EARLY.lib = earlyGet("/api/library");
     EARLY.profiles = earlyGet("/api/profiles");
+    if (store.get("profile", null)) {
+      EARLY.libKept = LIBKEEP.get().catch(() => null);
+      const sp = store.get("profile", null);   // the saved profile's watch state, in flight with the library (not after it)
+      BOOT_STATE = { id: sp, req: fetch("/api/state?p=" + encodeURIComponent(sp), { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)) };
+      BOOT_STATE.req.catch(() => {});
+    }
     if (store.get("profile", null) && /^#?\/?$/.test(location.hash || "")) EARLY.home = earlyGet("/api/catalog/rows?page=home");
   }
   if (window.NimbusAccount) { try { await window.NimbusAccount.gate(); } catch (e) { console.warn("account gate", e); } }   // first-run welcome / sign-in (account.js)
@@ -6280,8 +6365,10 @@ addEventListener("popstate", () => PROFILE && route());
   if (p) {   // same for the saved profile's state, the Shows / Movies rows and the hero list: all in flight during the intro
     const pg = { "#/shows": "shows", "#/movies": "movies" }[(location.hash || "").split("?")[0]];
     if (pg) loadCatalog(pg).catch(() => {});
-    BOOT_STATE = { id: p.id, req: fetch("/api/state?p=" + encodeURIComponent(p.id), { cache: "no-store" }).then((r) => r.json()) };
-    BOOT_STATE.req.catch(() => {});
+    if (!BOOT_STATE || BOOT_STATE.id !== p.id) {
+      BOOT_STATE = { id: p.id, req: fetch("/api/state?p=" + encodeURIComponent(p.id), { cache: "no-store" }).then((r) => r.json()) };
+      BOOT_STATE.req.catch(() => {});
+    }
     try { if (/^#?\/?$|^#\/(shows|movies)/.test(location.hash || "")) heroPopFetch(pg || "home"); } catch {}
   }
   // a saved profile's page is drawn underneath the last moments of the intro (data was fetched during it), so it's
