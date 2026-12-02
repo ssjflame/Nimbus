@@ -228,14 +228,15 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
             }
             if (s.standalone) Group("Library") {
                 Item(Icons.Outlined.Devices, "Library on this device", if (app.local.scanning) "Scanning…" else "${app.local.titles.size} titles") { page = "library" }
-                Hairline(); Item(Icons.Outlined.CloudUpload, "Storage", "Copy or move to Google Drive, an SD card, a USB drive or another app") { page = "storage" }
+                if (!LocalTv.current) { Hairline(); Item(Icons.Outlined.CloudUpload, "Storage", "Copy or move to Google Drive, an SD card, a USB drive or another app") { page = "storage" } }
             } else {
                 val lp = rememberLibPerms()
                 val libRow = lp != null && (lp.editLibrary || lp.upload || lp.convert || lp.delete)
-                if (libRow || admin) Group("Library") {
+                val storageRow = admin && !LocalTv.current       // TV: copying is started from a phone or computer
+                if (libRow || storageRow) Group("Library") {
                     if (libRow) Item(Icons.Outlined.Devices, "Manage the library", "Unmatched files, uploads, shrinking, deleting") { page = "managelib" }
-                    if (libRow && admin) Hairline()
-                    if (admin) Item(Icons.Outlined.CloudUpload, "Storage", "Copy or move films to Google Drive, other clouds and drives") { page = "storage" }
+                    if (libRow && storageRow) Hairline()
+                    if (storageRow) Item(Icons.Outlined.CloudUpload, "Storage", "Copy or move films to Google Drive, other clouds and drives") { page = "storage" }
                 }
                 Group("People & devices") {
                     Item(Icons.Outlined.Devices, "Devices") { page = "devices" }
