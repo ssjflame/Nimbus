@@ -91,7 +91,8 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     var askDownload by remember(t0.id) { mutableStateOf<List<DownloadItem>?>(null) }   // always confirmed first: what, how big, how much room
     var canFind by remember(t0.id) { mutableStateOf(false) }                             // the server says who may search Prowlarr
     var find by remember(t0.id) { mutableStateOf(false) }
-    var complete by remember(t0.id) { mutableStateOf(false) }                           // "Complete this series" (Rust core)
+    var complete by remember(t0.id) { mutableStateOf(false) }
+    var moreMenu by remember(t0.id) { mutableStateOf(false) }                           // "Complete this series" (Rust core)
     var manage by remember(t0.id) { mutableStateOf(false) }                            // Manage: fix match, edit, episodes, shrink, delete (LibraryManage.kt)
     var copying by remember(t0.id) { mutableStateOf(false) }                           // Copy or move to Google Drive / a drive (ui/storage/CloudStorage.kt)
     val libPerms = rememberLibPerms()
@@ -231,8 +232,16 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 }
                 if (versions.size > 1) IconAction(Icons.Outlined.Devices, "Play from") { playFrom = "play" }
                 if (t0.id.startsWith("linked:") || t.id.startsWith("linked:")) IconAction(Icons.Outlined.VisibilityOff, "Hide") { hideAsk = true }      // a title from a linked device: hide it from my library
-                if (canFind) IconAction(Icons.Filled.Search, "Find") { find = true }
-                if (canFind && t.isShow) IconAction(Icons.Outlined.Layers, "Complete") { complete = true }
+                // films: search releases directly; shows: "Complete the series" lives in the missing-episodes banner and the
+                // manual finder sits behind ⋯ (power users)
+                if (canFind && !t.isShow) IconAction(Icons.Filled.Search, "Find") { find = true }
+                if (canFind && t.isShow) Box {
+                    IconAction(Icons.Filled.MoreHoriz, "More") { moreMenu = true }
+                    DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                        DropdownMenuItem(text = { Text("Complete the series") }, leadingIcon = { Icon(Icons.Outlined.FileDownload, null) }, onClick = { moreMenu = false; complete = true })
+                        DropdownMenuItem(text = { Text("Search releases manually…") }, leadingIcon = { Icon(Icons.Filled.Search, null) }, onClick = { moreMenu = false; find = true })
+                    }
+                }
                 if (libPerms?.let { it.editLibrary || it.convert || it.delete } == true && !LocalTv.current && t.videoFiles().isNotEmpty() && !t.id.startsWith("linked:")) IconAction(Icons.Outlined.Tune, "Manage") { manage = true }
                 if (canUseStorage(app.session.current.standalone, app.session.current.role) && !LocalTv.current && t.videoFiles().isNotEmpty() && !t.id.startsWith("linked:"))
                     IconAction(Icons.Outlined.CloudUpload, "Copy or move") { copying = true }
@@ -263,13 +272,31 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 if (t.genres.isNotEmpty()) Text(t.genres.take(4).joinToString(" · "), color = Nimbus.Faint, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
 
-            // new / missing episodes (only for shows you own; the server works it out)
+            // new / missing episodes (only for shows you own; the server works it out): one button that fills every gap
             val newCount = missing?.get("new").arr().size.takeIf { it > 0 } ?: missing?.get("newCount").int() ?: 0
-            if (newCount > 0) {
+            val missCount = missing?.get("missingCount").int() ?: newCount
+            if (missCount > 0) {
                 Spacer(Modifier.height(14.dp))
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Nimbus.Surface).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).background(Nimbus.Accent, CircleShape)); Spacer(Modifier.width(10.dp))
-                    Text("$newCount new episode${if (newCount == 1) "" else "s"} out that aren't on your server yet", color = Nimbus.Text, fontSize = 13.sp)
+                val head = if (newCount > 0) "$newCount new episode${if (newCount == 1) "" else "s"} available" else "$missCount missing episode${if (missCount == 1) "" else "s"}"
+                val sub = listOfNotNull(missing?.s("label")?.takeIf { it.isNotBlank() }, if (newCount > 0 && missCount > newCount) "${missCount - newCount} more missing" else null).joinToString(" · ")
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Nimbus.Surface).padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(34.dp).background(Nimbus.Accent.copy(alpha = 0.18f), CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.FileDownload, null, Modifier.size(18.dp), tint = Nimbus.Accent)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(head, color = Nimbus.Text, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (sub.isNotBlank()) Text(sub, color = Nimbus.Faint, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (canFind) {
+                        Spacer(Modifier.height(10.dp))
+                        Button(onClick = { complete = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp), shape = RoundedCornerShape(50)) {
+                            Icon(Icons.Outlined.FileDownload, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
+                            Text(if (missCount > 1) "Complete the series" else "Get it", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
 

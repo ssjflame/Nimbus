@@ -819,7 +819,7 @@ fun ProwlarrScreen(t: Title, owned: Boolean, onRequested: (String) -> Unit = {},
                 if (!isMagnet(magnet)) { ui.toast = "This release has no magnet link."; return }
                 try {
                     ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(magnet)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    ui.picking = null; ui.toast = "Sent to your torrent app"
+                    ui.picking = null; ui.toast = "Download started"
                 } catch (e: ActivityNotFoundException) { ui.toast = "No torrent app on this phone can open it." } catch (e: Exception) { ui.toast = "Couldn't open it on this phone." }
             }
             override fun openVpnSettings() {
