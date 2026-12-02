@@ -27,7 +27,7 @@ run "$PY" test_csp.py   # the web app needs no inline script, so its Content-Sec
 run "$PY" test_redteam.py   # hostile member: IDOR, escalation, traversal, floods, 10,000 random requests
 run "$PY" test_robustness.py   # corrupt / truncated state, no ffmpeg, unplugged drives, read-only data: starts, answers, never reopens setup
 run "$PY" test_upgrade.py   # data from every release since v0.1.4 (git archive) still works here; needs the tags
-C=../../server-rs/compat
+C=../..
 if [ -d "$C" ]; then   # HTTP suites shared with the Rust port; without NIMBUS_SERVER_BIN they drive this Python server
   for t in acct_tests.py sync_http.py sec_tests.py sec_audit_test.py req_test.py parental_http.py av_test.py ${WITH_FFMPEG:+stream_test.py}; do
     [ -f "$C/$t" ] || continue

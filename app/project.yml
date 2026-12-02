@@ -61,16 +61,13 @@ targets:
           set -euo pipefail
           SRC="${PROJECT_DIR}/../server"
           DST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/server"
-          if [ ! -f "$SRC/server.py" ]; then
+          if [ ! -f "$SRC/static/index.html" ]; then
             echo "warning: ../server/server.py not found — Nimbus.app will need an external Nimbus folder"
             exit 0
           fi
           rm -rf "$DST"
           mkdir -p "$DST"
           # every top-level Python module (server.py imports filters, backup, intros, subsync…)
-          for f in "$SRC"/*.py; do
-            cp "$f" "$DST/"
-          done
           cp -R "$SRC/static" "$DST/static"
           find "$DST" \( -name "__pycache__" -o -name ".DS_Store" \) -prune -exec rm -rf {} +
           echo "Bundled Nimbus server into $DST"

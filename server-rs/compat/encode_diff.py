@@ -8,7 +8,7 @@ import oracle   # the 'py' side: the Python server, or its recorded answers (NIM
 from pathlib import Path
 Q = Path(__file__).resolve().parent
 W = Q / "env" / "encodediff"
-SRV = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Q.parent.parent / "server")))
+SRV = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Q / "oracle")))
 BIN = os.environ.get("NIMBUS_SERVER_BIN", "")
 PY = os.environ.get("QA_PY", sys.executable)
 FF = shutil.which("ffmpeg")

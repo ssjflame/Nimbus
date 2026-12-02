@@ -12,7 +12,7 @@ import io, json, os, shutil, signal, socket, subprocess, sys, tarfile, tempfile,
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parent.parent
+REPO = HERE.parents[3]   # tests -> oracle -> compat -> server-rs -> the repo
 SRV = Path(os.environ.get("NIMBUS_SRC", HERE.parent))
 PY = os.environ.get("QA_PY", sys.executable)
 RUST = os.environ.get("NIMBUS_SERVER_BIN")

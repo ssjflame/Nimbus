@@ -9,7 +9,7 @@ import json, os, re, shutil, subprocess, sys, time, urllib.request, urllib.error
 from pathlib import Path
 Q = Path(__file__).resolve().parent
 BIN = os.environ.get("NIMBUS_SERVER_BIN", "")
-SRV = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Q.parent.parent / "server")))
+SRV = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Q / "oracle")))
 
 
 def server_cmd():

@@ -7,7 +7,7 @@ from pathlib import Path
 Q = Path(__file__).resolve().parent
 W = Q / "env" / "bars"
 BIN = os.environ.get("NIMBUS_SERVER_BIN", "")
-SRV = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Q.parent.parent / "server")))
+SRV = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Q / "oracle")))
 def server_cmd():
     return [str(Path(BIN).resolve())] if BIN else [os.environ.get("QA_PY", sys.executable), str(SRV / "server.py"), "--no-browser"]
 _k = socket.socket(); _k.bind(("127.0.0.1", 0)); PORT = _k.getsockname()[1]; _k.close()

@@ -6,7 +6,7 @@ So "RPR" checks a Rust home server linked to a Python peer, both ways. Only touc
 import json, os, random, shutil, subprocess, sys, time, urllib.request, urllib.error
 from pathlib import Path
 Q = Path(__file__).resolve().parent
-SERVER = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Q.parent.parent.parent / "server")))
+SERVER = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Q.parent / "oracle")))
 BIN = os.environ.get("NIMBUS_SERVER_BIN", "")
 PY = os.environ.get("QA_PY", sys.executable)
 KINDS = dict(zip("ABC", (os.environ.get("NIMBUS_LINK_KINDS") or ("RRR" if BIN else "PPP")).upper()))

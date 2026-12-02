@@ -10,7 +10,7 @@ import oracle   # the 'py' side: the Python server, or its recorded answers (NIM
 
 Q = Path(__file__).resolve().parent
 ENV = Q / "env" / "statediff"
-SERVER_DIR = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Q.parent.parent / "server")))
+SERVER_DIR = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Q / "oracle")))
 BIN = os.environ.get("NIMBUS_SERVER_BIN", "")
 PY = os.environ.get("QA_PY", sys.executable)
 PORT = int(os.environ.get("STATEDIFF_PORT", "8795"))

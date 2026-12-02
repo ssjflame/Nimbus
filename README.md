@@ -51,7 +51,7 @@ says it's missing.
 
 ```
 git clone https://github.com/ssjflame/Nimbus.git
-cd Nimbus/server && python3 server.py        # Python 3.9+, standard library only
+cd Nimbus/server-rs && cargo run --release   # the web app is served from ../server/static
 ```
 
 Open <http://localhost:8080>. See [`server/README.md`](server/README.md) for options, and
@@ -62,7 +62,7 @@ source), which are never committed.
 
 ## Project
 
-- [`server/`](server/) Python server and web app · [`server-rs/`](server-rs/) Rust server ([parity](server-rs/COMPAT.md))
+- [`server-rs/`](server-rs/) the server (Rust) · [`server/static`](server/static) the web app
 - [`app/`](app/) Mac app · [`android/`](android/) Android app · [`desktop/`](desktop/) Windows and Linux app
 - [`PRIVACY.md`](PRIVACY.md) what leaves your devices · [`SECURITY.md`](SECURITY.md) reporting vulnerabilities
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) open-source components and credits

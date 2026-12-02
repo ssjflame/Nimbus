@@ -13,7 +13,7 @@ import os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RS = os.path.dirname(HERE)
-PY = os.path.join(os.path.dirname(RS), "server")
+PY = os.path.join(HERE, "oracle")
 LIT = re.compile(r'"(/(?:api|media|subs|img|linked)(?:/[A-Za-z0-9_.{}<>-]*)*)"')
 
 OWNERS = [   # prefix, owner

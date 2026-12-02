@@ -63,16 +63,3 @@ enum NimbusFolder {
     }
 }
 
-// >>> python-fallback
-/// Finds a working Python 3.8+ (Homebrew first, then Apple's).
-enum PythonLocator {
-    static func find() -> String? {
-        let candidates = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"]
-        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
-            let r = Shell.run(path, ["-c", "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)"], timeout: 15)
-            if r.ok { return path }
-        }
-        return nil
-    }
-}
-// <<< python-fallback

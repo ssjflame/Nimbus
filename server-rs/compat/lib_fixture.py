@@ -181,7 +181,7 @@ def normalise(lib, root):
 def python_scan(dest):
     """The Python scanner's own answer for the tree at dest (no HTTP, no TMDB art)."""
     os.environ.update(NIMBUS_DATA_DIR=str(dest / "data"), NIMBUS_CONFIG=str(dest / "config.json"), NIMBUS_LIBRARY=str(dest / "library"))
-    sys.path.insert(0, str(HERE.parent.parent / "server"))
+    sys.path.insert(0, str(HERE / "oracle"))
     sys.argv = sys.argv[:1]
     import server
     server.FFMPEG = "ffmpeg"          # thumbnails "available", so /api/thumb urls are part of the comparison

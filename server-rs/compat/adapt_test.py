@@ -6,7 +6,7 @@ import json, os, shutil, struct, subprocess, sys, time, urllib.request, urllib.e
 from pathlib import Path
 Q = Path(__file__).resolve().parent
 BIN = os.environ.get("NIMBUS_SERVER_BIN", "")
-SRV = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Path(__file__).resolve().parent.parent.parent / "server")))
+SRV = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Path(__file__).resolve().parent / "oracle")))
 def server_cmd():
     """The Rust binary when NIMBUS_SERVER_BIN is set, else the Python server."""
     return [str(Path(BIN).resolve())] if BIN else [os.environ.get("QA_PY", sys.executable), str(SRV / "server.py"), "--no-browser"]

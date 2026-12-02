@@ -14,7 +14,7 @@ from pathlib import Path
 Q = Path(__file__).resolve().parent
 W = Q / "env" / "hdr"
 BIN = os.environ.get("NIMBUS_SERVER_BIN", "")
-SRV = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Q.parent.parent / "server")))
+SRV = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Q / "oracle")))
 FF, FP = shutil.which("ffmpeg"), shutil.which("ffprobe")
 if not FF or not FP:
     print("needs ffmpeg + ffprobe on PATH"); sys.exit(2)

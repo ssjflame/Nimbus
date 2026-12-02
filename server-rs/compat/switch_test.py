@@ -7,7 +7,7 @@ import json, os, re, shutil, socket, subprocess, sys, time, urllib.request, urll
 from pathlib import Path
 Q = Path(__file__).resolve().parent
 W = Q / "env" / "switch"
-SRV = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Q.parent.parent / "server")))
+SRV = Path(os.environ.get("NIMBUS_SERVER_DIR", str(Q / "oracle")))
 BIN = os.environ.get("NIMBUS_SERVER_BIN", "")
 PY = os.environ.get("QA_PY", sys.executable)
 if not BIN:
