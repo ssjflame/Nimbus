@@ -248,6 +248,8 @@
           <button type="button" class="small-btn ghost th-reset">Reset to default</button>
         </div>
       </details>`;
+    // "Transparent" (glass.js): a setting of this device, shown under the colour preview
+    try { if (window.NimbusGlass) wrap.querySelector(".th-preview").after(window.NimbusGlass.controls()); } catch (e) { /* ignore */ }
     const set = (patch) => { save(Object.assign({}, current, patch, { overrides: Object.assign({}, current.overrides, patch.overrides || {}) })); refresh(); };
     const refresh = () => {
       wrap.querySelectorAll(".th-sw").forEach((b) => b.classList.toggle("on", b.dataset.preset === current.preset));
