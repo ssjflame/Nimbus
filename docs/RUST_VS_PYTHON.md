@@ -9,7 +9,7 @@ percentile in brackets. "Python (v0.2.4)" is the last Python-default release; "P
   46842214376, after the rust-perf4 round); the honest list below uses those where noted.
 - macOS 15 (3 CPUs, Apple Silicon): run 46816900140 at `bac1cd3` — browser. The macOS server-API job was still running
   when this was written; re-run the workflow (`only=macos-api`) to add it.
-- Albert's Mac, real library: the build loop's read-only shadow run (`tools/shadow_diff.py`).
+- The owner's Mac, real library: the build loop's read-only shadow run (`tools/shadow_diff.py`).
 
 Re-run any time: Actions → Bench compare → Run workflow (inputs: Python tag, sizes, rounds, `only`).
 
@@ -48,7 +48,7 @@ limit. It also uses less memory at rest (21 vs 59 MB idle; 417 MB vs 1.6 GB afte
 | Behaviour parity | Reference | 183/183 routes written and verified by CI compat suites, red team (10,000 random member requests) passing |
 | Start-up reliability | 230 ms + import time; old helper processes could linger after updates | 6 ms; stale-server replacement covers both cores |
 
-## Albert's Mac, real library (read-only shadow run)
+## The owner's Mac, real library (read-only shadow run)
 
 | Run | Matching | Total p50, all checks |
 |---|---|---|
