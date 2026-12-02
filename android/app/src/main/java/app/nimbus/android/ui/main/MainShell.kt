@@ -127,6 +127,7 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
     var tab by rememberSaveable { mutableStateOf(startTab) }
     var stack by rememberSaveable { mutableStateOf(listOf<String>()) }     // details opened from details keep a back stack
     val data = remember(session.profileId) { BrowseData() }
+    UpdatePrompt()   // a newer Nimbus on GitHub Releases: asks once (at most one check a day)
 
     // reloads when the app moves to another address of the server (home Wi-Fi ↔ mobile data ↔ the tunnel) too, so a
     // screen that couldn't load a moment ago fills in by itself

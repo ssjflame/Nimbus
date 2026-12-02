@@ -5,7 +5,10 @@ enum Shell {
     /// Extra places Homebrew / rclone / ffmpeg live — apps launched from Finder don't get the Terminal PATH.
     static let extraPaths: [String] = {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "\(home)/bin", "\(home)/.local/bin"]
+        // an ffmpeg/ffprobe shipped inside the app (Contents/Resources/ffmpeg) wins, so a fresh Mac converts with no Homebrew
+        let bundled = Bundle.main.resourcePath.map { ($0 as NSString).appendingPathComponent("ffmpeg") }
+        let shipped = bundled.flatMap { FileManager.default.isExecutableFile(atPath: ($0 as NSString).appendingPathComponent("ffmpeg")) ? [$0] : nil } ?? []
+        return shipped + ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "\(home)/bin", "\(home)/.local/bin"]
     }()
 
     static var environment: [String: String] {
