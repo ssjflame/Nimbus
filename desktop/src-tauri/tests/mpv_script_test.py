@@ -134,7 +134,8 @@ def main():
         sock = os.path.join(d, "mpv.sock")
         uosc = os.path.isfile(os.path.join(CONF, "scripts", "uosc", "main.lua"))
         args = ["mpv", f"--input-ipc-server={sock}", f"--config-dir={CONF}", "--config=yes", "--idle=yes", "--keep-open=no",
-                "--no-terminal", "--vo=x11", "--hwdec=no", "--ao=null", "--geometry=1280x720+0+0", "--msg-level=all=warn,nimbus=info"]
+                "--no-terminal", "--vo=x11", "--hwdec=no", "--ao=null", "--geometry=1280x720+0+0",
+                f"--log-file={os.path.join(d, 'mpv-full.log')}"]
         if not uosc:
             args.append("--osc=yes")
         log = open(os.path.join(d, "mpv.log"), "w")
@@ -199,11 +200,12 @@ def main():
             check(False, "mpv quits when told to")
             mpv.kill()
         log.close()
-        text = open(os.path.join(d, "mpv.log")).read()
+        text = open(os.path.join(d, "mpv-full.log"), errors="replace").read()
         bad = [l for l in text.splitlines() if "nimbus" in l.lower() and ("error" in l.lower() or "stack traceback" in l.lower())]
         check(not bad, "no Lua errors from nimbus.lua")
-        print("---- mpv log (tail) ----")
-        print(text[-6000:])
+        print("---- mpv log (script, warnings, errors) ----")
+        keep = [l for l in text.splitlines() if "[nimbus]" in l or "[uosc]" in l or "[ipc" in l or " e]" in l.lower() or "[e]" in l.lower() or " w]" in l.lower()]
+        print("\n".join(keep[-150:]))
     finally:
         os.chdir("/")
         shutil.rmtree(d, ignore_errors=True)
