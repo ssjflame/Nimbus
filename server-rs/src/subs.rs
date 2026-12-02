@@ -74,6 +74,10 @@ fn set_offset(c: &crate::routes::Ctx, body: &Value) -> Result<Resp, String> {
         return Err("Bad offset".into());
     }
     let off = round2(off).min(600.0).max(-600.0);
+    if !c.can_manage {
+        // the saved timing is shared by everyone: a guest's nudge stays on their own player
+        return Ok(Resp::json(&json!({"ok": true, "offset": off, "saved": false}), 200));
+    }
     let _g = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let file = c.app.data.join("sub_offsets.json");
     let mut offs = obj(&file);
@@ -1141,6 +1145,9 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
     }
     if c.path == "/api/subs/config" && !c.settings_ok() {
         return Some(Resp::error(403, "Only the server's owner can change that setting."));
+    }
+    if c.path == "/api/subs/autosync" && !c.can_manage && !crate::guard::take_job(c.a, "autosync", 6) {
+        return Some(Resp::error(429, "Too many subtitle fixes at once. Try again in a minute.")); // each one is ffmpeg work
     }
     let body = match c.body(1024 * 1024) {
         Ok(b) => b,

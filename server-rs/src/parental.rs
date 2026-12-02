@@ -1515,6 +1515,9 @@ fn route(app: &App, req: &Req, a: &Auth, ctx: &Ctx) -> Option<Resp> {
                 if !matches!(kind, "download" | "watch" | "add") {
                     return val("kind is download, watch or add");
                 }
+                if kind == "add" && a.user.is_some() && !app.accounts.can_manage(a, req, crate::legacy_local(req)) {
+                    return perm("Only people who can add to the server log that"); // "added to the server" is only true of someone who can add
+                }
                 let prof = body.get("profile").and_then(|p| p.as_str()).filter(|p| profile(app, Some(*p)).is_some());
                 let s = |k: &str| -> Option<String> { body.get(k).filter(|v| truthy(Some(*v))).map(|v| py_str(Some(v))) };
                 let e = note(a, ctx, kind, s("id").as_deref(), s("title").as_deref(), s("detail").as_deref(), prof);
