@@ -590,6 +590,7 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
     let app2 = app.clone();
     let up_len = req.body.len();
     let running = reqlog::begin(&req.method, &req.path, &peer_ip);
+    let req_host = req.header("host").to_string();
     let mut resp = match tokio::task::spawn_blocking(move || handle_sync(&app2, &req)).await {
         Ok(r) => r,
         Err(_) => Resp::error(500, "Something went wrong on the server."),
@@ -605,7 +606,11 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
     }
     let html_file = matches!(&resp.body, Body::File { path, .. } if path.extension().map(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm")).unwrap_or(false));
     security_headers(&mut resp.headers, token_in_url, html_file);
-    if tls {
+    // A request addressed to a loopback name came through a pinned-TLS proxy on the visitor's own computer (the
+    // Windows/Linux app's): its cookie belongs to that http://127.0.0.1 origin and never leaves that computer, and a
+    // Secure cookie would be refused there.
+    let via_local_proxy = loopback_host(&req_host);
+    if tls && !via_local_proxy {
         for (k, v) in resp.headers.iter_mut() {
             if k.eq_ignore_ascii_case("set-cookie") && !v.contains("Secure") {
                 v.push_str("; Secure"); // over https the cookie never travels in the clear
@@ -1022,4 +1027,11 @@ mod tests {
         assert_eq!(maybe_gzip(200, vec![("Content-Type".into(), "video/mp4".into())], big.clone(), false, "gzip", "10.0.0.2").1, big);
         assert_eq!(maybe_gzip(200, json_h(), big.clone(), true, "gzip", "10.0.0.2").1, big);
     }
+}
+
+/// A Host header naming this computer's loopback (`localhost`, `127.0.0.1`, `[::1]`, with or without a port).
+fn loopback_host(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    let name = if h.starts_with('[') { h.split(']').next().map(|x| format!("{}]", x)).unwrap_or_default() } else { h.split(':').next().unwrap_or("").to_string() };
+    matches!(name.as_str(), "localhost" | "127.0.0.1" | "[::1]")
 }
