@@ -43,16 +43,25 @@
 .eg-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 8px; }
 .eg-chip { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; letter-spacing: .02em;
   border: 1px dashed var(--text-dim); color: var(--text-dim); white-space: nowrap; }
-.eg-state { font-size: 13px; color: var(--accent); font-weight: 600; }
+.eg-state { display: inline-flex; align-items: center; min-height: 32px; }
 .eg-state:empty { display: none; }
+.eg-queued { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 700;
+  color: var(--text-dim); background: rgba(255, 255, 255, .07); white-space: nowrap; }
+.eg-prog { display: inline-grid; gap: 5px; min-width: 128px; font-size: 12px; }
+.eg-prog b { font-weight: 700; color: var(--accent); white-space: nowrap; }
+.eg-prog i { display: block; height: 3px; border-radius: 3px; background: rgba(255, 255, 255, .12); overflow: hidden; position: relative; order: 2; }
+.eg-prog i::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--p, 0%); background: var(--accent); border-radius: inherit; transition: width .4s ease; }
+.eg-prog.done b { color: #5fd38a; }
+.eg-prog.done i::after { background: #5fd38a; }
+.eg-dl { font-weight: 600; color: var(--text-dim); opacity: .8; }
 .eg-get, .eg-ask, .eg-season-get { padding: 6px 14px; font-size: 13px; gap: 6px; min-height: 32px; white-space: nowrap; }
 .eg-get svg, .eg-season-get svg { width: 15px; height: 15px; flex: none; }
-.episode.eg-pending .eg-chip { border-style: solid; border-color: var(--accent); color: var(--accent); }
 .md-season-line { flex-wrap: wrap; row-gap: 6px; }
 .eg-sum { font-size: 13px; color: var(--text-dim); font-weight: 600; margin-left: 4px; }
 .eg-sum.none { color: #f0b35a; }
 .eg-sum.all { color: #5fd38a; }
 .eg-season-get { margin-left: auto; }
+.eg-line [hidden], .eg-season-get[hidden] { display: none !important; }
 
 /* ---- the Get sheet */
 .eg-wrap { position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center; padding: 16px;
