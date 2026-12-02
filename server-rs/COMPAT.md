@@ -80,6 +80,7 @@ for restricted profiles. `crate::parental::note(..)` / `crate::activity::log(..)
 | Linked devices: codes and the SPAKE2 handshake, merged library (sources / versions / servers chips), `/linked/` streaming proxy, direct-play tickets, signed peer requests and what a peer may ask for, nearby servers + approve, offline / back, unlink, sharing grants, re-keying, hidden titles, accounts | `/api/link/*`, `/linked/*` | **ported** (`src/linked.rs`) — suite `linked`: the Python server's qa-linked tests (`compat/linked/link_test.py` 111, `link_test2.py` 53, `link_test3.py` 40, `acct_test.py` 13) with three Rust servers, and `link_test` / `link_test3` / `acct_test` again with Rust and Python servers mixed both ways; all pass in CI |
 | Titles, episodes, uploads, TMDB fetch, autothumb, media-info, selfcheck, tidy config / search, reveal, profile pictures | `/api/titles*`, `/api/episodes*`, `/api/upload`, `/api/tmdb`, `/api/autothumb`, `/api/media-info`, `/api/selfcheck`, `/api/tidy/config`, `/api/tidy/search`, `/api/reveal`, `/api/profiles/<id>/avatar` | **ported** — suites `titles` and `rest` (same requests to both servers; written files compared) |
 | iroh (zero-setup remote connections) | `server.p2p` in `/api/auth/state`, `n=` in the pairing link, `/api/p2p/status`, `/api/p2p/settings`; client crate `p2p-client/` (Rust API, C API, JNI, `nimbus-p2p-proxy`) | **working, Rust only** (the Python server has no equivalent) — `compat/p2p_test.py` 17/17 in CI: a real server and client proxy on one runner through iroh's public relays; the tunnel is never treated as "this computer", needs the normal sign-in, and carries ranged video intact. Not yet tried between two different networks or on a phone. See `P2P.md` |
+| Complete this series | `/api/sercomp/options`, `/api/sercomp/job`, `/api/sercomp/start`, `/plan`, `/search`, `/cancel`, `/send` (planner `src/sercomp_plan.rs`, job `src/sercomp.rs`) | **working, Rust only** (Rust-first: no Python version; the web and Android apps say "This needs the Rust core" on a 404) — `compat/sercomp_test.py` in CI against a mock Prowlarr and a mock qBittorrent Web UI; planner unit tests (packs vs singles, overlaps, specials, double episodes, relaxation) |
 
 ## Deliberate differences (Rust is stricter on purpose)
 
@@ -338,7 +339,7 @@ app and the Mac app use them to show which core runs), and an `/api/` route the 
 | `/media/` | limits.py, server.py | rust-lib | written | accounts (ranged streaming with a token) + media |
 | `/subs/` | limits.py, server.py | rust-lib | written | media |
 
-Rust only (no Python equivalent): `/api/catalog`, `/api/catalog/available-rows`, `/api/catalog/row`, `/api/diag/inflight`, `/api/prowlarr/`, `/api/stream/{}/master.m3u8`, `/api/stream/{}/v-{}.m3u8`, `/media/{}`, `/subs/{}{}`
+Rust only (no Python equivalent): `/api/catalog`, `/api/catalog/available-rows`, `/api/catalog/row`, `/api/diag/inflight`, `/api/prowlarr/`, `/api/recs/`, `/api/sercomp/`, `/api/sercomp/cancel`, `/api/sercomp/job`, `/api/sercomp/options`, `/api/sercomp/plan`, `/api/sercomp/search`, `/api/sercomp/send`, `/api/sercomp/start`, `/api/stream/{}/master.m3u8`, `/api/stream/{}/v-{}.m3u8`, `/media/{}`, `/subs/{}{}`
 
 </details>
 <!-- parity:end -->
