@@ -93,6 +93,9 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         case "upscale":
             // Settings → Playback · upscaling changed: an open player follows straight away (upscale.js).
             if let s = msg["settings"] as? [String: Any] { PlayerWindowManager.shared.applyUpscale(s) }
+        case "ready":
+            // boot.js: the page has real content on screen → the window's launch cover can fade (MainWindowView)
+            NotificationCenter.default.post(name: LaunchCover.pageReady, object: nil)
         case "log":
             NSLog("Nimbus page: %@", String(describing: msg["message"] ?? ""))
         default:

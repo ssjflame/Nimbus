@@ -17,6 +17,20 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 /// The main window was created see-through (Transparent appearance was on at start; see glass.rs).
 static GLASS_WINDOW: AtomicBool = AtomicBool::new(false);
+/// The main window starts hidden and is shown once its page has something real on screen (the page's boot.js /
+/// the start page post "ready"), or after 2 s at the latest, so it never opens on an empty white or skeleton page.
+/// Shown once only: a later page load must not pop a window the person hid (or one started hidden at login).
+static WINDOW_SHOWN: AtomicBool = AtomicBool::new(false);
+
+fn show_main_once(app: &AppHandle) {
+    if WINDOW_SHOWN.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
@@ -574,6 +588,10 @@ fn bridge(app: AppHandle, window: WebviewWindow, msg: Value) -> Value {
     let action = msg.get("action").and_then(|a| a.as_str()).unwrap_or("");
     let text = |k: &str| msg.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
     match action {
+        "ready" => {
+            show_main_once(&app);
+            json!({"ok": true})
+        }
         "hello" => {
             server::log(&shared.data, &format!("bridge: hello from {}", rules::origin_of(&page).unwrap_or_else(|| "the start page".into())));
             let inner = shared.inner.lock().unwrap();
@@ -845,10 +863,20 @@ fn main() {
                 .title("Nimbus")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(820.0, 560.0)
-                .visible(!background)
+                .visible(false)
                 .initialization_script(&script)
                 .transparent(see_through)
+                .background_color(if see_through { tauri::window::Color(0, 0, 0, 0) } else { tauri::window::Color(11, 13, 18, 255) })
                 .build()?;
+            if background {
+                WINDOW_SHOWN.store(true, Ordering::SeqCst);   // started hidden at login: stays in the tray
+            } else {
+                let h = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(2));
+                    show_main_once(&h);
+                });
+            }
             glass::apply_effects(&win, &glass_now);
             // never open larger than the screen (small laptops, 1024x768 virtual machines)
             if let Ok(Some(m)) = win.current_monitor() {
