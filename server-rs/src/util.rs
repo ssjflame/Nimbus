@@ -237,11 +237,17 @@ pub fn write_json(path: &Path, v: &Value) -> std::io::Result<()> {
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
     }
+    // a temp name of its own per write (as in server.py): two requests saving the same file at once used to share
+    // "<name>.tmp", so one could rename the other's half-written file into place or fail with "No such file"
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mut name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    name.push_str(".tmp");
+    name.push_str(&format!(".tmp{}-{}", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let tmp = path.with_file_name(name);
     let text = serde_json::to_string_pretty(v).unwrap_or_else(|_| "{}".to_string());
-    std::fs::write(&tmp, text)?;
+    if let Err(e) = std::fs::write(&tmp, text) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
     #[cfg(unix)]
     {
         // API keys (TMDB, OpenSubtitles, Prowlarr, fanart) live in config.json: readable by this user only
@@ -252,6 +258,9 @@ pub fn write_json(path: &Path, v: &Value) -> std::io::Result<()> {
     }
     json_cache().lock().unwrap_or_else(|e| e.into_inner()).remove(path);
     let r = std::fs::rename(&tmp, path);
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
     JSON_WRITES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     r
 }
