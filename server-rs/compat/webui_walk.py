@@ -52,7 +52,14 @@ async def click_all(pg, selector, pause=250, limit=40):
     return n
 
 
-async def play(pg, base, tid, notes, label):
+SEEK_MS_JS = """(frac)=>new Promise(res=>{const vs=()=>[...document.querySelectorAll('#player video')];
+  const v=vs().find(x=>!x.paused)||vs()[0];if(!v||!isFinite(v.duration)||v.duration<4)return res(null);
+  const to=Math.max(0.5,Math.min(v.duration-2,v.duration*frac));const t0=performance.now();v.currentTime=to;v.play().catch(()=>{});
+  const tick=()=>{if(vs().some(x=>!x.paused&&x.readyState>=3&&x.currentTime>to+0.15&&x.currentTime<to+20))return res(performance.now()-t0);
+  if(performance.now()-t0>30000)return res(null);setTimeout(tick,10)};tick()})"""
+
+
+async def play(pg, base, tid, notes, label, seeks=None):
     await pg.goto(base + "/#/"); await pg.wait_for_timeout(400)
     await js(pg, "id=>{location.hash='#/watch/'+encodeURIComponent(id)}", tid)
     t = await E.video_moving(pg, 90)
@@ -77,8 +84,13 @@ async def play(pg, base, tid, notes, label):
     for sel in ("#player .pl-menu [data-style]", "#player .pl-menu [data-back]", "#player .pl-menu [data-tech]", "#player .pl-menu [data-back]"):
         await js(pg, "s=>document.querySelector(s)?.click()", sel); await pg.wait_for_timeout(400)
     await js(pg, "document.querySelector('#player [data-a=speed]')?.click()"); await pg.wait_for_timeout(200)
-    # seek forward and back; it has to play on
-    await js(pg, "(()=>{const v=document.querySelector('#player video'); if(v&&isFinite(v.duration)) v.currentTime=Math.min(v.duration-5, 30)})()")
+    # seek forward and back; it has to play on. Timed (click to picture moving again) so a seek that becomes much
+    # slower on one server than the other fails the suite (a 3x regression was once reported from a bench run).
+    for to in (0.6, 0.2, 0.75):
+        ms = await js(pg, SEEK_MS_JS, to)
+        if os.environ.get("WALK_DEBUG"): print("seek", label, to, ms)
+        if seeks is not None and isinstance(ms, (int, float)):
+            seeks.setdefault(label, []).append(ms)
     await pg.wait_for_timeout(1500)
     if await E.video_moving(pg, 45) is None:
         notes.append("SEEK %s: picture stopped after seeking" % label)
@@ -93,7 +105,7 @@ async def walk(kind, port):
     E.http(port, "POST", "/api/auth/setup", {"name": "Walker", "password": "correct horse battery", "serverName": "Walk"})
     direct = E.title_id(port, "Direct Play Film"); conv = E.title_id(port, "Convert Me Film")
     base = "http://127.0.0.1:%d" % port
-    bad, errs, notes = {}, [], []
+    bad, errs, notes, seeks = {}, [], [], {}
     where = {"at": "start"}
 
     def on_response(r):
@@ -174,13 +186,13 @@ async def walk(kind, port):
         await js(pg, "(()=>{const b=[...document.querySelectorAll('#app button, dialog button')].find(b=>/cancel (request|everywhere)|yes/i.test(b.textContent)); b&&b.click()})()"); await pg.wait_for_timeout(1200)
         # playback
         where["at"] = "play direct"
-        await play(pg, base, direct, notes, "direct")
+        await play(pg, base, direct, notes, "direct", seeks)
         where["at"] = "play convert"
-        await play(pg, base, conv, notes, "convert")
+        await play(pg, base, conv, notes, "convert", seeks)
         where["at"] = "end"
         await pg.goto(base + "/#/"); await pg.wait_for_timeout(2500)   # continue watching row after playing
         await ctx.close(); await b.close()
-    return {"bad": bad, "errs": errs, "notes": notes}
+    return {"bad": bad, "errs": errs, "notes": notes, "seeks": seeks}
 
 
 def allowed(key):
@@ -227,6 +239,20 @@ def main():
         for k in only_py: print("  only on python: " + k + "   " + json.dumps(res["python"]["bad"][k]))
         fails += ["rust only: " + k for k in only_rs if not allowed(k)]
         fails += ["python only: " + k for k in only_py if not allowed(k)]
+    if "python" in res and "rust" in res:
+        # seek latency: Rust may not be much slower than Python (median of 3 seeks per kind of playback)
+        import statistics
+        print("\n===== seek ms (median) =====")
+        for lab in ("direct", "convert"):
+            py, rs = res["python"].get("seeks", {}).get(lab), res["rust"].get("seeks", {}).get(lab)
+            if not py or not rs: continue
+            mp, mr = statistics.median(py), statistics.median(rs)
+            print("  %-8s python %6.0f   rust %6.0f" % (lab, mp, mr))
+            # direct play is cheap and steady, so it is held tight; a converted seek waits on the encoder, so only a
+            # gross gap counts there
+            k, extra = (2.0, 1500) if lab == "direct" else (3.0, 5000)
+            if mr > max(k * mp, mp + extra):
+                fails.append("seek %s: rust %.0f ms vs python %.0f ms (more than %.0fx and %.1f s slower)" % (lab, mr, mp, k, extra / 1000))
     for kind, r in res.items():
         if len(res) == 1: fails += ["%s: %s" % (kind, k) for k in r["bad"] if not allowed(k) and "-> 5xx" not in k]
     if os.environ.get("WALK_OUT"): Path(os.environ["WALK_OUT"]).write_text(json.dumps(res, indent=1))
