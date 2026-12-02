@@ -46,6 +46,8 @@ mod reqlog;
 mod routes;
 mod security;
 mod selfcheck;
+mod sercomp;
+mod sercomp_plan;
 mod state;
 mod subs;
 mod subsync;
@@ -1067,6 +1069,7 @@ async fn async_main() {
     handoff::migrate(&app.accounts);
     linked::start(app.clone());
     encode::start(app.clone());
+    sercomp::start(app.clone());
     if !util::readonly() {
         backup::start_scheduler(data.clone(), config.clone(), APP_VERSION);
     } else {

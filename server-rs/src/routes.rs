@@ -125,6 +125,7 @@ pub fn dispatch(c: &Ctx) -> Option<Resp> {
         .or_else(|| crate::remote::endpoints(c))
         .or_else(|| crate::reqlog::endpoints(c))
         .or_else(|| crate::selfcheck::endpoints(c))
+        .or_else(|| crate::sercomp::endpoints(c))
         .or_else(|| crate::state::endpoints(c))
         .or_else(|| crate::subs::endpoints(c))
         .or_else(|| crate::sync::endpoints(c))
