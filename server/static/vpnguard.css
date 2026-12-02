@@ -1,9 +1,26 @@
 /* VPN guard: pill in the Prowlarr sheets, the "VPN isn't connected" sheet, Settings → Downloads · VPN */
-.vpn-pill { display: inline-flex; align-items: center; gap: 6px; margin: 6px 0 0; padding: 3px 11px 3px 8px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
-  color: var(--text-dim); background: rgba(var(--accent-rgb), .10); border: 1px solid var(--border, rgba(255,255,255,.1)); width: fit-content; }
+.vpn-pill { display: inline-flex; align-items: center; gap: 6px; margin: 8px 0 0; padding: 4px 11px 4px 9px; border-radius: 999px; font: inherit; font-size: 12.5px; font-weight: 700;
+  line-height: 1.2; white-space: nowrap; width: fit-content; max-width: 100%; vertical-align: middle; cursor: default;
+  color: #e9c37a; background: rgba(233, 179, 74, .10); border: 1px solid rgba(233, 179, 74, .32); }
 .vpn-pill[hidden] { display: none; }
+.vpn-pill > span { overflow: hidden; text-overflow: ellipsis; }
+.vpn-pill > svg { flex: none; width: 14px; height: 14px; }
 .vpn-pill.on { color: #9fd3a9; border-color: rgba(70, 211, 105, .35); background: rgba(70, 211, 105, .10); }
-.vpn-pill svg { flex: none; }
+.vpn-pill.tap { cursor: pointer; }
+.vpn-pill.tap:hover { background: rgba(233, 179, 74, .18); }
+.vpn-pill.busy { color: var(--text-dim); border-color: var(--border, rgba(255,255,255,.12)); background: rgba(255,255,255,.05); }
+.vpn-pill.busy > svg { animation: vpnPulse 1s ease-in-out infinite alternate; }
+@keyframes vpnPulse { from { opacity: .35; } to { opacity: 1; } }
+.vpn-pill:disabled { opacity: 1; }
+.vpn-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Prowlarr sheets: the pill sits on the title's line on wide screens, under it on phones */
+.prow-head h2:has(+ .vpn-pill:not([hidden])) { display: inline-block; margin-right: 12px; vertical-align: middle; }
+.prow-head h2 + .vpn-pill { margin: 0 44px 0 0; position: relative; top: -1px; }
+@media (max-width: 600px) {
+  .prow-head h2:has(+ .vpn-pill:not([hidden])) { display: block; margin-right: 44px; }
+  .prow-head h2 + .vpn-pill { margin: 8px 0 0; top: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .vpn-pill.busy > svg { animation: none; } }
 
 .vpn-wrap { z-index: 460; place-items: center; }
 .review.vpn-sheet { width: min(460px, 100%); text-align: center; padding: 30px 28px 24px; }
