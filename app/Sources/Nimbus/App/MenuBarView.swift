@@ -141,7 +141,7 @@ struct MenuBarLabel: View {
             HStack(spacing: 3) {
                 Image("MenuBarIcon")
                 Text("\(Int((job.progress * 100).rounded()))%")
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .font(.nimbus(11, weight: .medium).monospacedDigit())
             }
         } else {
             Image("MenuBarIcon")

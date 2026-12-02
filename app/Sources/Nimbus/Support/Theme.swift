@@ -93,3 +93,21 @@ func formatTime(_ seconds: Double) -> String {
     let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
     return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
 }
+
+// MARK: type scale
+
+/// One type scale for every native screen, so sizes don't drift (a 12.5 next to a 13 next to a 13.5 reads as
+/// "random"). `Font.nimbus(_:)` snaps any requested size to the nearest step; pass weights/designs as with
+/// `Font.system(size:weight:design:)`.
+enum NimbusType {
+    static let steps: [CGFloat] = [9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 30]
+    static func snap(_ size: CGFloat) -> CGFloat {
+        steps.min(by: { abs($0 - size) < abs($1 - size) }) ?? size
+    }
+}
+
+extension Font {
+    static func nimbus(_ size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
+        .system(size: NimbusType.snap(size), weight: weight, design: design)
+    }
+}

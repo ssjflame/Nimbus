@@ -408,10 +408,12 @@ struct UpdateView: View {
                     .frame(width: 56, height: 56)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
-                        .font(.system(size: 20, weight: .bold))
+                        .font(.nimbus(20, weight: .bold))
                         .foregroundStyle(Theme.text)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text("You have \(Updater.currentVersion)")
-                        .font(.system(size: 13))
+                        .font(.nimbus(13))
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer()
@@ -450,12 +452,12 @@ struct UpdateView: View {
             ProgressView().controlSize(.small).tint(Theme.accent)
         case .upToDate:
             Text("You're on the newest version. Your profiles, progress and keys are kept in ~/Library/Application Support/Nimbus and are never touched by updates.")
-                .font(.system(size: 14))
+                .font(.nimbus(14))
                 .foregroundStyle(Theme.muted)
         case .available(let r):
             ScrollView {
                 Text(Self.notes(r.notes))
-                    .font(.system(size: 13))
+                    .font(.nimbus(13))
                     .foregroundStyle(Theme.text.opacity(0.9))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
@@ -466,7 +468,7 @@ struct UpdateView: View {
             VStack(alignment: .leading, spacing: 10) {
                 ProgressView(value: f).tint(Theme.accent)
                 Text("\(Int((f * 100).rounded()))%")
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .font(.nimbus(12, weight: .medium).monospacedDigit())
                     .foregroundStyle(Theme.muted)
             }
         case .installing:
@@ -474,20 +476,24 @@ struct UpdateView: View {
                 if !updater.stuck { ProgressView().controlSize(.small).tint(Theme.accent) }
                 if !updater.step.isEmpty {
                     Text(updater.step)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.nimbus(14, weight: .medium))
                         .foregroundStyle(Theme.text)
                 }
                 Text(updater.stuck
                      ? "The update is downloaded and ready. Press Quit and Install to close Nimbus now; it reopens on the new version. Or get the app from the download page."
                      : "Nimbus will close and reopen on the new version in a moment.")
-                    .font(.system(size: 14))
+                    .font(.nimbus(14))
                     .foregroundStyle(Theme.muted)
             }
         case .failed(let message):
-            Text(message)
-                .font(.system(size: 14))
-                .foregroundStyle(Theme.muted)
-                .textSelection(.enabled)
+            // a long error (paths, logs) scrolls instead of being cut off by the fixed-size sheet
+            ScrollView {
+                Text(message)
+                    .font(.nimbus(14))
+                    .foregroundStyle(Theme.muted)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 

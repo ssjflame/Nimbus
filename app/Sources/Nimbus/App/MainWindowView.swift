@@ -130,12 +130,14 @@ private struct StatusPanel<Actions: View>: View {
                 .frame(width: 96, height: 96)
                 .shadow(color: Theme.accent.opacity(0.25), radius: 24)
             Text(title)
-                .font(.system(size: 24, weight: .bold))
+                .font(.nimbus(24, weight: .bold))
                 .foregroundStyle(Theme.text)
+                .multilineTextAlignment(.center)
             Text(message)
-                .font(.system(size: 14))
+                .font(.nimbus(14))
                 .foregroundStyle(Theme.muted)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 520)
             if spinning {
                 ProgressView().controlSize(.small).tint(Theme.accent)
@@ -151,7 +153,7 @@ struct NimbusButtonStyle: ButtonStyle {
     let primary: Bool
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 14, weight: .semibold))
+            .font(.nimbus(14, weight: .semibold))
             .padding(.horizontal, 18)
             .padding(.vertical, 9)
             .foregroundStyle(primary ? Color.black : Color.white)
