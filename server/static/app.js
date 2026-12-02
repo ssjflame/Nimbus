@@ -3253,12 +3253,12 @@ function openPlayer(t, ep, from) {
         <button class="pl-btn" data-a="fwd" title="Forward 10s (→)">${I.fwd}<span class="num">10</span></button>
         <div class="pl-vol"><button class="pl-btn" data-a="mute" title="Mute (m)">${I.vol}</button><input type="range" min="0" max="1" step="0.02" value="${store.get("volume", 1)}"></div>
         <div class="pl-name">${ep ? `<b>${esc(t.title)}</b><span>S${ep.season}:E${ep.episode} “${esc(ep.title)}”</span>` : `<b>${esc(t.title)}</b>`}</div>
-        ${nxt ? `<button class="pl-btn" data-a="next" title="Next episode">${I.next}</button>` : ""}
-        ${ep ? `<button class="pl-btn" data-a="eps" title="Episodes (E)">${I.eps}</button>` : ""}
-        <button class="pl-btn" data-a="subs" title="Subtitles">${I.subs}</button>
         ${CAN_MANAGE && MARKERS_OK !== false ? `<button class="pl-btn pl-marks-btn" data-a="marks" title="Intro &amp; credits markers">${FLAG_ICON}</button>` : ""}
         <button class="pl-btn" data-a="speed" title="Playback speed">${I.speed}</button>
         <button class="pl-btn" data-a="fs" title="Full screen (f)">${document.fullscreenElement ? I.fsExit : I.fs}</button>
+        <button class="pl-btn" data-a="subs" title="Subtitles">${I.subs}</button>
+        ${ep ? `<button class="pl-btn" data-a="eps" title="Episodes (E)">${I.eps}</button>` : ""}
+        ${nxt ? `<button class="pl-btn" data-a="next" title="Next episode">${I.next}</button>` : ""}
       </div>
     </div>`;
   P.mse?.destroy(); P.mse = null; P.plan = null;

@@ -281,22 +281,13 @@ private struct BottomArea: View {
 
                 Spacer()
 
-                if model.hasNext {
-                    Button { model.playNext() } label: {
-                        Image(systemName: "forward.end.fill").font(.system(size: 22))
-                    }
-                    .buttonStyle(IconButtonStyle()).help("Next episode")
+                // Right group: full screen, Quality, audio/subtitles, then for series Episodes and — always last —
+                // Next episode.
+                Button { model.toggleFullScreen() } label: {
+                    Image(systemName: model.isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 21, weight: .semibold))
                 }
-
-                if model.hasEpisodes {
-                    Button {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { model.toggleEpisodes() }
-                    } label: {
-                        Image(systemName: model.showEpisodes ? "rectangle.stack.fill" : "rectangle.stack").font(.system(size: 21))
-                            .foregroundStyle(model.showEpisodes ? Theme.accent : Color.white)
-                    }
-                    .buttonStyle(IconButtonStyle()).help("Episodes (E)")
-                }
+                .buttonStyle(IconButtonStyle()).help("Full screen (F)")
 
                 QualityBadge(model: model, fromTop: false)
 
@@ -308,11 +299,22 @@ private struct BottomArea: View {
                 .buttonStyle(IconButtonStyle())
                 .help("Audio, subtitles & picture (S for subtitles on/off)")
 
-                Button { model.toggleFullScreen() } label: {
-                    Image(systemName: model.isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 21, weight: .semibold))
+                if model.hasEpisodes {
+                    Button {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { model.toggleEpisodes() }
+                    } label: {
+                        Image(systemName: model.showEpisodes ? "rectangle.stack.fill" : "rectangle.stack").font(.system(size: 21))
+                            .foregroundStyle(model.showEpisodes ? Theme.accent : Color.white)
+                    }
+                    .buttonStyle(IconButtonStyle()).help("Episodes (E)")
                 }
-                .buttonStyle(IconButtonStyle()).help("Full screen (F)")
+
+                if model.hasNext {
+                    Button { model.playNext() } label: {
+                        Image(systemName: "forward.end.fill").font(.system(size: 22))
+                    }
+                    .buttonStyle(IconButtonStyle()).help("Next episode")
+                }
             }
             .foregroundStyle(.white)
         }
