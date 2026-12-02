@@ -445,17 +445,17 @@ impl futures_core::Stream for ChunkRx {
     }
 }
 
-/// A whole file (or a big range of it) as a body. One plain thread reads it ahead in 256 KB pieces into a short queue
+/// A whole file (or a big range of it) as a body. One plain thread reads it ahead in 512 KB pieces into a short queue
 /// while the connection sends the pieces before it, so the disk and the network work at the same time; each piece
 /// is read straight into the buffer that is sent (no copy through tokio's file shim, no blocking-pool hop per read).
 /// A client that is slower than the disk fills the queue and the thread waits; one that hangs up closes the queue
 /// and the thread stops at its next piece.
 fn file_chunks(file: std::fs::File, start: u64, length: u64) -> AxBody {
     // under memtune's 1 MB mmap threshold, so each piece comes from (and goes back to) the heap instead of costing an
-    // mmap, a page fault per 4 KB and a munmap; 16 in flight keep 4 MB read ahead of the socket
-    const CHUNK: u64 = 256 * 1024;
+    // mmap, a page fault per 4 KB and a munmap; 8 in flight keep 4 MB read ahead of the socket
+    const CHUNK: u64 = 512 * 1024;
     const FIRST: u64 = 128 * 1024; // a smaller first piece gets the first bytes to a player sooner
-    let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<axum::body::Bytes>>(16);
+    let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<axum::body::Bytes>>(8);
     let spawned = std::thread::Builder::new().name("nimbus-file".into()).stack_size(256 * 1024).spawn(move || {
         use std::io::{Read, Seek};
         let mut f = file;
