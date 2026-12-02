@@ -19,6 +19,9 @@ import e2e as E        # noqa: E402
 
 ROUNDS = int(os.environ.get("SEEK_ROUNDS", "3"))
 TARGETS = [float(x) for x in os.environ.get("SEEK_TARGETS", "30,10,45,20,50,5").split(",") if x.strip()]
+LIB = int(os.environ.get("SEEK_LIB", "60"))
+FLOW = os.environ.get("SEEK_FLOW", "short")   # "full": the compare.py e2e flow first (Home cold/warm/reload, a title, Films)
+os.environ.setdefault("NIMBUS_REQLOG", "1")    # the Rust core logs every request with its time
 
 SEEK_JS = """(to)=>new Promise(res=>{const v=[...document.querySelectorAll('video')].find(v=>!v.paused);if(!v)return res(null);
   const t0=performance.now();v.currentTime=to;const tick=()=>{if(v.currentTime>to+0.15&&!v.paused&&v.readyState>=3)return res(performance.now()-t0);
@@ -64,7 +67,17 @@ async def one_round(port, tid):
         cdp.on("Network.loadingFinished", done)
         cdp.on("Network.loadingFailed", fail)
 
+        if FLOW == "full":
+            st = await E.watch_net(ctx, pg)
+            for reload in (False, False, True):
+                if not reload and out.get("_h"): await pg.goto("about:blank")
+                h = await E.home_load(pg, base, st, reload=reload); out["_h"] = 1
+                out.setdefault("home_row_ms", []).append(None if h["row"] is None else h["row"] * 1000)
+            out.pop("_h", None)
+            mark_flow = now()
+            out["flow_done_at"] = mark_flow
         await pg.goto(base + "/#/"); await pg.wait_for_timeout(400)
+        out["play_at"] = now()
         await pg.evaluate("id=>{location.hash='#/watch/'+encodeURIComponent(id)}", tid)
         t = await E.video_moving(pg, 90)
         out["play"] = None if t is None else t * 1000
@@ -105,7 +118,7 @@ def run(label, cfg, binpath, lib):
 
 def main():
     args = sys.argv[1:]
-    lib = C.make_lib(60)
+    lib = C.make_lib(LIB)
     C.start_mock(C.TMDB_MS)
     rows = []
     try:
