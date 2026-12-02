@@ -26,6 +26,7 @@ mod linked;
 mod linkpake;
 mod markers;
 mod memtune;
+mod netmon;
 mod media;
 mod tmdb;
 mod p2p;
@@ -89,6 +90,46 @@ fn expand_home(s: &str) -> PathBuf {
         }
     }
     PathBuf::from(s)
+}
+
+static RUN_FILE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+fn write_run_file(data: &Path, port: u16) {
+    let f = data.join("run.json");
+    let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let v = json!({"pid": std::process::id(), "port": port, "version": APP_VERSION, "started": started,
+                   "build": concat!("rust-", env!("CARGO_PKG_VERSION")), "core": "rust"});
+    if util::write_json(&f, &v).is_ok() {
+        *RUN_FILE.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+    }
+}
+
+/// Remove data/run.json if it is still ours (another server may have taken over since).
+fn clear_run_file() {
+    if let Some(f) = RUN_FILE.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let ours = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| v.get("pid").and_then(|p| p.as_u64())) == Some(std::process::id() as u64);
+        if ours {
+            let _ = std::fs::remove_file(&f);
+        }
+    }
+}
+
+/// register_drive in server.py: the Google Drive mount becomes the "gdrive" library folder (keeping its saved name,
+/// kind and rename switch).
+fn register_drive(config: &Path, path: &str) {
+    let fp = expand_home(path);
+    let mut cfg = load_config(config);
+    if !cfg.is_object() {
+        cfg = json!({});
+    }
+    let folders: Vec<Value> = cfg.get("library_folders").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let old = folders.iter().find(|x| x.get("id").and_then(|v| v.as_str()) == Some("gdrive")).cloned().unwrap_or(json!({}));
+    let mut keep: Vec<Value> = folders.into_iter().filter(|x| x.get("id").and_then(|v| v.as_str()) != Some("gdrive")).collect();
+    keep.push(json!({"id": "gdrive", "path": fp.to_string_lossy(), "name": old.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("Google Drive"),
+                     "kind": old.get("kind").cloned().unwrap_or(json!("auto")), "rename": old.get("rename").cloned().unwrap_or(json!(true)), "remote": true}));
+    cfg["library_folders"] = Value::Array(keep);
+    let _ = util::write_json(config, &cfg);
 }
 
 fn load_config(path: &Path) -> Value {
@@ -178,8 +219,11 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
         if path == "/api/status" {
             let cfg = load_config(&app.config);
             let key = cfg.get("tmdb_api_key").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-            let mut out = json!({"online": true, "tmdb": !key.is_empty(), "ffmpeg": app.lib.has_ffmpeg(), "fanart": false, "version": APP_VERSION,
-                                 "imgProxy": false, "server": "rust",
+            let fanart = admin::fanart_status(&cfg)["fanart"].as_bool().unwrap_or(false);
+            // pictures through the local cache: on for this computer / LAN / tailnet, off for public Funnel visitors
+            let img_proxy = cfg.get("img_cache") != Some(&Value::Bool(false)) && !req.has_header("tailscale-funnel-request");
+            let mut out = json!({"online": netmon::online(), "tmdb": !key.is_empty(), "ffmpeg": app.lib.has_ffmpeg(), "fanart": fanart, "version": APP_VERSION,
+                                 "imgProxy": img_proxy, "server": "rust",
                                  "build": concat!("rust-", env!("CARGO_PKG_VERSION"))});
             if can_manage {
                 out["dataDir"] = json!(app.data.to_string_lossy());
@@ -642,6 +686,13 @@ async fn async_main() {
             }
         });
     }
+    // started by drive.command / the Mac app with Google Drive mounted: Drive becomes its own library folder
+    if let Some(drive) = std::env::var("NIMBUS_DRIVE_PATH").ok().filter(|s| !s.is_empty()) {
+        if !util::readonly() {
+            register_drive(&config, &drive);
+        }
+    }
+    netmon::start();
     println!("{} (Rust port, experimental) on http://{}:{}", BRAND, host, port);
     println!("  data:    {}", data.display());
     println!("  library: {}", lib.display());
@@ -723,6 +774,7 @@ async fn async_main() {
         {
             let _ = tokio::signal::ctrl_c().await;
         }
+        clear_run_file();
         // best effort with a deadline: a router that is slow to answer must not keep the server from quitting
         let _ = tokio::time::timeout(std::time::Duration::from_secs(3), tokio::task::spawn_blocking(remote::shutdown)).await;
         std::process::exit(0);
@@ -736,6 +788,10 @@ async fn async_main() {
             std::process::exit(1);
         }
     };
+    // data/run.json, like server.py: lets nimbus.sh / `nimbus stop` find the port and pid; removed again on the way out
+    if !util::readonly() {
+        write_run_file(&data, port);
+    }
     if let Err(e) = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await {
         eprintln!("Server stopped: {}", e);
     }

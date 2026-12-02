@@ -545,6 +545,7 @@ fn save_tmdb_key(c: &Ctx, body: &Value) -> Result<Value, String> {
     let old = cfg.get("tmdb_api_key").cloned();
     cfg.insert("tmdb_api_key".into(), Value::String(key.clone()));
     write_json(&c.app.config, &Value::Object(cfg.clone())).map_err(|e| e.to_string())?;
+    c.app.cat.clear_genres();
     if !key.is_empty() {
         if let Err(TmdbError::Other(msg)) = c.app.cat.tmdb.get("/configuration", &[]) {
             if msg.contains("isn't valid") {

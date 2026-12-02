@@ -8458,6 +8458,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if titlerequests.handles(path):
                 return self.title_requests(url)
             if path == "/api/folders":
+                if self.can_manage():
+                    try:
+                        scan_library()   # fills each folder's count/status (cached; slow libraries scan in the background)
+                    except Exception:
+                        pass
                 fl = folder_list()
                 if not self.can_manage():
                     fl = [{"id": f["id"], "name": f["name"], "status": f["status"], "main": f["main"], "remote": f["remote"]} for f in fl]
