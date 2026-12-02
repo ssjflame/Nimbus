@@ -25,7 +25,7 @@ object Failover {
         // the server's own order of places (home Wi-Fi, internet, Tailscale) stays; at each place https goes first
         val hosts = all.map { hostOf(it) }.distinct()
         return all.filter { !secure || it.startsWith("https://") || privateHttp(it) }
-            .sortedWith(compareBy({ hosts.indexOf(hostOf(it)) }, { if (it.startsWith("https://")) 0 else 1 }))
+            .sortedWith(compareBy<String>({ hosts.indexOf(hostOf(it)) }, { if (it.startsWith("https://")) 0 else 1 }))
     }
 
     /** "192.168.1.20" from "http://192.168.1.20:8080/x"; IPv6 without its brackets. */
