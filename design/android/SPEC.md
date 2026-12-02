@@ -3,7 +3,7 @@
 Mockups: `sheets/sheet_phone_1..4.png`, `sheet_foldable.png`, `sheet_tablet_tv.png`. Regenerate with `python3 mock/build.py <outdir>`
 (static HTML → PNG; artwork and titles are invented placeholders). Implement in Kotlin + Jetpack Compose, Material 3, dark only.
 
-## Principles (v1, after Albert's review)
+## Principles (v1, after the owner's review)
 - Clean and modern: almost no boxes or borders. Structure comes from spacing, type weight and small uppercase captions.
 - Same Nimbus feel (dark navy, sky-to-violet accent, W5 wordmark), re-thought for touch. Every touch target is at least 48dp.
 - One primary action per screen: white button = play / continue; gradient = request; red = destructive. Buttons are 50dp high with 12dp corners. Chips are outlined pills.
@@ -20,7 +20,7 @@ Mockups: `sheets/sheet_phone_1..4.png`, `sheet_foldable.png`, `sheet_tablet_tv.p
 - Who's watching: max 10 profiles, 3 per row centred, 92dp rounded-square avatars, name underneath, lock icon for PIN, "kids" bubble; Edit and Manage profiles.
 - Avatars: our own flat character set (animals, characters, things; see sheet 1) in many colours, plus Upload a photo.
 - Top bar: small wordmark left; Cast and Search right; on Home, outlined chips Shows / Films / Categories under it.
-- Bottom bar: Home, Search, My Lists, Downloads, You (profile avatar). Thin, blurred, no pill indicator. Two options are drawn for Albert to pick: A = icons + tiny labels, active is white; B = icons only, active is white with an accent dot.
+- Bottom bar: Home, Search, My Lists, Downloads, You (profile avatar). Thin, blurred, no pill indicator. Two options are drawn for the owner to pick: A = icons + tiny labels, active is white; B = icons only, active is white with an accent dot.
 - Home: full-bleed hero -> Continue Watching for <profile> -> Recently Added (3-col grid block) -> Trending row -> Top 10 row -> more grid blocks and rows alternating.
 - Show details: full-bleed backdrop -> title logo -> one meta line -> wide Play/Resume -> wide Download -> synopsis -> icon row (My List, Rate, Share) -> Episodes (season picker, new-episodes line, per-episode download).
 - Film details: same head, then Your rating (1-10 strip, TMDB beside it), Collection (Previous / Next), More like this (grid).
@@ -52,13 +52,13 @@ Mockups: `sheets/sheet_phone_1..4.png`, `sheet_foldable.png`, `sheet_tablet_tv.p
 ## Components
 Scaffold (edge-to-edge), TopBar (transparent to solid), BottomBar A/B, NavRail, Chip, ArtTile (poster/wide; badges NEW, REQUEST, RECOMMENDED, star, rating, progress), TitleGrid (1-4 cols), Row, Hero, EpisodeRow, RatingStrip 1-10, CollectionCards, CodeBoxes, QR scanner, AvatarPicker, ConfirmSheet (type-to-confirm), RequestSheet, PlayerControls, SegmentedControl, SettingsList.
 
-## Open questions for Albert
+## Open questions for the owner
 1. Bottom bar A (icons + labels) or B (icons + dot)?
 2. Is the avatar style right (flat friendly characters)? More or different characters?
 3. Home mix: grid block after Continue Watching, then rows. Right balance?
 4. TV: Android TV / Google TV / Fire TV come from this app; Samsung/LG would be a separate web app later.
 
-## v2 decisions (Albert, after the v1 sheets) — the app follows these; real renders live on the `ci/android-screenshots` branch
+## v2 decisions (owner, after the v1 sheets) — the app follows these; real renders live on the `ci/android-screenshots` branch
 - Avatars: the same faces as the desktop/web app (`AV_COLORS` × `AV_FACES` in server/static/app.js: white eyes and mouth on a gradient tile). Library avatars from `/api/avatars` and uploaded photos replace the drawing. The v1 character set is dropped.
 - Home: hero → strip of outlined chips (centred on phones, left-aligned on wide windows, v4) (Shows / Films / On my server) under the hero's buttons → Continue Watching → Recently Added grid → rows and grid blocks. The top bar holds only the wordmark and the profile. Every row and grid block except Top 10 has "View more" on the title's baseline; it opens the full grid.
 - Bottom bar: A (icons + labels) is the default, with no separator line (it fades in over the content). B (floating, icons only) stays as Appearance → Bottom bar.
@@ -103,7 +103,7 @@ Welcome offers **Set up Nimbus on this device** and **Connect to a device**. Sta
 - You → Library on this device: folders, Scan again, TMDB key, storage, and "Connect to another device instead" (keeps
   everything; the first screen then offers "Open my library on this device").
 
-## v4 decisions (Albert, after testing on his foldable, Dec 2026)
+## v4 decisions (owner, after testing on a foldable, Dec 2026)
 - Connect: servers found on the Wi-Fi (`_nimbus._tcp`, TXT `id name v tls fp http` from server/remote.py) are tappable rows.
   Tap → resolve (Android 14+: `registerServiceInfoCallback`, all addresses; older: one `resolveService` at a time, retried)
   → `GET /api/ping` (id must match the TXT `id`) → the page becomes "Connect to <name>" with the code boxes. Pressed state,

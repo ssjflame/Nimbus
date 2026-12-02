@@ -88,10 +88,10 @@ try:
     # ---- phase 1: Python sets everything up
     print("== phase 1: python")
     start("python")
-    st, j = req("POST", "/api/auth/setup", {"name": "Albert", "password": "correct horse", "serverName": "Test Mac"})
+    st, j = req("POST", "/api/auth/setup", {"name": "Robin", "password": "correct horse", "serverName": "Test Mac"})
     check("owner created", st == 200 and j.get("token"), j)
     TOK["owner"] = j["token"]
-    st, j = req("POST", "/api/profiles", {"action": "create", "name": "Albert"}, who="owner")
+    st, j = req("POST", "/api/profiles", {"action": "create", "name": "Robin"}, who="owner")
     P0 = (((j or {}).get("profile") or {}).get("id") or (((j or {}).get("profiles") or [{}])[-1]).get("id", ""))
     check("owner made a profile", st == 200 and bool(P0), j)
     req("POST", "/api/profiles", {"action": "create", "name": "Kid", "kids": True}, who="owner")
@@ -113,7 +113,7 @@ try:
     req("POST", "/api/lists?p=" + P0, {"action": "create", "title": "From Rust"}, who="owner")
     req("POST", "/api/state?p=" + P0, {"progress": {"shows/Show/Season 1/Show S01E01.mkv": {"t": 10, "d": 1500}}}, who="owner")
     req("POST", "/api/tidy/config", {"match_threshold": "high"}, who="owner")
-    st, j = req("POST", "/api/auth/login", {"name": "albert", "password": "correct horse", "deviceName": "Pixel", "platform": "android"})
+    st, j = req("POST", "/api/auth/login", {"name": "robin", "password": "correct horse", "deviceName": "Pixel", "platform": "android"})
     check("password login on rust (hash written by python)", st == 200 and j.get("token"), j)
     if st == 200: TOK["phone"] = j["token"]
     snap2 = snapshot()
@@ -138,7 +138,7 @@ try:
     start("rust")
     compare("rust reads python's changes", snap3, snapshot())
     if pw_changed:
-        st, _ = req("POST", "/api/auth/login", {"name": "albert", "password": "battery staple"})
+        st, _ = req("POST", "/api/auth/login", {"name": "robin", "password": "battery staple"})
         check("password changed on python works on rust", st == 200, st)
     stop()
 

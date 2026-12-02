@@ -115,12 +115,12 @@ All must be true on the commit being merged:
 3. **Red team on Rust:** `test_redteam` (132 checks + the 10,000-request invariant) passes against the Rust binary;
    sec-server's audit has no open High/Medium item for Rust.
 4. **Switch safety:** `switch`, `state`, `upgrade` (data from every release since v0.1.4) and `workers` suites green.
-5. **Albert's real library:** shadow run N/N identical (or every difference explained in writing), on a release build.
+5. **The owner's real library:** shadow run N/N identical (or every difference explained in writing), on a release build.
 6. **The paging hang is fixed** (grids stop after two pages on the phone against the Rust core) with its 10-page
    regression suite green on both cores.
 7. **Speed:** Rust ≤ Python on every row of `shots/bench_rust_vs_python.md`, including first Home on an empty cache;
    memory ≤ Python on Linux and measured on macOS.
-8. **A week on Rust as the default** (stage 2) with no fallback reported: `data/core-fallback.log` empty on Albert's
+8. **A week on Rust as the default** (stage 2) with no fallback reported: `data/core-fallback.log` empty on the owner's
    Mac, no "Tell us why" issues.
 9. **No Python-only path left in the apps:** ~~old-folder migration works without Python~~ (done); ~~"Use a Nimbus
    folder" decided~~ (done: runs Rust); ~~Mac build id check uses the Rust build~~ (done: `nimbus-server --build-id`,
