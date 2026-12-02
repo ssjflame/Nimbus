@@ -391,7 +391,7 @@ private fun AppearancePage(onBack: () -> Unit) {
         }
         val flag: (String, Boolean) -> Unit = { k, v -> app.session.setPref(k, if (v) "1" else "0") }
         Group("Interface") {
-            val motion = app.nimbus.android.ui.motionModeOf { k, d -> s.pref(k, d) }
+            val motion = motionModeOf { k: String, d: String -> s.pref(k, d) }
             Choice("Animations", listOf("full" to "Full", "subtle" to "Subtle", "off" to "Off"), motion,
                 when (motion) { "subtle" -> "Gentle fades only — nothing slides or grows."; "off" -> "No animation. Everything is simply there."; else -> "Pages, windows and rows glide into place." }) { v ->
                 app.session.setPref("motion", v); app.session.setPref("reduceMotion", if (v == "off") "1" else "0")
