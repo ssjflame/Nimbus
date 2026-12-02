@@ -121,10 +121,13 @@ final class Updater: ObservableObject {
     /// Never "the first zip". The Rust flavour (Nimbus-rust.app.zip, Rust core by default) updates to its own flavour.
     nonisolated static func pickAsset(_ names: [String], rust: Bool = false) -> Int? {
         if rust, let i = names.firstIndex(of: "Nimbus-rust.app.zip") { return i }
+        if !rust, let i = names.firstIndex(of: "Nimbus-python.app.zip") { return i }   // names if releases ever split by core
         if let i = names.firstIndex(of: "Nimbus.app.zip") { return i }
         let lower = names.map { $0.lowercased() }
-        if let i = lower.firstIndex(where: { $0.hasSuffix(".app.zip") && $0.contains("nimbus") }) { return i }
-        return lower.firstIndex { $0.hasSuffix(".zip") && $0.contains("nimbus") && ($0.contains("mac") || $0.contains("darwin")) }
+        // never hop flavours by accident: a Python install must not pick the Rust zip (or the reverse)
+        let sameFlavour: (String) -> Bool = { rust ? true : !$0.contains("rust") }
+        if let i = lower.firstIndex(where: { $0.hasSuffix(".app.zip") && $0.contains("nimbus") && sameFlavour($0) }) { return i }
+        return lower.firstIndex { $0.hasSuffix(".zip") && $0.contains("nimbus") && ($0.contains("mac") || $0.contains("darwin")) && sameFlavour($0) }
     }
 
     /// Compares dotted version numbers: "0.10.0" > "0.9.3".
