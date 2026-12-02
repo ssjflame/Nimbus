@@ -282,7 +282,8 @@ mp.observe_property("osd-dimensions", "native", function() applySubStyle() end)
 
 ---------------------------------------------------------------------------------------------------- upscaling
 
--- presets.json in the shaders folder (supplied by the upscaling work): {"natural": ["file.glsl", ...], "sharp": [...], "animation": [...]}
+-- presets.json in the shaders folder = repo shaders/upscale/presets.json:
+--   {"natural": {"label": "Natural", "shaders": ["file.glsl", ...], "lite": "sharp"}, ...}  (a bare list is accepted too)
 local function loadPresets()
   if not S.shaderDir then return nil end
   local f = io.open(utils.join_path(S.shaderDir, "presets.json"), "r")
@@ -298,8 +299,16 @@ local function setShaders(paths)
   for _, p in ipairs(paths or {}) do mp.commandv("change-list", "glsl-shaders", "append", p) end
 end
 
+local function presetEntry(name)
+  local e = S.presets and S.presets[name]
+  if type(e) ~= "table" then return nil end
+  if type(e.shaders) == "table" then return e end
+  return { shaders = e }
+end
+
 local function presetFiles(name)
-  local list = S.presets and S.presets[name]
+  local e = presetEntry(name)
+  local list = e and e.shaders
   if type(list) ~= "table" then return nil end
   local out = {}
   for _, f in ipairs(list) do
@@ -310,7 +319,16 @@ local function presetFiles(name)
   return #out > 0 and out or nil
 end
 
-local BACKOFF = { "natural", "sharp", "off" }
+-- step-down after dropped frames follows each preset's "lite" (animation -> animation-lite -> sharp -> off)
+local function litePreset(name, steps)
+  local p = name
+  for _ = 1, steps do
+    local e = presetEntry(p)
+    p = (e and type(e.lite) == "string") and e.lite or ((p == "sharp") and "off" or "sharp")
+    if p == "off" then return "off" end
+  end
+  return p
+end
 local function decideUpscale()
   local u = S.upscale
   local want = false
@@ -321,7 +339,10 @@ local function decideUpscale()
   local preset = u.preset
   if preset == "auto" or not preset then preset = S.animated and "animation" or "natural" end
   -- after dropped frames: animation/natural -> sharp -> off for this playback
-  if S.backoff == 1 then preset = "sharp" elseif S.backoff >= 2 then want = false end
+  if S.backoff > 0 then
+    preset = litePreset(preset, S.backoff)
+    if preset == "off" then want = false end
+  end
   local files = want and presetFiles(preset) or nil
   local on = files ~= nil
   if on ~= S.upscaleOn or preset ~= S.upscalePreset then
@@ -341,7 +362,7 @@ local function dropWatch()
     local fps = mp.get_property_number("estimated-vf-fps") or mp.get_property_number("container-fps") or 24
     if d - lastDrops > math.max(5, 0.02 * fps * (t - lastDropAt)) then
       S.backoff = S.backoff + 1
-      mp.osd_message("Upscaling paused to keep playback smooth", 3)
+      mp.osd_message(litePreset(S.upscalePreset or "natural", 1) == "off" and "Upscaling paused to keep playback smooth" or "Upscaling stepped down to keep playback smooth", 3)
       decideUpscale()
     end
     lastDrops, lastDropAt = d, t

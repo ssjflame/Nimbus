@@ -481,7 +481,8 @@ fn play(app: &AppHandle, shared: &Shared, window: &WebviewWindow, page: &str, ms
             let _ = win2.eval(&format!("(function(){{var N=window.NimbusNative;if(N&&typeof N.onFailed==='function')N.onFailed({});}})()", json!({"message": why})));
         };
         let setting = |k: &str, v: &str| {
-            let _ = win3.eval(&format!("try{{localStorage.setItem({},{})}}catch(e){{}}", rules::js_str(k), rules::js_str(v)));
+            let key = format!("nimbus.{}", k); // web Settings (upscale.js) keeps these as nimbus.upscale.*
+            let _ = win3.eval(&format!("try{{localStorage.setItem({},{})}}catch(e){{}}", rules::js_str(&key), rules::js_str(v)));
         };
         player::run(&mpv, &conf, &data, req, stop, ctl_rx, &report, &failed, &setting);
     });
