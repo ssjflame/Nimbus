@@ -39,6 +39,7 @@ jobs:
             echo "::error::Tag $TAG isn't a version like v0.2.0"; exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "$VERSION" > server/static/release.txt   # what Settings → About shows (both cores read it)
 
       - name: Select latest Xcode
         uses: maxim-lobanov/setup-xcode@v1

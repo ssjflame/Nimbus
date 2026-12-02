@@ -28,7 +28,7 @@ for name in ("py", "rs"):
     (d / "data").mkdir(parents=True); (d / "config.json").write_text("{}")
     p = port()
     env = dict(os.environ, PORT=str(p), NIMBUS_LIBRARY=str(lib), NIMBUS_DATA_DIR=str(d / "data"), NIMBUS_CONFIG=str(d / "config.json"),
-               TMDB_BASE="http://127.0.0.1:1/3", NIMBUS_P2P="0", NIMBUS_NO_WARM="1")
+               TMDB_BASE="http://127.0.0.1:1/3", NIMBUS_P2P="0", NIMBUS_NO_WARM="1", NIMBUS_RELEASE="9.8.7")
     cmd = [str(Path(BIN).resolve())] if name == "rs" else [PY, str(SRV / "server.py"), "--no-browser"]
     servers[name] = (subprocess.Popen(cmd, cwd=str(d), env=env, stdout=open(d / "server.log", "w"), stderr=subprocess.STDOUT), p, d)
 def call(name, method, path, body=None, headers=None, token=None, raw=False):
@@ -66,6 +66,16 @@ try:
             except Exception: pass
             time.sleep(0.2)
     print("== reads")
+    # Settings → About: both cores name the same release (static/release.txt, or NIMBUS_RELEASE) and say which core they are
+    same("status (shape)", "GET", "/api/status", shape=True, want=lambda s: s == 200)
+    sp, sr = call("py", "GET", "/api/status")[1], call("rs", "GET", "/api/status")[1]
+    for label, good in (("status: same release on both", sp.get("release") == "9.8.7" == sr.get("release")),
+                        ("status: python says python, rust says rust", sp.get("server") == "python" and sr.get("server") == "rust"),
+                        ("status from another device: release + core",
+                         all(v.get("release") and v.get("server")
+                             for v in (call("py", "GET", "/api/status", headers=LAN)[1], call("rs", "GET", "/api/status", headers=LAN)[1])))):
+        if good: ok += 1; print("  PASS", label)
+        else: bad += 1; print("  FAIL", label, json.dumps(sp)[:300], json.dumps(sr)[:300])
     same("fanart config", "GET", "/api/fanart/config", want=lambda s: s == 200)
     same("perf (shape)", "GET", "/api/perf", shape=True, want=lambda s: s == 200)
     same("perf from another device", "GET", "/api/perf", headers=LAN, want=lambda s: s == 403)

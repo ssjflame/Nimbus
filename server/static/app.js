@@ -5003,6 +5003,7 @@ function renderManage(app, tab) {
   const foot = h(`<p class="set-foot"><button type="button" class="link-btn">Keyboard shortcuts</button> · press <kbd>?</kbd> anywhere · <a class="link-btn" href="/about.html" target="_blank" rel="noopener">About, licences &amp; privacy</a></p>`);
   foot.querySelector("button").onclick = () => showShortcuts();
   body.append(foot);
+  window.NimbusVersion?.mount(foot);   // About: this app's version, the server's release and core (version.js)
   window.NimbusSetNav?.mount(page, body, MANAGE_PARAMS);   // group the cards under headings + sticky jump bar (setnav.js)
 }
 

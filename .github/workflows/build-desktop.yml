@@ -36,6 +36,7 @@ jobs:
           TAG="${{ inputs.release_tag }}"
           V="${TAG#v}"; [ -n "$V" ] || V="$(grep -m1 '^version' desktop/src-tauri/Cargo.toml | cut -d'"' -f2)"
           echo "NIMBUS_VERSION=$V" >> "$GITHUB_ENV"
+          [ -z "$TAG" ] || echo "$V" > server/static/release.txt   # what Settings → About shows
           echo "NIMBUS_BUILD_ID=${GITHUB_SHA::10}" >> "$GITHUB_ENV"
 
       - name: System packages
@@ -173,6 +174,7 @@ jobs:
           TAG="${{ inputs.release_tag }}"
           V="${TAG#v}"; [ -n "$V" ] || V="$(grep -m1 '^version' desktop/src-tauri/Cargo.toml | cut -d'"' -f2)"
           echo "NIMBUS_VERSION=$V" >> "$GITHUB_ENV"
+          [ -z "$TAG" ] || echo "$V" > server/static/release.txt   # what Settings → About shows
           echo "NIMBUS_BUILD_ID=${GITHUB_SHA::10}" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable

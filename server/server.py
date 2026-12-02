@@ -63,6 +63,19 @@ import guard  # noqa: E402  (rate limits and body caps for signed-in guests)
 
 BRAND = "Nimbus"  # <- rename the site here (and BRAND at the top of static/app.js)
 APP_VERSION = 12  # bump with static/app.js APP_VERSION so the page can spot an outdated server
+
+
+def release_name():
+    """The release this server shipped in ("0.2.4"); "dev" for a checkout. NIMBUS_RELEASE, else static/release.txt
+    (written by the release workflows; the Rust core reads the same file)."""
+    v = os.environ.get("NIMBUS_RELEASE", "").strip()
+    if not v:
+        try:
+            v = (Path(__file__).resolve().parent / "static" / "release.txt").read_text(encoding="utf-8").strip()
+        except Exception:
+            v = ""
+    v = v[:24]
+    return v if v and all((c.isascii() and c.isalnum()) or c in ".-+" for c in v) else "dev"
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
 
@@ -8625,6 +8638,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json({"online": net_online(), "tmdb": bool(clean_key(load_config().get("tmdb_api_key", ""))),
                                        "ffmpeg": bool(FFMPEG), "fanart": fanart_on(), "version": APP_VERSION,
                                        "build": nimbus_diag.build_id(),
+                                       # what Settings → About shows: the release ("0.2.4", or "dev") and which core answers
+                                       "release": release_name(), "server": "python",
                                        # pictures through the local cache: on for this computer / LAN / your own tailnet,
                                        # off for public Funnel visitors (TMDB's CDN is faster for them than your upload)
                                        "imgProxy": img_cache_enabled() and not self.headers.get("Tailscale-Funnel-Request"),
