@@ -41,7 +41,13 @@ pub fn report(version: i64, ffmpeg: bool, ffprobe: bool, data_dir: &str) -> Valu
     };
     let mut tools = serde_json::Map::new();
     for name in ["ffmpeg", "ffprobe", "scutil", "route", "dns-sd", "osascript", "lsof", "tailscale", "rclone"] {
-        tools.insert(name.into(), json!(which(name)));
+        let found = if name == "ffmpeg" || name == "ffprobe" {
+            // the ffmpeg the server really uses (may be the one shipped with the app, not on PATH)
+            crate::util::find_tool(name).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+        } else {
+            which(name)
+        };
+        tools.insert(name.into(), json!(found));
     }
     let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let ossl_version = if openssl.is_empty() { String::new() } else { run(&openssl, &["version"]) };
@@ -63,7 +69,7 @@ pub fn report(version: i64, ffmpeg: bool, ffprobe: bool, data_dir: &str) -> Valu
         "tools": Value::Object(tools),
         "log": "",
         "recentErrors": [],
-        "version": version, "ffmpeg": ffmpeg, "ffprobe": ffprobe, "dataDir": data_dir,
+        "version": version, "ffmpeg": ffmpeg, "ffprobe": ffprobe, "ffmpegInfo": crate::util::ffmpeg_info(), "dataDir": data_dir,
         "problems": problems,
     })
 }
@@ -76,7 +82,7 @@ pub fn endpoints(c: &Ctx) -> Option<Resp> {
         return Some(Resp::error(403, "Diagnostics are only shown on the computer running Nimbus"));
     }
     let ffmpeg = c.app.lib.has_ffmpeg();
-    let ffprobe = !which("ffprobe").is_empty();
+    let ffprobe = crate::util::find_tool("ffprobe").is_some();
     Some(Resp::json(&report(crate::APP_VERSION, ffmpeg, ffprobe, &c.app.data.to_string_lossy()), 200))
 }
 
@@ -85,7 +91,7 @@ mod tests {
     #[test]
     fn shape_matches_python_keys() {
         let v = super::report(12, false, false, "/tmp/x");
-        for k in ["build", "stale", "python", "os", "tls", "features", "openssl", "tools", "log", "recentErrors", "version", "ffmpeg", "ffprobe", "dataDir", "problems"] {
+        for k in ["build", "stale", "python", "os", "tls", "features", "openssl", "tools", "log", "recentErrors", "version", "ffmpeg", "ffprobe", "ffmpegInfo", "dataDir", "problems"] {
             assert!(v.get(k).is_some(), "missing {}", k);
         }
         assert_eq!(v["python"]["implementation"], "Rust");

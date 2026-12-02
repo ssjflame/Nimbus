@@ -81,7 +81,7 @@ window.NimbusDiag = (() => {
       `TLS library: ${j.tls?.library} | TLS 1.3: ${yes(j.tls?.tls13)} | minimum_version: ${yes(j.tls?.minimumVersion)}`,
       `Features: scrypt ${yes(j.features?.scrypt)}, pbkdf2 ${yes(j.features?.pbkdf2)}, sendfile ${yes(j.features?.sendfile)}`,
       `openssl command: ${j.openssl?.version || "missing"} (${j.openssl?.path || "-"})`,
-      `ffmpeg: ${yes(j.ffmpeg)} | ffprobe: ${yes(j.ffprobe)}`,
+      `ffmpeg: ${yes(j.ffmpeg)} | ffprobe: ${yes(j.ffprobe)}${j.ffmpegInfo?.version ? ` | ${j.ffmpegInfo.version} (${j.ffmpegInfo.bundled ? "shipped with the app" : j.ffmpegInfo.path})` : ""}`,
       `Tools: ` + Object.keys(t).map((k) => `${k} ${t[k] ? "yes" : "no"}`).join(", "),
       `Data folder: ${j.dataDir || "-"}`,
       `Log: ${j.log || "-"}`,
