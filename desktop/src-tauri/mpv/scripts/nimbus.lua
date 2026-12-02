@@ -388,8 +388,7 @@ local function qualityItems()
   -- Upscaling
   local u = S.upscale
   local avail = S.presets ~= nil
-  local sep = { separator = true }
-  items[#items + 1] = sep
+  items[#items].separator = true   -- a line under "Original file", before Upscaling
   items[#items + 1] = menuItem("Upscaling: Off", nil, "script-message-to nimbus upscale-mode off", u.mode == "off", { muted = not avail })
   items[#items + 1] = menuItem("Upscaling: Auto", "Low-resolution files", "script-message-to nimbus upscale-mode auto", u.mode == "auto", { muted = not avail })
   items[#items + 1] = menuItem("Upscaling: Always", nil, "script-message-to nimbus upscale-mode always", u.mode == "always", { muted = not avail })
@@ -397,7 +396,7 @@ local function qualityItems()
     items[#items + 1] = menuItem("   " .. p[2], nil, "script-message-to nimbus upscale-preset " .. p[1], (u.preset or "auto") == p[1], { muted = not avail })
   end
   items[#items + 1] = menuItem("   Only while charging", nil, "script-message-to nimbus upscale-when toggle", u.when == "charging", { muted = not avail })
-  if not avail then items[#items + 1] = menuItem("Upscaling isn't installed in this build", nil, "ignore", false, { muted = true, selectable = false }) end
+  if not avail then items[#items + 1] = menuItem("Upscaling isn't installed in this build", nil, "script-message-to nimbus noop", false, { muted = true }) end
   return items
 end
 
@@ -411,7 +410,7 @@ local function openMenu(kind, title, items)
   -- without uosc: a plain OSD list; the number keys pick
   local lines = { title }
   for i, it in ipairs(items) do
-    if not it.separator and it.selectable ~= false and i <= 9 then
+    if it.title and i <= 9 then
       lines[#lines + 1] = string.format("%d  %s%s", i, it.active and "● " or "", it.title)
       mp.add_forced_key_binding(tostring(i), "nimbus-pick-" .. i, function()
         for j = 1, 9 do mp.remove_key_binding("nimbus-pick-" .. j) end
@@ -432,6 +431,7 @@ mp.register_script_message("episodes-menu", function()
   openMenu("nimbus_episodes", "Episodes", items)
 end)
 mp.register_script_message("quality", function(q) pickQuality(q) end)
+mp.register_script_message("noop", function() end)
 mp.register_script_message("upscale-mode", function(v) S.upscale.mode = v; S.backoff = 0; decideUpscale(); send("setting", { key = "upscale.mode", value = v }) end)
 mp.register_script_message("upscale-preset", function(v) S.upscale.preset = v; S.backoff = 0; decideUpscale(); send("setting", { key = "upscale.preset", value = v }) end)
 mp.register_script_message("upscale-when", function()
@@ -560,8 +560,9 @@ local overlay = mp.create_osd_overlay("ass-events")
 local shown = nil          -- { kind, x0, y0, x1, y1, action }
 
 local function rrect(w, h, r)
-  return string.format("m %d 0 l %d 0 b %d 0 %d 0 %d %d l %d %d b %d %d %d %d %d %d l %d %d b %d %d %d %d 0 %d l 0 %d b 0 %d 0 0 %d 0",
-    r, w - r, w, 0, w, r, w, r, w, h - r, w, h, w, h, w - r, h, r, h, 0, h, 0, h, h - r, r, 0, r)
+  -- a rounded rectangle as an ASS drawing (each corner a bezier through the corner point)
+  return string.format("m %d 0 l %d 0 b %d 0 %d 0 %d %d l %d %d b %d %d %d %d %d %d l %d %d b 0 %d 0 %d 0 %d l 0 %d b 0 0 0 0 %d 0",
+    r, w - r, w, w, w, r, w, h - r, w, h, w, h, w - r, h, r, h, h, h, h - r, r, r)
 end
 
 local function hideButton()
