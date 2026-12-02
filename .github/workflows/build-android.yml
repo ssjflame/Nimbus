@@ -12,6 +12,10 @@ concurrency:
   group: build-android-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege: jobs only read the repo unless they say otherwise (screenshot/library branches).
+permissions:
+  contents: read
+
 jobs:
   build:
     permissions:

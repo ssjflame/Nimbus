@@ -17,6 +17,10 @@ concurrency:
   group: bench-server-rs-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege: jobs only read the repo unless they say otherwise (screenshot/library branches).
+permissions:
+  contents: read
+
 jobs:
   bench:
     runs-on: ubuntu-22.04

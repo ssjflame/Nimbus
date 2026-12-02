@@ -10,6 +10,10 @@ on:
 concurrency:
   group: server-tests-${{ github.ref }}
   cancel-in-progress: false   # the running check finishes; only the newest waiting one is kept
+# Least privilege: jobs only read the repo unless they say otherwise (screenshot/library branches).
+permissions:
+  contents: read
+
 jobs:
   linux-shim:
     runs-on: ubuntu-22.04
