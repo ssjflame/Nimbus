@@ -125,11 +125,27 @@ fn undot(s: &str) -> String {
 
 /// "The Matrix (1999)" / "The.Matrix.1999" -> ("The Matrix", Some(1999))
 pub fn split_title_year(name: &str) -> (String, Option<i64>) {
+    // Plex / Jellyfin names: "Dune (2021) {tmdb-438631}", "Heat [1995] [imdbid-tt0113277]", "{edition-Director's Cut}"
+    let stripped = sub(
+        re!(r"(?i)\s*(?:\{(?:tmdb|tmdbid|imdb|imdbid|tvdb|tvdbid|edition)[-=][^}]*\}|\[(?:tmdb|tmdbid|imdb|imdbid|tvdb|tvdbid)[-=][^\]]*\])"),
+        name,
+        "",
+    );
+    let stripped = stripped.trim();
+    let name = if stripped.is_empty() { name } else { stripped };
     if let Some(c) = caps(re!(r"^(.*?)[\s._-]*[(\[]((?:19|20)\d{2})[)\]]\s*$"), name) {
         return (undot(c.get(1).map(|m| m.as_str()).unwrap_or("")), grp_i(&c, 2, 0));
     }
     if let Some(c) = caps(re!(r"^(.*?)[\s._-]+((?:19|20)\d{2})$"), name) {
         return (undot(c.get(1).map(|m| m.as_str()).unwrap_or("")), grp_i(&c, 2, 0));
+    }
+    // "Old.Movie.1999.DVDRip" / "Title (2015) [1080p]": a year followed only by release words
+    if let Some(c) = caps(re!(r"^(.+?)[\s._-]*[(\[]?((?:19|20)\d{2})[)\]]?[\s._-]+(.+)$"), name) {
+        let title = undot(c.get(1).map(|m| m.as_str()).unwrap_or(""));
+        let rest = sub(re!(r"^[\s._\-(\[]+"), c.get(3).map(|m| m.as_str()).unwrap_or(""), "");
+        if !title.is_empty() && matches!(find(junk(), &rest), Some((0, _))) {
+            return (title.trim_matches(|ch| ch == ' ' || ch == '-').to_string(), grp_i(&c, 2, 0));
+        }
     }
     (undot(name), None)
 }
@@ -1130,10 +1146,12 @@ impl<'a> Scan<'a> {
             let mut number: Option<i64> = None;
             let mut after_ep = None;
             let mut after_anime = None;
+            let mut s_form = false;
             if let Some(c) = caps(ep_re(), &stem) {
                 season = grp_i(&c, 1, 3);
                 number = grp_i(&c, 2, 4);
                 after_ep = c.get(0).map(|m| m.end());
+                s_form = c.get(1).is_some();
             } else if let Some(c) = caps(anime_ep(), &stem) {
                 number = grp_i(&c, 1, 0);
                 after_anime = c.get(0).map(|m| m.end());
@@ -1154,10 +1172,24 @@ impl<'a> Scan<'a> {
             let mut season = season.unwrap_or(1);
             let mut number = number.unwrap_or(1);
             let ep_title = episode_title(&stem, after_ep, after_anime, number);
+            // a double episode ("S01E16-E17"): the file also covers number+1..=end (server.py _episode_end)
+            let mut ep_end: Option<i64> = None;
+            if let (true, Some(a)) = (s_form, after_ep) {
+                if let Some(c) = caps(re!(r"^(?:[\s._-]*[Ee](\d{1,3}))+"), &stem[a..]) {
+                    if let Some(end) = grp_i(&c, 1, 0) {
+                        if end > number && end <= number + 5 {
+                            ep_end = Some(end);
+                        }
+                    }
+                }
+            }
             if let Some(v) = ov.get("season").filter(|v| !v.is_null()).and_then(to_int) {
                 season = v;
             }
             if let Some(v) = ov.get("episode").filter(|v| !v.is_null()).and_then(to_int) {
+                if v != number {
+                    ep_end = None;
+                }
                 number = v;
             }
             let key = format!("S{:02}E{:02}", season, number);
@@ -1197,6 +1229,9 @@ impl<'a> Scan<'a> {
                 "subtitles": subs,
                 "added": mtime(&f),
             }));
+            if let (Some(end), Some(last)) = (ep_end, episodes.last_mut()) {
+                last["episodeEnd"] = json!(end);
+            }
         }
         sort_episodes(&mut episodes);
         let (title, year) = match name {

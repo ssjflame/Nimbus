@@ -668,7 +668,7 @@ fn cp1252(b: u8) -> Option<char> {
     }
 }
 
-fn decode_sub(data: &[u8]) -> String {
+pub fn decode_sub(data: &[u8]) -> String {
     let d = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
     if let Ok(s) = std::str::from_utf8(d) {
         return s.to_string();
@@ -738,10 +738,10 @@ fn sub_length_mismatch(c: &crate::routes::Ctx, video: &Path, text: &str) -> Opti
     None
 }
 
-/// Python's read_text: universal newlines, bad bytes replaced.
+/// A subtitle file as text: UTF-8 / UTF-16 / Windows-1252 (server.py decode_sub), universal newlines.
 fn read_text(p: &Path) -> String {
     let b = std::fs::read(p).unwrap_or_default();
-    String::from_utf8_lossy(&b).replace("\r\n", "\n").replace('\r', "\n")
+    decode_sub(&b).replace("\r\n", "\n").replace('\r', "\n")
 }
 
 fn subs_download(c: &crate::routes::Ctx, video_rel: &str, sub_id: &str, lang: Option<&Value>, hash_match: bool, check_length: bool) -> Result<Value, String> {
