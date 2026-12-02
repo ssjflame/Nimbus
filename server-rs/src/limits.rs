@@ -19,6 +19,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 const GRANT_TTL: i64 = 12 * 3600;
 const PIN_TRIES: usize = 5;
 const PIN_WINDOW: f64 = 300.0;
+const PIN_ALL_TRIES: usize = 20; // one profile's PIN across ALL devices (a new sign-in is a new device)
+const PIN_ALL_WINDOW: f64 = 900.0;
 const LIMIT_KEYS: [&str; 3] = ["noUpdate", "noSettings", "kidsDevice"];
 
 struct St {
@@ -96,9 +98,12 @@ impl St {
         d.get_mut(key).and_then(|v| v.as_object_mut()).expect("object")
     }
     fn throttled(&mut self, key: &str) -> i64 {
+        self.throttled_by(key, PIN_TRIES, PIN_WINDOW)
+    }
+    fn throttled_by(&mut self, key: &str, tries: usize, window: f64) -> i64 {
         let now = now();
-        let fails: Vec<f64> = self.fails.get(key).map(|v| v.iter().copied().filter(|t| now - t < PIN_WINDOW).collect()).unwrap_or_default();
-        let wait = if fails.len() >= PIN_TRIES { (PIN_WINDOW - (now - fails[0])) as i64 + 1 } else { 0 };
+        let fails: Vec<f64> = self.fails.get(key).map(|v| v.iter().copied().filter(|t| now - t < window).collect()).unwrap_or_default();
+        let wait = if fails.len() >= tries { (window - (now - fails[0])) as i64 + 1 } else { 0 };
         self.fails.insert(key.to_string(), fails);
         wait
     }
@@ -633,8 +638,9 @@ fn open(a: &Auth, b: &Value) -> R {
     if tr {
     } else if has_pin(&pid) {
         let fk = format!("pin|{}|{}", key, pid);
+        let all = format!("pinall|{}", pid);
         let mut s = st();
-        let wait = s.throttled(&fk);
+        let wait = std::cmp::max(s.throttled(&fk), s.throttled_by(&all, PIN_ALL_TRIES, PIN_ALL_WINDOW));
         if wait > 0 {
             return Err((429, json!({"error": "Too many wrong PINs. Try again in a few minutes.", "retryAfter": wait})));
         }
@@ -644,6 +650,7 @@ fn open(a: &Auth, b: &Value) -> R {
         let rec = s.map("pins").get(&pid).cloned();
         if !check_pin(b.get("pin"), rec.as_ref()) {
             let left = s.fail(&fk);
+            s.fail(&all);
             return Err((403, json!({"error": "That PIN isn't right.", "pin": "wrong", "triesLeft": left, "profile": pid})));
         }
         s.fails.remove(&fk);

@@ -244,7 +244,18 @@ fn write_bytes(path: &Path, raw: &[u8], private: bool) {
 }
 
 /// Restore a backup over the current data. Makes a safety backup first. Returns a summary.
+/// Settings only the owner may bring back from a backup (set on the host, by the owner).
+fn owner_only_config(k: &str) -> bool {
+    k.starts_with("remote") || k.starts_with("p2p") || k == "allow_remote_manage" || k == "library_path"
+}
+
+/// owner=false (an admin): accounts / two-factor files and the owner-only settings are left alone, so a crafted
+/// backup can't make an admin the owner, sign the owner out or open remote access.
 pub fn restore_backup(data: &Path, config: &Path, blob: &[u8], app_version: i64) -> Result<Value, String> {
+    restore_backup_as(data, config, blob, app_version, true)
+}
+
+pub fn restore_backup_as(data: &Path, config: &Path, blob: &[u8], app_version: i64, owner: bool) -> Result<Value, String> {
     let Parsed { manifest, files, mut skipped } = read_backup(blob)?;
     let safety = save_backup_file(data, config, "pre-import", true, app_version);
     let mut restored: Vec<String> = Vec::new();
@@ -254,9 +265,14 @@ pub fn restore_backup(data: &Path, config: &Path, blob: &[u8], app_version: i64)
         let mut merged = std::fs::read(config).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
         if let Some(o) = new.as_object() {
             for (k, v) in o {
-                if v.as_str() != Some(REDACTED) {
-                    merged.insert(k.clone(), v.clone());
+                if v.as_str() == Some(REDACTED) {
+                    continue;
                 }
+                if !owner && owner_only_config(k) {
+                    skipped.push(format!("config.json:{}", k));
+                    continue;
+                }
+                merged.insert(k.clone(), v.clone());
             }
         }
         write_bytes(config, serde_json::to_string_pretty(&Value::Object(merged)).unwrap_or_default().as_bytes(), false);
@@ -268,6 +284,10 @@ pub fn restore_backup(data: &Path, config: &Path, blob: &[u8], app_version: i64)
             None => continue,
         };
         let account = ACCOUNT_FILES.contains(&rel);
+        if account && !owner {
+            skipped.push(arc.clone());
+            continue;
+        }
         if account {
             let d: Value = serde_json::from_slice(raw).unwrap_or(Value::Null);
             if !d.is_object() || (rel == "accounts.json" && !d["users"].is_array()) {
@@ -371,6 +391,15 @@ pub fn start_scheduler(data: PathBuf, config: PathBuf, app_version: i64) {
     });
 }
 
+/// The server's owner (before accounts exist: whoever may manage it).
+fn is_owner(c: &crate::routes::Ctx) -> bool {
+    if c.a.active {
+        c.a.user.as_ref().map(|u| u.role == "owner").unwrap_or(false)
+    } else {
+        can_admin(c)
+    }
+}
+
 fn can_admin(c: &crate::routes::Ctx) -> bool {
     if c.a.active {
         c.settings_ok()
@@ -388,7 +417,8 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
             if !can_admin(c) {
                 return Some(Resp::error(403, "Only the host can export a backup"));
             }
-            let blob = make_backup(&app.data, &app.config, matches!(c.q("keys").as_str(), "1" | "true" | "yes"), version);
+            // keys and accounts (password hashes, paired devices): the owner only, never an admin
+            let blob = make_backup(&app.data, &app.config, matches!(c.q("keys").as_str(), "1" | "true" | "yes") && is_owner(c), version);
             Some(Resp::bytes(blob, "application/zip").with_header("Content-Disposition", &format!("attachment; filename=\"{}\"", backup_filename())).with_header("Cache-Control", "no-store"))
         }
         ("GET", "/api/backups") => {
@@ -417,7 +447,7 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
             };
             let res = {
                 let _g = crate::state::lock();
-                restore_backup(&app.data, &app.config, &body, version)
+                restore_backup_as(&app.data, &app.config, &body, version, is_owner(c))
             };
             // drop what is held in memory so the restored files are read fresh
             app.lib.invalidate();

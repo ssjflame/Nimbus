@@ -200,7 +200,7 @@ pub fn run_cmd(exe: &str, args: &[&str], secs: u64) -> Option<(bool, String, Str
     Some((status.success(), String::from_utf8_lossy(&out).into_owned(), String::from_utf8_lossy(&err).into_owned()))
 }
 
-fn hostname() -> String {
+pub(crate) fn hostname() -> String {
     if let Ok(s) = std::fs::read_to_string("/etc/hostname") {
         let s = s.trim().to_string();
         if !s.is_empty() {

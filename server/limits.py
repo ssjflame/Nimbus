@@ -20,6 +20,7 @@ import urllib.parse
 
 GRANT_TTL = 12 * 3600
 PIN_TRIES, PIN_WINDOW = 5, 300
+PIN_ALL_TRIES, PIN_ALL_WINDOW = 20, 900   # one profile's PIN across ALL devices (a new sign-in is a new device)
 _PIN_ITERS = 120000
 LIMIT_KEYS = ("noUpdate", "noSettings", "kidsDevice")
 
@@ -185,12 +186,12 @@ def has_pin(pid):
         return bool(isinstance(rec, dict) and rec.get("hash"))
 
 
-def _throttled(key):
+def _throttled(key, tries=PIN_TRIES, window=PIN_WINDOW):
     now = time.time()
-    fails = [t for t in _fails.get(key, []) if now - t < PIN_WINDOW]
+    fails = [t for t in _fails.get(key, []) if now - t < window]
     _fails[key] = fails
-    if len(fails) >= PIN_TRIES:
-        return int(PIN_WINDOW - (now - fails[0])) + 1
+    if len(fails) >= tries:
+        return int(window - (now - fails[0])) + 1
     return 0
 
 
@@ -637,7 +638,7 @@ def _open(a, body):
         pass
     elif has_pin(pid):
         fk = "pin|" + key + "|" + pid
-        wait = _throttled(fk)
+        wait = max(_throttled(fk), _throttled("pinall|" + pid, PIN_ALL_TRIES, PIN_ALL_WINDOW))
         if wait:
             raise _Err(429, {"error": "Too many wrong PINs. Try again in a few minutes.", "retryAfter": wait})
         pin = body.get("pin")
@@ -647,6 +648,7 @@ def _open(a, body):
             rec = _load()["pins"].get(pid)
         if not _check_pin(pin, rec):
             left = _fail(fk)
+            _fail("pinall|" + pid)
             raise _Err(403, {"error": "That PIN isn't right.", "pin": "wrong", "triesLeft": left, "profile": pid})
         _fails.pop(fk, None)
     elif no:                                    # setup-required

@@ -153,7 +153,6 @@ def _write_bytes(path, raw, private=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".%s.tmp" % "%d-%d" % (os.getpid(), threading.get_ident()))
     if private:   # password hashes / two-factor secrets: readable by this user only, from the first byte
-        import os
         fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as fh:
             fh.write(raw)
@@ -162,8 +161,13 @@ def _write_bytes(path, raw, private=False):
     tmp.replace(path)
 
 
-def restore_backup(data_dir, config_path, blob, app_version=None):
-    """Restore a backup over the current data. Makes a safety backup first. Returns a summary dict."""
+OWNER_ONLY_CONFIG = re.compile(r"^(remote|p2p|allow_remote_manage$|library_path$)")   # set on the host, by the owner
+
+
+def restore_backup(data_dir, config_path, blob, app_version=None, owner=True):
+    """Restore a backup over the current data. Makes a safety backup first. Returns a summary dict.
+    owner=False (an admin): accounts / two-factor files and the owner-only settings in config.json are left alone,
+    so a crafted backup can't make an admin the owner, sign the owner out or open remote access."""
     data_dir, config_path = Path(data_dir), Path(config_path)
     manifest, files, skipped = read_backup(blob)
     safety = save_backup_file(data_dir, config_path, reason="pre-import", include_keys=True, app_version=app_version)
@@ -179,11 +183,17 @@ def restore_backup(data_dir, config_path, blob, app_version=None):
         for k, v in new.items():
             if v == REDACTED:
                 continue
+            if not owner and OWNER_ONLY_CONFIG.match(str(k)):
+                skipped.append("config.json:" + str(k))
+                continue
             merged[k] = v
         _write_bytes(config_path, json.dumps(merged, indent=2, ensure_ascii=False).encode("utf-8"))
         restored.append("config.json")
     for arc, raw in files.items():
         if not arc.startswith("data/"):
+            continue
+        if arc[5:] in ACCOUNT_FILES and not owner:
+            skipped.append(arc)
             continue
         if arc[5:] in ACCOUNT_FILES:
             try:
