@@ -96,6 +96,13 @@ local function refreshButtons() end -- defined below (uosc buttons)
 
 local function selectStep(i, why)
   if S.mode ~= "ladder" or not S.renditions[i] then return false end
+  if S.liveSwitchBroken and S.loaded and S.step and S.step ~= i then
+    -- this mpv can't change variants while playing: reload at the same place with that step
+    S.startStep = i
+    S.pinNext = S.renditions[i].id
+    send("load", { quality = S.quality == "auto" and "auto" or S.renditions[i].id, start = mp.get_property_number("time-pos") or 0, step = S.renditions[i].id })
+    return true
+  end
   local tracks = variantTracks()
   if #tracks == 0 then return false end
   local t = tracks[math.min(i, #tracks)]
@@ -105,6 +112,9 @@ local function selectStep(i, why)
   if S.step ~= i then
     msg.info(string.format("quality: %s (%s)", S.renditions[i].id or "?", why or ""))
     S.lastChange = now()
+    if S.loaded and S.step then
+      S.switchWatch = { t = now(), pos = mp.get_property_number("time-pos") or 0, step = i }
+    end
   end
   S.step = i
   refreshButtons()
@@ -129,6 +139,8 @@ end
 local function applyQualityOnLadder()
   if S.mode ~= "ladder" or #S.renditions == 0 then return end
   if S.quality == "max" then selectStep(1, "highest")
+  elseif S.quality == "auto" and S.startStep and not S.step then
+    selectStep(S.startStep, "auto start")
   elseif S.quality == "auto" then
     local i = S.step or S.startStep or capIndex()
     selectStep(math.max(i, capIndex()), "auto start")
@@ -391,7 +403,9 @@ end
 
 local function openMenu(kind, title, items)
   if S.uosc then
-    mp.commandv("script-message-to", "uosc", "open-menu", utils.format_json({ type = kind, title = title, items = items }))
+    -- (format_json returns two values; only the first is the text)
+    local j = utils.format_json({ type = kind, title = title, items = items })
+    if j then mp.commandv("script-message-to", "uosc", "open-menu", j) end
     return
   end
   -- without uosc: a plain OSD list; the number keys pick
@@ -436,6 +450,7 @@ end)
 
 mp.register_script_message("init", function(text)
   local v = parse(text) or {}
+  S.inited = true
   S.items = type(v.items) == "table" and v.items or {}
   S.index = num(v.index, 0)
   S.kind = v.type or "movie"
@@ -464,7 +479,7 @@ mp.register_script_message("item", function(text)
     if type(r) == "table" and r.id ~= "original" then S.renditions[#S.renditions + 1] = r end
   end
   table.sort(S.renditions, function(a, b) return num(a.height, 0) > num(b.height, 0) end)
-  S.startStep = v.current and stepIndex(v.current) or nil
+  S.startStep = (v.step and stepIndex(v.step)) or (v.current and stepIndex(v.current)) or nil
   S.step = nil
   if v.quality then S.quality = v.quality == "highest" and "max" or (v.quality == "datasaver" and "saver" or v.quality) end
   S.sourceHeight = num(v.sourceHeight, nil)
@@ -491,7 +506,9 @@ end)
 
 mp.register_event("file-loaded", function()
   mp.set_property("start", "none")   -- the app sets `start` just before each load
+  S.loaded = false
   if S.mode == "ladder" then applyQualityOnLadder() end
+  S.loaded = true
   local title = S.items[S.index + 1]
   if title then
     local t = title.title or ""
@@ -504,7 +521,37 @@ mp.register_event("file-loaded", function()
 end)
 
 mp.register_event("end-file", function(e)
-  if e and e.reason == "eof" then send("ended", { index = S.index }) end
+  S.loaded = false
+  if not (e and e.reason == "eof") then return end
+  local w = S.switchWatch
+  local dur = S.lastDuration or 0
+  if w and now() - w.t < 6 and (dur == 0 or w.pos < dur - 10) then
+    -- the stream ended right after a variant change: this mpv can't switch live. Reload there instead.
+    msg.warn("variant switch ended the stream; switching by reload from now on")
+    S.liveSwitchBroken = true
+    S.switchWatch = nil
+    S.startStep = w.step
+    send("load", { quality = S.quality, start = w.pos, step = S.renditions[w.step] and S.renditions[w.step].id or nil })
+    return
+  end
+  send("ended", { index = S.index })
+end)
+
+-- a variant change that froze the picture (time doesn't move for 4 s, not paused, not buffering): same remedy
+mp.add_periodic_timer(1, function()
+  local w = S.switchWatch
+  if not w then return end
+  local pos = mp.get_property_number("time-pos")
+  local d = mp.get_property_number("duration")
+  if d and d > 0 then S.lastDuration = d end
+  if now() - w.t > 8 then S.switchWatch = nil; return end
+  if pos and pos > w.pos + 0.5 then S.switchWatch = nil; return end
+  if now() - w.t > 4 and not mp.get_property_bool("pause") and not mp.get_property_bool("paused-for-cache") then
+    msg.warn("variant switch froze playback; switching by reload from now on")
+    S.liveSwitchBroken = true
+    S.switchWatch = nil
+    send("load", { quality = S.quality, start = w.pos, step = S.renditions[w.step] and S.renditions[w.step].id or nil })
+  end
 end)
 
 ---------------------------------------------------------------------------------------------------- Skip intro / Next episode
@@ -591,4 +638,12 @@ mp.add_key_binding("v", "nimbus-quality-menu", function() mp.commandv("script-me
 mp.add_key_binding("e", "nimbus-episodes-menu", function() mp.commandv("script-message-to", "nimbus", "episodes-menu") end)
 mp.add_key_binding("N", "nimbus-next", function() if hasNext() then send("next", { index = S.index }) end end)
 
+-- say "ready" until the app sends init: its IPC connection can open after this script has loaded
+local readyTimer
+local readyCount = 0
+readyTimer = mp.add_periodic_timer(0.25, function()
+  readyCount = readyCount + 1
+  if S.inited or readyCount > 60 then readyTimer:kill(); return end
+  send("ready", { version = 1 })
+end)
 send("ready", { version = 1 })

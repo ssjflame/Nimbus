@@ -35,7 +35,7 @@ def check(cond, what):
 def make_media(d):
     v = os.path.join(d, "film.mkv")
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24", "-f", "lavfi", "-i",
-                    "sine=frequency=440", "-t", "20", "-c:v", "libx264", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "aac", v], check=True)
+                    "sine=frequency=440", "-t", "40", "-c:v", "libx264", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "aac", v], check=True)
     hls = os.path.join(d, "hls")
     os.makedirs(hls)
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", v,
@@ -161,15 +161,29 @@ def main():
         low = min(tracks, key=lambda t: ((t.get("hls-bitrate") or 0), (t.get("demux-bitrate") or 0), (t.get("demux-h") or 0))) if tracks else {}
         cmd.cmd("script-message-to", "nimbus", "quality", "480p")
         check(wait_until(lambda: cmd.get("vid") == low.get("id"), 5), "Quality 480p switches the variant (vid %s)" % low.get("id"))
-        time.sleep(0.5)
-        check(not any(m[0] == "load" for m in ev.msgs), "…without asking for a reload")
+        # newer mpv switches live; an mpv that can't (0.34 ends or freezes the stream) makes nimbus.lua ask the app to
+        # reload at the same place with that step — play the app's part here
+        m = ev.wait("load", 7)
+        if m is None:
+            print("  (this mpv switched the variant live)")
+            check(True, "…without asking for a reload")
+        else:
+            print("  (this mpv can't switch live: nimbus.lua asked for a reload)", m)
+            check(m[1].get("step") == "480p", "…the reload keeps the 480p step")
+            cmd.cmd("script-message-to", "nimbus", "item", json.dumps({"index": 0, "mode": "ladder", "renditions": rend, "current": "720p",
+                                                                      "step": m[1].get("step"), "quality": m[1].get("quality")}))
+            cmd.cmd("set_property", "start", "%.1f" % (m[1].get("start") or 0))
+            cmd.cmd("loadfile", base + "/hls/master.m3u8", "replace")
+            check(wait_until(lambda: (cmd.get("time-pos") or 0) >= (m[1].get("start") or 0) + 0.5, 15), "…and plays on from the same place")
+            check(cmd.get("vid") == low.get("id"), "…on the 480p variant")
         pos_before = cmd.get("time-pos") or 0
-        time.sleep(1.5)
+        time.sleep(2)
         check((cmd.get("time-pos") or 0) > pos_before, "…and keeps playing")
         os.makedirs(SHOTS, exist_ok=True)
         cmd.cmd("script-message-to", "nimbus", "quality", "original")
         m = ev.wait("load", 5)
         check(m is not None and m[1].get("quality") == "original", "Original file from the ladder asks the app to reload")
+        ev.msgs.clear()
         # --- the file itself, Skip intro, Next episode, end of file
         cmd.cmd("script-message-to", "nimbus", "item", json.dumps({"index": 0, "mode": "direct", "quality": "auto",
                                                                   "markers": {"intro": {"start": 0, "end": 9}}}))
@@ -181,7 +195,7 @@ def main():
         cmd.cmd("screenshot-to-file", os.path.join(SHOTS, "desktop_player_linux.png"), "window")
         cmd.cmd("keypress", "ENTER")
         check(wait_until(lambda: (cmd.get("time-pos") or 0) >= 8.5, 5), "ENTER on Skip intro jumps past the intro")
-        cmd.cmd("seek", 15, "absolute")
+        cmd.cmd("seek", 35, "absolute")
         time.sleep(0.8)
         cmd.cmd("screenshot-to-file", os.path.join(SHOTS, "desktop_player_next_linux.png"), "window")
         m = ev.wait("ended", 12)

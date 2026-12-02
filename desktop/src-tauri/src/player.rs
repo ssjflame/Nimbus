@@ -569,6 +569,7 @@ struct Player<'a> {
     markers_pending: bool,
     markers_next: Instant,
     markers_late_done: bool,
+    next_step: Option<String>, // a ladder step nimbus.lua wants on screen after this load
 }
 
 impl<'a> Player<'a> {
@@ -602,7 +603,7 @@ impl<'a> Player<'a> {
             "item",
             &json!({
                 "index": index, "mode": if plan.ladder { "ladder" } else { "direct" }, "renditions": plan.renditions,
-                "current": plan.current, "quality": quality, "sourceHeight": plan.source_height, "fallbackDone": fallback,
+                "current": plan.current, "step": self.next_step.take(), "quality": quality, "sourceHeight": plan.source_height, "fallbackDone": fallback,
                 "markers": if markers.is_null() { Value::Null } else { markers },
             }),
         );
@@ -739,6 +740,7 @@ pub fn run(mpv: &Path, conf: &Conf, data: &Path, req: Request, stop: Arc<AtomicB
         markers_pending: true,
         markers_next: Instant::now(),
         markers_late_done: false,
+        next_step: None,
     };
     let q = p.quality.clone();
     let start = p.req.start;
@@ -771,8 +773,10 @@ pub fn run(mpv: &Path, conf: &Conf, data: &Path, req: Request, stop: Arc<AtomicB
             match name.as_str() {
                 "load" => {
                     let q = normalize_quality(v.get("quality").and_then(|x| x.as_str()).unwrap_or("auto"));
+                    p.next_step = v.get("step").and_then(|x| x.as_str()).map(|x| x.to_string());
                     let i = p.index;
-                    p.load(i, at, &q, false);
+                    // the script's own "this mpv can't switch variants live" reload keeps the ladder (no new start)
+                    p.load(i, at, &q, p.plan.as_ref().map(|pl| pl.ladder).unwrap_or(false) && q == "auto");
                 }
                 "fallback" => {
                     let i = p.index;
