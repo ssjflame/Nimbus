@@ -1882,6 +1882,7 @@ dependencies = [
  "axum",
  "fancy-regex",
  "flate2",
+ "futures-core",
  "indexmap",
  "iroh",
  "num-bigint",

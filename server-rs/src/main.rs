@@ -69,7 +69,6 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use util::*;
 
 pub const BRAND: &str = "Nimbus";
@@ -373,7 +372,7 @@ fn parse_range(header: &str, size: u64) -> Result<Option<(u64, u64)>, ()> {
 }
 
 async fn send_file(path: PathBuf, cache: bool, range: Option<String>, head: bool, extra: Vec<(String, String)>) -> Response {
-    let mut file = match tokio::fs::File::open(&path).await {
+    let file = match tokio::fs::File::open(&path).await {
         Ok(f) => f,
         Err(_) => return plain_error(404, "Not found", head),
     };
@@ -411,11 +410,91 @@ async fn send_file(path: PathBuf, cache: bool, range: Option<String>, head: bool
     if head || length == 0 {
         return b.body(AxBody::empty()).unwrap_or_default();
     }
-    if start > 0 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
-        return plain_error(500, "Couldn't read that file", head);
+    let file = file.into_std().await;
+    if length <= SMALL_READ {
+        // a seek / a thumbnail / a subtitle: one read on a blocking thread, sent as one piece
+        let read = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
+            use std::io::{Read, Seek};
+            let mut f = file;
+            if start > 0 {
+                f.seek(std::io::SeekFrom::Start(start))?;
+            }
+            let mut buf = Vec::with_capacity(length as usize);
+            f.take(length).read_to_end(&mut buf)?;
+            Ok(buf)
+        })
+        .await;
+        return match read {
+            Ok(Ok(data)) if data.len() as u64 == length => b.body(AxBody::from(data)).unwrap_or_default(),
+            _ => plain_error(500, "Couldn't read that file", head),
+        };
     }
-    let stream = tokio_util::io::ReaderStream::with_capacity(file.take(length), 256 * 1024);
-    b.body(AxBody::from_stream(stream)).unwrap_or_default()
+    b.body(file_chunks(file, start, length)).unwrap_or_default()
+}
+
+/// Range answers up to this size are read in one go.
+const SMALL_READ: u64 = 256 * 1024;
+
+/// The chunks of a file on their way to the client.
+struct ChunkRx(tokio::sync::mpsc::Receiver<std::io::Result<axum::body::Bytes>>);
+
+impl futures_core::Stream for ChunkRx {
+    type Item = std::io::Result<axum::body::Bytes>;
+    fn poll_next(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Option<Self::Item>> {
+        self.0.poll_recv(cx)
+    }
+}
+
+/// A whole file (or a big range of it) as a body. One plain thread reads it ahead in 1 MB pieces into a short queue
+/// while the connection sends the pieces before it, so the disk and the network work at the same time; each piece
+/// is read straight into the buffer that is sent (no copy through tokio's file shim, no blocking-pool hop per read).
+/// A client that is slower than the disk fills the queue and the thread waits; one that hangs up closes the queue
+/// and the thread stops at its next piece.
+fn file_chunks(file: std::fs::File, start: u64, length: u64) -> AxBody {
+    const CHUNK: u64 = 1 << 20;
+    const FIRST: u64 = 256 * 1024; // a smaller first piece gets the first bytes to a player sooner
+    let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<axum::body::Bytes>>(4);
+    let spawned = std::thread::Builder::new().name("nimbus-file".into()).stack_size(256 * 1024).spawn(move || {
+        use std::io::{Read, Seek};
+        let mut f = file;
+        if start > 0 {
+            if let Err(e) = f.seek(std::io::SeekFrom::Start(start)) {
+                let _ = tx.blocking_send(Err(e));
+                return;
+            }
+        }
+        let mut left = length;
+        let mut want = FIRST;
+        while left > 0 {
+            let n = std::cmp::min(left, want);
+            want = CHUNK;
+            let mut buf = Vec::with_capacity(n as usize);
+            match (&mut f).take(n).read_to_end(&mut buf) {
+                Ok(0) => {
+                    let _ = tx.blocking_send(Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "file got shorter")));
+                    return;
+                }
+                Ok(got) => {
+                    left -= got as u64;
+                    if tx.blocking_send(Ok(axum::body::Bytes::from(buf))).is_err() {
+                        return; // the client went away
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.blocking_send(Err(e));
+                    return;
+                }
+            }
+        }
+    });
+    match spawned {
+        Ok(_) => AxBody::from_stream(ChunkRx(rx)),
+        Err(_) => AxBody::from_stream(ChunkRx({
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            let _ = tx.try_send(Err(std::io::Error::other("no thread for the file")));
+            rx
+        })),
+    }
 }
 
 fn plain(status: u16, headers: Vec<(String, String)>, data: Vec<u8>, head: bool) -> Response {
@@ -580,6 +659,8 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
     let token_in_url = parts.uri.query().map(|q| q.split('&').any(|p| p.starts_with("t="))).unwrap_or(false);
     let accept_enc = headers.get("accept-encoding").cloned().unwrap_or_default();
     let peer_ip = peer.clone();
+    // answers that can carry an ETag (see etag_for): the client's tag, kept for after the route has run
+    let etag_ask = if method == "GET" && etag_path(parts.uri.path()) { Some(headers.get("if-none-match").cloned().unwrap_or_default()) } else { None };
     let req = Req {
         method,
         path: percent_decode(parts.uri.path(), false),
@@ -622,6 +703,23 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
         Body::File { path, cache } => send_file(path, cache, range, head, resp.headers).await,
         Body::Bytes(data) => {
             let status = resp.status;
+            let local = peer_ip.starts_with("127.") || peer_ip == "::1";
+            match etag_ask.as_deref() {
+                // this computer has nothing to save on the wire: no hashing unless it asks with a tag
+                Some(asked) if status == 200 && !head && !(local && asked.is_empty()) => {
+                    let tag = etag_for(&data);
+                    if asked.split(',').any(|t| t.trim() == tag || t.trim() == "*") {
+                        // the client already holds exactly this answer: nothing to send
+                        let mut b = Response::builder().status(304).header("ETag", tag.as_str());
+                        for (k, v) in resp.headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("content-type")) {
+                            b = b.header(k.as_str(), v.as_str());
+                        }
+                        return b.body(AxBody::empty()).unwrap_or_default();
+                    }
+                    resp.headers.push(("ETag".into(), tag));
+                }
+                _ => {}
+            }
             let (headers, data) = if data.len() >= 256 * 1024 && !head {
                 // compressing a few MB takes milliseconds: off the async threads, so other requests aren't held up
                 let h = resp.headers;
@@ -636,6 +734,23 @@ async fn serve_request(app: Arc<App>, addr: Option<SocketAddr>, tls: bool, reque
         }
         Body::Stream(reader) => send_stream(resp.status, resp.headers, reader, head),
     }
+}
+
+/// The big read-only answers apps keep a copy of (the library, catalogue pages, recommendations) carry an ETag, and a
+/// client that sends it back in If-None-Match gets a bodyless 304 when nothing changed: a phone or a computer away
+/// from home doesn't download a multi-MB library again to find it's the same. Cache-Control stays no-store - the
+/// browser keeps nothing on disk; the apps decide what they keep and ask with the tag themselves.
+fn etag_path(path: &str) -> bool {
+    path == "/api/library" || path == "/api/library/filter" || path.starts_with("/api/catalog/") || path == "/api/recs" || path.starts_with("/api/recs/")
+}
+
+/// A weak tag (the body is the same whether or not it is gzipped on the way) from the bytes of the answer. Fixed
+/// hasher keys (DefaultHasher::new), so the tag survives a restart of the same build.
+fn etag_for(data: &[u8]) -> String {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    h.write(data);
+    format!("W/\"{:016x}-{:x}\"", h.finish(), data.len())
 }
 
 const HTML_CSP: &str = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'";
