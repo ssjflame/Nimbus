@@ -944,8 +944,17 @@ fn missing_for(app: &App, t: &Value, show: Option<&Value>, local: &[(i64, i64)])
 }
 
 pub fn show_missing(app: &App, tid: &str, tmdb: &str) -> Result<Value, PErr> {
-    let (t, show, local) = show_context(app, tid, tmdb)?;
-    Ok(missing_for(app, &t, show.as_ref(), &local))
+    let (t, show, mut local) = show_context(app, tid, tmdb)?;
+    let names = names_of(&search_names(&t, show.as_ref()));
+    let have: HashSet<(i64, i64)> = local.iter().cloned().collect();
+    let dl: Vec<(i64, i64)> = crate::dlwatch::downloading(app, &names, show.as_ref()).into_iter().filter(|k| !have.contains(k)).collect();
+    local.extend(dl.iter().cloned());
+    let mut out = missing_for(app, &t, show.as_ref(), &local);
+    if let Some(o) = out.as_object_mut() {
+        o.insert("downloadingCount".into(), json!(dl.len()));
+        o.insert("downloading".into(), json!(dl.iter().map(|(s, e)| json!({"season": s, "episode": e})).collect::<Vec<_>>()));
+    }
+    Ok(out)
 }
 
 fn search_names(t: &Value, show: Option<&Value>) -> Vec<String> {
@@ -1166,6 +1175,7 @@ pub fn series_rows(config: &Value, term: &str) -> Result<Vec<Rel>, PErr> {
 
 /// (title, TMDB show, local (season, episode) pairs, search names) for a show, exactly as the finders use them.
 pub fn series_base(app: &App, tid: &str, tmdb: &str) -> Result<(Value, Option<Value>, Vec<(i64, i64)>, Vec<String>), PErr> {
+    // (episodes already in qBittorrent stay in the show's missing list: sercomp shows them as "busy" releases)
     let (t, show, local) = show_context(app, tid, tmdb)?;
     let names = names_of(&search_names(&t, show.as_ref()));
     Ok((t, show, local, names))
