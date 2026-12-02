@@ -12,6 +12,7 @@ mod bars;
 mod browse;
 mod catalog;
 mod encode;
+mod dlwatch;
 mod epget;
 mod episodes;
 mod features;
@@ -1097,6 +1098,7 @@ async fn async_main() {
     }
     netmon::start();
     warm::start(app.clone());
+    dlwatch::start(app.clone());
     println!("{} (Rust port, experimental) on http://{}:{}", BRAND, host, port);
     println!("  data:    {}", data.display());
     println!("  library: {}", lib.display());

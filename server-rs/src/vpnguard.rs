@@ -922,7 +922,30 @@ pub fn qbt_add(app: &App, magnets: &[String], torrents: &[(String, Vec<u8>)], ca
             return Err("qBittorrent didn't accept the torrent files.".into());
         }
     }
+    // the next missing-episodes look sees these at once, and finished files land in the library
+    crate::dlwatch::forget();
+    crate::dlwatch::ensure_download_folder(app);
     Ok(())
+}
+
+/// Where qBittorrent saves finished downloads: Nimbus's own save path setting, else qBittorrent's default.
+/// None when qBittorrent isn't set up or can't be reached.
+pub fn qbt_save_path(app: &App) -> Option<String> {
+    let q = qbt_cfg(app);
+    if !truthy(q.get("url")) {
+        return None;
+    }
+    let own = sget(&q, "savepath").trim().to_string();
+    if !own.is_empty() {
+        return Some(own);
+    }
+    let body = Qbt::open(&q).and_then(|mut s| s.call("app/defaultSavePath", None)).ok()?;
+    let p = String::from_utf8_lossy(&body).trim().to_string();
+    if p.is_empty() || p.starts_with('<') || p.starts_with('{') {
+        None
+    } else {
+        Some(p)
+    }
 }
 
 /// The category / save path for downloads Nimbus adds (Settings → Downloads → qBittorrent), if any.
