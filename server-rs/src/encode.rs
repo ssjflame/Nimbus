@@ -2989,7 +2989,7 @@ fn replace_drive(id: &str, video: &str, orig: &Path, new_file: &Path, mut dest: 
 }
 
 /// A file was replaced by a re-encode with a different name: move watch progress + manual markers (remap_video_id).
-fn remap_video_id(old: &str, new: &str) {
+pub(crate) fn remap_video_id(old: &str, new: &str) {
     if old.is_empty() || new.is_empty() || old == new {
         return;
     }
