@@ -14,14 +14,14 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-const JUNK: [&str; 4] = [".ds_store", "thumbs.db", "desktop.ini", ".localized"];
+pub(crate) const JUNK: [&str; 4] = [".ds_store", "thumbs.db", "desktop.ini", ".localized"];
 const BIG: usize = 5; // more than this many titles -> the phrase carries the count
 
 fn fmt(n: usize, word: &str) -> String {
     format!("{} {}{}", n, word, if n == 1 { "" } else { "s" })
 }
 
-fn is_symlink(p: &Path) -> bool {
+pub(crate) fn is_symlink(p: &Path) -> bool {
     p.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(false)
 }
 
@@ -29,7 +29,7 @@ fn lexists(p: &Path) -> bool {
     p.symlink_metadata().is_ok()
 }
 
-fn lsize(p: &Path) -> u64 {
+pub(crate) fn lsize(p: &Path) -> u64 {
     p.symlink_metadata().map(|m| m.len()).unwrap_or(0)
 }
 
@@ -51,7 +51,7 @@ fn splitext(n: &str) -> (&str, &str) {
 }
 
 /// Every file under d without following symlinks (a symlink counts as one file).
-fn walk(d: &Path) -> Vec<PathBuf> {
+pub(crate) fn walk(d: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let Ok(rd) = std::fs::read_dir(d) else { return out };
     for e in rd.flatten() {
@@ -65,7 +65,7 @@ fn walk(d: &Path) -> Vec<PathBuf> {
     out
 }
 
-struct Planner {
+pub(crate) struct Planner {
     roots: Vec<Root>,
     protected: HashSet<PathBuf>,
     /// video id -> id of the (un-merged) title it belongs to
@@ -84,7 +84,7 @@ fn resolve(p: &Path) -> PathBuf {
 }
 
 impl Planner {
-    fn new(app: &App, titles: &[Value]) -> Planner {
+    pub(crate) fn new(app: &App, titles: &[Value]) -> Planner {
         let roots = app.lib.roots();
         let mut protected = HashSet::new();
         for r in &roots {
@@ -116,7 +116,7 @@ impl Planner {
     }
 
     /// (root, real path) with the last component NOT followed, or None when outside every folder.
-    fn anchor(&self, p: &Path) -> Option<(&Root, PathBuf)> {
+    pub(crate) fn anchor(&self, p: &Path) -> Option<(&Root, PathBuf)> {
         let name = p.file_name()?;
         if name == "." || name == ".." {
             return None;
@@ -152,7 +152,7 @@ impl Planner {
     }
 
     /// The id of a path inside a library folder.
-    fn rel(&self, p: &Path) -> Option<String> {
+    pub(crate) fn rel(&self, p: &Path) -> Option<String> {
         let mut roots: Vec<&Root> = self.roots.iter().collect();
         roots.sort_by_key(|r| std::cmp::Reverse(show(&r.path).len()));
         let mut found: Option<(&Root, PathBuf)> = None;
@@ -228,7 +228,7 @@ impl Planner {
     }
 
     /// Delete units for a whole title: [(path, is_folder)].
-    fn title_units(&self, t: &Value) -> Vec<(PathBuf, bool)> {
+    pub(crate) fn title_units(&self, t: &Value) -> Vec<(PathBuf, bool)> {
         let strs = |k: &str| -> Vec<String> { t.get(k).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default() };
         let mut ids = vec![t.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string()];
         ids.extend(strs("copies"));
@@ -285,7 +285,7 @@ impl Planner {
         units
     }
 
-    fn episode_units(&self, eps: &[&Value]) -> Vec<(PathBuf, bool)> {
+    pub(crate) fn episode_units(&self, eps: &[&Value]) -> Vec<(PathBuf, bool)> {
         let mut units = Vec::new();
         for e in eps {
             let Some(v) = e.get("videoPath").and_then(|v| v.as_str()).and_then(|vp| self.lib_path(vp)) else { continue };
@@ -298,13 +298,13 @@ impl Planner {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum Sel {
+pub(crate) enum Sel {
     Season(i64),
     Episode(String),
 }
 
 /// Collapse the request into [(title id, None (whole) | selections)] keeping order.
-fn norm_items(items: Option<&Value>) -> Result<Vec<(String, Option<Vec<Sel>>)>, String> {
+pub(crate) fn norm_items(items: Option<&Value>) -> Result<Vec<(String, Option<Vec<Sel>>)>, String> {
     let mut out: Vec<(String, Option<Vec<Sel>>)> = Vec::new();
     let list: &[Value] = match items {
         Some(Value::Array(a)) => a,
@@ -362,7 +362,7 @@ struct Plan {
     entries: Vec<Vec<Entry>>,
 }
 
-fn find_title<'a>(titles: &'a [Value], tid: &str) -> Option<&'a Value> {
+pub(crate) fn find_title<'a>(titles: &'a [Value], tid: &str) -> Option<&'a Value> {
     let has = |t: &Value, k: &str| t.get(k).and_then(|v| v.as_array()).map(|a| a.iter().any(|x| x.as_str() == Some(tid))).unwrap_or(false);
     titles.iter().find(|t| t.get("id").and_then(|v| v.as_str()) == Some(tid) || has(t, "copies") || has(t, "merged"))
 }
@@ -572,7 +572,7 @@ fn to_trash(p: &Path) -> Result<(), String> {
     })
 }
 
-fn remove(p: &Path) -> Result<(), String> {
+pub(crate) fn remove(p: &Path) -> Result<(), String> {
     if is_symlink(p) || !p.is_dir() {
         std::fs::remove_file(p).map_err(|e| os_text(&e))
     } else {
@@ -581,7 +581,7 @@ fn remove(p: &Path) -> Result<(), String> {
 }
 
 /// Remove now-empty folders upwards (ignoring .DS_Store), never a library folder or its movies/shows folder.
-fn prune(planner: &Planner, start: &Path) {
+pub(crate) fn prune(planner: &Planner, start: &Path) {
     let mut d = start.to_path_buf();
     for _ in 0..6 {
         if planner.anchor(&d).is_none() || is_symlink(&d) || !d.is_dir() {

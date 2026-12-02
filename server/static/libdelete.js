@@ -58,6 +58,7 @@ window.NimbusLibDelete = (() => {
         <div class="ld-bar-sum"><b class="ld-bar-count">Nothing selected</b><span class="ld-bar-size"></span></div>
         <button type="button" class="small-btn ghost" data-b="all">Select all</button>
         <button type="button" class="small-btn ghost" data-b="none">Clear</button>
+        <button type="button" class="small-btn" data-b="copy" disabled hidden>Copy or move…</button>
         <button type="button" class="small-btn ld-danger" data-b="del" disabled>${TRASH}<span>Delete…</span></button>
         <button type="button" class="small-btn" data-b="done">Done</button></div>`);
       bar.onclick = (e) => {
@@ -66,6 +67,7 @@ window.NimbusLibDelete = (() => {
         if (b === "none") { sel.clear(); barCtx.paint(); }
         if (b === "done") barCtx.exit();
         if (b === "del") openSheet({ scope: "server", items: items(), onDone: barCtx.done });
+        if (b === "copy") window.NimbusStorage?.openCopy({ items: items(), onDone: barCtx.done });   // storage.js
         paintBar();
       };
     }
@@ -83,6 +85,7 @@ window.NimbusLibDelete = (() => {
     bar.querySelector(".ld-bar-count").textContent = bits.length ? bits.join(" · ") + " selected" : "Nothing selected";
     bar.querySelector(".ld-bar-size").textContent = t.any && t.bytes ? (t.known ? "" : "about ") + size(t.bytes) : "";
     bar.querySelector('[data-b="del"]').disabled = !t.any;
+    const cp = bar.querySelector('[data-b="copy"]'); cp.hidden = !(window.NimbusStorage && typeof CAN_ADMIN !== "undefined" && CAN_ADMIN && barCtx && barCtx.server !== false); cp.disabled = !t.any;
   }
   // leaving the page ends select mode
   window.addEventListener("hashchange", () => { if (barCtx) barCtx.exit(true); });
