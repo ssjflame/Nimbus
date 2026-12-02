@@ -95,11 +95,31 @@ fun GridBlock(items: List<Title>, layout: Layout, maxRows: Int = 2, progress: (T
     }
 }
 
+/**
+ * Two rows of tiles that scroll sideways together (touch screens: Recently Added and every third row on Home). Tiles
+ * are the size the static grid used, a touch narrower so the next column peeks in and says "there's more this way".
+ */
+@Composable
+fun SideGrid(key: String, items: List<Title>, layout: Layout, rows: Int = 2, progress: (Title) -> Float? = { null }, open: (Title) -> Unit) {
+    val cols = layout.gridCols()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val w = ((maxWidth - layout.gutter * 2 - 8.dp * (cols - 1)) / cols) * (if (items.size > cols * rows) 0.92f else 1f)
+        val h = if (layout.poster) w * 1.5f else w * 9f / 16f
+        val lines = if (items.size <= cols) 1 else rows
+        LazyHorizontalGrid(
+            rows = GridCells.Fixed(lines), modifier = Modifier.fillMaxWidth().height(h * lines + 8.dp * (lines - 1)),
+            contentPadding = PaddingValues(horizontal = layout.gutter), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(items, key = { "$key:${it.id}" }) { t -> Box(Modifier.width(w)) { TitleCard(t, w, progress = progress(t), poster = layout.poster) { open(t) } } }
+        }
+    }
+}
+
 @Composable
 fun TitleGrid(items: List<Title>, layout: Layout, modifier: Modifier = Modifier, top: Dp = 8.dp, progress: (Title) -> Float? = { null }, badge: (@Composable BoxScope.(Title) -> Unit)? = null, state: androidx.compose.foundation.lazy.grid.LazyGridState? = null, footer: (@Composable () -> Unit)? = null, open: (Title) -> Unit) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(layout.gridCols()), modifier = modifier.fillMaxSize(), state = state ?: androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
-        contentPadding = PaddingValues(start = layout.gutter, end = layout.gutter, top = top, bottom = 28.dp),
+        contentPadding = PaddingValues(start = layout.gutter, end = layout.gutter, top = top, bottom = 28.dp + LocalBarInset.current),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(items, key = { it.id }) { t ->
@@ -267,7 +287,7 @@ private fun HomeBody(data: BrowseData, layout: Layout, open: (Title) -> Unit, on
     val heroScope = rememberCoroutineScope()      // TV: focusing the hero's buttons scrolls Home right back to the top
     val solid by remember { derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 260 } }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = 28.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = 28.dp + LocalBarInset.current)) {
             item("hero") { if (hero != null) Hero(hero, data, layout, open, onFocus = { if (layout.tv) heroScope.launch { state.animateScrollToItem(0) } }) else Spacer(Modifier.statusBarsPadding().height(64.dp)) }
             item("filters") { CategoryStrip(filter, layout) { filter = it } }
             if (continuing.isNotEmpty()) item("continue") {
@@ -276,15 +296,15 @@ private fun HomeBody(data: BrowseData, layout: Layout, open: (Title) -> Unit, on
             if (recent.isNotEmpty()) item("recent") {
                 Column(Modifier.padding(top = 22.dp)) {
                     RowHeader("Recently Added", layout.gutter) { showMore(MediaRow("recent", "Recently Added", recent, false)) }
-                    GridBlock(recent, layout, open = open)
+                    if (layout.tv) GridBlock(recent, layout, open = open) else SideGrid("recent", recent, layout, open = open)
                 }
             }
             itemsIndexed(shown, key = { i, r -> "row:$i:${r.key}" }) { i, r ->
                 // every third row opens up into a small grid, so Home isn't only strips
                 if (i % 3 == 2 && !r.top10 && r.items.size >= layout.gridCols()) Column(Modifier.padding(top = 22.dp)) {
                     RowHeader(r.title, layout.gutter) { showMore(r) }
-                    GridBlock(r.items, layout, open = open)
-                } else RowSection(r, layout.card, layout.gutter, onOpen = open, onMore = if (r.top10) null else ({ showMore(r) }))
+                    if (layout.tv) GridBlock(r.items, layout, open = open) else SideGrid(r.key, r.items, layout, open = open)
+                } else RowSection(r, layout.card, layout.gutter, onOpen = open, onMore = if (r.top10) null else ({ showMore(r) }), loop = !layout.tv)
             }
             if (shown.isEmpty() && recent.isEmpty()) item("empty") {
                 Text(data.error ?: if (filter == "all") "Nothing here yet. Add films or shows on the server." else "Nothing matches that filter.", Modifier.padding(layout.gutter), color = Nimbus.Dim)

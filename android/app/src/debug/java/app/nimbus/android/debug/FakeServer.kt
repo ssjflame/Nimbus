@@ -67,6 +67,7 @@ class FakeServer : NanoHTTPD("127.0.0.1", 0) {
                 val page = session.parms["page"]?.toIntOrNull() ?: 1
                 """{"title":"Hidden Gems","page":$page,"total_pages":3,"results":[${list((page - 1) * 12 until page * 12) { title(it + 20, mine = it % 4 == 0) }}]}"""
             }
+            p.startsWith("/api/recs") -> if (p.contains("exclude=") || p.contains("row=popular")) """{"items":[]}""" else """{"items":[${if (p.contains("row=trending")) list(12..17) else list(0..11)}]}"""
             p.startsWith("/api/catalog/rows") -> """{"rows":[{"key":"trending","title":"Trending Now","items":[${list(1..10)}]},{"key":"top10","title":"Top 10 Films Today","top10":true,"items":[${list(4..13)}]},{"key":"acclaimed","title":"Critically Acclaimed","items":[${list(6..15)}]},{"key":"scifi","title":"Sci-Fi & Fantasy","items":[${list(8..17)}]},{"key":"gems","title":"Hidden Gems","items":[${list(10..19)}]}]}"""
             p.startsWith("/api/catalog/search") -> """{"results":[${list(2..13)}],"people":[]}"""
             p.startsWith("/api/catalog/details") -> """{"description":"A small crew, one impossible job, and a city that never quite sleeps.","castNames":["Ada Voss","Idris Kane","Mei Tanaka","Sol Reyes","Lena Okafor","Tomas Brandt"],"directorNames":["Mara Lindqvist"],"originalLanguage":"English","runtime":118,"recommendations":[${list(5..16) { title(it, mine = false) }}],"collection":{"name":"The Orbit Collection","index":2,"total":3,"prev":${title(3, show = false, mine = false)},"next":${title(7, show = false, mine = false)}}}"""

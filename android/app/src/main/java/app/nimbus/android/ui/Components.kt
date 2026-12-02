@@ -181,11 +181,30 @@ fun RowHeader(title: String, gutter: Dp, onMore: (() -> Unit)? = null) {
     }
 }
 
+/** A row loops (touch screens) once it has this many cards: fewer and the same card would be on screen twice. */
+const val LOOP_MIN = 6
+
+/**
+ * A strip of cards. With [loop] (phones, foldables, tablets) a row of [LOOP_MIN]+ cards wraps around: scroll past the
+ * end and it carries on from the start, in either direction. The scroll position is saved with the page, so coming
+ * back from a title lands on the same card. TV rows don't loop (the remote's focus needs real edges).
+ */
 @Composable
-fun RowSection(row: MediaRow, cardWidth: Dp, gutter: Dp, progressOf: (Title) -> Float? = { null }, onOpen: (Title) -> Unit, onMore: (() -> Unit)? = null) {
+fun RowSection(row: MediaRow, cardWidth: Dp, gutter: Dp, progressOf: (Title) -> Float? = { null }, onOpen: (Title) -> Unit, onMore: (() -> Unit)? = null, loop: Boolean = false) {
+    val n = row.items.size
+    val looping = loop && n >= LOOP_MIN && row.key != "continue"
     Column(Modifier.padding(top = 22.dp)) {
         RowHeader(row.title, gutter, onMore)
-        LazyRow(Modifier.tvRow(), contentPadding = PaddingValues(horizontal = gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (looping) {
+            // far from either end: 1,000 turns each way is more than a thumb will ever scroll
+            val state = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = n * 1000)
+            LazyRow(state = state, contentPadding = PaddingValues(horizontal = gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(n * 2000, key = { it }, contentType = { 0 }) { k ->
+                    val i = k % n; val t = row.items[i]
+                    TitleCard(t, cardWidth, rank = if (row.top10) i + 1 else null, progress = progressOf(t)) { onOpen(t) }
+                }
+            }
+        } else LazyRow(Modifier.tvRow(), contentPadding = PaddingValues(horizontal = gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(row.items, key = { i, t -> "${row.key}:${t.id}:$i" }) { i, t ->
                 TitleCard(t, cardWidth, rank = if (row.top10) i + 1 else null, progress = progressOf(t)) { onOpen(t) }
             }
