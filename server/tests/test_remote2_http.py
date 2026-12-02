@@ -128,6 +128,8 @@ try:
     check("other devices' sign-ins are new for this device; its own isn't", j["unseen"] >= 2 and all(n["new"] for n in j["notices"][:2]) and not [n for n in j["notices"] if n["thisDevice"] and n["new"]], j)
     st, mine = req("GET", "/api/auth/notices", token=tok2)
     check("the device that just signed in isn't told about itself", [n for n in mine["notices"] if n["name"] == "Phone"][0]["new"] is False)
+    check("a device that just joined isn't told about sign-ins from before it joined",
+          not [n for n in mine["notices"] if n["new"] and n["name"] != "Phone"] and mine["unseen"] == 0, mine)
     st, _ = req("POST", "/api/auth/notices/seen", {"ids": [j["notices"][0]["id"]]}, token=tok1)
     st, j2 = req("GET", "/api/auth/notices", token=tok1)
     check("marking one seen clears just that one", j2["notices"][0]["new"] is False and j2["notices"][1]["new"] is True and j2["unseen"] == j["unseen"] - 1, j2)

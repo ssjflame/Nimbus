@@ -390,13 +390,21 @@ def route(h, a, url, path):
     if path == "/api/auth/notices" and m == "GET":
         me = _viewer(a)
         now = int(time.time())
+        # A device only hears about sign-ins that happened after it joined, and never about itself: a friend's TV that
+        # was just signed in shouldn't open with "New sign-in to your account" for the person's older devices.
+        since = int((a.device or {}).get("created") or 0)
         with A._lock:
             alive = {x["id"] for x in A._load()["devices"] if x["userId"] == uid}
         with _lock:
             lst = [n for n in _load()["notices"].get(uid, []) if now - n.get("t", 0) < NOTICE_KEEP]
+        # notices are kept in sign-in order: everything up to this device's own sign-in came before it joined
+        mine = [i for i, n in enumerate(lst) if n["device"] == me]
+        first = mine[0] if mine else -1
+        lst = [dict(n, _before=(i <= first if first >= 0 else n.get("t", 0) < since)) for i, n in enumerate(lst)]
         out = [{"id": n["id"], "t": n["t"], "device": n["device"], "name": n.get("name", ""), "platform": n.get("platform", ""),
                 "ip": n.get("ip", ""), "via": n.get("via", ""), "how": n.get("how", ""), "active": n["device"] in alive,
-                "thisDevice": n["device"] == me, "new": me not in n.get("seen", []) and n["device"] in alive}
+                "thisDevice": n["device"] == me, "new": me not in n.get("seen", []) and n["device"] in alive and n["device"] != me
+                       and not n["_before"]}
                for n in reversed(lst)]
         return A._send(h, {"notices": out, "unseen": sum(1 for n in out if n["new"])})
 

@@ -507,18 +507,24 @@ pub fn route(acc: &Accounts, req: &Req, a: &Auth) -> Result<Resp, AuthError> {
     if path == "/api/auth/notices" && m == "GET" {
         let t = now_i();
         let alive = acc.device_ids(uid);
+        // only sign-ins after this device joined, never this device itself (same as security.py)
+        let since = a.device.as_ref().and_then(|d| d.created).unwrap_or(0);
         let lst: Vec<Value> = match lock() {
             Some(mut s) => load(&mut s)["notices"][uid].as_array().cloned().unwrap_or_default(),
             None => vec![],
         };
+        let lst: Vec<Value> = lst.into_iter().filter(|n| t - n["t"].as_i64().unwrap_or(0) < NOTICE_KEEP).collect();
+        // kept in sign-in order: everything up to this device's own sign-in came before it joined
+        let first = lst.iter().position(|n| py_str(n.get("device")) == me);
         let mut out: Vec<Value> = vec![];
-        for n in lst.iter().rev().filter(|n| t - n["t"].as_i64().unwrap_or(0) < NOTICE_KEEP) {
+        for (i, n) in lst.iter().enumerate().rev() {
+            let before = match first { Some(f) => i <= f, None => n["t"].as_i64().unwrap_or(0) < since };
             let dev = py_str(n.get("device"));
             let active = alive.contains(&dev);
             let seen = n["seen"].as_array().map(|s| s.iter().any(|x| x.as_str() == Some(me.as_str()))).unwrap_or(false);
             out.push(json!({"id": n["id"], "t": n["t"], "device": dev, "name": py_str(n.get("name")), "platform": py_str(n.get("platform")),
                             "ip": py_str(n.get("ip")), "via": py_str(n.get("via")), "how": py_str(n.get("how")), "active": active,
-                            "thisDevice": dev == me, "new": !seen && active}));
+                            "thisDevice": dev == me, "new": !seen && active && dev != me && !before}));
         }
         let unseen = out.iter().filter(|n| n["new"] == true).count();
         return send(json!({"notices": out, "unseen": unseen}));
