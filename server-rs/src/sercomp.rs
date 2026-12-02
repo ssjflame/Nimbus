@@ -413,6 +413,37 @@ fn absorb(job: &mut Job, term: &str, rows: Vec<P::Rel>) {
     job.cached = None;
 }
 
+/// Torrents already in qBittorrent for this show that the searches didn't turn up (another indexer, added by hand):
+/// they become busy releases too, so their episodes are shown as already downloading and never planned again.
+fn add_busy_torrents(job: &mut Job) {
+    let known: HashSet<String> = job.rels.iter().map(|r| r.v.get("title").and_then(|v| v.as_str()).unwrap_or("").to_lowercase()).collect();
+    let missing: HashSet<Ep> = job.missing.iter().cloned().collect();
+    let mut names: Vec<String> = job.busy_names.iter().filter(|n| !known.contains(*n)).cloned().collect();
+    names.sort();
+    for name in names {
+        let hit = match crate::dlwatch::parse(&name, &job.names) {
+            Some(h) => h,
+            None => continue,
+        };
+        let mut covers: Vec<Ep> = hit.eps.clone();
+        for (s, n) in &job.season_size {
+            if (hit.all && *s > 0) || hit.seasons.contains(s) {
+                covers.extend((1..=*n as i64).map(|e| (*s, e)));
+            }
+        }
+        covers.retain(|e| missing.contains(e));
+        covers.sort();
+        covers.dedup();
+        if covers.is_empty() {
+            continue;
+        }
+        let mut v = Map::new();
+        v.insert("title".into(), json!(name));
+        let kind = if hit.all { "Complete series" } else if !hit.seasons.is_empty() { "Season pack" } else { "Episode" };
+        job.rels.push(Rel { v, url: None, term: String::new(), tier: 3, release_eps: covers.len(), covers, tags: HashMap::new(), remux: false, kind_label: kind.into() });
+    }
+}
+
 fn cands(job: &Job) -> (Vec<SP::Cand>, Vec<usize>) {
     let c = job.rels.iter().map(|r| SP::Cand {
         tier: r.tier,
@@ -938,6 +969,7 @@ fn search_job(app: &Arc<App>, jr: JobRef, first: bool) {
             run_terms(&app, &jr, terms, "Looking for complete series and season packs");
         }
         let cancelled = lock(&jr).cancel.load(Ordering::SeqCst);
+        add_busy_torrents(&mut lock(&jr));
         if !cancelled {
             let terms = episode_terms(&lock(&jr));
             if !terms.is_empty() {

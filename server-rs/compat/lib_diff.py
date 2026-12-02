@@ -81,11 +81,34 @@ def main():
                 p.send_signal(signal.SIGTERM); p.wait(5)
             except Exception:
                 p.kill()
-    ids_py, ids_rs = [t["id"] for t in py["titles"]], [t["id"] for t in rs["titles"]]
+    # Deliberate difference (Rust core only): the same show or film in several library folders is ONE title in Rust;
+    # server.py keeps each folder's copy apart. Those Rust titles are checked against the Python pieces they absorbed:
+    # every Python piece's id must be the Rust title's id or listed in its merged/copies, and every episode the pieces
+    # have must be in the Rust title. Everything else must still match exactly.
+    absorbed, cross = {}, set()
+    for r in rs["titles"]:
+        roots = r.get("roots") or []
+        if len(set(roots)) > 1 and len({p.get("root") for p in py["titles"] if p["id"] in [r["id"], *r.get("merged", []), *r.get("copies", [])]}) > 1:
+            cross.add(r["id"])
+            for pid in [r["id"], *r.get("merged", []), *r.get("copies", [])]:
+                absorbed[pid] = r
+    for t in py["titles"]:
+        r = absorbed.get(t["id"])
+        if r is None:
+            continue
+        have = {(e.get("season"), e.get("episode")) for e in r.get("episodes", [])}
+        for e in t.get("episodes", []):
+            if (e.get("season"), e.get("episode")) not in have:
+                out.append(f"{r['id']}: merged title lacks S{e.get('season')}E{e.get('episode')} from {t['id']}")
+    ids_py = [t["id"] for t in py["titles"] if t["id"] not in absorbed]
+    ids_rs = [t["id"] for t in rs["titles"] if t["id"] not in cross]
     if ids_py != ids_rs:
         out.append(f"titles (order matters):\n  rust   {ids_rs}\n  python {ids_py}")
-    by_rs = {t["id"]: t for t in rs["titles"]}
+    by_rs = {t["id"]: t for t in rs["titles"] if t["id"] not in cross}
+    print(f"{len(cross)} titles merged across folders (Rust only): {sorted(cross)}")
     for t in py["titles"]:
+        if t["id"] in absorbed:
+            continue
         r = by_rs.get(t["id"])
         if r is None:
             out.append(f"{t['id']}: missing from the rust server")
