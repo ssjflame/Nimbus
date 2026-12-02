@@ -430,7 +430,7 @@ fn stream_audio_label(st: &Value) -> (String, bool) {
     (lab.trim().to_string(), atmos)
 }
 
-fn hdr_of(v: &Value, frame_side: &[Value]) -> Value {
+fn hdr_of(v: &Value, frame_side: &[Value], frame_trc: &str) -> Value {
     let own: Vec<Value> = v.get("side_data_list").and_then(|x| x.as_array()).cloned().unwrap_or_default();
     let mut sd: Vec<String> = own.iter().map(|x| s(x, "side_data_type").to_string()).collect();
     sd.extend(frame_side.iter().map(|x| s(x, "side_data_type").to_string()));
@@ -451,7 +451,15 @@ fn hdr_of(v: &Value, frame_side: &[Value]) -> Value {
     if sd.iter().any(|x| x.contains("2094-40") || x.contains("HDR10+")) {
         return json!("HDR10+");
     }
-    match s(v, "color_transfer") {
+    let mut tr = s(v, "color_transfer").to_string();
+    if tr.is_empty() || tr.eq_ignore_ascii_case("unknown") {
+        // FFmpeg 8.1 reports the stream as "unknown" when only the bitstream (not the container) says PQ/HLG:
+        // the first frame's own tag decides then
+        if !frame_trc.is_empty() {
+            tr = frame_trc.to_string();
+        }
+    }
+    match tr.as_str() {
         "smpte2084" => json!("HDR10"),
         "arib-std-b67" => json!("HLG"),
         _ => Value::Null,
@@ -464,7 +472,7 @@ fn find_bin(name: &str) -> Option<PathBuf> {
 
 fn raw_info(data: &Path, f: &Path) -> Result<Value, String> {
     let ffprobe = find_bin("ffprobe").ok_or("ffprobe isn't installed, so file details aren't available")?;
-    let key = crate::media::file_key(f, "mi1").ok_or("Unknown video")?;
+    let key = crate::media::file_key(f, "mi2") /* mi2: the first frame's colour transfer is kept too */.ok_or("Unknown video")?;
     let cf = data.join("mediainfo").join(format!("{}.json", key));
     if cf.exists() {
         let raw = read_json(&cf);
@@ -481,15 +489,20 @@ fn raw_info(data: &Path, f: &Path) -> Result<Value, String> {
     // HDR10+ lives in per-frame side data: read just the first video frame
     let mut fs: Vec<Value> = vec![];
     let mut c2 = Command::new(&ffprobe);
-    c2.args(["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames", "-show_entries", "frame=side_data_list", "-print_format", "json"]).arg(f);
+    c2.args(["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames", "-show_entries", "frame=side_data_list,color_transfer", "-print_format", "json"]).arg(f);
+    let mut ftrc = String::new();
     if let Some(v2) = run_out(c2, Duration::from_secs(60)).and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
         for fr in v2.get("frames").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
             for x in fr.get("side_data_list").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
                 fs.push(json!({"side_data_type": s(&x, "side_data_type")}));
             }
+            if ftrc.is_empty() {
+                ftrc = s(&fr, "color_transfer").to_string();
+            }
         }
     }
     raw["_frame_side"] = json!(fs);
+    raw["_frame_trc"] = json!(ftrc);
     let _ = write_json(&cf, &raw);
     Ok(raw)
 }
@@ -503,6 +516,7 @@ pub fn media_info(app: &crate::App, vid: &str, caps: Option<&Value>) -> Result<V
     let size = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0) as f64;
     let dur = num(fmt.get("duration")).unwrap_or(0.0);
     let frame_side: Vec<Value> = raw.get("_frame_side").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    let frame_trc: String = raw.get("_frame_trc").and_then(|x| x.as_str()).unwrap_or("").to_string();
     let mut video: Option<Map<String, Value>> = None;
     let mut video_est: Option<f64> = None;
     let mut audio: Vec<Value> = vec![];
@@ -602,7 +616,7 @@ pub fn media_info(app: &crate::App, vid: &str, caps: Option<&Value>) -> Result<V
             m.insert("fps".into(), fps);
             m.insert("bitDepth".into(), json!(depth));
             m.insert("bitrate".into(), bitrate);
-            m.insert("hdr".into(), hdr_of(&st, &frame_side));
+            m.insert("hdr".into(), hdr_of(&st, &frame_side, &frame_trc));
             m.insert("colorPrimaries".into(), st.get("color_primaries").cloned().unwrap_or(Value::Null));
             m.insert("colorTransfer".into(), st.get("color_transfer").cloned().unwrap_or(Value::Null));
             video = Some(m);

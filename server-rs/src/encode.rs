@@ -920,6 +920,43 @@ fn probe_raw(f: &Path) -> Result<Value, String> {
     Ok(d)
 }
 
+/// The first frame's colour transfer, asked only when the stream's tag is missing/"unknown" on a 10/12-bit picture:
+/// FFmpeg 8.1 reports the stream as "unknown" when only the bitstream (not the container) says PQ/HLG. Cached per file.
+pub fn frame_trc(f: &Path, v: &Value) -> String {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static MEM: OnceLock<Mutex<HashMap<(String, u64, u64), String>>> = OnceLock::new();
+    let trc = py_str_or(v.get("color_transfer")).to_lowercase();
+    if !(trc.is_empty() || trc == "unknown") {
+        return trc;
+    }
+    let pix = py_str_or(v.get("pix_fmt"));
+    let bits = v.get("bits_per_raw_sample").and_then(|x| x.as_str().and_then(|t| t.parse::<i64>().ok()).or_else(|| x.as_i64())).unwrap_or(0);
+    if !(pix.contains("10") || pix.contains("12") || bits >= 10) {
+        return trc;
+    }
+    let Ok(md) = std::fs::metadata(f) else { return trc };
+    let mt = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    let key = (f.to_string_lossy().into_owned(), md.len(), mt);
+    let mem = MEM.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(got) = mem.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() {
+        return if got.is_empty() { trc } else { got };
+    }
+    let exe = fp().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "ffprobe".into());
+    let mut args = strs(&["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_entries", "frame=color_transfer", "-of", "default=nw=1:nk=1"]);
+    args.push(f.to_string_lossy().into_owned());
+    let out = run(&exe, &args, 60).map(|r| r.1).unwrap_or_default();
+    let got = out.lines().map(|l| l.trim().to_lowercase()).find(|l| !l.is_empty()).unwrap_or_default();
+    {
+        let mut m = mem.lock().unwrap_or_else(|e| e.into_inner());
+        if m.len() > 4096 {
+            m.clear();
+        }
+        m.insert(key, got.clone());
+    }
+    if got.is_empty() { trc } else { got }
+}
+
 fn hdr_meta(f: &Path) -> Value {
     let exe = fp().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "ffprobe".into());
     let args = strs(&["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames", "-show_entries", "frame=side_data_list", "-print_format", "json"]);
@@ -1059,6 +1096,7 @@ fn analyse(f: &Path) -> Result<Value, String> {
         fps = 24.0;
     }
     let trc = py_str_or(v.get("color_transfer")).to_lowercase();
+    let eff = frame_trc(f, &v);
     let dovi = v.get("side_data_list").and_then(|x| x.as_array()).map(|a| {
         a.iter().any(|sd| {
             let t = py_str_or(sd.get("side_data_type")).to_lowercase();
@@ -1067,9 +1105,9 @@ fn analyse(f: &Path) -> Result<Value, String> {
     });
     let hdr: Value = if dovi.unwrap_or(false) {
         json!("dv")
-    } else if trc == "smpte2084" {
+    } else if eff == "smpte2084" {
         json!("hdr10")
-    } else if trc == "arib-std-b67" {
+    } else if eff == "arib-std-b67" {
         json!("hlg")
     } else {
         Value::Null
