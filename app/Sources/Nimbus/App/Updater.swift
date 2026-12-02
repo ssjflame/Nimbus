@@ -107,13 +107,34 @@ final class Updater: ObservableObject {
         let assets = obj["assets"] as? [[String: Any]] ?? []
         guard let index = Self.pickAsset(assets.map { ($0["name"] as? String) ?? "" }, rust: ServerCore.bundleDefault == .rust) else { return nil }
         let zip: [String: Any]? = assets[index]
-        guard let zip, let s = zip["browser_download_url"] as? String, let assetURL = URL(string: s) else { return nil }
+        guard let zip, let s = zip["browser_download_url"] as? String, let assetURL = URL(string: s),
+              Self.isOfficialAsset(assetURL) else { return nil }
         let version = tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : tag
         return Release(version: version, tag: tag,
                        notes: (obj["body"] as? String) ?? "",
                        pageURL: (obj["html_url"] as? String).flatMap(URL.init(string:)),
                        assetURL: assetURL,
                        assetSize: (zip["size"] as? NSNumber)?.intValue ?? 0)
+    }
+
+    /// Updates only ever come from this repository's GitHub releases, over HTTPS.
+    nonisolated static func isOfficialAsset(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && url.host?.lowercased() == "github.com"
+            && url.path.hasPrefix("/ssjflame/Nimbus/releases/download/")
+    }
+
+    /// The unpacked app must be Nimbus (same bundle id) at exactly the version the release names, and newer than
+    /// this one, so a mislabelled or older build can never be installed over this one.
+    nonisolated static func checkUnpacked(_ app: URL, expect version: String, current: String) -> String? {
+        guard let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")) else {
+            return "The update doesn't look like a Mac app."
+        }
+        let mine = Bundle.main.bundleIdentifier ?? "app.nimbus.Nimbus"
+        guard (info["CFBundleIdentifier"] as? String) == mine else { return "The update isn't Nimbus, so it wasn't installed." }
+        let v = (info["CFBundleShortVersionString"] as? String) ?? ""
+        if !v.isEmpty, v != version { return "The update says it's \(v), not \(version), so it wasn't installed." }
+        if !isNewer(version, than: current) { return "That version isn't newer than this one, so it wasn't installed." }
+        return nil
     }
 
     /// Which release file is the Mac app. Releases also carry other things (the Android .apk, maybe Windows or
@@ -131,7 +152,7 @@ final class Updater: ObservableObject {
     }
 
     /// Compares dotted version numbers: "0.10.0" > "0.9.3".
-    static func isNewer(_ a: String, than b: String) -> Bool {
+    nonisolated static func isNewer(_ a: String, than b: String) -> Bool {
         func parts(_ v: String) -> [Int] {
             v.split(whereSeparator: { $0 == "." || $0 == "-" || $0 == "+" }).prefix(3).map { Int($0) ?? 0 }
         }
@@ -239,6 +260,11 @@ final class Updater: ObservableObject {
         }.value
         guard verify.ok else {
             fail("The update's signature didn't check out, so it wasn't installed.\n\(verify.output)")
+            return
+        }
+        if let problem = Self.checkUnpacked(newApp, expect: release.version, current: Self.currentVersion) {
+            UpdaterLog.write("update: refused: \(problem)")
+            fail(problem)
             return
         }
 
