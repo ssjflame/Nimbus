@@ -128,8 +128,14 @@ fn civil(t: i64) -> (i64, i64, i64, i64, i64, i64) {
     (y, m, d, secs / 3600, secs % 3600 / 60, secs % 60)
 }
 
+/// Now in local time, like the Python server's time.strftime (file names show the date where the server is).
+fn local_now() -> i64 {
+    let t = now();
+    t as i64 + crate::catalog::local_offset(t)
+}
+
 pub fn backup_filename() -> String {
-    let (y, m, d, _, _, _) = civil(now() as i64);
+    let (y, m, d, _, _, _) = civil(local_now());
     format!("Nimbus-backup-{:04}-{:02}-{:02}.zip", y, m, d)
 }
 
@@ -293,7 +299,7 @@ pub fn save_backup_file(data: &Path, config: &Path, reason: &str, include_keys: 
     let d = backups_dir(data);
     std::fs::create_dir_all(&d).ok()?;
     let blob = make_backup(data, config, include_keys, app_version);
-    let (y, mo, da, h, mi, s) = civil(now() as i64);
+    let (y, mo, da, h, mi, s) = civil(local_now());
     let p = d.join(format!("{}-{:04}{:02}{:02}-{:02}{:02}{:02}.zip", reason, y, mo, da, h, mi, s));
     std::fs::write(&p, blob).ok()?;
     #[cfg(unix)]
