@@ -69,18 +69,18 @@ def main():
         ok("claim before setup -> 409", s == 409)
         s, j, _ = L("POST", "/api/pair/start")
         ok("pair start before setup -> 409", s == 409)
-        s, j, _ = R("POST", "/api/auth/setup", {"name": "Albert", "password": "correct horse"})
+        s, j, _ = R("POST", "/api/auth/setup", {"name": "Jordan", "password": "correct horse"})
         ok("setup from another device refused", s == 403, (s, j))
-        s, j, _ = L("POST", "/api/auth/setup", {"name": "Albert", "password": "short"})
+        s, j, _ = L("POST", "/api/auth/setup", {"name": "Jordan", "password": "short"})
         ok("setup: short password refused", s == 400)
         s, j, _ = L("POST", "/api/auth/setup", {"name": "  ", "password": "correct horse"})
         ok("setup: empty name refused", s == 400)
-        s, j, _ = L("POST", "/api/auth/setup", {"name": "Albert", "password": "correct horse"},
+        s, j, _ = L("POST", "/api/auth/setup", {"name": "Jordan", "password": "correct horse"},
                     headers={"Origin": "http://evil.example"})
         ok("setup with a cross-site Origin refused", s == 403, (s, j))
 
         print("== setup")
-        s, j, hd = L("POST", "/api/auth/setup", {"name": "Albert", "password": "correct horse", "serverName": "Albert's Mac"})
+        s, j, hd = L("POST", "/api/auth/setup", {"name": "Jordan", "password": "correct horse", "serverName": "Jordan's Mac"})
         ok("setup ok", s == 200 and j["user"]["role"] == "owner" and len(j["token"]) > 30, j)
         owner_tok = j["token"]; owner_id = j["user"]["id"]
         ok("setup sets HttpOnly cookie", "nimbus_token=" in hd.get("Set-Cookie", "") and "HttpOnly" in hd.get("Set-Cookie", ""))
@@ -92,7 +92,7 @@ def main():
         ok("token not stored (only sha256)", owner_tok not in json.dumps(acc) and len(acc["devices"][0]["tokenHash"]) == 64)
         s, j, _ = L("GET", "/api/auth/state")
         ok("local state: set up, signed in as owner, local", j["setup"] and j["signedIn"] and j["local"] and j["user"]["role"] == "owner", j)
-        ok("server name saved", j["server"]["name"] == "Albert's Mac")
+        ok("server name saved", j["server"]["name"] == "Jordan's Mac")
         s, j, _ = L("GET", "/api/profiles")
         ok("existing profile migrated to owner", len(j["profiles"]) == 1 and j["profiles"][0].get("owner") == owner_id, j)
         s, j, _ = L("GET", "/api/state?p=" + p0)
@@ -155,7 +155,7 @@ def main():
             ok("found a video url to test streaming", False, list(lib)[:5])
 
         print("== login + rate limit")
-        s, j, _ = R("POST", "/api/auth/login", {"name": "albert", "password": "correct horse", "deviceName": "Pixel", "platform": "android"})
+        s, j, _ = R("POST", "/api/auth/login", {"name": "jordan", "password": "correct horse", "deviceName": "Pixel", "platform": "android"})
         ok("login (case-insensitive name)", s == 200 and j["device"]["name"] == "Pixel" and j["device"]["platform"] == "android", j)
         phone_tok = j["token"]; phone_dev = j["device"]["id"]
         s, j, _ = R("GET", "/api/auth/state", token=phone_tok)
@@ -165,7 +165,7 @@ def main():
         ok("5 bad logins each 401", s == 401, s)
         s, j, hd = R("POST", "/api/auth/login", {"name": "Ghost", "password": "wrong wrong"})
         ok("6th -> 429 with Retry-After", s == 429 and int(hd.get("Retry-After", 0)) > 0 and j.get("retryAfter"), (s, hd))
-        s, j, hd = R("POST", "/api/auth/login", {"name": "Albert", "password": "correct horse"})
+        s, j, hd = R("POST", "/api/auth/login", {"name": "Jordan", "password": "correct horse"})
         ok("IP is locked out even with the right password", s == 429)
         # the test shares one IP; wipe the limiter by restarting accounts state: use the debug-free way = wait is too slow,
         # so restart the server (limits are in memory; accounts persist)
@@ -205,7 +205,7 @@ def main():
         ok("re-issue invite gives a new code", s == 200 and j["invite"]["code"] != sis_code, j)
         s2, j2, _ = R("POST", "/api/auth/invite/accept", {"code": sis_code, "password": "sis password"})
         ok("old invite code dead after re-issue", s2 == 403)
-        s, j, _ = R("POST", "/api/auth/invite/accept", {"code": j["invite"]["code"], "name": "Albert", "password": "sis password"})
+        s, j, _ = R("POST", "/api/auth/invite/accept", {"code": j["invite"]["code"], "name": "Jordan", "password": "sis password"})
         ok("invite can't take an existing name", s == 409, (s, j))
         code = R("POST", "/api/users/%s/invite" % sis_id, token=phone_tok)[1]["invite"]["code"]
         s, j, _ = R("POST", "/api/auth/invite/accept", {"code": code, "password": "sis password"})
@@ -460,7 +460,7 @@ def main():
         ok("delete account: wrong password -> 403", s == 403)
         s, j, _ = R("DELETE", "/api/auth/account", {"password": "new password 1", "confirm": "nope"}, token=mum_tok)
         ok("delete account: must type the name", s == 400)
-        s, j, _ = R("DELETE", "/api/auth/account", {"password": "correct horse", "confirm": "Albert"}, token=phone_tok)
+        s, j, _ = R("DELETE", "/api/auth/account", {"password": "correct horse", "confirm": "Jordan"}, token=phone_tok)
         ok("owner can't leave while others exist", s == 409, (s, j))
         s, j, _ = R("DELETE", "/api/auth/account", {"password": "new password 1", "confirm": "mum"}, token=mum_tok)
         ok("member deletes own account", s == 200 and j["setup"] is True, j)
@@ -469,7 +469,7 @@ def main():
         # transfer
         code = R("POST", "/api/users", {"name": "Heir"}, token=phone_tok)[1]
         heir_tok = R("POST", "/api/auth/invite/accept", {"code": code["invite"]["code"], "password": "heir password"})[1]["token"]
-        s, j, _ = R("DELETE", "/api/auth/account", {"password": "correct horse", "confirm": "Albert", "transferTo": code["user"]["id"]}, token=phone_tok)
+        s, j, _ = R("DELETE", "/api/auth/account", {"password": "correct horse", "confirm": "Jordan", "transferTo": code["user"]["id"]}, token=phone_tok)
         ok("owner leaves after handing over", s == 200 and j["setup"] is True, j)
         s, j, _ = R("GET", "/api/auth/state", token=heir_tok)
         ok("heir is now owner", j["user"]["role"] == "owner")

@@ -14,9 +14,9 @@ class DiscoveryTest {
     private val ll = InetAddress.getByName("fe80::1")
 
     @Test fun plainAndTls() {
-        val s = Discovery.toServer("Mac", 8080, listOf(ll, v4), txt("id" to "srv1", "name" to "Albert's Mac", "tls" to "8443", "fp" to "abcd", "http" to "8080"))
+        val s = Discovery.toServer("Mac", 8080, listOf(ll, v4), txt("id" to "srv1", "name" to "Jordan's Mac", "tls" to "8443", "fp" to "abcd", "http" to "8080"))
         assertEquals(listOf("http://192.168.1.20:8080", "https://192.168.1.20:8443"), s.urls)
-        assertEquals("Albert's Mac", s.name); assertEquals("srv1", s.id); assertNull(s.problem)
+        assertEquals("Jordan's Mac", s.name); assertEquals("srv1", s.id); assertNull(s.problem)
     }
 
     @Test fun plainOnly() {

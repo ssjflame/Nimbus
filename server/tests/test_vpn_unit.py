@@ -92,7 +92,7 @@ reset(); st = V.connect(wait=3); rec("linux: status only, never starts anything"
 os.environ["NIMBUS_VPN_PLATFORM"] = "mac"
 
 # (A tunnel the ProtonVPN app brings up shows as its system entry turning Connected, which the fakes mimic.)
-# ---- Albert's Mac (fixtures/vpn-mac-protonvpn-off): ProtonVPN's system entry is owned by the app, which ignores
+# ---- Jordan's Mac (fixtures/vpn-mac-protonvpn-off): ProtonVPN's system entry is owned by the app, which ignores
 # `scutil --nc start` while it is "intentionally disconnected"; Tailscale is on but is not a privacy VPN.
 FIX = os.path.join(HERE, "fixtures", "vpn-mac-protonvpn-off")
 NC_REAL = "".join(l for l in open(os.path.join(FIX, "nc_list.txt")) if l.startswith("*"))

@@ -456,7 +456,7 @@ mod tests {
         let data = dir.join("data");
         std::fs::create_dir_all(data.join("state")).unwrap();
         std::fs::create_dir_all(data.join("tmdb_cache")).unwrap();
-        std::fs::write(data.join("profiles.json"), r#"{"profiles": [{"id": "p1", "name": "Albert"}]}"#).unwrap();
+        std::fs::write(data.join("profiles.json"), r#"{"profiles": [{"id": "p1", "name": "Jordan"}]}"#).unwrap();
         std::fs::write(data.join("state/p1.json"), r#"{"mylist": ["movie:1"]}"#).unwrap();
         std::fs::write(data.join("tmdb_cache/a.json"), "{}").unwrap();
         std::fs::write(data.join("accounts.json"), r#"{"users": []}"#).unwrap();
@@ -476,7 +476,7 @@ mod tests {
         assert_eq!((res["ok"].clone(), res["profiles"].clone(), res["restored"].clone()), (json!(true), json!(1), json!(3)));
         assert!(data.join("backups").join(res["safetyBackup"].as_str().unwrap()).is_file());
         assert_eq!(read_json(&config), json!({"tmdb_api_key": "current", "extra": 1, "sub_langs": "en"}));
-        assert_eq!(read_json(&data.join("profiles.json"))["profiles"][0]["name"], json!("Albert"));
+        assert_eq!(read_json(&data.join("profiles.json"))["profiles"][0]["name"], json!("Jordan"));
         assert_eq!(list_backups(&data).len(), 1);
         assert!(read_backup(b"not a zip").is_err());
         let body = [b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"b.zip\"\r\n\r\n".to_vec(), blob.clone(), b"\r\n--XyZ--\r\n".to_vec()].concat();

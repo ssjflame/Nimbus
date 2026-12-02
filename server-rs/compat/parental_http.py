@@ -179,7 +179,7 @@ def main():
 
         print("== with accounts: account-level rules set by the owner")
         L("POST", "/api/parental/profile", {"profile": kid, "currentPin": "2468", "clearPin": True, "maxRating": None})
-        s, j = L("POST", "/api/auth/setup", {"name": "Albert", "password": "correct horse battery", "serverName": "QA"})
+        s, j = L("POST", "/api/auth/setup", {"name": "Jordan", "password": "correct horse battery", "serverName": "QA"})
         ok("owner set up", s == 200, j)
         s, j = L("POST", "/api/users", {"name": "Sis", "role": "member"}); code = j["invite"]["code"]; sis_id = j["user"]["id"]
         s, j = R("POST", "/api/auth/invite/accept", {"code": code, "name": "Sis", "password": "sisters password", "deviceName": "Phone", "platform": "android"})

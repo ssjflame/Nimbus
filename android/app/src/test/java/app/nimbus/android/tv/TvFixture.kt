@@ -115,7 +115,7 @@ class TvFixture(private val rule: ComposeContentTestRule) {
                     p.startsWith("/api/avatars") -> """{"categories":[],"avatars":[]}"""
                     p.startsWith("/api/profiles") -> """{"profiles":[{"id":"p1","name":"Capybara","color":3,"face":1,"kids":false,"avatar":""}]}"""
                     p.startsWith("/api/sync") -> """{"cursor":"1","changes":[],"more":false}"""
-                    p.startsWith("/api/devices") -> """{"devices":[{"id":"a","name":"This TV","platform":"android","current":true},{"id":"b","name":"Albert's MacBook Pro","platform":"mac"}]}"""
+                    p.startsWith("/api/devices") -> """{"devices":[{"id":"a","name":"This TV","platform":"android","current":true},{"id":"b","name":"Jordan's MacBook Pro","platform":"mac"}]}"""
                     else -> "{}"
                 }
                 return MockResponse().setHeader("Content-Type", "application/json").setBody(body)
@@ -135,7 +135,7 @@ class TvFixture(private val rule: ComposeContentTestRule) {
             })
         }.build())
         app.session.update {
-            it.copy(baseUrl = server.url("").toString().trimEnd('/'), token = "test", serverName = "Albert's Mac", serverId = "srv", userName = "albert", role = "owner",
+            it.copy(baseUrl = server.url("").toString().trimEnd('/'), token = "test", serverName = "Jordan's Mac", serverId = "srv", userName = "jordan", role = "owner",
                 profileId = "p1", profileName = "Capybara", deviceId = "dev", gridColumns = 0, prefs = mapOf("reduceMotion" to "1"))
         }
     }

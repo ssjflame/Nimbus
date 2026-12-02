@@ -190,7 +190,7 @@ try:
     start({"NIMBUS_GUARD_WRITES": "100000000"})   # phase 1: the write limit is out of the way so the fuzz reaches the endpoints
     print("== setup (seed %d)" % SEED)
     req("POST", "/api/profiles", {"action": "create", "name": "Capy", "color": 1, "face": 1})
-    s, j, _ = req("POST", "/api/auth/setup", {"name": "Albert", "password": "correct horse", "serverName": "Mac"})
+    s, j, _ = req("POST", "/api/auth/setup", {"name": "Jordan", "password": "correct horse", "serverName": "Mac"})
     assert s == 200, j
     w = {"owner_id": j["user"]["id"], "owner_pid": req("GET", "/api/profiles")[1]["profiles"][0]["id"]}
 
@@ -385,7 +385,7 @@ try:
     check("state can't be bloated", kb < 6000, kb)
 
     print("== sign-in guessing")
-    codes = [req("POST", "/api/auth/login", {"name": "Albert", "password": "wrong%d" % i, "deviceName": "x"}, headers=LAN)[0] for i in range(8)]
+    codes = [req("POST", "/api/auth/login", {"name": "Jordan", "password": "wrong%d" % i, "deviceName": "x"}, headers=LAN)[0] for i in range(8)]
     check("password guessing is cut off", 429 in codes and 200 not in codes, codes)
     req("POST", "/api/pair/start", {}, token=VIC, headers=LAN)
     codes = [req("POST", "/api/pair/claim", {"code": "%06d" % i, "deviceName": "x"}, headers=LAN)[0] for i in range(8)]
@@ -518,7 +518,7 @@ try:
     check("victim gets a slot; Mallory's least recent conversion makes room", a1.stopped and not a2.stopped)
 except transcode.Busy as e:
     check("victim gets a slot; Mallory's least recent conversion makes room", False, e)
-b1, b2 = FakeSession("u:mallory", now), FakeSession("u:albert", now)
+b1, b2 = FakeSession("u:mallory", now), FakeSession("u:jordan", now)
 live = [b1, b2]
 try:
     transcode._make_room(FakeSession("u:victim", now))

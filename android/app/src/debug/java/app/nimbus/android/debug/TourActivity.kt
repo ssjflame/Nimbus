@@ -72,7 +72,7 @@ class TourActivity : ComponentActivity() {
         if (!app.isTour) { finish(); return }
         val server = FakeServer.ensure()
         app.session.update {
-            it.copy(baseUrl = "http://127.0.0.1:${server.listeningPort}", token = "tour", serverName = "Albert's Mac", serverId = "tour", userName = "albert", role = "owner",
+            it.copy(baseUrl = "http://127.0.0.1:${server.listeningPort}", token = "tour", serverName = "Jordan's Mac", serverId = "tour", userName = "jordan", role = "owner",
                 profileId = "p1", profileName = "Capybara", deviceId = "tour-device")
         }
         show(intent)
@@ -137,7 +137,7 @@ class TourActivity : ComponentActivity() {
             Release("The.Long.Orbit.2025.1080p.WEB-DL.DDP5.1.H.264-NMB", "Indexer One", "torrent", 6_200_000_000L, 951, 4, "2026-11-22", null, "magnet:?xt=urn:btih:abc124", null, null),
             Release("The Long Orbit (2025) 720p WEBRip x265 AAC", "Indexer Three", "torrent", 1_400_000_000L, 77, 4, "2026-11-23", null, "magnet:?xt=urn:btih:abc125", null, null),
         )
-        targets = SaveTargets(listOf(SaveTarget("local", "Albert's MacBook Pro", true, 182_000_000_000L), SaveTarget("d2", "Living-room NAS", false, 3_400_000_000_000L)), "local")
+        targets = SaveTargets(listOf(SaveTarget("local", "Jordan's MacBook Pro", true, 182_000_000_000L), SaveTarget("d2", "Living-room NAS", false, 3_400_000_000_000L)), "local")
     }
     private val noFind = object : ProwlarrActions {
         override fun close() { finish() }

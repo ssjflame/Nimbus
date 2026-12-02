@@ -233,7 +233,7 @@ def main():
         req("POST", "/api/stream/stop", {"session": o["session"]})
 
         print("== accounts: another device, tokens, parental")
-        c, j = req("POST", "/api/auth/setup", {"name": "Albert", "password": "correct horse 1", "serverName": "QA"})
+        c, j = req("POST", "/api/auth/setup", {"name": "Jordan", "password": "correct horse 1", "serverName": "QA"})
         check("owner set up", c == 200, j)
         c, j = req("POST", "/api/users", {"name": "Mia", "role": "member"})
         mia_id, code = j["user"]["id"], j["invite"]["code"]

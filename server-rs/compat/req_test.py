@@ -183,7 +183,7 @@ def main():
         ok("stored on disk, no secrets", "requests" in saved and "token" not in json.dumps(saved).lower())
 
         print("== with accounts: users + roles")
-        s, j = L("POST", "/api/auth/setup", {"name": "Albert", "password": "correct horse battery", "serverName": "QA"})
+        s, j = L("POST", "/api/auth/setup", {"name": "Jordan", "password": "correct horse battery", "serverName": "QA"})
         ok("owner set up", s == 200, j)
         s, j = L("POST", "/api/users", {"name": "Mum", "role": "member"}); code = j["invite"]["code"]
         s, j = R("POST", "/api/auth/invite/accept", {"code": code, "name": "Mum", "password": "mums password", "deviceName": "iPad", "platform": "ios"})

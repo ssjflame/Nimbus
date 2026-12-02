@@ -235,7 +235,7 @@
             <p class="acct-sub">Create the owner account. You'll use it to sign in on your phone, TV or laptop.</p>
             <form novalidate>
               <label class="acct-field"><span>Server name</span><input name="serverName" type="text" maxlength="40" placeholder="Living room Mac" value="${esc(guess)}" required autofocus></label>
-              <label class="acct-field"><span>Your name</span><input name="name" type="text" maxlength="32" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="albert" required></label>
+              <label class="acct-field"><span>Your name</span><input name="name" type="text" maxlength="32" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="Your name" required></label>
               ${pwField("password", "Password", "new-password")}${METER}
               <p class="acct-err" hidden></p>
               <button type="submit" class="acct-primary">Create server${ICON.arrow}</button>
