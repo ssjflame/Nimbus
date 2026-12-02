@@ -32,7 +32,7 @@ def req(port, method, path, body=None, token=None, headers=None, raw=False):
 proxy = None
 try:
     app, env = H.make_app("p2p", 9395)
-    H.start_server(app, env, SP, extra_env={"NIMBUS_P2P": "1"})
+    srv = H.start_server(app, env, SP, extra_env={"NIMBUS_P2P": "1"})
     s, j, _ = req(SP, "POST", "/api/auth/setup", {"name": "Jordan", "password": "correct horse", "serverName": "Test server"})
     ok("owner account created", s == 200 and j.get("token"), (s, j))
     token = j.get("token")
@@ -95,6 +95,18 @@ try:
         ok("the connection is %s (as this run forces)" % want, (j.get("clients") or [{}])[0].get("path") == want, j)
     log = (app / "qa_server.log").read_text()
     ok("no panics in the server log", "panicked" not in log, log[-800:])
+    if not BIN:   # Python + helper: the helper must never outlive its server (or it would run beside the Rust core)
+        gw_pid = 0
+        for f in app.rglob("p2p-status.json"):
+            try: gw_pid = int(json.loads(f.read_text()).get("pid") or 0)
+            except Exception: pass
+        srv.kill(); srv.wait(5)
+        gone, end = False, time.time() + 10
+        while gw_pid and time.time() < end:
+            try: os.kill(gw_pid, 0)
+            except OSError: gone = True; break
+            time.sleep(0.3)
+        ok("helper quits when its server is killed (stdin pipe closes)", gw_pid and gone, gw_pid)
 finally:
     if proxy: proxy.kill()
     H.stop_all()
