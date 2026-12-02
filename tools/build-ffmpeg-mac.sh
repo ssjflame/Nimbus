@@ -115,11 +115,11 @@ EOF
   # tell it. If this x265 still won't build with its assembly, fall back to the C code (slower Shrink, still works).
   local x265cf=(); [ "$arch" = arm64 ] && x265cf=(-DCMAKE_CXX_FLAGS="$CXXFLAGS -DHAVE_NEON=1" -DCMAKE_C_FLAGS="$CFLAGS -DHAVE_NEON=1")
   local x265x=(); [ "$arch" = x86_64 ] && x265x=(-DCMAKE_SYSTEM_NAME=Darwin)
-  if ! { "${CMAKE[@]}" "${x265x[@]}" "${x265cf[@]}" -S "$WORK/src/x265/source" -B "$B/x265" -DENABLE_SHARED=OFF -DENABLE_CLI=OFF \
+  if ! { "${CMAKE[@]}" ${x265x[@]+"${x265x[@]}"} ${x265cf[@]+"${x265cf[@]}"} -S "$WORK/src/x265/source" -B "$B/x265" -DENABLE_SHARED=OFF -DENABLE_CLI=OFF \
           -DENABLE_LIBNUMA=OFF && cmake --build "$B/x265" -j"$JOBS"; }; then
     echo "::warning::[$arch] x265 with assembly didn't build - building it without (slower Shrink on this architecture)"
     rm -rf "$B/x265"
-    "${CMAKE[@]}" "${x265x[@]}" -S "$WORK/src/x265/source" -B "$B/x265" -DENABLE_SHARED=OFF -DENABLE_CLI=OFF -DENABLE_LIBNUMA=OFF -DENABLE_ASSEMBLY=OFF
+    "${CMAKE[@]}" ${x265x[@]+"${x265x[@]}"} -S "$WORK/src/x265/source" -B "$B/x265" -DENABLE_SHARED=OFF -DENABLE_CLI=OFF -DENABLE_LIBNUMA=OFF -DENABLE_ASSEMBLY=OFF
     cmake --build "$B/x265" -j"$JOBS"
   fi
   cmake --install "$B/x265"
@@ -163,7 +163,7 @@ EOF
 
   echo "== [$arch] ffmpeg"
   local cross=(); [ "$arch" = x86_64 ] && cross=(--enable-cross-compile)
-  ( cd "$WORK/src/ffmpeg" && git clean -qfdx && ./configure --prefix="$P" --arch="$cpu" --target-os=darwin "${cross[@]}" \
+  ( cd "$WORK/src/ffmpeg" && git clean -qfdx && ./configure --prefix="$P" --arch="$cpu" --target-os=darwin ${cross[@]+"${cross[@]}"} \
       --cc="clang -arch $arch" --cxx="clang++ -arch $arch" --pkg-config-flags=--static \
       --extra-cflags="$CF -I$P/include" --extra-ldflags="$LDFLAGS -L$P/lib" --extra-libs="-lc++" \
       --enable-gpl --enable-static --disable-shared --disable-doc --disable-ffplay --disable-debug \
