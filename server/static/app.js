@@ -3002,6 +3002,7 @@ function mdToolsMenu(t) {
     if (window.NimbusProwlarr?.onHost()) {
       items.push(`<button type="button" data-a="prowlarr">${I.search}<span>Search Prowlarr</span></button>`);
       if (t.type === "show") items.push(`<button type="button" data-a="prowcomplete">${I.search}<span>Find complete season/series</span></button>`);
+      if (t.type === "show" && window.NimbusSeries) items.push(`<button type="button" data-a="sercomp">${window.NimbusIcons ? NimbusIcons.icon("download", { size: 18 }) : I.plus}<span>Complete this series…</span></button>`);
     }
     if (t.tmdbId) items.push(`<button type="button" data-a="artpick">${I.artpick}<span>Change artwork</span></button>`);
     if (t.available && window.NimbusEncode && CAN_ADMIN) items.push(`<button type="button" data-a="shrink">${I.shrink}<span>Shrink file size</span></button>`);
@@ -3064,6 +3065,7 @@ function openModal(t, keepScroll, scrollTo) {
     if (a === "edit") openEditor(t);
     if (a === "prowlarr") window.NimbusProwlarr?.open(t, moreWrap?.querySelector(".md-more-btn"));
     if (a === "prowcomplete") window.NimbusProwlarr?.openFinder(t, "complete", moreWrap?.querySelector(".md-more-btn"));
+    if (a === "sercomp") window.NimbusSeries?.open(t, moreWrap?.querySelector(".md-more-btn"));
     if (a === "artpick") openArtPicker(t);
     if (a === "shrink") window.NimbusEncode?.openShrink(t);
     if (a === "list") listBtn(t, btn, (on) => { btn.innerHTML = on ? I.check : I.plus; });
