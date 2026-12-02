@@ -521,6 +521,45 @@
    "rootName": "Library"
   },
   {
+   "id": "movies/Long.Heist.2001.Part1.mkv",
+   "type": "movie",
+   "title": "Long Heist",
+   "year": 2001,
+   "description": "",
+   "genres": [],
+   "maturity": "",
+   "runtime": null,
+   "cast": [],
+   "featured": false,
+   "skipIntro": null,
+   "poster": null,
+   "backdrop": "/api/thumb?v=movies/Long.Heist.2001.Part1.mkv&w=1280",
+   "logo": null,
+   "native": false,
+   "video": "/media/movies/Long.Heist.2001.Part1.mkv",
+   "videoPath": "movies/Long.Heist.2001.Part1.mkv",
+   "altVideos": [],
+   "subtitles": [],
+   "added": 0,
+   "tmdbId": null,
+   "rating": null,
+   "available": true,
+   "parts": [
+    {
+     "part": 1,
+     "video": "/media/movies/Long.Heist.2001.Part1.mkv",
+     "videoPath": "movies/Long.Heist.2001.Part1.mkv"
+    },
+    {
+     "part": 2,
+     "video": "/media/movies/Long.Heist.2001.Part2.mkv",
+     "videoPath": "movies/Long.Heist.2001.Part2.mkv"
+    }
+   ],
+   "root": "main",
+   "rootName": "Library"
+  },
+  {
    "id": "movies/Loose.Film.2010.mkv",
    "type": "movie",
    "title": "Loose Film",
@@ -633,6 +672,45 @@
    "tmdbId": null,
    "rating": null,
    "available": true,
+   "root": "main",
+   "rootName": "Library"
+  },
+  {
+   "id": "movies/Split Film (1990)",
+   "type": "movie",
+   "title": "Split Film",
+   "year": 1990,
+   "description": "",
+   "genres": [],
+   "maturity": "",
+   "runtime": null,
+   "cast": [],
+   "featured": false,
+   "skipIntro": null,
+   "poster": null,
+   "backdrop": "/api/thumb?v=movies/Split%20Film%20%281990%29/Split%20Film%20%281990%29%20CD1.avi&w=1280",
+   "logo": null,
+   "native": false,
+   "video": "/media/movies/Split%20Film%20%281990%29/Split%20Film%20%281990%29%20CD1.avi",
+   "videoPath": "movies/Split Film (1990)/Split Film (1990) CD1.avi",
+   "altVideos": [],
+   "subtitles": [],
+   "added": 0,
+   "tmdbId": null,
+   "rating": null,
+   "available": true,
+   "parts": [
+    {
+     "part": 1,
+     "video": "/media/movies/Split%20Film%20%281990%29/Split%20Film%20%281990%29%20CD1.avi",
+     "videoPath": "movies/Split Film (1990)/Split Film (1990) CD1.avi"
+    },
+    {
+     "part": 2,
+     "video": "/media/movies/Split%20Film%20%281990%29/Split%20Film%20%281990%29%20CD2.avi",
+     "videoPath": "movies/Split Film (1990)/Split Film (1990) CD2.avi"
+    }
+   ],
    "root": "main",
    "rootName": "Library"
   },
@@ -1777,7 +1855,7 @@
    "main": true,
    "remote": false,
    "status": "ok",
-   "count": 19,
+   "count": 21,
    "error": ""
   },
   {

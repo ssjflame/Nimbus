@@ -741,7 +741,8 @@ fn has_video_below(d: &Path) -> bool {
 fn title_key_for(t: &T, vr: &str) -> String {
     for ti in arr(&t.lib.scan()["titles"]) {
         let hit = ti.get("videoPath").and_then(|v| v.as_str()) == Some(vr)
-            || arr(&ti["episodes"]).iter().any(|e| e.get("videoPath").and_then(|v| v.as_str()) == Some(vr));
+            || arr(&ti["episodes"]).iter().any(|e| e.get("videoPath").and_then(|v| v.as_str()) == Some(vr))
+            || arr(&ti["parts"]).iter().any(|e| e.get("videoPath").and_then(|v| v.as_str()) == Some(vr));
         if hit {
             if let Some(id) = ti["id"].as_str() {
                 return id.to_string();

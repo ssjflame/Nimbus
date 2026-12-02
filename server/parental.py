@@ -771,7 +771,7 @@ def title_for_ref(ref):
             return None
     best, best_len = None, -1
     for t in _library_titles():
-        for i in [t.get("id")] + list(t.get("copies") or []) + list(t.get("merged") or []):
+        for i in [t.get("id")] + list(t.get("copies") or []) + list(t.get("merged") or []) + [p.get("videoPath") for p in t.get("parts") or []]:
             if not i:
                 continue
             if i == ref:

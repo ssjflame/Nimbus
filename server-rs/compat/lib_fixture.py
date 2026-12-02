@@ -46,6 +46,8 @@ FILES = [
     j("library/movies/The Matrix (1999)/info.json", {"title": "The Matrix", "year": 1999, "genres": ["Action", "Sci-Fi"], "tmdb_id": 603,
                                                        "rating": 8.2, "runtime": 136, "added": 1700000000, "featured": 1,
                                                        "poster_url": "https://img.example/p.jpg", "cast": ["Keanu Reeves"]}),
+    v("library/movies/Split Film (1990)/Split Film (1990) CD1.avi"), v("library/movies/Split Film (1990)/Split Film (1990) CD2.avi"),
+    v("library/movies/Long.Heist.2001.Part1.mkv"), v("library/movies/Long.Heist.2001.Part2.mkv"),
     v("library/movies/Loose.Film.2010.mkv"), v("library/movies/Loose.Film.2010.mp4"),
     j("library/movies/Loose.Film.2010.json", {"description": "A loose one", "backdrop_url": "https://img.example/b.jpg"}),
     t("library/movies/Loose.Film.2010.poster.jpg"),
