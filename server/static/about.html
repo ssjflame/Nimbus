@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>About Nimbus · licences and privacy</title>
+<style>
+  :root { color-scheme: dark; --bg: #0b0d12; --card: #151922; --text: #eef1f6; --dim: #a6adbb; --line: #262c38; --accent: #6aa8ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; } h2 { font-size: 18px; margin: 32px 0 8px; }
+  p, li { color: var(--dim); } strong, b { color: var(--text); }
+  a { color: var(--accent); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px 18px 14px; margin-top: 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 7px 8px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--text); font-weight: 600; } td { color: var(--dim); overflow-wrap: anywhere; }
+  .lede { font-size: 16px; }
+  #build { font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Nimbus</h1>
+  <p class="lede">Your own streaming app for the films and shows you already have. Free and open source.</p>
+  <p id="build"></p>
+
+  <section>
+    <h2>Licence</h2>
+    <p>Nimbus is free software under the <b>GNU General Public License v3.0</b>. You can use, study, share and modify it;
+      if you distribute a modified version it must stay open source under the same licence.
+      Source code: <a href="https://github.com/ssjflame/Nimbus" target="_blank" rel="noopener">github.com/ssjflame/Nimbus</a>
+      · <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener">full licence text</a>.</p>
+  </section>
+
+  <section>
+    <h2>Privacy</h2>
+    <p>There's no Nimbus account, cloud or tracking. Your library, profiles, progress and keys stay on your own devices.
+      Nimbus contacts <b>TMDB</b> for film and TV details and artwork; optional services (fanart.tv, subtitle sites,
+      YouTube trailers, update checks on GitHub, and encrypted relays for "Works anywhere" connections between your own
+      devices) only when you use them. Nothing is sent to the people who make Nimbus.
+      <a href="https://github.com/ssjflame/Nimbus/blob/main/PRIVACY.md" target="_blank" rel="noopener">Full privacy statement</a>.</p>
+  </section>
+
+  <section>
+    <h2>Open-source software in Nimbus</h2>
+    <table>
+      <tr><th>Component</th><th>Licence</th></tr>
+      <tr><td>mpv / libmpv (Mac, Windows, Linux players)</td><td>GPL-2.0-or-later</td></tr>
+      <tr><td>FFmpeg (in the Mac player; the server uses ffmpeg/ffprobe on the computer)</td><td>LGPL-2.1+ / GPL-2.0+</td></tr>
+      <tr><td>MPVKit (libmpv, libplacebo, MoltenVK for macOS)</td><td>LGPL / GPL; MoltenVK Apache-2.0</td></tr>
+      <tr><td>Anime4K upscaling shaders</td><td>MIT</td></tr>
+      <tr><td>RAVU upscaling shaders (mpv-prescalers)</td><td>LGPL-3.0</td></tr>
+      <tr><td>iroh (remote access from anywhere)</td><td>MIT or Apache-2.0</td></tr>
+      <tr><td>Tauri (Windows and Linux app)</td><td>MIT or Apache-2.0</td></tr>
+      <tr><td>Rust crates: tokio, axum, serde, rustls, ureq and others</td><td>Mostly MIT or Apache-2.0</td></tr>
+      <tr><td>AndroidX, Jetpack Compose, Media3 / ExoPlayer, OkHttp, Coil, Kotlin libraries, ZXing</td><td>Apache-2.0</td></tr>
+      <tr><td>NanoHTTPD ("Nimbus on this phone")</td><td>BSD-3-Clause</td></tr>
+      <tr><td>Anton, Inter, Poppins, DM Sans fonts</td><td>SIL Open Font License 1.1</td></tr>
+      <tr><td>rclone (optional, for Google Drive)</td><td>MIT</td></tr>
+    </table>
+    <p>Full list and licence texts:
+      <a href="https://github.com/ssjflame/Nimbus/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">THIRD_PARTY_NOTICES.md</a>.</p>
+  </section>
+
+  <section>
+    <h2>Data sources</h2>
+    <p>Film and TV information and images come from <a href="https://www.themoviedb.org/" target="_blank" rel="noopener">TMDB</a>.
+      This product uses the TMDB API but is not endorsed or certified by TMDB. Extra artwork can come from
+      <a href="https://fanart.tv/" target="_blank" rel="noopener">fanart.tv</a>.</p>
+  </section>
+
+  <section>
+    <h2>Security</h2>
+    <p>Found a way for someone to do more than their role allows? Please report it privately:
+      <a href="https://github.com/ssjflame/Nimbus/security" target="_blank" rel="noopener">Security → Report a vulnerability</a>.</p>
+  </section>
+</main>
+<script>
+  fetch("/api/status").then((r) => r.ok ? r.json() : null).then((j) => {
+    if (!j) return;
+    document.getElementById("build").textContent = [j.build ? "Build " + j.build : "", j.version != null ? "API v" + j.version : "", j.core ? j.core + " server" : ""].filter(Boolean).join(" · ");
+  }).catch(() => {});
+</script>
+</body>
+</html>
