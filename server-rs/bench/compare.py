@@ -176,6 +176,28 @@ def titles_of(j):
     return j or []
 
 
+def start_mock(latency_ms):
+    """The TMDB stand-in (compat/mock). Its output is kept, and shown if it does not come up (macOS runners can be slow)."""
+    WORK.mkdir(parents=True, exist_ok=True)
+    log = open(WORK / "mock.log", "ab")
+    env = dict(os.environ, MOCK_PORT=str(B.MOCK_PORT), MOCK_LATENCY=str(latency_ms))
+    t0 = time.time()
+    p = subprocess.Popen([sys.executable, str(B.MOCK)], env=env, cwd=str(B.MOCK.parent), stdout=log, stderr=subprocess.STDOUT)
+    B.PROCS.append(p)
+    while time.time() - t0 < 120:
+        try:
+            if B.req(B.MOCK_PORT, "GET", "/__stats", timeout=3)[0] == 200:
+                print("   TMDB stand-in up after %.1f s" % (time.time() - t0), flush=True)
+                return p
+        except Exception:
+            pass
+        if p.poll() is not None: break
+        time.sleep(0.1)
+    try: print("mock log:\n" + (WORK / "mock.log").read_text(errors="replace")[-3000:], flush=True)
+    except Exception: pass
+    raise RuntimeError("the TMDB stand-in never came up (exit code %s)" % p.poll())
+
+
 def mock_latency(ms):
     try: B.req(B.MOCK_PORT, "GET", "/__latency?ms=%d" % ms, timeout=5)
     except Exception: pass
@@ -487,7 +509,7 @@ def order(cfgs, rnd):
 def run_api():
     cfgs = configs(); R = Res()
     libs = {n: make_lib(n) for n in SIZES}
-    B.start_mock(0)
+    start_mock(0)
     try:
         for rnd in range(ROUNDS):
             for cfg in order(cfgs, rnd):
@@ -561,7 +583,7 @@ def run_e2e():
     cfgs = configs(); R = Res()
     libs = {n: make_lib(n, media=False) for n in SIZES}
     for lib in libs.values(): make_clips(lib)
-    B.start_mock(TMDB_MS)
+    start_mock(TMDB_MS)
     try:
         for rnd in range(ROUNDS):
             for n in SIZES:
@@ -612,6 +634,10 @@ def meta(part):
          "py_ref": os.environ.get("CMP_PY_REF", ""), "ffmpeg": bool(shutil.which("ffmpeg")), "when": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
          "py_src_mb": du(PY_DIR, {".py"}) / 1e6, "static_mb": du(MAIN_PY / "static") / 1e6,
          "rust_bin_mb": B.BIN.stat().st_size / 1e6 if B.BIN.exists() else None}
+    try:   # Python's http.server looks its own name up when it starts; on some machines that lookup is slow and lands in Python's start-up
+        import socket
+        t = time.perf_counter(); socket.getfqdn("127.0.0.1"); m["getfqdn_ms"] = (time.perf_counter() - t) * 1000
+    except Exception: pass
     try:   # the Python a server needs when nothing is bundled: the size of that install
         base = out(B.PY, "-c", "import sys;print(sys.base_prefix)")
         if base and Path(base).exists() and base not in ("/usr", "/"): m["python_install_mb"] = du(base) / 1e6
