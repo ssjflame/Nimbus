@@ -75,10 +75,31 @@ fn warm_once(app: &Arc<App>) {
     let _ = app.cat.tmdb.prune();
 }
 
+/// The home rows are what everybody asks for first: start fetching them now (at start, and the moment a TMDB key is
+/// saved) rather than when the page asks. Whoever opens Home meanwhile joins the calls already on their way, and a
+/// second later finds the rows cached. Not background work: it is the page's own fetch, started early.
+pub fn head_start(cat: &Arc<crate::catalog::Catalog>) {
+    if std::env::var("NIMBUS_NO_WARM").as_deref() == Ok("1") || crate::util::readonly() || !cat.has_key() {
+        return;
+    }
+    let cat = cat.clone();
+    let _ = std::thread::Builder::new().name("catalog-head-start".into()).spawn(move || {
+        // the first online probe takes a moment; don't hammer a TMDB that can't be reached
+        for _ in 0..40 {
+            if crate::netmon::online() {
+                let _ = cat.catalog_rows("home");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+}
+
 pub fn start(app: Arc<App>) {
     if std::env::var("NIMBUS_NO_WARM").as_deref() == Ok("1") || crate::util::readonly() {
         return;
     }
+    head_start(&app.cat);
     let _ = std::thread::Builder::new().name("catalog-warmer".into()).spawn(move || {
         crate::tmdb::mark_background();
         std::thread::sleep(Duration::from_secs(4));

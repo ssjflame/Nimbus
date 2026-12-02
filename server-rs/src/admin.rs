@@ -590,6 +590,7 @@ fn save_tmdb_key(c: &Ctx, body: &Value) -> Result<Value, String> {
             }
             return Err(msg);
         }
+        crate::warm::head_start(&c.app.cat); // the key works: have the home rows on their way before the page asks
     }
     c.app.lib.invalidate();
     Ok(json!({"ok": true}))
