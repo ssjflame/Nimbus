@@ -141,9 +141,12 @@ const LIBKEEP = (() => {
   return {
     async get() { const k = key(); const v = await Promise.race([op("readonly", (st) => st.get(k)), new Promise((r) => setTimeout(() => r(null), 250))]);
       return v && v.v === APP_VERSION && Date.now() - v.at < 3 * 86400e3 && v.j && Array.isArray(v.j.titles) ? v : null; },
-    put(j, sig) { const k = key(); op("readwrite", (st) => st.put({ v: APP_VERSION, at: Date.now(), sig, j }, k)); },
+    put(j, sig) { const k = key(); const etag = (j && LIBTAG.get(j)) || ""; op("readwrite", (st) => st.put({ v: APP_VERSION, at: Date.now(), sig, j, etag }, k)); },
   };
 })();
+/* the server's ETag for a library answer (Rust core): sent back with the next fetch, an unchanged library comes back as a
+   bodyless 304 and the kept copy is used — away from home that saves downloading the whole library again */
+const LIBTAG = new WeakMap();
 const libSig = (j) => { try { return JSON.stringify(j.titles).length + ":" + (j.titles || []).length + ":" + (j.canManage ? 1 : 0) + (j.canAdmin ? 1 : 0) + (j.canDelete ? 1 : 0); } catch { return ""; } };
 async function loadSubsConfig() { try { SUBCFG = await (await fetch("/api/subs/config", { cache: "no-store" })).json(); } catch {} }
 let pending = {};
@@ -344,7 +347,13 @@ const muted = () => TRAILER_MUTED;
 async function loadLibrary() {
   const early = EARLY.lib; EARLY.lib = null;   // boot's early copy, used once
   const kept = EARLY.libKept ? await EARLY.libKept : null; EARLY.libKept = null;
-  const fetchFresh = () => fetch("/api/library", { cache: "no-store" }).then((r) => r.json());
+  const fetchFresh = () => fetch("/api/library", { cache: "no-store", headers: kept && kept.etag ? { "If-None-Match": kept.etag } : {} })
+    .then(async (r) => {
+      if (r.status === 304 && kept) { LIBTAG.set(kept.j, kept.etag); return kept.j; }
+      const j = await r.json(); const tag = r.headers.get("ETag");
+      if (tag && j && typeof j === "object") LIBTAG.set(j, tag);
+      return j;
+    });
   const live = early ? early.then((pre) => (pre && Array.isArray(pre.titles) ? pre : fetchFresh())) : fetchFresh();
   if (kept) {   // paint from the kept copy if the server doesn't answer in a moment; swap in the fresh one when it lands
     const first = await Promise.race([live.catch(() => null), new Promise((res) => setTimeout(() => res("slow"), 120))]);
