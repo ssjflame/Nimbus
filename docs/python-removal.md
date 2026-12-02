@@ -127,7 +127,12 @@ All must be true on the commit being merged:
    a hash of its sources); ~~release workflow fails when the Rust core doesn't build~~ (done for Rust-default
    releases, including a missing Intel slice); ~~Python launch code marked for removal~~ (done: `python-fallback`
    blocks, removed by `tools/python-free.sh` step 8, which also stops building `nimbus-p2p-gateway`).
-10. **Platforms:** Mac (universal), Windows, Linux `.deb` + AppImage all start the Rust core on a machine with no
-    Python; Android unaffected.
+10. **Platforms:** ~~Mac (universal), Windows, Linux `.deb` + AppImage all start the Rust core on a machine with no
+    Python; Android unaffected~~ (done: CI proves it on every build with `tools/nopython-smoke.sh` - shell + curl
+    only. Mac: Nimbus.app under a sandbox profile that refuses to exec any python. Linux: the `.deb` (no
+    recommends) and the AppImage each in a bare `ubuntu:22.04` container, failing if installing Nimbus pulls Python
+    in. Windows: the portable app with Python off PATH and the py launcher deleted. Each checks the server is the
+    Rust core and not a fallback, the web app loads, and a clip made with the bundled ffmpeg converts to HLS. This
+    found a Windows bug: Git's MSYS `sh`/`kill` made the converter's watchdog kill every ffmpeg as it started.)
 11. **One release ships with Rust default + Python fallback first** (v0.3.0), and the python-free build is the one
     after it.
