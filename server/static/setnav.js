@@ -16,7 +16,8 @@ window.NimbusSetNav = (() => {
   // every card Nimbus mounts: which group it lives in, a one-line description for cards that don't carry their own,
   // and the words people search with
   const CARDS = [
-    { key: "account", g: "you", is: (n) => n.matches("section.acct-set") && /^Account/.test(title(n)), words: "account name password sign out log out email me my" },
+    { key: "account", g: "you", is: (n) => n.matches("section.acct-set") && /^Account/.test(title(n)), desc: "Who you're signed in as on this server. Change your password or sign out here.",
+      words: "account name password sign out log out email me my" },
     { key: "security", g: "you", is: (n) => n.matches("#securitySettings"), words: "two-factor 2fa two factor authenticator otp code totp sessions sign-ins logins security recovery" },
     { key: "audio", g: "playback", is: (n) => n.matches(".nl-audio"), words: "audio language dub dubbed original japanese anime sound track subtitles foreign" },
     { key: "quality", g: "playback", is: (n) => n.matches(".q-settings"), words: "quality resolution 4k 2160p 1080p 720p 480p hd buffering bitrate data saver mobile data convert transcode stream hardware encoding" },
@@ -45,10 +46,12 @@ window.NimbusSetNav = (() => {
     { key: "always", g: "server", is: (n) => n.matches("#alwaysOn"), words: "keep available login item start at login always on background" },
     { key: "awake", g: "server", is: (n) => n.matches(".aw-card"), words: "awake sleep caffeinate lid keep awake" },
     { key: "diagnostics", g: "server", is: (n) => n.matches("#diagSettings"), words: "diagnostics logs bug report version build python tls troubleshoot" },
+    { key: "about", g: "server", is: (n) => n.matches("#aboutSettings, .about-card"), words: "about version build number release update rust python core which version" },   // slot for the version card (id aboutSettings)
     { key: "data", g: "server", is: (n) => n.matches(".fx-data"), words: "data backup export import restore move computer" },
     { key: "acct-slots", g: "you", is: (n) => n.matches(".acct-sections"), words: "" },   // account.js's container, once its cards have moved out
     { key: "danger", g: "danger", is: (n) => n.matches(".set-danger"), words: "delete account remove danger" },
   ];
+  const DEVICE_ONLY = new Set(["awake", "always", "core", "upscaling", "thisdevice"]);   // only shown inside the Nimbus apps
   const BY_KEY = Object.fromEntries(CARDS.map((c) => [c.key, c]));
   const el = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
   const title = (n) => (n.querySelector(":scope > h3, :scope > summary")?.textContent || "").trim();
@@ -76,6 +79,8 @@ window.NimbusSetNav = (() => {
     if (!c || !c.desc || n.querySelector(".set-desc")) return;
     const s = n.querySelector(":scope > summary");
     if (s && !s.querySelector(".disc-hint")) s.append(el(`<span class="disc-hint set-desc">${c.desc}</span>`));
+    const h3 = !s && n.querySelector(":scope > h3");   // plain cards: the line goes right under the title, unless the card opens with its own
+    if (h3 && !(h3.nextElementSibling && h3.nextElementSibling.matches("p, .hint, .muted, .set-sub"))) h3.after(el(`<p class="set-desc set-desc-p">${c.desc}</p>`));
   }
 
   function mount(page, body, params) {
@@ -90,7 +95,7 @@ window.NimbusSetNav = (() => {
     const chips = nav.querySelector(".set-chips"), input = nav.querySelector("input"), clear = nav.querySelector(".set-search-x"), count = nav.querySelector(".set-count");
     const slot = el(`<div class="set-nav-slot"></div>`);   // keeps the bar's place while it rides along at the top
     body.before(slot); slot.append(nav);
-    const empty = el(`<div class="set-empty" hidden><b>No settings match “<span></span>”.</b><p>Try another word, like <a href="#" data-q="quality">quality</a>, <a href="#" data-q="pin">PIN</a> or <a href="#" data-q="remote">remote</a>.</p></div>`);
+    const empty = el(`<div class="set-empty" hidden><b>No settings match “<span></span>”.</b><p class="set-elsewhere" hidden></p><p>Try another word, like <a href="#" data-q="quality">quality</a>, <a href="#" data-q="pin">PIN</a> or <a href="#" data-q="remote">remote</a>.</p></div>`);
     const topH = () => document.getElementById("nav")?.offsetHeight || 64;
     const pin = () => {
       const r = slot.getBoundingClientRect(), stuck = r.top < topH();
@@ -187,6 +192,14 @@ window.NimbusSetNav = (() => {
         box[g].classList.toggle("set-nohit", !!words.length && !any);
       }
       empty.hidden = !words.length || shown > 0;
+      // a setting that exists but isn't on this page: say where it lives instead of a bare "no match"
+      const away = !empty.hidden && CARDS.find((c) => c.words && !body.querySelector(`[data-set-key="${c.key}"]`) && words.every((x) => norm(c.words).includes(x)));
+      const ew = empty.querySelector(".set-elsewhere");
+      const ewText = !away ? "" : DEVICE_ONLY.has(away.key)
+        ? "That setting is in the Nimbus app on the device it applies to, not in a web browser."
+        : "That setting can only be changed by the owner or an admin of this server.";
+      if (ew.hidden !== !away) ew.hidden = !away;   // only when it changed: writes here re-run this filter
+      if (ew.textContent !== ewText) ew.textContent = ewText;
       const qs = empty.querySelector("span"); if (qs.textContent !== q) qs.textContent = q;   // only when it changed: this box sits inside the observed page
       count.textContent = words.length ? (shown ? `${shown} ${shown === 1 ? "match" : "matches"}` : "") : "";
       nav.classList.toggle("searching", !!words.length);

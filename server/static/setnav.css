@@ -72,3 +72,6 @@
 .up-settings .q-msg { color: var(--text-faint); font-size: 12.5px; min-height: 16px; margin: 6px 0 0; }
 .up-settings .q-msg:empty { display: none; }
 @media (max-width: 560px) { .up-settings .q-row, .q-settings .q-row { flex-wrap: wrap; } .up-settings .q-row select, .q-settings .q-row select { max-width: 100%; } }
+
+.set-desc-p { margin: -4px 0 12px; font-size: 13.5px; color: var(--text-dim); }
+.set-empty .set-elsewhere { color: var(--text); margin: 0 0 8px; }
