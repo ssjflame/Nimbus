@@ -2,7 +2,7 @@
    Quick and quiet: Fast 150 ms (press, selection) · Base 220 ms (content arriving) · Slow 300 ms (windows, panels).
    Only transform / opacity are animated (no layout shift). html[data-motion] = full | subtle | off
    (Settings → Appearance → Animations; "off" also when the system asks for reduced motion). Loaded last. */
-:root { --m-fast: 150ms; --m-base: 220ms; --m-slow: 300ms; --m-ease: cubic-bezier(.2, .8, .2, 1); --m-rise: 14px; --m-pop: .96; }
+:root { --m-press: 90ms; --m-release: 190ms; --m-fast: 150ms; --m-base: 220ms; --m-slow: 300ms; --m-ease: cubic-bezier(.2, .8, .2, 1); --m-spring: cubic-bezier(.34, 1.56, .64, 1); --m-in: cubic-bezier(.4, 0, 1, 1); --m-rise: 14px; --m-pop: .96; }
 html[data-motion="subtle"] { --m-rise: 0px; --m-pop: 1; }
 
 @keyframes mAppear { from { opacity: 0; transform: translateY(var(--m-rise)); } }
@@ -54,12 +54,15 @@ html[data-motion="subtle"] .modal { transform: none; }
 /* ---- toast: slides up, slides away */
 .toast { transition: transform var(--m-base) var(--m-ease), opacity var(--m-base) ease; }
 
-/* ---- press feedback: everything you can press gives a little under the pointer */
-:is(.btn, .small-btn, .round-btn, .pill-btn, .add-btn, .icon-btn, .acct-primary, .acct-ghost, .acct-danger, .pc-btn, .lf-add, .rem-mode, .th-swatch, .seg button, .fx-chip, .avail-chip, .row-more, .bd-btn, .ls-btn, .rq-btn, .prow-dl, .q-opt) {
-  transition: scale var(--m-fast) var(--m-ease), transform var(--m-base) var(--m-ease), background-color var(--m-fast) ease, color var(--m-fast) ease,
-    border-color var(--m-fast) ease, box-shadow var(--m-base) ease, opacity var(--m-fast) ease, filter var(--m-fast) ease; }
-html:not([data-motion="off"]) :is(.btn, .small-btn, .round-btn, .pill-btn, .add-btn, .icon-btn, .acct-primary, .acct-ghost, .acct-danger, .pc-btn, .lf-add, .rem-mode, .th-swatch, .seg button, .fx-chip, .avail-chip, .row-more, .bd-btn, .ls-btn, .rq-btn, .prow-dl, .q-opt):active:not(:disabled) { scale: .96; }
-html[data-motion="full"] .track:not(.dragging) .card:active { scale: .975; transition: scale var(--m-fast) var(--m-ease); }
+/* ---- press feedback: motion.js gives everything you can press a quick dip (90 ms) and a soft spring back (190 ms) on the
+   separate `scale` property, so no CSS here may scale on :active (that would double up). CSS only handles colour + focus. */
+:is(.btn, .small-btn, .round-btn, .pill-btn, .add-btn, .icon-btn, .acct-primary, .acct-ghost, .acct-danger, .pc-btn, .lf-add, .rem-mode, .th-swatch, .seg button, .fx-chip, .fx-pill, .prow-pill, .avail-chip, .row-more, .bd-btn, .ls-btn, .rq-btn, .rq-chip, .prow-dl, .q-opt, .ni-btn, .ni-pill, .link-btn, .fb-btn, .pl-btn) {
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--m-fast) ease, color var(--m-fast) ease, border-color var(--m-fast) ease, box-shadow var(--m-base) ease, opacity var(--m-fast) ease, filter var(--m-fast) ease, transform var(--m-base) var(--m-ease); }
+/* pressed: a touch darker while held (filled buttons) — brightness is cheap on small controls */
+html:not([data-motion="off"]) :is(.btn, .small-btn, .acct-primary, .acct-danger, .pc-btn, .ls-btn, .rq-btn, .prow-dl, .ni-pill, .fx-pill, .prow-pill, .rq-chip):active:not(:disabled) { filter: brightness(.9); }
+/* keyboard / TV remote: one clear ring everywhere */
+:is(button, [role="button"], [role="tab"], [role="switch"], [role="option"], [role="menuitem"], a, .card, summary):focus-visible { outline: 2px solid var(--focus-ring, #fff); outline-offset: 2px; }
 
 /* ---- loading: one soft sweep everywhere (1.2 s), never a pulse */
 .card.sk, .sk-ep, .pp-photo.sk, .preview .pv-sk { animation: mSheen 1.2s linear infinite; }

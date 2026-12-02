@@ -27,7 +27,6 @@
 .ls-btn { display: inline-flex; align-items: center; gap: 8px; background: #fff; color: var(--bg); border: 0; border-radius: 8px;
   padding: 8px 16px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; transition: background .15s; }
 .ls-btn:hover { background: rgba(255,255,255,.78); }
-.ls-btn:active { transform: scale(.96); }
 .ls-btn.ghost { background: rgba(255,255,255,.1); color: #fff; }
 .ls-btn.ghost:hover { background: rgba(255,255,255,.18); }
 .ls-btn svg { width: 18px; height: 18px; }

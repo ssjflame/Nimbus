@@ -112,6 +112,69 @@ window.NimbusMotion = (() => {
   }
   if (document.body) watchCorners(); else document.addEventListener("DOMContentLoaded", watchCorners);
 
+  // 5) Press feedback: everything you can press gives under the pointer (or Enter / Space) — quick dip down, soft
+  //    spring back up. Done with the Web Animations API on the separate `scale` property, so it never fights an
+  //    element's own CSS transitions or transforms. Small controls dip more than wide rows and cards.
+  const PRESS = 'button, [role="button"], [role="tab"], [role="switch"], [role="option"], [role="menuitem"], [role="radio"], [role="checkbox"], a.btn, a.card, .card, summary, .chip, .profile, .md-person';
+  const NO_PRESS = 'input, textarea, select, [role="slider"], .no-press, .no-press *, [contenteditable=""], [contenteditable="true"]';
+  const canScale = (() => { try { return CSS.supports("scale", "1"); } catch { return false; } })();
+  const live = new Map();   // element -> { t, anim }
+  function pressTarget(t) {
+    if (!t || t.nodeType !== 1 || t.closest(NO_PRESS)) return null;
+    let el = t.closest(PRESS);
+    if (!el) {   // anything else drawn as clickable (cursor: pointer): the outermost block in that pointer run
+      let n = t, top = null;
+      while (n && n !== document.body && n.nodeType === 1) {
+        const cs = getComputedStyle(n);
+        if (cs.cursor !== "pointer") break;
+        if (cs.display !== "inline") top = n;
+        n = n.parentElement;
+      }
+      el = top;
+    }
+    if (!el || el.disabled || el.getAttribute("aria-disabled") === "true") return null;
+    const r = el.getBoundingClientRect();
+    if (!r.width || r.width > innerWidth * .8 || r.height > innerHeight * .7) return null;   // never shrink a whole panel
+    return el;
+  }
+  const depth = (el) => { const r = el.getBoundingClientRect(), a = r.width * r.height;
+    return a > 60000 || r.width > 420 ? .985 : el.matches(".card, a.card, .profile") ? .975 : .955; };
+  function down(el) {
+    if (!canScale || root.dataset.motion === "off" || live.has(el)) return;
+    const to = root.dataset.motion === "subtle" ? 1 - (1 - depth(el)) / 2 : depth(el);
+    const anim = el.animate([{ scale: 1 }, { scale: to }], { duration: 90, easing: "cubic-bezier(.2,.8,.2,1)", fill: "forwards" });
+    live.set(el, { t: performance.now(), anim });
+  }
+  function up(el) {
+    const p = live.get(el); if (!p) return;
+    live.delete(el);
+    const go = () => {
+      let cur = "1"; try { cur = getComputedStyle(el).scale; } catch {}
+      p.anim.cancel();
+      if (!el.isConnected || cur === "none" || cur === "1") return;
+      el.animate([{ scale: cur }, { scale: 1 }], { duration: 190, easing: "cubic-bezier(.34,1.56,.64,1)" });
+    };
+    const held = performance.now() - p.t;
+    if (held < 80) setTimeout(go, 80 - held); else go();   // a quick click still shows the whole dip
+  }
+  const releaseAll = () => { for (const el of [...live.keys()]) up(el); };
+  let pd = null;
+  addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.isPrimary === false) return;
+    const el = pressTarget(e.target); if (!el) return;
+    pd = { x: e.clientX, y: e.clientY }; down(el);
+  }, { passive: true, capture: true });
+  addEventListener("pointermove", (e) => { if (pd && live.size && Math.hypot(e.clientX - pd.x, e.clientY - pd.y) > 10) { pd = null; releaseAll(); } }, { passive: true, capture: true });
+  for (const ev of ["pointerup", "pointercancel", "dragstart"]) addEventListener(ev, () => { pd = null; releaseAll(); }, { passive: true, capture: true });
+  addEventListener("blur", (e) => { if (e.target === window) { pd = null; releaseAll(); } });
+  document.addEventListener("visibilitychange", releaseAll);
+  addEventListener("keydown", (e) => {
+    if ((e.key !== "Enter" && e.key !== " ") || e.repeat) return;
+    const ae = document.activeElement, el = ae && ae !== document.body ? pressTarget(ae) : null;
+    if (el === ae) down(el);
+  }, true);
+  addEventListener("keyup", (e) => { if (e.key === "Enter" || e.key === " ") releaseAll(); }, true);
+
   const LABEL = { full: "Full", subtle: "Subtle", off: "Off" };
   const HINT = { full: "Pages, windows and rows glide into place.", subtle: "Gentle fades only — nothing slides or grows.", off: "No animation. Everything is simply there." };
   function mountSettings(body) {

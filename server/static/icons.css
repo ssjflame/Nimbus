@@ -16,7 +16,6 @@
 }
 .ni-btn .ni { width: 55%; height: 55%; }
 .ni-btn:hover { border-color: #fff; background: rgba(255, 255, 255, .1); }
-.ni-btn:active { transform: scale(.94); }
 .ni-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .ni-btn-sm { --ni-size: 32px; }
 .ni-btn-md { --ni-size: 38px; }
@@ -41,7 +40,6 @@
 .ni-pill-white:hover { background: rgba(255, 255, 255, .75); }
 .ni-pill-grey { background: rgba(109, 109, 110, .7); color: #fff; }
 .ni-pill-grey:hover { background: rgba(109, 109, 110, .4); }
-.ni-pill:active { transform: scale(.97); }
 .ni-pill:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 .ni-pill[disabled] { opacity: .55; cursor: default; }
 

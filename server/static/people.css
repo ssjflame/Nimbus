@@ -9,7 +9,6 @@
 .ppl-roles button b { display: block; font-size: 15px; margin-bottom: 4px; }
 .ppl-roles button span { display: block; font-size: 12.5px; line-height: 1.4; color: var(--text-dim); }
 .ppl-roles button:hover:not(:disabled) { border-color: rgba(var(--text-rgb, 255,255,255), .35); }
-.ppl-roles button:active:not(:disabled) { transform: scale(.985); }
 .ppl-roles button[aria-checked="true"] { border-color: var(--accent); background: rgba(var(--accent-rgb), .12); }
 .ppl-roles button:disabled { opacity: .5; cursor: default; }
 .ppl-always, .ppl-covers { list-style: none; margin: 0; padding: 0; }
@@ -94,7 +93,7 @@
 .pin-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin-bottom: 14px; }
 .pin-keys button { height: 54px; border-radius: 14px; border: 0; background: rgba(var(--text-rgb, 255,255,255), .07); color: var(--text); font-size: 21px; font-weight: 600; cursor: pointer; transition: background .12s, transform .08s; }
 .pin-keys button:hover { background: rgba(var(--text-rgb, 255,255,255), .13); }
-.pin-keys button:active { transform: scale(.94); background: rgba(var(--accent-rgb), .3); }
+.pin-keys button:active { background: rgba(var(--accent-rgb), .3); }
 .pin-keys .pin-quiet { background: transparent; font-size: 13.5px; font-weight: 500; color: var(--text-dim); display: grid; place-items: center; }
 .pin-keys .pin-quiet svg { width: 22px; height: 22px; }
 .pin-forgot { margin-top: 10px; background: none; border: 0; color: var(--text-dim); font-size: 13px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
