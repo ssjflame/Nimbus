@@ -26,6 +26,7 @@ import app.nimbus.android.data.Title
 import app.nimbus.android.data.obj
 import app.nimbus.android.ui.main.BrowseData
 import app.nimbus.android.ui.main.DetailScreen
+import app.nimbus.android.ui.main.ListsScreen
 import app.nimbus.android.ui.main.MainShell
 import app.nimbus.android.ui.main.NimbusBottomBar
 import app.nimbus.android.ui.main.SettingsScreen
@@ -213,6 +214,19 @@ class ScreenshotTest {
             qualityId = "auto"; sourceHeight = 2160; playingHeight = 720; currentPath = "a.mkv"; sheet = "more"
             versions = listOf(VideoVersion("4K · This Mac", "a.mkv", true), VideoVersion("1080p · Living-room NAS", "b.mkv", true))
         }, noActions) }
+    }
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_19_lists() {
+        val ts = titles(0..7, true)
+        app.lists!!.let { l ->
+            ts.take(3).forEach { l.add("mylist", it) }
+            l.priorityOn = true
+            val id = l.create("Marvel in order", "MCU, by release")!!
+            l.update(id, prioList = true, showOnHome = true)
+            ts.drop(2).take(4).forEach { l.add(id, it) }
+            l.setPrio(id, ts[3].id, true)
+            l.create("Watch with Sam")
+        }
+        shot("phone_19_lists") { ListsScreen(data(), phone) { } }
     }
     @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_18_setup_local() = shot("phone_18_setup_on_this_device") { Onboarding(null, startAt = 3) { } }
 

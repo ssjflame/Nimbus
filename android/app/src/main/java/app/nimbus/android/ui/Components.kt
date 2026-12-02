@@ -3,6 +3,7 @@ package app.nimbus.android.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -138,6 +139,7 @@ private fun BoxScope.CardLogo(url: String?, title: String) {
 }
 
 /** A 16:9 card (the same wide artwork the desktop rows use). Shows a focus ring so D-pad / TV remotes work. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun TitleCard(t: Title, width: Dp, rank: Int? = null, progress: Float? = null, poster: Boolean = false, fill: Boolean = false, onClick: () -> Unit) {
     val api = app().api
@@ -155,7 +157,7 @@ fun TitleCard(t: Title, width: Dp, rank: Int? = null, progress: Float? = null, p
                 .onGloballyPositioned { bounds[0] = it.boundsInRoot() }
                 .clip(RoundedCornerShape(8.dp)).background(Nimbus.SurfaceHigh)
                 .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(8.dp))
-                .tvRemember().pressScale(src).clickable(interactionSource = src, indication = null) { CardOrigin.rect = bounds[0]; onClick() },
+                .tvRemember().pressScale(src).combinedClickable(interactionSource = src, indication = null, onLongClick = { SaveTo.title = t }) { CardOrigin.rect = bounds[0]; onClick() },      // hold a card: Save to…
         ) {
             AsyncImage(model = api?.abs(if (usePoster) t.poster else t.wide), contentDescription = t.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             if (!usePoster && t.cardLogo != null) CardLogo(api?.abs(t.cardLogo), t.title)      // clean art: the title's logo goes on top

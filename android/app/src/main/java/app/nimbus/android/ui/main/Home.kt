@@ -293,6 +293,7 @@ private fun HomeBody(data: BrowseData, layout: Layout, open: (Title) -> Unit, on
     val library = remember(data.library, filter) { data.library.filter(::keep) }
     val continuing = remember(library, data.version) { library.filter { progressOf(app, it) != null } }
     val recent = remember(library) { library.filter { it.available }.sortedByDescending { it.year ?: 0 } }
+    val listRows = remember(data.version, data.library, rows, filter) { homeListRows(app, data).map { r -> r.copy(items = r.items.filter(::keep)) }.filter { it.items.isNotEmpty() } }
     val hero = remember(shown, library) { shown.firstOrNull { !it.top10 }?.items?.firstOrNull() ?: library.firstOrNull() }
     val state = rememberLazyListState()
     val heroScope = rememberCoroutineScope()      // TV: focusing the hero's buttons scrolls Home right back to the top
@@ -304,6 +305,7 @@ private fun HomeBody(data: BrowseData, layout: Layout, open: (Title) -> Unit, on
             if (continuing.isNotEmpty()) item("continue") {
                 RowSection(MediaRow("continue", "Continue Watching for ${app.session.current.profileName ?: "you"}", continuing, false), layout.card, layout.gutter, { progressOf(app, it) }, open)
             }
+            listRows.forEach { r -> item("home-" + r.key) { RowSection(r, layout.card, layout.gutter, onOpen = open, onMore = { showMore(r) }) } }      // lists with "Show on Home" on
             if (recent.isNotEmpty()) item("recent") {
                 Column(Modifier.padding(top = 22.dp)) {
                     RowHeader("Recently Added", layout.gutter) { showMore(MediaRow("recent", "Recently Added", recent, false)) }
@@ -338,7 +340,7 @@ private fun Hero(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     val t = data.owned(t0) ?: t0
     val playable = playableOf(app, t)
     @Suppress("UNUSED_VARIABLE") val v = data.version
-    val inList = app.sync?.get("item/mylist/${t0.id}") != null
+    val inList = app.lists?.listsWith(t0)?.isNotEmpty() == true
     Box(Modifier.fillMaxWidth().then(if (layout.compact) Modifier.aspectRatio(0.74f) else Modifier.height(heroHeight())).then(if (layout.tv) Modifier else Modifier.clickable { open(t0) })) {
         // wide windows: a 16:9-ish crop focused a little above the middle (faces, titles), never a stretched poster
         AsyncImage(model = api?.abs(if (layout.compact) (t0.poster ?: t0.backdrop ?: t0.wide) else (t0.backdrop ?: t0.wide)), contentDescription = t0.title, contentScale = ContentScale.Crop,
@@ -357,11 +359,7 @@ private fun Hero(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
             Spacer(Modifier.height(12.dp))
             Row(Modifier.then(if (layout.compact) Modifier.fillMaxWidth() else Modifier.width(360.dp)), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 WideButton(if (playable != null) "Play" else "Details", if (playable != null) Icons.Filled.PlayArrow else Icons.Outlined.Info, true, Modifier.weight(1f).tvHomeFocus().tvLeftToRail().onFocusChanged { if (it.isFocused) onFocus() }) { if (playable != null) playTitle(ctx, app, t, playable) else open(t0) }
-                WideButton("My List", if (inList) Icons.Filled.Check else Icons.Filled.Add, false, Modifier.weight(1f)) {
-                    val key = "item/mylist/${t0.id}"
-                    if (inList) app.sync?.delete(key) else app.sync?.set(key, buildJsonObject { put("added", System.currentTimeMillis() / 1000) })
-                    data.version++; app.syncNow()
-                }
+                WideButton("My List", if (inList) Icons.Filled.Check else Icons.Filled.Add, false, Modifier.weight(1f)) { SaveTo.title = t0 }      // the list picker ("Save to…")
             }
         }
     }
@@ -460,13 +458,4 @@ internal fun knownTitles(app: NimbusApp, data: BrowseData): Map<String, Title> {
 }
 
 @Composable
-fun ListScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
-    val app = app()
-    val keys = remember(data.version) { app.sync?.keys("item/mylist/")?.map { it.removePrefix("item/mylist/") } ?: emptyList() }
-    val items = remember(keys, data.library, data.rows) { knownTitles(app, data).let { k -> keys.mapNotNull { k[it] } } }
-    Column(Modifier.fillMaxSize()) {
-        PageTitle("My List", layout)
-        if (items.isEmpty()) Text(if (keys.isEmpty()) "Tap My List on anything you want to keep." else "Your list has ${keys.size} titles. Open Home once while online to load their artwork.", Modifier.padding(layout.gutter), color = Nimbus.Dim)
-        else TitleGrid(items, layout, open = open)
-    }
-}
+fun ListScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) = ListsScreen(data, layout, open)

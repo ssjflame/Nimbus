@@ -3,6 +3,7 @@ package app.nimbus.android.ui.main
 import app.nimbus.android.data.HomeCache
 import kotlinx.coroutines.async
 
+import app.nimbus.android.ui.SaveTo
 import app.nimbus.android.ui.handoff.ApprovalHost
 import androidx.compose.ui.graphics.graphicsLayer
 import app.nimbus.android.ui.Appear
@@ -200,6 +201,7 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
                 }
             }
             ApprovalHost()
+            SaveTo.title?.let { t -> SaveToListDialog(t, data) { SaveTo.title = null } }      // "Save to…" (list picker)
             if (data.offline && tab != Tab.Downloads) OfflineBanner(session.serverName, Modifier.align(androidx.compose.ui.Alignment.TopCenter), retry)
         }
     }

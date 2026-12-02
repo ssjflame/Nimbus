@@ -71,7 +71,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     var extra by remember(t0.id) { mutableStateOf<JsonObject?>(api?.cachedDetails(t0.type, t0.tmdbId)) }   // prefetched on press/focus, or seen in the last few minutes
     var missing by remember(t0.id) { mutableStateOf<JsonObject?>(null) }
     var rating by remember(t0.id, data.version) { mutableStateOf(app.sync?.get("rating/${t0.id}").int()) }
-    var inList by remember(t0.id, data.version) { mutableStateOf(app.sync?.get("item/mylist/${t0.id}") != null) }
+    val inList = remember(t0.id, data.version) { app.lists?.listsWith(t0)?.isNotEmpty() == true }
     var rate by remember { mutableStateOf(false) }
     var more by remember(t0.id) { mutableStateOf(false) }
     var requested by remember(t0.id) { mutableStateOf<String?>(null) }
@@ -190,11 +190,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
             }
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-                IconAction(if (inList) Icons.Filled.Check else Icons.Filled.Add, "My List") {
-                    val key = "item/mylist/${t0.id}"
-                    if (inList) app.sync?.delete(key) else app.sync?.set(key, buildJsonObject { put("added", System.currentTimeMillis() / 1000) })
-                    inList = !inList; app.syncNow()
-                }
+                IconAction(if (inList) Icons.Filled.Check else Icons.Filled.Add, "My List") { SaveTo.title = t0 }      // the list picker ("Save to…")
                 IconAction(if (rating != null) Icons.Filled.Star else Icons.Outlined.StarBorder, if (rating != null) "$rating / 10" else "Rate", tint = if (rating != null) Nimbus.Sky else Nimbus.Text) { rate = true }
                 if (t.isShow && playable != null && app.canDownloadHere) IconAction(Icons.Outlined.FileDownload, "Season") {
                     askDownload = t.episodes.filter { e -> e.season == season && e.videoPath != null && downloads.none { it.videoPath == e.videoPath } }
