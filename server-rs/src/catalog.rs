@@ -523,6 +523,11 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    /// Forget the genre names (after the TMDB key changes, like `_genres.clear()` in server.py).
+    pub fn clear_genres(&self) {
+        self.genres.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
     /// Forget artwork held in memory (after the fanart.tv keys change, like `_art_mem.clear()` in server.py).
     pub fn clear_art_mem(&self) {
         self.art_mem.lock().unwrap_or_else(|e| e.into_inner()).clear();

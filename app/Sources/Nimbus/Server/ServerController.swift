@@ -254,6 +254,7 @@ final class ServerController: @unchecked Sendable {
         }
         env["PORT"] = String(port)
         env["NIMBUS_STATIC"] = folder.appendingPathComponent("static").path
+        if let drive = driveLibraryPath { env["NIMBUS_DRIVE_PATH"] = drive }   // Google Drive as a library folder, as for server.py
         env["NIMBUS_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
         if let dataDir { try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true) }
         p.environment = env
