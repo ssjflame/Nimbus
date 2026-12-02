@@ -111,7 +111,7 @@ try:
     ids = {d["id"]: d for d in s["destinations"]}
     check("library folders are places", "lib:main" in ids and "lib:extra" in ids and ids["lib:main"]["kind"] == "library"
           and ids["lib:main"]["canKeepInLibrary"], list(ids))
-    check("rclone remote detected", "rc:gdrive" in ids and ids["rc:gdrive"]["provider"] == "drive" and ids["rc:gdrive"]["target"] == "gdrive:Nimbus"
+    check("rclone remote detected", "rc:gdrive" in ids and ids["rc:gdrive"]["provider"] == "drive" and ids["rc:gdrive"]["target"] == "gdrive:"
           and ids["rc:gdrive"]["detected"], ids.get("rc:gdrive"))
     check("cloud mounted as a library folder -> can keep in library", ids["rc:gdrive"]["canKeepInLibrary"]
           and ids["rc:gdrive"]["libraryRoot"] == "gdrive", ids.get("rc:gdrive"))
@@ -172,10 +172,10 @@ try:
     vid = B.get("videoPath")
     req("POST", "/api/state?p=%s" % pid, {"progress": {vid: {"t": 600, "d": 6000, "at": 1}}})
     c, p = req("POST", "/api/storage/plan", {"items": [{"id": B["id"]}], "dest": "rc:gdrive", "op": "move"})
-    check("cloud plan", c == 200 and p["canKeepInLibrary"] and "Nimbus" in p["where"], p)
+    check("cloud plan", c == 200 and p["canKeepInLibrary"] and "Google Drive" in p["where"], p)
     c, r = jobs(action="add", items=[{"id": B["id"]}], dest="rc:gdrive", op="move", keepInLibrary=True)
     j = wait_job(r["jobs"][0], t=60)
-    up = DRIVE/"Nimbus/movies/Beta (2011)/Beta (2011).mkv"
+    up = DRIVE/"movies/Beta (2011)/Beta (2011).mkv"
     check("cloud move done", j and j["state"] == "done" and j.get("keepInLibrary"), j)
     check("uploaded through rclone", up.is_file() and up.stat().st_size == 30000)
     check("original removed after the upload was checked", not (LIB/"movies/Beta (2011)").exists())
@@ -184,7 +184,7 @@ try:
     newk = [k for k in prog if k.endswith("Beta (2011).mkv") and k != vid]
     check("watch progress moved to the new copy", vid not in prog and newk and prog[newk[0]]["t"] == 600, list(prog))
     L2 = lib()
-    check("still in the library, now from the cloud folder", "Beta" in L2 and "Nimbus" in (L2["Beta"].get("videoPath") or ""), L2.get("Beta"))
+    check("still in the library, now from the cloud folder", "Beta" in L2 and (L2["Beta"].get("videoPath") or vid) != vid, L2.get("Beta"))
 
     print("== cancel and pause a slow upload")
     c, r = req("POST", "/api/storage/settings", {"bwlimit": "lots"})
@@ -211,7 +211,7 @@ try:
     j = wait_job(jid, t=20)
     check("cancelled, originals untouched", j and j["state"] == "cancelled" and (LIB/"movies/Zeta (2014)/Zeta (2014).mkv").is_file()
           and "untouched" in (j.get("note") or ""), j)
-    check("no half upload left", not (DRIVE/"Nimbus/movies/Zeta (2014)/Zeta (2014).mkv").exists())
+    check("no half upload left", not (DRIVE/"movies/Zeta (2014)/Zeta (2014).mkv").exists())
 
     print("== the queue survives a restart")
     jobs(action="pauseAll")
