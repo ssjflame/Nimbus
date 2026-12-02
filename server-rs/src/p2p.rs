@@ -146,7 +146,54 @@ pub async fn start(data: &Path, relays: Vec<String>, internal_port: u16, allowed
     res
 }
 
+/// A `nimbus-p2p-gateway` left behind by the Python core on this data folder (it uses the same DATA/p2p.key): stop
+/// it before our own endpoint comes up, so the same id is never online twice. Only a process whose status file is
+/// fresh and whose command line is the gateway on this folder is touched.
+fn stop_stale_gateway(data: &Path) {
+    let file = data.join("p2p-status.json");
+    let st: serde_json::Value = match std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok()) {
+        Some(v) => v,
+        None => return,
+    };
+    let pid = st.get("pid").and_then(|p| p.as_u64()).unwrap_or(0);
+    let t = st.get("t").and_then(|t| t.as_f64()).unwrap_or(0.0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    if pid == 0 || pid == std::process::id() as u64 || (now - t).abs() > 30.0 {
+        return;
+    }
+    if is_gateway(pid, data) {
+        eprintln!("p2p: stopping a leftover nimbus-p2p-gateway (pid {}) on this data folder", pid);
+        kill(pid);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    let _ = std::fs::remove_file(&file);
+}
+
+#[cfg(unix)]
+fn is_gateway(pid: u64, data: &Path) -> bool {
+    let out = std::process::Command::new("ps").args(["-o", "command=", "-p", &pid.to_string()]).output();
+    let cmd = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    cmd.contains("nimbus-p2p-gateway") && cmd.contains(&*data.to_string_lossy())
+}
+
+#[cfg(windows)]
+fn is_gateway(pid: u64, _data: &Path) -> bool {
+    let out = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {}", pid), "/FO", "CSV", "/NH"]).output();
+    out.map(|o| String::from_utf8_lossy(&o.stdout).to_ascii_lowercase().contains("nimbus-p2p-gateway")).unwrap_or(false)
+}
+
+#[cfg(unix)]
+fn kill(pid: u64) {
+    let _ = std::process::Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+}
+
+#[cfg(windows)]
+fn kill(pid: u64) {
+    let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/F"]).status();
+}
+
 async fn start_inner(data: &Path, relays: Vec<String>, internal_port: u16, allowed: Arc<dyn Fn() -> bool + Send + Sync>) -> Result<String, String> {
+    stop_stale_gateway(data);
     let key = load_or_create_key(data)?;
     let mut builder = Endpoint::builder(presets::N0).secret_key(key).alpns(vec![ALPN.to_vec()]);
     let mut custom: Vec<RelayUrl> = vec![];

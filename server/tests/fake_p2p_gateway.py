@@ -3,6 +3,14 @@
 TCP port (written to DATA/fakegw.json) and pipes each connection to the server's gateway listener with the preface."""
 import json, os, socket, sys, threading, time
 a = sys.argv[1:]
+exit_on_eof = "--exit-on-stdin-eof" in a
+a = [x for x in a if x != "--exit-on-stdin-eof"]
+if exit_on_eof:   # like the real helper: quit when the server's pipe to our stdin closes
+    def _eof():
+        while sys.stdin.buffer.read(64):
+            pass
+        os._exit(0)
+    threading.Thread(target=_eof, daemon=True).start()
 opt = {}
 relays = []
 for i in range(0, len(a) - 1, 2):

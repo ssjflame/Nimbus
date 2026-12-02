@@ -1,4 +1,4 @@
-//! nimbus-p2p-gateway --data DIR --port N --status FILE [--relay URL]… [--parent PID]
+//! nimbus-p2p-gateway --data DIR --port N --status FILE [--relay URL]… [--parent PID] [--exit-on-stdin-eof]
 //!
 //! The server half of zero-setup remote access for the Python server (the Rust server has this built in, see
 //! ../../src/p2p.rs). It runs an iroh endpoint whose key lives in DIR/p2p.key (the same file the Rust server uses,
@@ -153,6 +153,23 @@ async fn main() {
     let mut i = 0;
     while i < args.len() {
         let v = args.get(i + 1).cloned().unwrap_or_default();
+        if args[i] == "--exit-on-stdin-eof" {
+            // the server holds a pipe to our stdin: when it goes away (quit, crash, any OS) so do we, so a gateway
+            // never outlives its server and never runs beside the Rust core's own endpoint with the same key
+            std::thread::spawn(|| {
+                use std::io::Read;
+                let mut buf = [0u8; 64];
+                let mut stdin = std::io::stdin();
+                loop {
+                    match stdin.read(&mut buf) {
+                        Ok(0) | Err(_) => std::process::exit(0),
+                        Ok(_) => {}
+                    }
+                }
+            });
+            i += 1;
+            continue;
+        }
         match args[i].as_str() {
             "--data" => data = PathBuf::from(v),
             "--status" => status = PathBuf::from(v),
@@ -164,14 +181,14 @@ async fn main() {
             }
             "--parent" => parent = v.parse().unwrap_or(0),
             _ => {
-                eprintln!("usage: nimbus-p2p-gateway --data DIR --port N --status FILE [--relay URL]... [--parent PID]");
+                eprintln!("usage: nimbus-p2p-gateway --data DIR --port N --status FILE [--relay URL]... [--parent PID] [--exit-on-stdin-eof]");
                 std::process::exit(2);
             }
         }
         i += 2;
     }
     if data.as_os_str().is_empty() || status.as_os_str().is_empty() || port == 0 {
-        eprintln!("usage: nimbus-p2p-gateway --data DIR --port N --status FILE [--relay URL]... [--parent PID]");
+        eprintln!("usage: nimbus-p2p-gateway --data DIR --port N --status FILE [--relay URL]... [--parent PID] [--exit-on-stdin-eof]");
         std::process::exit(2);
     }
     let key = load_or_create_key(&data).unwrap_or_else(|e| fail(&status, &e));

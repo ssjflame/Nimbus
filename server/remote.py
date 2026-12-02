@@ -1002,7 +1002,7 @@ def p2p_tick():
             threading.Thread(target=srv.serve_forever, daemon=True, name="remote-p2p").start()
             _gw["srv"], _gw["port"] = srv, srv.server_address[1]
         args = [binp, "--data", str(_ctx.get("data_dir") or "."), "--port", str(_gw["port"]),
-                "--status", str(_status_file()), "--parent", str(os.getpid())]
+                "--status", str(_status_file()), "--parent", str(os.getpid()), "--exit-on-stdin-eof"]
         for r in s["relays"]:
             args += ["--relay", r]
         try:
@@ -1011,7 +1011,8 @@ def p2p_tick():
             pass
         try:
             log = open(str(Path(_ctx.get("data_dir") or ".") / "p2p-gateway.log"), "ab")
-            _gw["proc"] = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log, stderr=log, close_fds=True)
+            # we keep its stdin open: when this server stops (or crashes) the pipe closes and the helper quits too
+            _gw["proc"] = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=log, stderr=log, close_fds=True)
             log.close()
             _gw["args"], _gw["started"] = args, time.time()
             _gw["error"] = ""
