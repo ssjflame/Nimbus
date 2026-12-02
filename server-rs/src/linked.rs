@@ -384,12 +384,39 @@ fn sig(secret: &str, parts: &[&str]) -> String {
 /// the path could swap a request's body (a re-key's public value, a download) under a valid signature. Both carry
 /// the same fresh nonce; the receiver accepts each nonce once. Same as linked.py `_auth_headers`.
 fn auth_headers(peer: &Value, method: &str, pathq: &str, data: &[u8]) -> (String, String) {
-    let ts = (now() as i64).to_string();
+    let ts = (peer_now(s_of(peer, "id")) as i64).to_string();
     let nonce = crate::util::token_hex(8);
     let (me, m, sec) = (my_id(), method.to_uppercase(), s_of(peer, "secret"));
     let bh = hex(&Sha256::digest(data));
     (format!("{}.{}.{}.{}", me, ts, nonce, sig(sec, &["req", &m, pathq, &ts, &nonce])),
      format!("{}.{}.{}.{}", me, ts, nonce, sig(sec, &["req2", &m, pathq, &ts, &nonce, &bh])))
+}
+
+/// This device's idea of the time for link signatures and tickets (NIMBUS_TEST_CLOCK_SKEW: tests only, acts as a
+/// device whose clock is off).
+fn lnow() -> f64 {
+    static SKEWED: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    now() + *SKEWED.get_or_init(|| std::env::var("NIMBUS_TEST_CLOCK_SKEW").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0.0))
+}
+
+/// Peer id -> seconds their clock is ahead of ours (learnt from a "clocks differ" answer).
+fn clock_offsets() -> MutexGuard<'static, HashMap<String, f64>> {
+    static OFF: std::sync::OnceLock<Mutex<HashMap<String, f64>>> = std::sync::OnceLock::new();
+    OFF.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn peer_now(pid: &str) -> f64 {
+    lnow() + clock_offsets().get(pid).copied().unwrap_or(0.0)
+}
+
+/// Seconds a known peer's signed request is off our clock, when that (and not the signature) is why it failed.
+fn skewed(value: &str) -> Option<i64> {
+    let parts: Vec<&str> = value.split('.').collect();
+    if parts.len() != 4 {
+        return None;
+    }
+    let d = parts[1].trim().parse::<i64>().ok()? as f64 - lnow();
+    if d.abs() > SKEW && peer(parts[0]).is_some() { Some(d as i64) } else { None }
 }
 
 /// (peer id, nonce) -> when it was used: a signed request is accepted once.
@@ -430,7 +457,7 @@ fn check_header(value: &str, method: &str, pathq: &str, body: &[u8], v2: &str) -
     let (pid, ts, nonce, sg) = (parts[0], parts[1], parts[2], parts[3]);
     let p = peer(pid)?;
     let t: i64 = ts.trim().parse().ok()?;
-    if (now() - t as f64).abs() > SKEW || !(8..=64).contains(&nonce.len()) {
+    if (lnow() - t as f64).abs() > SKEW || !(8..=64).contains(&nonce.len()) {
         return None;
     }
     if v2.is_empty() && truthy(p.get("v2")) {
@@ -458,7 +485,7 @@ fn check_header(value: &str, method: &str, pathq: &str, body: &[u8], v2: &str) -
 }
 
 fn make_ticket(p: &Value, path: &str, user: &str) -> String {
-    let exp = ((now() + TICKET_MAX) as i64).to_string();
+    let exp = ((peer_now(s_of(p, "id")) + TICKET_MAX) as i64).to_string();
     let secret = s_of(p, "secret");
     let uh = hex(&Sha256::digest(format!("{}|{}", secret, user).as_bytes()))[..10].to_string();
     let s = sig(secret, &["ticket", path, &exp, &uh]);
@@ -476,7 +503,7 @@ fn check_ticket(value: &str, path: &str) -> Option<Value> {
         return None;
     }
     let e: i64 = exp.trim().parse().ok()?;
-    let t = now();
+    let t = lnow();
     if !(t < e as f64 && (e as f64) <= t + TICKET_MAX + SKEW) {
         return None;
     }
@@ -609,19 +636,34 @@ fn open(p: &Value, method: &str, pathq: &str, body: Option<&Value>, headers: &[(
     for attempt in 0..2 {
         let Some(base) = base_of(p, attempt == 1) else { break };
         let data = body.map(|b| serde_json::to_vec(b).unwrap_or_default());
-        let (h1, h2) = auth_headers(p, method, pathq, data.as_deref().unwrap_or(b""));
-        let mut rq = agent(s_of(p, "fingerprint"), secs)
-            .request(method, &format!("{}{}", base, pathq))
-            .set("X-Nimbus-Link", &h1)
-            .set("X-Nimbus-Link2", &h2)
-            .set("Accept-Encoding", "identity");
-        for (k, v) in headers {
-            rq = rq.set(k, v);
+        let mut res = Err(String::new());
+        for clock_try in 0..2 {
+            let (h1, h2) = auth_headers(p, method, pathq, data.as_deref().unwrap_or(b""));
+            let mut rq = agent(s_of(p, "fingerprint"), secs)
+                .request(method, &format!("{}{}", base, pathq))
+                .set("X-Nimbus-Link", &h1)
+                .set("X-Nimbus-Link2", &h2)
+                .set("Accept-Encoding", "identity");
+            for (k, v) in headers {
+                rq = rq.set(k, v);
+            }
+            if data.is_some() {
+                rq = rq.set("Content-Type", "application/json");
+            }
+            res = send(rq, data.as_deref());
+            if let Ok(r) = &res {
+                // their clock is off from ours: sign with their time and try again (once)
+                if clock_try == 0 && r.status() == 401 {
+                    if let Some(theirs) = r.header("X-Nimbus-Server-Time").and_then(|v| v.trim().parse::<f64>().ok()) {
+                        let off = (theirs - lnow()).clamp(-10.0 * 365.0 * 86400.0, 10.0 * 365.0 * 86400.0);
+                        clock_offsets().insert(s_of(p, "id").to_string(), off);
+                        continue;
+                    }
+                }
+            }
+            break;
         }
-        if data.is_some() {
-            rq = rq.set("Content-Type", "application/json");
-        }
-        match send(rq, data.as_deref()) {
+        match res {
             Ok(r) => return Ok(r),
             Err(e) => {
                 last = e;
@@ -2544,6 +2586,12 @@ pub fn pre(app: &App, req: &Req) -> Pre {
         let pq = if raw.is_empty() { if req.query.is_empty() { path.to_string() } else { format!("{}?{}", path, req.query) } } else { raw.to_string() };
         let body: &[u8] = if req.method == "POST" { &req.body } else { b"" };
         let Some((p, used)) = check_header(sg, method, &pq, body, sg2) else {
+            if let Some(d) = skewed(if sg2.is_empty() { sg } else { sg2 }) {
+                let t = (lnow() as i64).to_string();
+                let mut r = Resp::json(&json!({"error": format!("This device's clock and that one's are {} minutes apart.", d.abs() / 60), "link": "clock", "serverTime": lnow() as i64}), 401);
+                r.headers.push(("X-Nimbus-Server-Time".into(), t));
+                return Pre::Done(r);
+            }
             return Pre::Done(Resp::json(&json!({"error": "These servers aren't linked.", "link": "unknown"}), 401));
         };
         if path == "/api/link/rekey" && method == "POST" && active(&p) {

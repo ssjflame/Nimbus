@@ -229,11 +229,29 @@ def _auth_header(peer, method, pathq):
     return "%s.%s.%s.%s" % (my_info()["id"], ts, nonce, _sig(peer["secret"], "req", method.upper(), pathq, ts, nonce))
 
 
+try:
+    _TEST_SKEW = float(os.environ.get("NIMBUS_TEST_CLOCK_SKEW") or 0)   # tests only: act as a device whose clock is off
+except ValueError:
+    _TEST_SKEW = 0.0
+
+
+def _now():
+    """This device's idea of the time for link signatures and tickets."""
+    return time.time() + _TEST_SKEW
+
+
+_clock = {}          # peer id -> seconds their clock is ahead of ours (learnt from a "clocks differ" answer)
+
+
+def _peer_now(pid):
+    return _now() + _clock.get(pid, 0)
+
+
 def _auth_headers(peer, method, pathq, data=b""):
     """X-Nimbus-Link (older peers check this one) and X-Nimbus-Link2, which also covers the body: without it someone
     on the path could swap a request's body (a re-key's public value, a download) while keeping a valid signature.
     Both carry the same fresh nonce; the receiver refuses a nonce it has already seen."""
-    ts, nonce = str(int(time.time())), secrets.token_hex(8)
+    ts, nonce = str(int(_peer_now(peer.get("id")))), secrets.token_hex(8)
     me, m = my_info()["id"], method.upper()
     bh = hashlib.sha256(data or b"").hexdigest()
     return {"X-Nimbus-Link": "%s.%s.%s.%s" % (me, ts, nonce, _sig(peer["secret"], "req", m, pathq, ts, nonce)),
@@ -271,7 +289,7 @@ def _check_header(value, method, pathq, want_secret=False, body=None, v2=None):
     try:
         pid, ts, nonce, sig = str(v2 or value).split(".")
         peer = _peer(pid)
-        if not peer or abs(time.time() - int(ts)) > SKEW or not (8 <= len(nonce) <= 64):
+        if not peer or abs(_now() - int(ts)) > SKEW or not (8 <= len(nonce) <= 64):
             return None
         if not v2 and peer.get("v2"):
             return None                                    # this peer signs bodies: an unsigned body is someone else
@@ -293,9 +311,19 @@ def _check_header(value, method, pathq, want_secret=False, body=None, v2=None):
         return None
 
 
+def _skewed(value):
+    """Seconds a known peer's signed request is off our clock, when that (and not the signature) is why it failed."""
+    try:
+        pid, ts, nonce, sig = str(value).split(".")
+        d = int(ts) - _now()
+        return int(d) if _peer(pid) and abs(d) > SKEW else None
+    except (ValueError, TypeError):
+        return None
+
+
 def make_ticket(peer, path, user="", ttl=TICKET_MAX):
     """Signed by the home server for one file on `peer`: lets an app fetch it straight from that server."""
-    exp = str(int(time.time() + min(ttl, TICKET_MAX)))
+    exp = str(int(_peer_now(peer.get("id")) + min(ttl, TICKET_MAX)))
     uh = hashlib.sha256(("%s|%s" % (peer["secret"], user)).encode("utf-8")).hexdigest()[:10]
     return "%s.%s.%s.%s" % (my_info()["id"], exp, uh, _sig(peer["secret"], "ticket", path, exp, uh)[:40])
 
@@ -306,7 +334,7 @@ def _check_ticket(value, path):
         peer = _peer(pid)
         if not peer or peer.get("status") != "active":
             return None
-        if not (time.time() < int(exp) <= time.time() + TICKET_MAX + SKEW):
+        if not (_now() < int(exp) <= _now() + TICKET_MAX + SKEW):
             return None
         for sec in _secrets_of(peer):
             if hmac.compare_digest(sig, _sig(sec, "ticket", path, exp, uh)[:40]):
@@ -380,16 +408,30 @@ def _open(peer, method, pathq, body=None, headers=None, timeout=20):
         if not base:
             break
         try:
-            c = _connect(base, peer.get("fingerprint", ""), timeout)
-            data = json.dumps(body).encode("utf-8") if body is not None else None
-            hd = _auth_headers(peer, method, pathq, data or b"")
-            hd["Accept-Encoding"] = "identity"
-            hd.update(headers or {})
-            if data is not None:
-                hd["Content-Type"] = "application/json"
-                hd["Content-Length"] = str(len(data))
-            c.request(method, pathq, body=data, headers=hd)
-            return c, c.getresponse()
+            for clock_try in (0, 1):
+                c = _connect(base, peer.get("fingerprint", ""), timeout)
+                data = json.dumps(body).encode("utf-8") if body is not None else None
+                hd = _auth_headers(peer, method, pathq, data or b"")
+                hd["Accept-Encoding"] = "identity"
+                hd.update(headers or {})
+                if data is not None:
+                    hd["Content-Type"] = "application/json"
+                    hd["Content-Length"] = str(len(data))
+                c.request(method, pathq, body=data, headers=hd)
+                r = c.getresponse()
+                theirs = r.getheader("X-Nimbus-Server-Time") if r.status == 401 else None
+                if theirs and not clock_try:
+                    try:                                  # their clock is off from ours: sign with their time and try again
+                        _clock[peer["id"]] = max(-10 * 365 * 86400, min(10 * 365 * 86400, int(theirs) - _now()))
+                    except ValueError:
+                        return c, r
+                    try:
+                        r.read()
+                    except Exception:
+                        pass
+                    c.close()
+                    continue
+                return c, r
         except (OSError, http.client.HTTPException, PeerError) as e:
             last = e
             _base_ok.pop(peer["id"], None)
@@ -1471,12 +1513,14 @@ def selftest():
 
 
 # ---------------------------------------------------------------- HTTP: before sign-in is checked
-def _send(h, obj, code=200):
+def _send(h, obj, code=200, headers=None):
     body = json.dumps(obj).encode("utf-8")
     h.send_response(code)
     h.send_header("Content-Type", "application/json; charset=utf-8")
     h.send_header("Content-Length", str(len(body)))
     h.send_header("Cache-Control", "no-store")
+    for k, v in (headers or {}).items():
+        h.send_header(k, v)
     h.end_headers()
     if h.command != "HEAD":
         h.wfile.write(body)
@@ -1534,6 +1578,11 @@ def pre(h):
             body = _raw_body(h, 9 * 1024 * 1024) if h.command == "POST" else b""
             hit = _check_header(sig, method, raw, want_secret=True, body=body, v2=sig2)
             if not hit:
+                skew = _skewed(sig2 or sig)
+                if skew is not None:
+                    _send(h, {"error": "This device's clock and that one's are %d minutes apart." % (abs(skew) // 60), "link": "clock",
+                              "serverTime": int(_now())}, 401, {"X-Nimbus-Server-Time": str(int(_now()))})
+                    return True
                 _send(h, {"error": "These servers aren't linked.", "link": "unknown"}, 401)
                 return True
             peer, used = hit

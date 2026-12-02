@@ -9,7 +9,8 @@ run() {   # run <kinds> <test>: on failure print the three server logs
   fi
 }
 fail=0
-for t in link_test.py link_test2.py link_test3.py acct_test.py; do run RRR "$t" || fail=1; done
+for t in link_test.py link_test2.py link_test3.py acct_test.py link_clock_test.py; do run RRR "$t" || fail=1; done
+run RPR link_clock_test.py || fail=1; run PRP link_clock_test.py || fail=1
 for t in link_test.py link_test3.py; do run RPR "$t" || fail=1; run PRP "$t" || fail=1; done
 run PRR acct_test.py || fail=1
 run RPP acct_test.py || fail=1
