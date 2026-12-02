@@ -1575,7 +1575,7 @@ def pre(h):
     sig2 = h.headers.get("X-Nimbus-Link2")
     try:
         if sig or sig2:
-            body = _raw_body(h, 9 * 1024 * 1024) if h.command == "POST" else b""
+            body = _raw_body(h, 9 * 1024 * 1024) if sig2 and h.command == "POST" else b""
             hit = _check_header(sig, method, raw, want_secret=True, body=body, v2=sig2)
             if not hit:
                 skew = _skewed(sig2 or sig)
