@@ -6,6 +6,7 @@ import app.nimbus.android.prowlarr.AiredEpisode
 import app.nimbus.android.prowlarr.Release
 import app.nimbus.android.prowlarr.ReleaseFilters
 import app.nimbus.android.prowlarr.ReleaseGroup
+import app.nimbus.android.prowlarr.ReleasePreset
 import app.nimbus.android.prowlarr.ReleaseSort
 import app.nimbus.android.prowlarr.ReleaseTags
 import app.nimbus.android.prowlarr.isMagnet
@@ -62,11 +63,23 @@ class ReleaseTest {
             rel("Film 1080p WEB-DL DDP5.1", 4_000_000_000L, 3, "A", "2026-01-01"),
             rel("Film 720p HDTV", 1_000_000_000L, null, "B", null),
         )
-        assertEquals(listOf(300, 50, 3, null), ReleaseFilters().apply(list).map { it.seeders })
-        assertEquals(2, ReleaseFilters(resolution = "1080p").apply(list).size)
-        assertEquals(1, ReleaseFilters(resolution = "1080p", source = "WEB-DL").apply(list).size)
-        assertEquals(1, ReleaseFilters(hdr = "DV").apply(list).size); assertEquals(1, ReleaseFilters(hdr = "HDR").apply(list).size); assertEquals(3, ReleaseFilters(hdr = "SDR").apply(list).size)
-        assertEquals(1, ReleaseFilters(audio = "Atmos").apply(list).size)
+        assertEquals(listOf(300, 50, 3, null), ReleaseFilters(sort = ReleaseSort.Seeders).apply(list).map { it.seeders })
+        // nothing picked = best quality first
+        assertEquals(listOf(50, 300, 3, null), ReleaseFilters().apply(list).map { it.seeders })
+        // a pick is a preference: the matches first, then the next best, nothing hidden
+        assertEquals(listOf(300, 3, null, 50), ReleaseFilters(resolution = "1080p").apply(list).map { it.seeders })
+        assertEquals("Film 1080p WEB-DL DDP5.1", ReleaseFilters(resolution = "1080p", source = "WEB-DL").apply(list).first().title)
+        // 720p asked, nothing at 720p would still put the next lower before anything higher
+        assertEquals(listOf("Film 720p HDTV", "Film 1080p BluRay x264 DTS"), ReleaseFilters(resolution = "720p").apply(list).take(2).map { it.title })
+        // "Must match exactly" hides the rest, like before
+        assertEquals(2, ReleaseFilters(resolution = "1080p", strict = setOf("resolution")).apply(list).size)
+        assertEquals(1, ReleaseFilters(resolution = "1080p", source = "WEB-DL", strict = setOf("resolution", "source")).apply(list).size)
+        assertEquals(1, ReleaseFilters(hdr = "DV", strict = setOf("hdr")).apply(list).size); assertEquals(1, ReleaseFilters(hdr = "HDR", strict = setOf("hdr")).apply(list).size); assertEquals(3, ReleaseFilters(hdr = "SDR", strict = setOf("hdr")).apply(list).size)
+        assertEquals(1, ReleaseFilters(audio = "Atmos", strict = setOf("audio")).apply(list).size)
+        // "Next best" badge: what it falls short of
+        val f720 = ReleaseFilters(resolution = "4K", source = "WEB-DL")
+        assertEquals(listOf("resolution"), f720.shortOf(list[1].tags)) // BluRay beats WEB-DL: not short
+        assertEquals(listOf("resolution", "source"), f720.shortOf(list[3].tags)); assertEquals(emptyList<String>(), f720.shortOf(list[0].tags))
         assertEquals(2, ReleaseFilters(minSeeders = 20).apply(list).size)
         assertEquals(2, ReleaseFilters(maxGb = 5).apply(list).size)
         assertEquals(2, ReleaseFilters(indexer = "A").apply(list).size)
@@ -88,12 +101,23 @@ class ReleaseTest {
         val list = Release.list(o)
         assertEquals("Season pack", list[0].pack); assertEquals("Single episodes", list[1].pack)
         assertEquals(1, ReleaseFilters(pack = "Season pack").apply(list).size)
-        assertEquals(listOf("Show S02E01 1080p x265"), ReleaseFilters(codec = "HEVC").apply(list).map { it.title })
-        val f = ReleaseFilters(resolution = "4K", pack = "Single episodes", codec = "HEVC", sort = ReleaseSort.Largest, minSeeders = 20, indexer = "TPB")
+        assertEquals("Show S02E01 1080p x265", ReleaseFilters(codec = "HEVC").apply(list).first().title)
+        assertEquals(listOf("Show S02E01 1080p x265"), ReleaseFilters(codec = "HEVC", strict = setOf("codec")).apply(list).map { it.title })
+        val f = ReleaseFilters(resolution = "4K", pack = "Single episodes", codec = "HEVC", sort = ReleaseSort.Largest, minSeeders = 20, indexer = "TPB", strict = setOf("resolution", "codec"))
         val back = ReleaseFilters.decode(f.encode())
         assertEquals(f.copy(indexer = null), back)
         assertEquals(ReleaseFilters(), ReleaseFilters.decode("resolution=8K;sort=Nope;junk"))
         assertTrue(ReleaseFilters(pack = "Season pack").any); assertEquals(1, ReleaseFilters(codec = "AV1").moreCount)
+    }
+
+    @Test fun presets() {
+        assertEquals(ReleasePreset.Best, ReleaseFilters().preset)
+        val save = ReleasePreset.Save.apply(ReleaseFilters(resolution = "4K", sort = ReleaseSort.Seeders, pack = "Season pack"))
+        assertEquals(ReleaseFilters(resolution = "720p", codec = "HEVC", maxGb = 2, sort = ReleaseSort.Seeders, pack = "Season pack"), save)
+        assertEquals(ReleasePreset.Save, save.preset)
+        assertEquals(ReleasePreset.Balanced, ReleasePreset.Balanced.apply(ReleaseFilters()).preset)
+        assertNull(ReleaseFilters(resolution = "4K").preset)
+        assertNull(ReleaseFilters(resolution = "1080p", maxGb = 4, strict = setOf("resolution")).preset)
     }
 
     @Test fun sizesAndMagnets() {
