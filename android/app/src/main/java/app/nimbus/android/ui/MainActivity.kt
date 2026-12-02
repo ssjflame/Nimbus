@@ -37,7 +37,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             NimbusTheme {
                 val session by app.session.state.collectAsState()
-                androidx.compose.runtime.LaunchedEffect(session.prefs) { Nimbus.apply(session.pref("accent", "nimbus"), session.pref("bg", "navy")) }
+                androidx.compose.runtime.LaunchedEffect(session.prefs) {
+                    // Transparent appearance (this device): wallpaper behind the app on phones; frosted panels on TV
+                    val glassOn = session.pref("glass", "0") == "1"
+                    val opacity = (session.pref("glassOpacity", "65").toIntOrNull() ?: 65) / 100f
+                    val tv = isTv()
+                    Nimbus.apply(session.pref("accent", "nimbus"), session.pref("bg", "navy"), if (glassOn) opacity else null, pageToo = !tv)
+                    app.nimbus.android.ui.theme.GlassWindow.apply(this@MainActivity, glassOn && !tv, session.pref("glassBlur", "1") == "1")
+                }
                 val size = calculateWindowSizeClass(this)     // recalculated on fold / unfold / rotate / resize
                 TvHost {      // TV remotes: focus ring, focus never lost (no-op on phones)
                     when {
