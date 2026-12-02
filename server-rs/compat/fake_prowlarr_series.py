@@ -21,6 +21,28 @@ ALL = [
     R("Fool.Night.Returns.S02E01.2160p.WEB-DL-OTHER", seeds=99),                          # another show
     R("Fool.Night.S01E03.2160p.SAMPLE", size=5_000_000, seeds=99),                        # too small
 ]
+# Scenario "b" (GET /scenario?name=b): season 2 exists only as a 720p pack, but every season-2 episode exists as a
+# 4K and a 1080p single - found only by single-episode searches (a season search returns the pack only).
+import re as _re
+B = [
+    R("Fool.Night.S02.720p.WEB-DL.x264-PACK", size=6_000_000_000, seeds=500),
+    R("Fool.Night.S01E03.2160p.WEB-DL.H265-GRP", size=4_000_000_000, seeds=12),
+    R("Fool.Night.S01E04.1080p.WEB-DL.H264-GRP", size=2_000_000_000, seeds=9),
+    R("Fool.Night.S03E02.2160p.WEB-DL.H265-GRP", size=4_000_000_000, seeds=15),
+    R("Fool.Night.S03E02.720p.HDTV.x264-OLD", size=500_000_000, seeds=80),
+    R("Fool.Night.S03E03.2160p.WEB-DL.H265-GRP", size=4_000_000_000, seeds=15),
+] + [R("Fool.Night.S02E%02d.2160p.WEB-DL.H265-UHD" % e, size=4_000_000_000, seeds=7) for e in range(1, 6)] \
+  + [R("Fool.Night.S02E%02d.1080p.WEB-DL.H264-FHD" % e, size=2_000_000_000, seeds=40) for e in range(1, 6)]
+STATE = {"name": "a"}
+def results(query):
+    if STATE["name"] != "b":
+        return [dict(r) for r in ALL]
+    m = _re.search(r"S(\d\d)E(\d\d)", query)
+    single = lambda t: _re.search(r"S02E\d\d", t)
+    if m:
+        tag = "S%sE%s" % m.groups()
+        return [dict(r) for r in B if tag in r["title"]]
+    return [dict(r) for r in B if not single(r["title"])]
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def j(self, o, c=200):
@@ -28,6 +50,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
         if u.path == "/log": return self.j(LOG)
+        if u.path == "/scenario": STATE["name"] = q.get("name", ["a"])[0]; LOG.clear(); return self.j(STATE)
         if u.path.startswith("/1/download"):
             self.send_response(200); self.send_header("Content-Type", "application/x-bittorrent"); self.send_header("Content-Length", str(len(TOR))); self.end_headers(); self.wfile.write(TOR); return
         if self.headers.get("X-Api-Key") != KEY: return self.j({}, 401)
@@ -35,6 +58,6 @@ class H(http.server.BaseHTTPRequestHandler):
         if u.path == "/api/v1/indexer": return self.j([{"id": 1, "name": "Idx", "enable": True}])
         if u.path == "/api/v1/search":
             LOG.append(q.get("query", [""])[0])
-            return self.j([dict(r) for r in ALL])
+            return self.j(results(q.get("query", [""])[0]))
         return self.j({}, 404)
 http.server.ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

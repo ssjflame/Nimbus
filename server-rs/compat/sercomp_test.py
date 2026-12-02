@@ -58,7 +58,7 @@ try:
     s, x = req("POST", "/api/sercomp/start", {"id": "shows/Nope"}); rec("unknown show -> 400", s == 400, (s, x))
 
     print("=== plan with 4K"); sys.stdout.flush()
-    s, st = req("POST", "/api/sercomp/start", {"id": ID, "filter": {"resolution": "2160p / 4K"}})
+    s, st = req("POST", "/api/sercomp/start", {"id": ID, "filter": {"resolution": "2160p / 4K", "strict": ["resolution"]}})
     rec("start -> job searching", s == 200 and st.get("job") and st["phase"] in ("searching", "ready"), (s, st))
     job = st["job"]
     st = wait(job)
@@ -75,17 +75,19 @@ try:
     log = get(PROW, "/log")
     rec("searched complete, range, each season, then only the uncovered episode", {"Fool Night complete", "Fool Night S01-S03", "Fool Night S01", "Fool Night S02", "Fool Night S03", "Fool Night S01E04"} <= set(log) and not any(t in log for t in ("Fool Night S02E01", "Fool Night S01E03")), log)
     sg = p["suggestions"]
-    rec("suggestion: allow 1080p for this episode -> finds it", sg and sg[0]["key"] == "resolution" and sg[0]["value"] == "1080p" and sg[0]["finds"] == 1 and sg[0]["filter"]["resolution"] == "1080p" and "1080p" in sg[0]["text"], sg)
+    rec("strict 4K: first suggestion is to take the next best for this episode", sg and sg[0]["key"] == "prefer" and sg[0]["value"] == "resolution" and sg[0]["finds"] == 1 and "resolution" not in sg[0]["filter"].get("strict", []), sg)
+    sg = [x for x in sg if x["key"] == "resolution" and x["value"] == "1080p"]
+    rec("suggestion: allow 1080p for this episode -> finds it", sg and sg[0]["finds"] == 1 and sg[0]["filter"]["resolution"] == "1080p" and "1080p" in sg[0]["text"], sg)
     rec("no download links in the answer", "magnet:" not in json.dumps(st) and "/download" not in json.dumps(st))
     s, again = req("GET", "/api/sercomp/job?id=" + urllib.parse.quote(ID)); rec("job found again by show (closing the page doesn't lose it)", s == 200 and again.get("job") == job, again.get("job"))
     n0 = len(get(PROW, "/log"))
     s, st2 = req("POST", "/api/sercomp/plan", {"job": job, "overrides": [{"eps": sg[0]["episodes"], "filter": sg[0]["filter"]}]})
     rec("accept the suggestion: re-planned instantly, nothing unmatched", s == 200 and st2["plan"]["counts"]["unmatched"] == 0 and st2["plan"]["torrents"] == 4 and "Fool.Night.S01E04.1080p.WEB-DL.H264-GRP" in titles(st2), (s, st2.get("plan", {}).get("counts")))
     rec("re-plan ran no new searches", len(get(PROW, "/log")) == n0)
-    s, st3 = req("POST", "/api/sercomp/plan", {"job": job, "filter": {"resolution": "2160p / 4K", "pack": "Single episodes"}, "overrides": []})
+    s, st3 = req("POST", "/api/sercomp/plan", {"job": job, "filter": {"resolution": "2160p / 4K", "pack": "Single episodes", "strict": ["resolution"]}, "overrides": []})
     sg3 = st3["plan"]["suggestions"]
     rec("singles only: season 2 has no single releases -> suggestion to allow packs finds 5", st3["plan"]["counts"]["unmatched"] == 6 and any(x["key"] == "pack" and x["finds"] == 5 for x in sg3), (st3["plan"]["counts"], sg3))
-    s, st4 = req("POST", "/api/sercomp/plan", {"job": job, "filter": {"resolution": "2160p / 4K"}, "overrides": [{"eps": [[1, 4]], "filter": {"resolution": "1080p"}}], "skip": [[3, 2]]})
+    s, st4 = req("POST", "/api/sercomp/plan", {"job": job, "filter": {"resolution": "2160p / 4K", "strict": ["resolution"]}, "overrides": [{"eps": [[1, 4]], "filter": {"resolution": "1080p"}}], "skip": [[3, 2]]})
     rec("skip an episode", st4["plan"]["counts"]["skipped"] == 1 and "Fool.Night.S03E02.2160p.WEB-DL.H265-GRP" not in titles(st4), st4["plan"]["counts"])
     req("POST", "/api/sercomp/plan", {"job": job, "skip": []})
 
@@ -101,12 +103,39 @@ try:
 
     print("=== no Web UI: the default torrent app")
     s, x = req("POST", "/api/vpn/settings", {"qbt": {"clear": True}}); rec("qBittorrent Web UI removed", s == 200, (s, x))
-    s, st = req("POST", "/api/sercomp/start", {"id": ID, "filter": {"resolution": "1080p", "source": "WEB-DL"}})
+    s, st = req("POST", "/api/sercomp/start", {"id": ID, "filter": {"resolution": "1080p", "source": "WEB-DL", "strict": ["resolution", "source"]}})
     job2 = st["job"]; rec("a new plan for the same show", job2 and job2 != job, st.get("job"))
     st = wait(job2)
     rec("1080p WEB-DL: only S01E04 matches; S02 BluRay pack suggested as another source", titles(st) == ["Fool.Night.S01E04.1080p.WEB-DL.H264-GRP"] and any(x["key"] == "source" and x["value"] == "Blu-ray" and x["finds"] == 5 for x in st["plan"]["suggestions"]), (titles(st), st["plan"]["suggestions"]))
     s, x = req("POST", "/api/sercomp/send", {"job": job2}); st = wait(job2, ("done", "ready"))
     rec("opened in the default torrent app", st["send"]["sent"] == 1 and st["send"]["via"] == "app" and any(c.startswith("open ") and c.endswith(".torrent") for c in calls()), (st.get("send"), calls()))
+
+
+    print("=== best available: a 720p season pack loses to 4K singles; prefer vs strict; total-size limit")
+    get(PROW, "/scenario?name=b")
+    s, x = req("POST", "/api/sercomp/cancel", {"job": job2})
+    s, st = req("POST", "/api/sercomp/start", {"id": ID, "filter": {}}); jb = st["job"]; st = wait(jb)
+    p = st["plan"]; t = titles(st)
+    rec("default = highest: season 2 as five 4K singles, not the 720p pack", sum(1 for x in t if x.startswith("Fool.Night.S02E") and "2160p" in x) == 5 and "Fool.Night.S02.720p.WEB-DL.x264-PACK" not in t, t)
+    rec("the 4K singles were found by single-episode searches (pack looked worse than other episodes)", any(q.startswith("Fool Night S02E0") for q in get(PROW, "/log")), get(PROW, "/log"))
+    rec("nothing unmatched; S01E04 in 1080p (the best there is)", p["counts"]["unmatched"] == 0 and "Fool.Night.S01E04.1080p.WEB-DL.H264-GRP" in t, p["counts"])
+    q = p.get("quality") or {}
+    rec("summary groups by picture, no 'short' without an asked target", q.get("text", "").startswith("7 episodes in 2160p / 4K") and not any(g["short"] for g in q.get("groups", [])), q)
+    s, st = req("POST", "/api/sercomp/plan", {"job": jb, "filter": {"resolution": "2160p / 4K"}})
+    q = st["plan"]["quality"]
+    rec("4K preferred: summary '7 in 4K, 1 in 1080p (no 4K found)', nothing unmatched", st["plan"]["counts"]["unmatched"] == 0 and "1 in 1080p (no 2160p / 4K found)" in q["text"] and any(g["short"] and g["label"] == "1080p" for g in q["groups"]), q)
+    rec("the short pick is badged in the plan", any(x.get("short") == ["resolution"] for x in st["plan"]["picks"] if x["title"].startswith("Fool.Night.S01E04")), [x.get("short") for x in st["plan"]["picks"]])
+    s, st = req("POST", "/api/sercomp/plan", {"job": jb, "filter": {"resolution": "2160p / 4K", "strict": ["resolution"]}})
+    rec("4K strict: S01E04 left unmatched instead", st["plan"]["counts"]["unmatched"] == 1, st["plan"]["counts"])
+    s, st = req("POST", "/api/sercomp/plan", {"job": jb, "filter": {"resolution": "720p"}})
+    rec("720p asked: the season pack is the best fit now", "Fool.Night.S02.720p.WEB-DL.x264-PACK" in titles(st), titles(st))
+    s, st = req("POST", "/api/sercomp/plan", {"job": jb, "filter": {"maxTotal": 15}})
+    p = st["plan"]
+    rec("total-size limit 15 GB: plan kept under it, and it says what changed", p["totalSize"] <= 15_000_000_000 and p.get("limited") and "size limit" in p["limited"]["text"], (p["totalSize"], p.get("limited")))
+    s, st = req("POST", "/api/sercomp/plan", {"job": jb, "filter": {}})
+    rec("no limit: back to the best quality (30 GB), nothing silently dropped", st["plan"]["totalSize"] == 30_000_000_000 and not st["plan"].get("limited"), st["plan"]["totalSize"])
+    rec("plenty of space: storage block says it fits and offers nothing", st["plan"]["storage"] is None or (st["plan"]["storage"]["fits"] and not st["plan"]["storage"]["options"]), st["plan"].get("storage"))
+    get(PROW, "/scenario?name=a")
 
     print("=== VPN guard, cancel")
     s, x = req("POST", "/api/vpn/settings", {"mode": "require"})
