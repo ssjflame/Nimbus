@@ -111,19 +111,31 @@ EOF
   echo "== [$arch] x265"
   # x265 4.1 still asks for two policies' OLD behaviour, which CMake 4 refuses; NEW is what it gets anyway
   sed -i '' -E 's/cmake_policy\(SET (CMP0025|CMP0054) OLD\)//' "$WORK/src/x265/source/CMakeLists.txt"
-  "${CMAKE[@]}" -S "$WORK/src/x265/source" -B "$B/x265" -DENABLE_SHARED=OFF -DENABLE_CLI=OFF -DENABLE_LIBNUMA=OFF
-  cmake --build "$B/x265" -j"$JOBS" && cmake --install "$B/x265"
+  # x265's NEON detection misses Apple Silicon, so its aarch64 intrinsics file builds without HAVE_NEON and fails;
+  # tell it. If this x265 still won't build with its assembly, fall back to the C code (slower Shrink, still works).
+  local x265cf=(); [ "$arch" = arm64 ] && x265cf=(-DCMAKE_CXX_FLAGS="$CXXFLAGS -DHAVE_NEON=1" -DCMAKE_C_FLAGS="$CFLAGS -DHAVE_NEON=1")
+  local x265x=(); [ "$arch" = x86_64 ] && x265x=(-DCMAKE_SYSTEM_NAME=Darwin)
+  if ! { "${CMAKE[@]}" "${x265x[@]}" "${x265cf[@]}" -S "$WORK/src/x265/source" -B "$B/x265" -DENABLE_SHARED=OFF -DENABLE_CLI=OFF \
+          -DENABLE_LIBNUMA=OFF && cmake --build "$B/x265" -j"$JOBS"; }; then
+    echo "::warning::[$arch] x265 with assembly didn't build - building it without (slower Shrink on this architecture)"
+    rm -rf "$B/x265"
+    "${CMAKE[@]}" "${x265x[@]}" -S "$WORK/src/x265/source" -B "$B/x265" -DENABLE_SHARED=OFF -DENABLE_CLI=OFF -DENABLE_LIBNUMA=OFF -DENABLE_ASSEMBLY=OFF
+    cmake --build "$B/x265" -j"$JOBS"
+  fi
+  cmake --install "$B/x265"
   # x265.pc: static users need the C++ runtime
   sed -i '' 's/^Libs.private:.*/Libs.private: -lc++/' "$P/lib/pkgconfig/x265.pc" || true
   grep -q '^Libs.private' "$P/lib/pkgconfig/x265.pc" || echo 'Libs.private: -lc++' >> "$P/lib/pkgconfig/x265.pc"
 
   echo "== [$arch] opus"
   "${CMAKE[@]}" -S "$WORK/src/opus" -B "$B/opus" -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_TESTING=OFF
-  cmake --build "$B/opus" -j"$JOBS" && cmake --install "$B/opus"
+  cmake --build "$B/opus" -j"$JOBS"
+  cmake --install "$B/opus"
 
   echo "== [$arch] dav1d"
   "${MESON[@]}" -Denable_tools=false -Denable_tests=false "$B/dav1d" "$WORK/src/dav1d"
-  ninja -C "$B/dav1d" && ninja -C "$B/dav1d" install
+  ninja -C "$B/dav1d"
+  ninja -C "$B/dav1d" install
 
   echo "== [$arch] zimg"
   ( cd "$WORK/src/zimg" && git clean -qfdx && ./autogen.sh && ./configure --prefix="$P" --host="$host" \
@@ -131,15 +143,18 @@ EOF
 
   echo "== [$arch] freetype"
   "${MESON[@]}" "$B/freetype" "$WORK/src/freetype"
-  ninja -C "$B/freetype" && ninja -C "$B/freetype" install
+  ninja -C "$B/freetype"
+  ninja -C "$B/freetype" install
 
   echo "== [$arch] fribidi"
   "${MESON[@]}" -Ddocs=false -Dbin=false -Dtests=false "$B/fribidi" "$WORK/src/fribidi"
-  ninja -C "$B/fribidi" && ninja -C "$B/fribidi" install
+  ninja -C "$B/fribidi"
+  ninja -C "$B/fribidi" install
 
   echo "== [$arch] harfbuzz"
   "${MESON[@]}" -Dfreetype=enabled -Dcoretext=enabled "$B/harfbuzz" "$WORK/src/harfbuzz"
-  ninja -C "$B/harfbuzz" && ninja -C "$B/harfbuzz" install
+  ninja -C "$B/harfbuzz"
+  ninja -C "$B/harfbuzz" install
 
   echo "== [$arch] libass"
   ( cd "$WORK/src/libass" && git clean -qfdx && ./autogen.sh && ./configure --prefix="$P" --host="$host" \
