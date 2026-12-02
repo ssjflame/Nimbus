@@ -162,7 +162,7 @@ private fun Badge(text: String, strong: Boolean = false) {
 @Composable
 private fun NextBest() {
     Text(
-        "Next best", Modifier.background(Nimbus.Accent.copy(alpha = 0.18f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+        "Next best", Modifier.background(Nimbus.Sky.copy(alpha = 0.18f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
         color = Nimbus.Text, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
     )
 }
