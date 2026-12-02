@@ -1,0 +1,13 @@
+/* First-run "add your films" card on an empty owner Home (firstrun.js) */
+.fr-banner { display: flex; align-items: center; gap: 18px; margin: calc(var(--nav-h, 64px) + 12px) var(--pad, 4%) 0; position: relative; z-index: 1; padding: 18px 22px;
+  border-radius: 16px; background: linear-gradient(120deg, rgba(96, 165, 250, .16), rgba(129, 140, 248, .10)); border: 1px solid rgba(147, 197, 253, .28); }
+.fr-banner .fr-ic { flex: none; width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; background: rgba(147, 197, 253, .16); color: #bfdbfe; }
+.fr-banner .fr-text { flex: 1; min-width: 0; }
+.fr-banner h2 { margin: 0 0 4px; font-size: 19px; line-height: 1.25; }
+.fr-banner .fr-sub { margin: 0; color: rgba(255, 255, 255, .72); font-size: 14px; line-height: 1.45; }
+.fr-banner .fr-go { flex: none; white-space: nowrap; text-decoration: none; }
+.fr-banner.fr-busy .fr-ic { animation: fr-pulse 1.4s ease-in-out infinite; }
+@keyframes fr-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .fr-banner.fr-busy .fr-ic { animation: none; } }
+@media (max-width: 640px) { .fr-banner { flex-wrap: wrap; margin: calc(var(--nav-h, 60px) + 8px) 16px 0; padding: 16px; gap: 12px; } .fr-banner .fr-go { width: 100%; text-align: center; justify-content: center; } }
+#app > .fr-banner + .hero { padding-top: 14px; }
