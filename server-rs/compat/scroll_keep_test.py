@@ -107,6 +107,13 @@ async def redraw(b, base, pid, engine):
         await ctx.close()
 
 
+async def guarded(co):
+    try:
+        return await asyncio.wait_for(co, 90)
+    except Exception as e:
+        return "error: %s" % (str(e).splitlines()[0][:160] if str(e) else type(e).__name__)
+
+
 async def run(kind, port):
     from playwright.async_api import async_playwright
     pid = E.profile(port)
@@ -122,8 +129,8 @@ async def run(kind, port):
             try:
                 for page in PAGES:
                     for way in WAYS:
-                        out["%s %s close by %s" % (engine, page, way)] = await one(b, base, pid, page, way, engine)
-                out["%s redraw in place" % engine] = await redraw(b, base, pid, engine)
+                        out["%s %s close by %s" % (engine, page, way)] = await guarded(one(b, base, pid, page, way, engine))
+                out["%s redraw in place" % engine] = await guarded(redraw(b, base, pid, engine))
             finally:
                 await b.close()
     return out
