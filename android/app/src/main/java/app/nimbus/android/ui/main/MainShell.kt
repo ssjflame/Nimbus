@@ -1,5 +1,8 @@
 package app.nimbus.android.ui.main
 
+import app.nimbus.android.data.HomeCache
+import kotlinx.coroutines.async
+
 import app.nimbus.android.ui.handoff.ApprovalHost
 import androidx.compose.ui.graphics.graphicsLayer
 import app.nimbus.android.ui.Appear
@@ -130,14 +133,37 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
     LaunchedEffect(data, app.libraryVersion.value, data.reload, session.baseUrl) {
         app.sync?.onChange = { data.version++ }
         val api = app.api ?: return@LaunchedEffect
+        val server = session.serverId ?: session.baseUrl ?: ""
+        val pid = session.profileId
+        // cache-first: the last library + Home rows this device saw draw at once, then the server's answers replace them
+        if (data.rows == null) {
+            val (lib0, rows0) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                HomeCache.load(ctx, server, pid, "library") to HomeCache.load(ctx, server, pid, "rows-home")
+            }
+            if (data.rows == null) {
+                try { lib0?.let { if (data.library.isEmpty()) data.library = api.libraryFrom(it) } } catch (_: Exception) {}
+                try { rows0?.let { api.rowsFrom(it).takeIf { r -> r.isNotEmpty() }?.let { r -> data.rows = r } } } catch (_: Exception) {}
+            }
+        }
+        // both asked for at once (they used to go one after the other)
+        val libQ = async { try { Result.success(api.libraryJson()) } catch (e: Exception) { Result.failure(e) } }
+        val rowsQ = async { try { Result.success(api.catalogRowsJson("home")) } catch (e: Exception) { Result.failure(e) } }
         // a sign-in that the server no longer accepts goes back to the sign-in screen; an unreachable server keeps what is
         // already on screen and offers "Try again"
-        try { data.library = api.library(); data.offline = false } catch (e: ApiException) {
-            if (e.code == 401) { app.session.signOut(); return@LaunchedEffect }
-            if (e.code < 0) data.offline = true
+        libQ.await().onSuccess { o ->
+            data.library = api.libraryFrom(o); data.offline = false
+            launch(kotlinx.coroutines.Dispatchers.IO) { HomeCache.save(ctx, server, pid, "library", o) }
+        }.onFailure { e ->
+            if (e is ApiException) {
+                if (e.code == 401) { rowsQ.cancel(); app.session.signOut(); return@LaunchedEffect }
+                if (e.code < 0) data.offline = true
+            }
         }
-        try { data.rows = api.catalogRows("home"); data.error = null } catch (e: ApiException) {
-            if (e.code == 401) { app.session.signOut(); return@LaunchedEffect }
+        rowsQ.await().onSuccess { o ->
+            data.rows = api.rowsFrom(o); data.error = null
+            launch(kotlinx.coroutines.Dispatchers.IO) { HomeCache.save(ctx, server, pid, "rows-home", o) }
+        }.onFailure { e ->
+            if (e is ApiException && e.code == 401) { app.session.signOut(); return@LaunchedEffect }
             if (data.rows == null) data.rows = emptyList()
             data.error = e.message
         }
