@@ -18,6 +18,9 @@ struct RemoteLink: Codable, Equatable {
     var p2p: String = ""
     /// Relays the server uses for that tunnel (optional hints).
     var relays: [String] = []
+    /// The server has answered over https with the pinned certificate: plain http across a network is never used
+    /// for it again (Tailscale and this Mac itself excepted, see `privateHTTP`).
+    var secure: Bool = false
 
     init() {}
 
@@ -31,6 +34,32 @@ struct RemoteLink: Codable, Equatable {
         token = try c.decodeIfPresent(String.self, forKey: .token) ?? ""
         p2p = try c.decodeIfPresent(String.self, forKey: .p2p) ?? ""
         relays = try c.decodeIfPresent([String].self, forKey: .relays) ?? []
+        secure = try c.decodeIfPresent(Bool.self, forKey: .secure) ?? false
+    }
+
+    /// Plain http that never crosses a network unencrypted: this Mac itself, or Tailscale (WireGuard encrypts it).
+    static func privateHTTP(_ url: String) -> Bool {
+        guard let u = URL(string: url), u.scheme?.lowercased() == "http", let host = u.host?.lowercased() else { return false }
+        if host == "localhost" || host == "::1" || host.hasPrefix("127.") || host.hasSuffix(".ts.net") || host.hasPrefix("fd7a:115c:a1e0:") { return true }
+        let parts = host.split(separator: ".").compactMap { Int($0) }
+        return parts.count == 4 && host.filter({ $0 == "." }).count == 3 && parts[0] == 100 && (64...127).contains(parts[1])   // 100.64.0.0/10
+    }
+
+    /// Addresses in the order to try them: the server's own order of places (home Wi-Fi, internet, Tailscale) stays,
+    /// and at each place the encrypted address goes first. With `secure`, plain http across a network is left out.
+    static func ordered(_ urls: [String], secure: Bool) -> [String] {
+        func host(_ s: String) -> String { URL(string: s)?.host?.lowercased() ?? s }
+        func isHTTPS(_ s: String) -> Bool { s.lowercased().hasPrefix("https://") }
+        var hosts: [String] = []
+        for u in urls where !hosts.contains(host(u)) { hosts.append(host(u)) }
+        let kept = urls.filter { !secure || isHTTPS($0) || privateHTTP($0) }
+        return kept.enumerated().sorted { a, b in
+            let ha = hosts.firstIndex(of: host(a.element)) ?? 0, hb = hosts.firstIndex(of: host(b.element)) ?? 0
+            if ha != hb { return ha < hb }
+            let ta = isHTTPS(a.element) ? 0 : 1, tb = isHTTPS(b.element) ? 0 : 1
+            if ta != tb { return ta < tb }
+            return a.offset < b.offset
+        }.map { $0.element }
     }
 
     /// A usable tunnel id (lower-case letters/digits, 16–128 long), or "".

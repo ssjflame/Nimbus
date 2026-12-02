@@ -117,7 +117,7 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
         // Same server as before? Keep its token.
         if let old = link, !old.token.isEmpty,
            old.urls.contains(where: { urls.contains($0) }) || (!tunnelId.isEmpty && old.p2p == tunnelId) {
-            next.token = old.token; next.id = old.id; next.name = old.name
+            next.token = old.token; next.id = old.id; next.name = old.name; next.secure = old.secure
             if next.p2p.isEmpty { next.p2p = old.p2p; next.relays = old.relays }
         }
         AnywhereTunnel.shared.stop()
@@ -194,7 +194,8 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
     func probe(keepCurrent: Bool) {
         guard let link else { return }
         probeTask?.cancel()
-        let candidates = link.urls
+        // https first at each place; once the server has answered over https, plain http on a network is never used again
+        let candidates = RemoteLink.ordered(link.urls, secure: link.secure)
         let wantId = link.id
         let tunnelId = link.p2p
         let relays = link.relays
@@ -203,7 +204,10 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
         if current == nil { status = .connecting }
         probeTask = Task { [weak self] in
             // Still fine where we are on a real address? Then don't move (a reload would interrupt what's on screen).
-            if keepCurrent, !onTunnel, let current, await ClientMode.ping(current, expecting: wantId) != nil { return }
+            // (Unless we're on a plain address and the server now has an encrypted one: move to that, once.)
+            let canUpgrade = current?.scheme?.lowercased() == "http" && !RemoteLink.privateHTTP(current?.absoluteString ?? "")
+                && candidates.contains { $0.lowercased().hasPrefix("https://") }
+            if keepCurrent, !onTunnel, !canUpgrade, let current, await ClientMode.ping(current, expecting: wantId) != nil { return }
             // Every known address at once; the best (earliest in the list) that answers wins.
             if let (url, id) = await ClientMode.firstAnswering(candidates, expecting: wantId) {
                 guard !Task.isCancelled else { return }
@@ -258,6 +262,7 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
         if !tunnel, viaAnywhere { AnywhereTunnel.shared.stop() }      // a real address answers again: drop the tunnel
         viaAnywhere = tunnel
         if l.id.isEmpty, !id.isEmpty { l.id = id; link = l; persist() }
+        if !tunnel, !l.secure, url.scheme?.lowercased() == "https" { l.secure = true; link = l; persist() }   // never back to plain http
         if activeURL != url || startURL == nil {
             var s = url.absoluteString
             if !pendingHash.isEmpty { s += "/" + pendingHash; pendingHash = "" }
