@@ -21,16 +21,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
-      - name: server-rs (locked versions)
+      # server-rs/Cargo.lock is the workspace lock: it covers the server and p2p-client (helpers + Android library).
+      # Ignored on purpose: the zip 2.x advisories are all about ZipArchive::extract / ZipStreamReader / AES entries.
+      # Nimbus never extracts to disk, never uses the stream reader and builds without AES - it reads named entries
+      # into memory (backup.rs, subs.rs). Remove these when zip is upgraded to 9.x.
+      - name: server-rs and p2p-client (locked versions)
         working-directory: server-rs
-        run: cargo audit
-      # p2p-client and the desktop app have no committed lock file yet: audit the versions a build would pick today.
-      - name: p2p-client (versions resolved now)
-        if: always()
-        working-directory: server-rs/p2p-client
-        run: |
-          [ -f Cargo.lock ] || cargo generate-lockfile
+        run: >
           cargo audit
+          --ignore RUSTSEC-2026-0545 --ignore RUSTSEC-2026-0369 --ignore RUSTSEC-2026-0548
+          --ignore RUSTSEC-2026-0368 --ignore RUSTSEC-2026-0367 --ignore RUSTSEC-2026-0429
+      # The desktop app has no committed lock file yet: audit the versions a build would pick today.
       - name: Desktop app (versions resolved now)
         if: always()
         working-directory: desktop/src-tauri
