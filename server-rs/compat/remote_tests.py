@@ -162,6 +162,22 @@ try:
     check("off: listeners closed", st == 200 and j["listeners"] == [] and not port_open(TPORT2), j)
     cfgj = json.loads((app / "config.json").read_text())
     check("settings saved in config.json, nothing secret", cfgj["remote"]["mode"] == "off" and "key" not in json.dumps(cfgj["remote"]).lower())
+    # home network: HTTPS is on too unless switched off, and apps are told the https address first
+    st, j = req("POST", "/api/remote/settings", {"lan": True})
+    time.sleep(0.8)
+    tl = [l for l in j.get("listeners", []) if l["tls"]]
+    check("home network on: HTTPS listens as well", st == 200 and j["tls"] is True and len(tl) == 1 and port_open(tl[0]["port"]), j)
+    if lip:
+        st, a = req("GET", "/api/auth/state")
+        us = (a.get("server") or {}).get("urls", [])
+        check("home network: apps get the https address before the plain one", [(u["kind"], u["tls"]) for u in us[:2]] == [("lan", True), ("lan", False)] and (a.get("server") or {}).get("fingerprint") == j["fingerprint"], a.get("server"))
+        st, p = req("POST", "/api/pair/start", {})
+        link = p.get("qr") or p.get("link") or ""
+        check("home network: the pairing link starts with the https address and carries the fingerprint", "u=https://" in link.replace("%3A", ":").replace("%2F", "/") and ("f=" + j["fingerprint"]) in link, link)
+    st, j = req("POST", "/api/remote/settings", {"tls": False})
+    time.sleep(0.8)
+    check("home network with HTTPS switched off: plain only", st == 200 and j["tls"] is False and not any(l["tls"] for l in j["listeners"]) and not any(u["tls"] for u in j["urls"]), j)
+    req("POST", "/api/remote/settings", {"lan": False, "tls": True})
     req("POST", "/api/remote/settings", {"mode": "portforward", "port": TPORT})
     H.stop_all()
     for _ in range(50):                      # the old process may need a moment to let go of its ports

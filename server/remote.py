@@ -53,6 +53,7 @@ _public_ip = {}
 _ts_cache = {"t": 0.0, "v": None}
 _started = [False]
 _kick = threading.Event()   # wakes the keeper loop right after a settings change
+_tls_shift = [0]             # home-network HTTPS moves up a port (at most 5) when another app already has it
 
 
 # ---------------------------------------------------------------- setup
@@ -120,7 +121,9 @@ def settings():
     mode = r.get("mode") if r.get("mode") in MODES else "off"
     return {"mode": mode, "lan": bool(r.get("lan")), "publicHost": _clean_host(r.get("publicHost")),
             "port": _port_ok(r.get("port"), DEFAULT_TLS_PORT),
-            "tls": True if mode == "portforward" else bool(r.get("tls")),
+            # HTTPS is on unless switched off: on the home network too, so sign-in tokens and pairing codes
+            # never cross Wi-Fi in the clear (apps pin the certificate's fingerprint; browsers keep using http)
+            "tls": True if mode == "portforward" else r.get("tls") is not False,
             "ipLookupUrl": str(r.get("ipLookupUrl") or ""),
             "autoMap": r.get("autoMap") is not False}   # ask the router to forward the port by itself (UPnP / NAT-PMP)
 
@@ -563,9 +566,12 @@ def _wanted():
     s = settings()
     want = set()
     main_all = _ctx.get("bound_host") in ("0.0.0.0", "", "::")
-    tls_on = s["mode"] == "portforward" or (s["tls"] and (s["mode"] == "tailscale" or s["lan"]))
+    tls_on = s["mode"] == "portforward" or (s["tls"] and (s["mode"] == "tailscale" or s["lan"] or main_all))
     if tls_on:
-        want.add(("0.0.0.0", s["port"], True))
+        # a router rule names the port, so port-forward mode never moves; on the home network apps learn the port
+        # from the server, so a busy 8443 mustn't leave Wi-Fi traffic unencrypted
+        shift = 0 if s["mode"] == "portforward" else _tls_shift[0]
+        want.add(("0.0.0.0", min(65535, s["port"] + shift), True))
     if not main_all:
         port = _ctx.get("port")
         if s["lan"]:
@@ -598,9 +604,11 @@ def apply():
                     ensure_cert()
                 srv = _make_server(host, port, tls)
             except (OSError, ValueError, ssl.SSLError) as e:
-                _listen_errors[key] = ("Port %s is already in use by another app." % port
-                                       if isinstance(e, OSError) and getattr(e, "errno", None) in (48, 98, 10048)
-                                       else str(e)[:200])
+                busy = isinstance(e, OSError) and getattr(e, "errno", None) in (48, 98, 10048)
+                if busy and tls and settings()["mode"] != "portforward" and _tls_shift[0] < 5:
+                    _tls_shift[0] += 1
+                    return apply()     # RLock: try the next port right away
+                _listen_errors[key] = ("Port %s is already in use by another app." % port if busy else str(e)[:200])
                 continue
             _listen_errors.pop(key, None)
             t = threading.Thread(target=srv.serve_forever, daemon=True, name="remote-%s-%s" % (host, port))
@@ -727,7 +735,8 @@ def _stop_advertising():
 def base_urls():
     """Every address another device could use, best first. Used by the Settings card and the pairing QR."""
     s, urls = settings(), []
-    port, tport = _ctx.get("port"), s["port"]
+    port = _ctx.get("port")
+    tport = next((p for (_h, p, tls) in sorted(_listeners) if tls), s["port"])   # where HTTPS really listens
     tls_up = any(tls for (_h, _p, tls) in _listeners)
     main_all = _ctx.get("bound_host") in ("0.0.0.0", "", "::")
     lip = lan_ip()
@@ -753,7 +762,7 @@ _ORDER = {"lan": 0, "public": 1, "tailscale": 2}
 def candidates(handler=None):
     """Ordered addresses an app should try: home network first, then the direct internet address, then Tailscale.
     A caller from the internet who hasn't signed in only learns the public address (it already knows that one)."""
-    out = sorted(base_urls(), key=lambda u: (_ORDER.get(u["kind"], 9), not u["tls"] if u["kind"] != "lan" else u["tls"]))
+    out = sorted(base_urls(), key=lambda u: (_ORDER.get(u["kind"], 9), not u["tls"]))   # https before http, always
     if handler is not None:
         try:
             a = getattr(handler, "auth", None)

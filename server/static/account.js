@@ -180,6 +180,12 @@
       };
       if (opts.closable) root.querySelector(".acct-x").onclick = () => finish(null);
       const local = !!(AUTH && AUTH.local);
+      // a browser on another device over plain http: a pairing code or password typed here crosses the network unencrypted
+      // (the apps use the server's https address with its certificate pinned; Tailscale encrypts by itself)
+      const plainOverNetwork = () => {
+        const h = location.hostname.toLowerCase();
+        return location.protocol === "http:" && !(h === "localhost" || h === "[::1]" || h.startsWith("127.") || h.endsWith(".ts.net") || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h));
+      };
       const go = (name, data, isBack) => {
         if (current && !isBack) history.push(current);
         current = { name, data };
@@ -269,6 +275,7 @@
               <div class="acct-code" role="group" aria-label="6-digit pairing code">${[0, 1, 2, 3, 4, 5].map((i) =>
                 `<input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Digit ${i + 1}" autocomplete="${i ? "off" : "one-time-code"}"${i === 0 && !local ? " autofocus" : ""}>${i === 2 ? "<s></s>" : ""}`).join("")}</div>
               <p class="acct-err" hidden></p>
+              ${!local && plainOverNetwork() ? `<p class="acct-plain">This page isn't encrypted, so on shared or public Wi-Fi someone nearby could read the code. At home that's fine; anywhere else, connect with the Nimbus app instead (it encrypts everything).</p>` : ""}
               <button type="submit" class="acct-primary" disabled>Connect${ICON.arrow}</button>
               ${canScan ? `<button type="button" class="acct-ghost acct-scan">${ICON.scan}Scan QR code</button>` : ""}
             </form>

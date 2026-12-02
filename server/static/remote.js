@@ -86,7 +86,7 @@ window.NimbusRemote = (() => {
         if (j.publicIp && !j.publicHost) rows.push(`<p class="set-sub">Your public address looks like <code>${esc(j.publicIp)}</code>.</p>`);
       }
       if (j.urls.length) rows.push(`<div class="rem-urls"><b>Addresses for your other devices</b>${j.urls.map((u) =>
-        `<span><code>${esc(u.url)}</code> <em>${u.kind === "lan" ? "home Wi-Fi" : u.kind === "tailscale" ? "Tailscale" : "anywhere"}</em></span>`).join("")}</div>`);
+        `<span><code>${esc(u.url)}</code> <em>${u.kind === "lan" ? (u.tls ? "home Wi-Fi · encrypted, used by the Nimbus apps" : j.urls.some((x) => x.kind === "lan" && x.tls) ? "home Wi-Fi · for web browsers" : "home Wi-Fi") : u.kind === "tailscale" ? "Tailscale" : "anywhere"}</em></span>`).join("")}</div>`);
       if (j.fingerprint) rows.push(`<p class="set-sub rem-fp">Security fingerprint <code>${esc(j.fingerprint.slice(0, 16).replace(/(.{4})(?=.)/g, "$1 "))}…</code>
         <button class="small-btn ghost" type="button" data-regen>New certificate</button></p>`);
       if (j.test) rows.push(`<p class="${j.test.ok ? "set-sub" : "rem-warn"}">${esc(j.test.detail)}</p>`);

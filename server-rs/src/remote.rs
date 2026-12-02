@@ -72,6 +72,8 @@ static APPLY: Mutex<()> = Mutex::new(());
 static CERT: Mutex<()> = Mutex::new(());
 static PEERS: OnceLock<Mutex<HashMap<u16, (String, bool)>>> = OnceLock::new();
 static CONNS: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
+/// home-network HTTPS moves up a port (at most 5) when another app already has it
+static TLS_SHIFT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
 
 thread_local! {
     /// (the caller is on the internet, the caller is signed in) for the request this thread is answering
@@ -268,7 +270,9 @@ pub fn settings() -> Settings {
     let c = cfg();
     let r = c.get("remote").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
     let mode = r.get("mode").and_then(|v| v.as_str()).filter(|m| MODES.contains(m)).unwrap_or("off").to_string();
-    let tls = if mode == "portforward" { true } else { truthy(r.get("tls")) };
+    // HTTPS is on unless switched off: on the home network too, so sign-in tokens and pairing codes never cross
+    // Wi-Fi in the clear (apps pin the certificate's fingerprint; browsers keep using http)
+    let tls = if mode == "portforward" { true } else { !matches!(r.get("tls"), Some(Value::Bool(false))) };
     Settings {
         lan: truthy(r.get("lan")),
         public_host: clean_host(&py_str(r.get("publicHost"))),
@@ -980,9 +984,12 @@ fn wanted() -> BTreeSet<Key> {
         None => return want,
     };
     let s = settings();
-    let tls_on = s.mode == "portforward" || (s.tls && (s.mode == "tailscale" || s.lan));
+    let tls_on = s.mode == "portforward" || (s.tls && (s.mode == "tailscale" || s.lan || ctx.bound_all));
     if tls_on {
-        want.insert(("0.0.0.0".to_string(), s.port, true));
+        // a router rule names the port, so port-forward mode never moves; on the home network apps learn the port
+        // from the server, so a busy 8443 mustn't leave Wi-Fi traffic unencrypted
+        let shift = if s.mode == "portforward" { 0 } else { TLS_SHIFT.load(std::sync::atomic::Ordering::Relaxed) };
+        want.insert(("0.0.0.0".to_string(), s.port.saturating_add(shift), true));
     }
     if !ctx.bound_all {
         if s.lan {
@@ -1022,6 +1029,12 @@ fn apply_locked(ctx: &Ctx) {
                 s.listeners.insert(key.clone(), h);
             }
             Err(e) => {
+                let busy = e.contains("already in use");
+                let shift = TLS_SHIFT.load(std::sync::atomic::Ordering::Relaxed);
+                if busy && key.2 && shift < 5 && settings().mode != "portforward" {
+                    TLS_SHIFT.store(shift + 1, std::sync::atomic::Ordering::Relaxed);
+                    return apply_locked(ctx); // try the next port right away
+                }
                 st().errors.insert(key.clone(), e);
             }
         }
@@ -1246,8 +1259,9 @@ pub fn base_urls() -> Vec<Value> {
     };
     let s = settings();
     let mut urls = Vec::new();
-    let (port, tport) = (ctx.port, s.port);
     let keys: Vec<Key> = st().listeners.keys().cloned().collect();
+    // where HTTPS really listens
+    let (port, tport) = (ctx.port, keys.iter().find(|k| k.2).map(|k| k.1).unwrap_or(s.port));
     let tls_up = keys.iter().any(|k| k.2);
     let lip = lan_ip();
     if !lip.is_empty() && (ctx.bound_all || keys.contains(&(lip.clone(), port, false))) {
@@ -1284,7 +1298,7 @@ fn ordered() -> Vec<Value> {
             "tailscale" => 2,
             _ => 9,
         };
-        (k, if kind != "lan" { !tls } else { tls })
+        (k, !tls) // https before http, always
     };
     out.sort_by_key(rank);
     out

@@ -58,6 +58,27 @@ h = H("8.8.8.8", tls=True); remote.gate(h)
 check("public peer gets an I/O timeout", getattr(h.connection, "t", None) == remote.REMOTE_IO_TIMEOUT)
 h = H("127.0.0.1"); remote.pre_request(h); remote.gate(h)
 check("loopback never gets a timeout", not hasattr(h.connection, "t"))
+# home-network HTTPS is on by default, so tokens and pairing codes never cross Wi-Fi in the clear
+cfg["remote"] = {"mode": "off", "lan": True}
+_lip = remote.lan_ip; remote.lan_ip = lambda: "192.168.1.10"
+check("lan: HTTPS on unless switched off", remote.settings()["tls"] is True and ("0.0.0.0", 8443, True) in remote._wanted(), remote._wanted())
+cfg["remote"] = {"mode": "off", "lan": True, "tls": False}
+check("lan: tls:false turns HTTPS off", remote.settings()["tls"] is False and not any(k[2] for k in remote._wanted()), remote._wanted())
+cfg["remote"] = {"mode": "off"}
+check("this computer only: no HTTPS listener", not any(k[2] for k in remote._wanted()), remote._wanted())
+remote._ctx["bound_host"] = "0.0.0.0"
+check("--lan: HTTPS listener wanted too", ("0.0.0.0", 8443, True) in remote._wanted(), remote._wanted())
+remote._tls_shift[0] = 2
+check("busy port: home-network HTTPS moves up", ("0.0.0.0", 8445, True) in remote._wanted(), remote._wanted())
+cfg["remote"] = {"mode": "portforward", "port": 8443}
+check("port-forward mode never moves (the router rule names the port)", ("0.0.0.0", 8443, True) in remote._wanted(), remote._wanted())
+remote._tls_shift[0] = 0; remote._ctx.pop("bound_host", None)
+_bu = remote.base_urls
+remote.base_urls = lambda: [{"kind": "lan", "url": "http://192.168.1.10:8080", "tls": False}, {"kind": "tailscale", "url": "http://100.64.0.1:8080", "tls": False},
+                            {"kind": "lan", "url": "https://192.168.1.10:8443", "tls": True}, {"kind": "public", "url": "https://203.0.114.7:8443", "tls": True}]
+check("apps are told https first on the home network", [u["url"][:5] + u["kind"] for u in remote.candidates()] == ["httpslan", "http:lan", "httpspublic", "http:tailscale"], remote.candidates())
+check("pairing QR lists the https address first", remote.urls()[0] == "https://192.168.1.10:8443", remote.urls())
+remote.base_urls = _bu; remote.lan_ip = _lip
 h = H("192.168.1.9"); remote.pre_request(h)
 check("LAN peer gets a header deadline", getattr(h.connection, "t", None) == remote.HEADER_TIMEOUT)
 remote.set_auth_check(lambda: 1 / 0)
