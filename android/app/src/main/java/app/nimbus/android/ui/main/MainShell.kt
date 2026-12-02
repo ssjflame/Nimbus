@@ -256,7 +256,7 @@ fun NimbusBottomBar(tab: Tab, floating: Boolean = false, labels: Boolean = true,
                     val tint by androidx.compose.animation.animateColorAsState(if (sel) Color.White else Nimbus.Faint, androidx.compose.animation.core.tween(Motion.Fast), label = "tab")
                     val lift by androidx.compose.animation.core.animateFloatAsState(if (sel) 1.08f else 1f, androidx.compose.animation.core.tween(Motion.Fast), label = "tabScale")
                     Icon(if (sel) t.icon else t.outline, t.label, tint = tint, modifier = Modifier.size(24.dp).graphicsLayer { scaleX = lift; scaleY = lift })
-                    if (labels) Text(t.label, color = tint, fontSize = 10.sp, maxLines = 1, fontWeight = if (sel) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal, modifier = Modifier.padding(top = 3.dp))
+                    if (labels) Text(t.label, color = tint, fontSize = tabLabelSize(), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, softWrap = false,  fontWeight = if (sel) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal, modifier = Modifier.padding(top = 3.dp))
                 }
             }
         }
@@ -279,7 +279,7 @@ fun NimbusRail(tab: Tab, onTab: (Tab) -> Unit) {
             ) {
                 val c = if (focused) Color(0xFF0F1218) else if (sel) Color.White else Nimbus.Faint
                 Icon(if (sel) t.icon else t.outline, t.label, tint = c, modifier = Modifier.size(24.dp))
-                Text(t.label, color = c, fontSize = 10.sp, maxLines = 1, modifier = Modifier.padding(top = 3.dp))
+                Text(t.label, color = c, fontSize = tabLabelSize(), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, softWrap = false, modifier = Modifier.padding(top = 3.dp))
             }
         }
     }
@@ -303,11 +303,20 @@ fun OfflineBanner(server: String?, modifier: Modifier = Modifier, onRetry: () ->
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f, fill = false)) {
-            Text("Can't reach ${server?.takeIf { it.isNotBlank() } ?: "the server"}", color = Nimbus.Text, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1)
-            Text("Your downloads still play.", color = Nimbus.Dim, fontSize = 12.sp, maxLines = 1)
+            Text("Can't reach ${server?.takeIf { it.isNotBlank() } ?: "the server"}", color = Nimbus.Text, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text("Your downloads still play.", color = Nimbus.Dim, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(10.dp))
         Text("Try again", color = Nimbus.Sky, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
             modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).clickable(onClick = onRetry).padding(horizontal = 12.dp, vertical = 10.dp))
     }
+}
+
+
+/** Tab labels follow the system text size up to 1.2× and then stop growing, so "Downloads" still fits a 68dp rail item
+ *  or a fifth of a folded phone's outer screen at the largest text sizes (the icons say the rest). */
+@Composable
+internal fun tabLabelSize(): androidx.compose.ui.unit.TextUnit {
+    val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+    return (10f * minOf(scale, 1.2f) / scale).sp
 }

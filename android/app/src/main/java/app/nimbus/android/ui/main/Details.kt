@@ -210,7 +210,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
             if (layout.compact && (cast.isNotEmpty() || t.genres.isNotEmpty())) {
                 Spacer(Modifier.height(8.dp))
                 if (cast.isNotEmpty()) Text("Cast: " + cast.joinToString(", "), color = Nimbus.Faint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (t.genres.isNotEmpty()) Text(t.genres.take(4).joinToString(" · "), color = Nimbus.Faint, fontSize = 12.sp, maxLines = 1)
+                if (t.genres.isNotEmpty()) Text(t.genres.take(4).joinToString(" · "), color = Nimbus.Faint, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
 
             // new / missing episodes (only for shows you own; the server works it out)

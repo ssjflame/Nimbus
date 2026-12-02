@@ -68,9 +68,14 @@ internal fun Item(icon: ImageVector, title: String, detail: String? = null, dang
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).tvFocusKey(title).clickable(onClick = onClick).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = if (danger) Nimbus.Red else Nimbus.Dim, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(16.dp))
-        Text(title, Modifier.weight(1f), color = if (danger) Nimbus.Red else Nimbus.Text, fontSize = 15.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        // long status text ("From anywhere · via a Nimbus relay") never squeezes the title off the row
-        if (detail != null) Text(detail, Modifier.padding(start = 8.dp).widthIn(max = 150.dp), color = Nimbus.Faint, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        // a short status ("Home network") sits on the right; a longer explanation goes under the title in full,
+        // so it is never cut off mid-word ("Roles and what each p…")
+        val side = detail != null && detail.length <= 18
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            Text(title, color = if (danger) Nimbus.Red else Nimbus.Text, fontSize = 15.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            if (detail != null && !side) Text(detail, Modifier.padding(top = 2.dp), color = Nimbus.Faint, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        if (side) Text(detail!!, Modifier.padding(start = 8.dp), color = Nimbus.Faint, fontSize = 13.sp, maxLines = 1, softWrap = false)
         if (!danger) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Nimbus.Faint, modifier = Modifier.padding(start = 4.dp).size(20.dp))
     }
 }

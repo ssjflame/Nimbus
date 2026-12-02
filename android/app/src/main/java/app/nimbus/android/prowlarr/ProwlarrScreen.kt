@@ -491,9 +491,8 @@ private fun FilterChip(text: String, selected: Boolean, onClick: () -> Unit) {
 private fun OptionLine(label: String, options: List<Pair<String, Int>>, value: Int, onPick: (Int) -> Unit) {
     Text(label, color = Nimbus.Dim, fontSize = 13.sp)
     Spacer(Modifier.height(8.dp))
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (text, v) -> FilterChip(text, v == value) { onPick(v) } }
-    }
+    // wraps instead of hiding options past the dialog's edge ("Under 4…")
+    FlowRowOf(options) { (text, v) -> FilterChip(text, v == value) { onPick(v) } }
     Spacer(Modifier.height(16.dp))
 }
 
