@@ -233,13 +233,16 @@ window.NimbusSetNav = (() => {
       if (!body.isConnected) { removeEventListener("scroll", spy); removeEventListener("resize", spy); return; }
       pin();
       if (Date.now() < quiet) return;
-      const line = nav.getBoundingClientRect().bottom + 24;
+      // the group you're reading is the one crossing a line a third of the way down the screen (not the one whose last
+      // few rows are still tucked under the bar while the next group's heading is already in front of you)
+      const line = Math.max(nav.getBoundingClientRect().bottom + 24, innerHeight * 0.38);
       let cur = null;
       for (const [g] of GROUPS) { if (box[g].hidden || g === "danger") continue; if (!cur || box[g].getBoundingClientRect().top <= line) cur = g; }
       if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) cur = [...GROUPS].reverse().map(([g]) => g).find((g) => g !== "danger" && !box[g].hidden) || cur;
       mark(cur);
     };
     addEventListener("scroll", spy, { passive: true }); addEventListener("resize", spy);
+    try { const ro = new ResizeObserver(() => spy()); ro.observe(body); } catch {}   // cards that arrive late move every group below them
 
     // ---- deep links: land on the group (and flash the card) once the late cards have arrived
     const sec = OLD_SECTIONS[params.get("section")];
