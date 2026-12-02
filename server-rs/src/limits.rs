@@ -516,6 +516,9 @@ pub fn pre(acc: &Accounts, req: &Req) -> Pre {
     if !a.active || a.user.is_none() {
         return Pre::Pass(None); // accounts.gate answers 401
     }
+    // hand-off's one-time migration runs on the first signed-in request, as in Python (limits -> handoff.device_set):
+    // the devices that exist then (this computer) keep every profile, devices paired later start empty
+    crate::handoff::migrate(acc);
     if path == "/api/limits" || path.starts_with("/api/limits/") {
         return Pre::Done(route(acc, req, &a));
     }

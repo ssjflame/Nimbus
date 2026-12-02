@@ -87,3 +87,8 @@
 /api/remote/automap	portmap
 /api/folders	folders
 /img/	img
+/api/encode/*	encode (caps, defaults, tracks, estimate, queue, control, log; tidy + 720p jobs finished on both)
+/api/handoff/*	handoff
+/api/profiles/export	handoff
+/api/profiles/import	handoff (incl. the other server's bundle)
+/api/profiles/find	handoff
