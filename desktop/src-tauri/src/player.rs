@@ -273,6 +273,7 @@ struct Ipc {
     #[cfg(windows)]
     writer: std::fs::File,
     next: u64,
+    closed: bool, // mpv closed this connection (it is quitting)
 }
 
 impl Ipc {
@@ -287,7 +288,7 @@ impl Ipc {
                 if let Ok(s) = std::os::unix::net::UnixStream::connect(path) {
                     let _ = s.set_read_timeout(Some(Duration::from_millis(1500)));
                     if let Ok(r) = s.try_clone() {
-                        return Some(Ipc { reader: BufReader::new(r), writer: s, next: 1 });
+                        return Some(Ipc { reader: BufReader::new(r), writer: s, next: 1, closed: false });
                     }
                 }
             }
@@ -295,7 +296,7 @@ impl Ipc {
             {
                 if let Ok(f) = std::fs::OpenOptions::new().read(true).write(true).open(path) {
                     if let Ok(r) = f.try_clone() {
-                        return Some(Ipc { reader: BufReader::new(r), writer: f, next: 1 });
+                        return Some(Ipc { reader: BufReader::new(r), writer: f, next: 1, closed: false });
                     }
                 }
             }
@@ -309,12 +310,18 @@ impl Ipc {
         let id = self.next;
         self.next += 1;
         let line = format!("{}\n", json!({ "command": args, "request_id": id }));
-        self.writer.write_all(line.as_bytes()).ok()?;
+        if self.writer.write_all(line.as_bytes()).is_err() {
+            self.closed = true;
+            return None;
+        }
         let _ = self.writer.flush();
         for _ in 0..400 {
             let mut buf = String::new();
             match self.reader.read_line(&mut buf) {
-                Ok(0) => return None,
+                Ok(0) => {
+                    self.closed = true;
+                    return None;
+                }
                 Ok(_) => {
                     if let Ok(v) = serde_json::from_str::<Value>(buf.trim()) {
                         if v.get("request_id").and_then(|r| r.as_u64()) == Some(id) {
@@ -322,7 +329,11 @@ impl Ipc {
                         }
                     }
                 }
-                Err(_) => return None,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => return None,
+                Err(_) => {
+                    self.closed = true;
+                    return None;
+                }
             }
         }
         None
@@ -759,6 +770,19 @@ pub fn run(mpv: &Path, conf: &Conf, data: &Path, req: Request, stop: Arc<AtomicB
             let _ = child.kill();
         }
         if let Ok(Some(_)) = child.try_wait() {
+            break;
+        }
+        // mpv closed its control channel: it is quitting. Some builds (uosc on mpv 0.34) then never exit by themselves,
+        // so give it a moment and end it.
+        if p.cmd.closed {
+            let t0 = Instant::now();
+            while t0.elapsed() < Duration::from_secs(2) {
+                if let Ok(Some(_)) = child.try_wait() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let _ = child.kill();
             break;
         }
         // the script's requests

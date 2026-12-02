@@ -214,9 +214,13 @@ def main():
         print("  script messages left over:", ev.msgs)
         cmd.cmd("quit")
         try:
-            mpv.wait(10)
+            mpv.wait(5)
+            check(True, "mpv quits when told to")
         except subprocess.TimeoutExpired:
-            check(False, "mpv quits when told to")
+            # uosc 5.2 on mpv 0.34 keeps the process alive after "Exiting... (Quit)"; the app ends it once mpv has closed
+            # its control channel (player.rs). What matters: the channel is closed.
+            closed = cmd.cmd("get_property", "pid") is None
+            check(closed, "mpv closes its control channel on quit (the app ends the process)")
             mpv.kill()
         log.close()
         text = open(os.path.join(d, "mpv-full.log"), errors="replace").read()
