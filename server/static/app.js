@@ -2909,7 +2909,7 @@ let NAV_POP_AT = 0;
 addEventListener("popstate", () => { NAV_POP_AT = performance.now(); }, true);
 const PAGEKEEP = new Map();
 const keepable = (hash) => /^(#?\/?$|#\/(shows|movies|new|mylist|browse|person)(\b|[/?]))/.test(hash || "");
-/* scroll back to y, waiting (up to 2.5 s) for rows that are still filling in to make the page tall enough; gives up as
+/* scroll back to y, waiting (up to 6 s) for rows that are still filling in to make the page tall enough; gives up as
    soon as you scroll or tap yourself, so it never fights you */
 let RESTORE_GEN = 0;
 function restoreScroll(y) {
@@ -2919,14 +2919,18 @@ function restoreScroll(y) {
   const mine = () => { you = true; };
   const evs = ["wheel", "touchstart", "keydown", "pointerdown"];
   evs.forEach((e) => addEventListener(e, mine, { passive: true, once: true, capture: true }));
-  const stop = () => evs.forEach((e) => removeEventListener(e, mine, { capture: true }));
+  // rows below can finish loading late (pictures, the next page of a row): keep following the page's height until it
+  // is tall enough, or 6 s pass, or you scroll yourself
+  let ro = null;
+  const stop = () => { evs.forEach((e) => removeEventListener(e, mine, { capture: true })); try { ro?.disconnect(); } catch {} ro = null; };
   const tick = () => {
     if (you || gen !== RESTORE_GEN) return stop();
     if (LOCK_Y != null) { LOCK_Y = y; document.body.style.top = -y + "px"; return stop(); }   // pinned behind a window: unlock puts it back
     jumpTo(y);
-    if (Math.abs(scrollY - y) <= 2 || performance.now() - t0 >= 2500) return stop();
+    if (Math.abs(scrollY - y) <= 2 || performance.now() - t0 >= 6000) return stop();
     setTimeout(tick, 80);
   };
+  try { ro = new ResizeObserver(() => { if (!you && gen === RESTORE_GEN && Math.abs(scrollY - y) > 2) jumpTo(y); }); ro.observe(document.body); } catch {}
   tick();
 }
 /* browser Back/Forward: the app puts the scroll back itself (rows load after the page is drawn, and WebKit restored a
