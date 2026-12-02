@@ -3,7 +3,7 @@ name: Build Nimbus.app
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'server/**', 'server-rs/**', 'tools/ffmpeg.lock', 'tools/fetch-ffmpeg.sh', 'tools/nopython-smoke.sh', '.github/workflows/build-app.yml']
+    paths: ['app/**', 'server/**', 'server-rs/**', 'tools/ffmpeg.lock', 'tools/fetch-ffmpeg.sh', 'tools/rclone.lock', 'tools/fetch-rclone.sh', 'tools/nopython-smoke.sh', '.github/workflows/build-app.yml']
   pull_request:
   workflow_dispatch:
 
@@ -199,13 +199,24 @@ jobs:
           ls "$T"/*.ts | wc -l
           du -sh "$FF"
 
+      # rclone inside the app next to ffmpeg (Storage: copy / move to cloud storage). Pinned in tools/rclone.lock.
+      - name: Bundle rclone
+        id: rclone
+        continue-on-error: true
+        run: |
+          set -e
+          FF=build/Build/Products/Release/Nimbus.app/Contents/Resources/ffmpeg
+          ../tools/fetch-rclone.sh mac "$FF"
+          lipo -info "$FF/rclone" | grep -q arm64 && lipo -info "$FF/rclone" | grep -q x86_64
+          "$FF/rclone" version | head -1
+
       - name: ffmpeg status
         if: steps.ffmpeg.outcome != 'success'
         run: echo "::warning::ffmpeg wasn't bundled in this build (a fresh Mac would need Homebrew ffmpeg)."
 
       - name: Ad-hoc sign (Apple Silicon needs a signature to launch)
         run: |
-          for b in build/Build/Products/Release/Nimbus.app/Contents/Resources/ffmpeg/ff*; do [ -f "$b" ] && codesign --force --sign - "$b"; done
+          for b in build/Build/Products/Release/Nimbus.app/Contents/Resources/ffmpeg/ff* build/Build/Products/Release/Nimbus.app/Contents/Resources/ffmpeg/rclone; do [ -f "$b" ] && codesign --force --sign - "$b"; done
           codesign --force --deep --sign - build/Build/Products/Release/Nimbus.app
           codesign --verify --deep --strict --verbose=2 build/Build/Products/Release/Nimbus.app
 

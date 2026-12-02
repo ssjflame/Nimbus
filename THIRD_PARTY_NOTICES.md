@@ -23,7 +23,7 @@ The full licence texts are in each project's repository (linked) and, where a fi
 | [ZXing](https://github.com/zxing/zxing) and [zxing-android-embedded](https://github.com/journeyapps/zxing-android-embedded) | QR codes (Android) | Apache-2.0 |
 | [NanoHTTPD](https://github.com/NanoHttpd/nanohttpd) | "Nimbus on this phone" | BSD-3-Clause |
 | Anton, Inter, Poppins, DM Sans fonts | Logo and badges | SIL Open Font License 1.1 |
-| [rclone](https://rclone.org/) (optional, if installed) | Google Drive libraries | MIT |
+| [rclone](https://rclone.org/) | Shipped with the Mac, Windows and Linux apps next to ffmpeg for Storage (copy / move to cloud storage) and Google Drive libraries; version pinned in `tools/rclone.lock` | MIT |
 
 ## Data services
 
