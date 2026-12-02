@@ -27,7 +27,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 svg:where(:not([width]), .ni) { width: 100%; }
 svg:where(:not([height]), .ni) { height: 100%; }
 svg.fill { fill: currentColor; stroke: none; }
-body.no-scroll { overflow: hidden; }
+body.no-scroll { position: fixed; left: 0; right: 0; width: 100%; overflow: hidden; }   /* top = -scroll, set by lockScroll() */
 
 /* ---------------------------------------------------- intro */
 #intro {
