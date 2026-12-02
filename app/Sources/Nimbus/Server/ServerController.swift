@@ -15,6 +15,15 @@ final class ServerController: @unchecked Sendable {
     /// Called on the main thread whenever the state changes.
     var onStateChange: ((State) -> Void)?
 
+    /// Port of this Mac's own running Nimbus server, 0 while none runs. The web bridge only lets the page served on
+    /// exactly this port drive the app — not another app's page on localhost (a torrent client's web UI on 8080…).
+    private static let portLock = NSLock()
+    private static var runningPort = 0
+    static var localPort: Int {
+        portLock.lock(); defer { portLock.unlock() }
+        return runningPort
+    }
+
     /// Folder containing server.py (the copy bundled inside Nimbus.app, or an external Nimbus folder).
     let folder: URL
     /// Where profiles, progress, keys and caches live. nil = the old layout (folder/data + folder/config.json).
@@ -371,6 +380,9 @@ final class ServerController: @unchecked Sendable {
 
     private func set(_ s: State) {
         state = s
+        Self.portLock.lock()
+        if case .running(let port, _) = s { Self.runningPort = port }
+        Self.portLock.unlock()
         let cb = onStateChange
         DispatchQueue.main.async { cb?(s) }
     }

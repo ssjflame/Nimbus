@@ -37,7 +37,10 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
                 NSWorkspace.shared.open(url)
             }
         case "revealInFinder":
-            if let p = msg["path"] as? String { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
+            // Paths are this Mac's own: a server this Mac is connected to has no business pointing Finder anywhere.
+            guard !RemoteAuth.isClient, let p = msg["path"] as? String, p.hasPrefix("/"),
+                  FileManager.default.fileExists(atPath: p) else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)])
         case "playback":
             // The page's own player (#player <video>) started/stopped — trailers and previews never send this.
             PlaybackSleepGuard.shared.set(.web, playing: (msg["playing"] as? Bool) ?? false)
@@ -161,7 +164,7 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// so this Mac's own server on another loopback port never counts as the connected one.
     static func isNimbusHost(_ host: String?, port: Int? = nil) -> Bool {
         guard let host, !host.isEmpty else { return false }
-        return RemoteAuth.isClient ? RemoteAuth.isRemoteOrigin(host: host, port: port) : ScriptMessageProxy.isLocal(host)
+        return RemoteAuth.isClient ? RemoteAuth.isRemoteOrigin(host: host, port: port) : ScriptMessageProxy.isOwnServer(host, port: port)
     }
 
     /// Route every open Nimbus page to a hash route, e.g. "#/encoding".
@@ -201,9 +204,11 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             return .cancel
         }
         if !local && !["http", "https"].contains(scheme) { return .cancel }
-        // External links clicked in Nimbus (IMDb, TMDB…) open in your normal browser; iframes (trailers) load normally.
-        if isMainFrame && !local && navigationAction.navigationType == .linkActivated {
-            NSWorkspace.shared.open(url)
+        // The window itself only ever shows a Nimbus page. External links clicked in Nimbus (IMDb, TMDB…) open in
+        // your normal browser; a script, form or redirect trying to take the window elsewhere is refused.
+        // Iframes (trailers) load normally.
+        if isMainFrame && !local {
+            if navigationAction.navigationType == .linkActivated { NSWorkspace.shared.open(url) }
             return .cancel
         }
         return .allow
@@ -293,13 +298,21 @@ final class ScriptMessageProxy: NSObject, WKScriptMessageHandler {
         guard message.frameInfo.isMainFrame else { return }
         let host = message.frameInfo.securityOrigin.host
         let port = message.frameInfo.securityOrigin.port
-        guard RemoteAuth.isClient ? RemoteAuth.isRemoteOrigin(host: host, port: port) : Self.isLocal(host) else { return }
+        guard RemoteAuth.isClient ? RemoteAuth.isRemoteOrigin(host: host, port: port) : Self.isOwnServer(host, port: port) else { return }
         let body = message.body
         MainActor.assumeIsolated { bridge?.handle(body) }
     }
 
     static func isLocal(_ host: String) -> Bool {
         host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+    }
+
+    /// This Mac's own Nimbus server: loopback AND the port it runs on. Any other loopback port is another app.
+    /// While the port isn't known yet (the server is still starting) any loopback page counts, as before.
+    static func isOwnServer(_ host: String, port: Int?) -> Bool {
+        guard isLocal(host) else { return false }
+        let own = ServerController.localPort
+        return own == 0 || port == own
     }
 }
 

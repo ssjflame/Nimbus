@@ -66,8 +66,12 @@ struct PlayRequest {
 
     init?(message m: [String: Any], baseURL: URL) {
         func url(_ any: Any?) -> URL? {
-            guard let s = any as? String, !s.isEmpty else { return nil }
-            return URL(string: s, relativeTo: baseURL)?.absoluteURL
+            guard let s = any as? String, !s.isEmpty,
+                  let u = URL(string: s, relativeTo: baseURL)?.absoluteURL else { return nil }
+            // Web addresses only: mpv also understands file://, lavfi://, edl://, ytdl:// … and the page that sends
+            // this may be another person's server (client mode). Local files are reached only through `localPath`
+            // checks in LocalMedia, never through a URL from the page.
+            return ["http", "https"].contains(u.scheme?.lowercased() ?? "") ? u : nil
         }
         func double(_ any: Any?) -> Double? { (any as? NSNumber)?.doubleValue }
         func int(_ any: Any?) -> Int? { (any as? NSNumber)?.intValue }
