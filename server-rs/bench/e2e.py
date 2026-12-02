@@ -18,6 +18,7 @@ What it measures (all wall-clock, from the browser's point of view):
   nav_page        click the "Movies" link -> the first real card of that page is on screen
   back_home       browser Back from Movies to a scrolled Home -> Home's cards are back at the same scroll position
   back_scroll_ok  1 when Back put Home back where you left it (scroll within 40 px), else 0
+  save_retry_ok   1 when a My List change made while /api/state fails still reaches the server once it answers again
 Needs: playwright (pip) + its chromium, ffmpeg (for the two playable files and for converting).
 """
 import asyncio, json, os, shutil, statistics, subprocess, sys, time, urllib.request
@@ -128,6 +129,7 @@ async def tap(pg, click_js, cond_js, timeout=15):
     (the click runs in the same promise, so render work the click triggers is counted). None on timeout."""
     return await pg.evaluate("""([c,js,ms])=>new Promise(res=>{const f=new Function('return ('+js+')');const t0=performance.now();
       try{(new Function(c))()}catch(e){return res(null)}
+      try{if(f()) return res((performance.now()-t0)/1000)}catch(e){}   // changed in the click's own task: headless draws ~10 fps, so waiting for a frame would add up to 100 ms that a real screen doesn't
       const tick=()=>{let ok=false;try{ok=f()}catch(e){}; if(ok) return res((performance.now()-t0)/1000);
       if(performance.now()-t0>ms) return res(null); requestAnimationFrame(tick)}; requestAnimationFrame(tick)})""",
                              [click_js, cond_js, timeout * 1000])
@@ -163,6 +165,25 @@ async def interactions(pg, R):
     await pg.wait_for_timeout(200)
 
 
+async def save_retry(pg, port, pid, R):
+    """A change saved while the server can't be reached must not be lost (it used to be dropped on the first failure)."""
+    tid = await pg.evaluate("(LIB.find(t=>!STATE.mylist.includes(t.id))||{}).id")
+    if not tid:
+        R["save_retry_ok"].append(None); return
+    async def fail(route): await route.abort()
+    await pg.route("**/api/state?*", fail)
+    await pg.evaluate("id=>toggleList(LIB.find(t=>t.id===id))", tid)
+    await pg.wait_for_timeout(2500)          # first flush (1.5 s) fails
+    await pg.unroute("**/api/state?*", fail)
+    ok = 0.0
+    for _ in range(20):                      # retried after 3 s
+        await pg.wait_for_timeout(500)
+        st = http(port, "GET", "/api/state?p=" + pid) or {}
+        if tid in (st.get("mylist") or []):
+            ok = 1.0; break
+    R["save_retry_ok"].append(ok)
+
+
 async def run_kind(kind, port):
     from playwright.async_api import async_playwright
     pid = profile(port)
@@ -170,7 +191,7 @@ async def run_kind(kind, port):
     base = "http://127.0.0.1:%d" % port
     R = {k: [] for k in ("home_cold_row", "home_cold_img", "home_cold_n", "home_cold_kb", "home_warm_row", "home_warm_img",
                          "home_warm_n", "home_warm_kb", "title_open", "tap_list", "tap_close", "nav_page", "back_home",
-                         "back_scroll_ok", "play_direct", "play_convert")}
+                         "back_scroll_ok", "save_retry_ok", "play_direct", "play_convert")}
     async with async_playwright() as p:
         b = await p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
         for i in range(RUNS):
@@ -189,6 +210,7 @@ async def run_kind(kind, port):
             R["title_open"].append(await tap(pg, "[...document.querySelectorAll('.track .card:not(.sk)')].find(e=>{const r=e.getBoundingClientRect();return r.width&&r.top>=0&&r.top<innerHeight-60&&r.left>=0&&r.left<innerWidth-60}).click()",
                                              "document.querySelector('#modalWrap.open .md-title')"))
             await interactions(pg, R)
+            await save_retry(pg, port, pid, R)
             # playback straight from the watch route (what the Play button opens)
             for key, tid in (("play_direct", direct), ("play_convert", conv)):
                 await pg.goto(base + "/#/")

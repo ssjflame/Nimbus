@@ -162,9 +162,28 @@ function flushState(beacon) {
   if (!PROFILE || !Object.keys(pending).length) return;
   const body = JSON.stringify(pending);
   const url = "/api/state?p=" + encodeURIComponent(PROFILE.id);
-  pending = {};
-  if (beacon && navigator.sendBeacon) navigator.sendBeacon(url, new Blob([body], { type: "application/json" }));
-  else fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true }).catch(() => {});
+  if (beacon && navigator.sendBeacon) { pending = {}; navigator.sendBeacon(url, new Blob([body], { type: "application/json" })); return; }
+  const sent = pending; pending = {};
+  fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: body.length < 60000 })
+    .then((r) => {
+      if (r.ok) { if (stateFails >= 3) toast("Saved ✓"); stateFails = 0; return; }
+      if (r.status === 400 || r.status === 413) { stateFails = 0; return; }   // the server refused this body: don't loop on it
+      throw new Error("HTTP " + r.status);
+    })
+    .catch(() => requeueState(sent));
+}
+/* A save that didn't reach the server (Wi-Fi blip, server restarting) is put back and sent again, newer changes winning,
+   with backoff: 3 s, 6 s, 12 s … up to 60 s. The screen already shows the change (optimistic); after a few misses a quiet
+   notice says it'll keep trying, and "Saved ✓" once it lands. */
+let stateFails = 0;
+function requeueState(sent) {
+  if (sent.progress) pending.progress = { ...sent.progress, ...(pending.progress || {}) };
+  for (const k of ["mylist", "likes", "plays"]) if (k in sent && !(k in pending)) pending[k] = sent[k];
+  if (sent.prefs) pending.prefs = { ...sent.prefs, ...(pending.prefs || {}) };
+  stateFails++;
+  if (stateFails === 3) toast("Can't reach the server — your changes are kept and will save when it's back");
+  clearTimeout(pendingTimer);
+  pendingTimer = setTimeout(flushState, Math.min(60000, 3000 * 2 ** (stateFails - 1)));
 }
 addEventListener("pagehide", () => { if (P.video) saveProgress(); flushState(true); });
 document.addEventListener("visibilitychange", () => { if (document.hidden) { if (P.video) saveProgress(); flushState(true); } });
