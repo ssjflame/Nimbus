@@ -110,6 +110,15 @@ pub fn tags(name: &str) -> Value {
     Value::Object(m)
 }
 
+/// Every label per filter key, in the table's order (the filter menus; used by the series planner's options).
+pub fn labels() -> Value {
+    let mut m = Map::new();
+    for (key, rules) in table() {
+        m.insert((*key).to_string(), json!(rules.iter().map(|(l, _)| *l).collect::<Vec<_>>()));
+    }
+    Value::Object(m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -815,6 +815,104 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
     })
 }
 
+// ------------------------------------------------------------------ qBittorrent for "Complete this series" (sercomp.rs)
+fn verr_text(e: VErr) -> String {
+    match e {
+        VErr::Value(m) | VErr::Qbt(m) => m,
+    }
+}
+
+impl Qbt {
+    /// POST multipart/form-data (torrents/add with .torrent files).
+    fn call_multipart(&mut self, path: &str, fields: &[(&str, String)], files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, VErr> {
+        let boundary = format!("----nimbus{}", crate::util::token_urlsafe(12).replace(['-', '_'], "x"));
+        let mut body: Vec<u8> = Vec::new();
+        for (k, v) in fields {
+            body.extend_from_slice(format!("--{}\r\nContent-Disposition: form-data; name=\"{}\"\r\n\r\n{}\r\n", boundary, k, v).as_bytes());
+        }
+        for (name, data) in files {
+            let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')).take(80).collect();
+            body.extend_from_slice(format!("--{}\r\nContent-Disposition: form-data; name=\"torrents\"; filename=\"{}.torrent\"\r\nContent-Type: application/x-bittorrent\r\n\r\n", boundary, if safe.is_empty() { "nimbus".to_string() } else { safe }).as_bytes());
+            body.extend_from_slice(data);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(format!("--{}--\r\n", boundary).as_bytes());
+        let url = format!("{}/api/v2/{}", self.base, path);
+        let mut r = self.agent.post(&url).set("Referer", &self.base).set("Origin", &self.base).set("Content-Type", &format!("multipart/form-data; boundary={}", boundary));
+        if !self.cookies.is_empty() {
+            r = r.set("Cookie", &self.cookies.join("; "));
+        }
+        let resp = match r.send_bytes(&body) {
+            Ok(resp) => resp,
+            Err(ureq::Error::Status(_, resp)) => resp,
+            Err(_) => return qerr("Couldn't reach qBittorrent. Is it open, with Web UI switched on?"),
+        };
+        match resp.status() {
+            200..=299 => {}
+            401 | 403 => return qerr("qBittorrent refused the sign-in. Check the user name and password."),
+            415 => return qerr("qBittorrent couldn't read one of the torrent files."),
+            code => return Err(VErr::Qbt(format!("qBittorrent answered HTTP {}.", code))),
+        }
+        let mut out = Vec::new();
+        let _ = resp.into_reader().take(64 * 1024).read_to_end(&mut out);
+        Ok(out)
+    }
+}
+
+/// Is qBittorrent's Web UI set up in Settings → Downloads (so downloads can be added silently)?
+pub fn qbt_ready(app: &App) -> bool {
+    truthy(qbt_cfg(app).get("url"))
+}
+
+/// Names of the torrents already in qBittorrent (lower-case), to skip releases that are already downloading.
+pub fn qbt_names(app: &App) -> Result<Vec<String>, String> {
+    let q = qbt_cfg(app);
+    if !truthy(q.get("url")) {
+        return Ok(vec![]);
+    }
+    let body = Qbt::open(&q).and_then(|mut s| s.call("torrents/info", None)).map_err(verr_text)?;
+    let v: Value = serde_json::from_slice(&body).map_err(|_| "qBittorrent sent an answer Nimbus didn't understand.".to_string())?;
+    Ok(v.as_array().map(|a| a.iter().filter_map(|t| t.get("name").and_then(|n| n.as_str())).map(|n| n.to_lowercase()).collect()).unwrap_or_default())
+}
+
+/// Add downloads through qBittorrent's Web UI: magnets in one call, .torrent files in another.
+/// `category` / `savepath` are optional (empty = qBittorrent's defaults).
+pub fn qbt_add(app: &App, magnets: &[String], torrents: &[(String, Vec<u8>)], category: &str, savepath: &str) -> Result<(), String> {
+    let q = qbt_cfg(app);
+    if !truthy(q.get("url")) {
+        return Err("Add qBittorrent's Web UI address in Settings first.".into());
+    }
+    let mut s = Qbt::open(&q).map_err(verr_text)?;
+    let mut extra: Vec<(&str, String)> = Vec::new();
+    if !category.is_empty() {
+        extra.push(("category", category.to_string()));
+    }
+    if !savepath.is_empty() {
+        extra.push(("savepath", savepath.to_string()));
+    }
+    if !magnets.is_empty() {
+        let mut f = vec![("urls", magnets.join("\n"))];
+        f.extend(extra.iter().cloned());
+        let ans = s.call("torrents/add", Some(f.as_slice())).map_err(verr_text)?;
+        if String::from_utf8_lossy(&ans).trim().eq_ignore_ascii_case("fails.") {
+            return Err("qBittorrent didn't accept the magnet links.".into());
+        }
+    }
+    if !torrents.is_empty() {
+        let ans = s.call_multipart("torrents/add", &extra, torrents).map_err(verr_text)?;
+        if String::from_utf8_lossy(&ans).trim().eq_ignore_ascii_case("fails.") {
+            return Err("qBittorrent didn't accept the torrent files.".into());
+        }
+    }
+    Ok(())
+}
+
+/// The category / save path for downloads Nimbus adds (Settings → Downloads → qBittorrent), if any.
+pub fn qbt_target(app: &App) -> (String, String) {
+    let q = qbt_cfg(app);
+    (sget(&q, "category").to_string(), sget(&q, "savepath").to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
