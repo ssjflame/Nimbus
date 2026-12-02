@@ -186,7 +186,12 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
     }
 
     suspend fun catalogRows(page: String): List<Row> = rows(get("/api/catalog/rows?page=${enc(page)}"))
-    suspend fun library(): List<Title> = get("/api/library")["titles"].arr().mapNotNull { it.obj()?.let(Title::from) }
+    suspend fun library(): List<Title> = libraryFrom(get("/api/library"))
+    /** The same two answers as raw JSON (Home keeps them on disk to draw at once next launch: HomeCache). */
+    suspend fun catalogRowsJson(page: String): JsonObject = get("/api/catalog/rows?page=${enc(page)}")
+    suspend fun libraryJson(): JsonObject = get("/api/library")
+    fun rowsFrom(o: JsonObject): List<Row> = rows(o)
+    fun libraryFrom(o: JsonObject): List<Title> = o["titles"].arr().mapNotNull { it.obj()?.let(Title::from) }
     suspend fun search(q: String): List<Title> = get("/api/catalog/search?q=${enc(q)}")["results"].arr().mapNotNull { it.obj()?.let(Title::from) }
     /** People who match a search (only asked for when the People tab is open). */
     suspend fun searchPeople(q: String): List<Person> = get("/api/catalog/search?q=${enc(q)}&people=1")["people"].arr().mapNotNull {
