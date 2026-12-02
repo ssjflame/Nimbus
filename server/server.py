@@ -701,6 +701,7 @@ def _ep_title(stem, m, am, number):
     t = re.sub(r"\[[^\]]*\]|\{[^}]*\}", " ", t)
     if " " not in t.strip():
         t = t.replace(".", " ").replace("_", " ")
+    t = re.sub(r"(?i)^(?:[\s._-]*(?:proper|repack|rerip|real|internal)(?=$|[\s._-]))+", "", t)   # "S01E05.PROPER.720p"
     j = EP_JUNK.search(t)
     if j:
         t = t[:j.start()]
@@ -794,7 +795,8 @@ def scan_show(d, files=None, key=None, name=None, pretty=False):
     if name:
         title, year = name, None
     else:
-        title, year = pretty_name(d.name, "show") if pretty else split_title_year(d.name)
+        sp = SEASON_ONLY.search(d.name)   # a season pack dropped in as the show folder: "Breaking.Bad.S02.1080p.BluRay-GRP"
+        title, year = pretty_name(d.name, "show") if pretty or (sp and sp.start() > 0) else split_title_year(d.name)
     return {
         "id": tkey,
         "type": "show",

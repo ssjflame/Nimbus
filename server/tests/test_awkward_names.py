@@ -4,6 +4,8 @@ Regressions found by the bug hunt of 2 Dec:
   - Plex / Jellyfin folder names ("Dune (2021) {tmdb-438631}", "[imdbid-tt..]", "{edition-..}") showed the tags in the title
   - release-name folders/files with words after the year ("Old.Movie.1999.DVDRip") lost the year and kept the junk
   - double-episode files ("S01E16-E17") only counted as E16, so E17 showed as missing
+  - a season pack used as the show folder ("Breaking.Bad.S02.1080p.BluRay.x264-ROVERS") was the show's title
+  - "S01E05.PROPER.720p" got the episode title "PROPER"
   - Windows-1252 .srt files came out with U+FFFD instead of accents
   - no thumbnail for a .ts file, or for a file whose subtitle track runs past the end of the video (needs ffmpeg)
 Run with python3.9. Port: QA_PORT (default 8391)."""
@@ -62,6 +64,8 @@ video("shows/Friends/Season 1/Friends - S01E16-E17 - The One With Two Parts.mkv"
 video("shows/Friends/Season 1/Friends.S01E18.mkv")
 video("shows/Friends/Season 1/Friends.S01E19E20.mkv")
 video("shows/Friends/Season 1/Friends.S01E21.720p.mkv")          # "720" is a resolution, not an episode range
+video("shows/Friends/Season 1/Friends.S01E22.PROPER.720p.mkv")
+video("shows/Breaking.Bad.S02.1080p.BluRay.x264-ROVERS/Breaking.Bad.S02E01.1080p.BluRay.x264-ROVERS.mkv")
 
 json.dump({"library": lib}, open(data + "/config.json", "w"))
 log = open(tmp + "/server.log", "w")
@@ -121,6 +125,11 @@ try:
     check("double episode S01E19E20 ends at 20", (eps.get("S01E19") or {}).get("episodeEnd") == 20, eps.get("S01E19"))
     check("single episodes carry no episodeEnd", "episodeEnd" not in (eps.get("S01E18") or {}) and
           "episodeEnd" not in (eps.get("S01E21") or {}), [eps.get("S01E18"), eps.get("S01E21")])
+
+    check("PROPER is not an episode title", (eps.get("S01E22") or {}).get("title") == "Episode 22", eps.get("S01E22"))
+    bb = titles.get("shows/Breaking.Bad.S02.1080p.BluRay.x264-ROVERS") or {}
+    check("season-pack folder: show title is just the name", bb.get("title") == "Breaking Bad", bb.get("title"))
+    check("season-pack folder: episodes are season 2", [e["key"] for e in bb.get("episodes", [])] == ["S02E01"], bb.get("episodes"))
 
     ts = titles.get("movies/Some Movie (2015).ts") or {}
     subs = ts.get("subtitles") or []

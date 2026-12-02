@@ -344,6 +344,7 @@ pub fn episode_title(stem: &str, after_ep: Option<usize>, after_anime: Option<us
     if !t.trim().contains(' ') {
         t = t.replace(['.', '_'], " ");
     }
+    t = sub(re!(r"(?i)^(?:[\s._-]*(?:proper|repack|rerip|real|internal)(?=$|[\s._-]))+"), &t, "");   // "S01E05.PROPER.720p"
     let j = re!(r"(?i)(?:^|[\s._\-\[(])(?:2160p|1080[pi]|720p|576p|480p|4k|uhd|x\.?26[45]|h\.?26[45]|hevc|avc|web-?dl|web-?rip|webrip|blu-?ray|bdrip|brrip|hdtv|remux|10-?bit|hdr10\+?|dovi|aac\d?|e?ac-?3|ddp?\d|dts|truehd|atmos)(?=$|[\s._\-\])])");
     if let Some((s, _)) = find(j, &t) {
         t.truncate(s);
@@ -1234,9 +1235,11 @@ impl<'a> Scan<'a> {
             }
         }
         sort_episodes(&mut episodes);
+        // a season pack dropped in as the show folder ("Breaking.Bad.S02.1080p.BluRay-GRP") reads like the extra folders
+        let season_pack = matches!(find(season_only(), &dname), Some((s, _)) if s > 0);
         let (title, year) = match name {
             Some(n) => (n, None),
-            None if pretty => pretty_name(&dname, true),
+            None if pretty || season_pack => pretty_name(&dname, true),
             None => split_title_year(&dname),
         };
         let art = |me: &mut Self, stems: &[&str]| -> Value {
