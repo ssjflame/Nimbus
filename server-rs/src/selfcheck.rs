@@ -59,7 +59,7 @@ pub fn report(version: i64, ffmpeg: bool, ffprobe: bool, data_dir: &str) -> Valu
         problems.push("ffmpeg isn't installed: no quality conversion, thumbnails or black-bar scan.");
     }
     json!({
-        "build": concat!("rust-", env!("CARGO_PKG_VERSION")), "stale": false,
+        "build": env!("NIMBUS_BUILD_ID"), "stale": false,
         "python": {"version": env!("CARGO_PKG_VERSION"), "executable": exe, "implementation": "Rust"},
         "os": os_info(),
         // the Rust server's TLS is rustls: TLS 1.2 minimum and 1.3 always available, no LibreSSL quirks

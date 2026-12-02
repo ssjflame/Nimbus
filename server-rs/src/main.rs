@@ -114,7 +114,7 @@ fn write_run_file(data: &Path, port: u16) {
     let f = data.join("run.json");
     let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let v = json!({"pid": std::process::id(), "port": port, "version": APP_VERSION, "started": started,
-                   "build": concat!("rust-", env!("CARGO_PKG_VERSION")), "core": "rust"});
+                   "build": env!("NIMBUS_BUILD_ID"), "core": "rust"});
     if util::write_json(&f, &v).is_ok() {
         *RUN_FILE.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
     }
@@ -240,7 +240,7 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
             let img_proxy = cfg.get("img_cache") != Some(&Value::Bool(false)) && !req.has_header("tailscale-funnel-request");
             let mut out = json!({"online": netmon::online(), "tmdb": !key.is_empty(), "ffmpeg": app.lib.has_ffmpeg(), "fanart": fanart, "version": APP_VERSION,
                                  "imgProxy": img_proxy, "server": "rust", "release": release_name(&app.static_dir),
-                                 "build": concat!("rust-", env!("CARGO_PKG_VERSION"))});
+                                 "build": env!("NIMBUS_BUILD_ID")});
             if can_manage {
                 out["dataDir"] = json!(app.data.to_string_lossy());
                 out["configPath"] = json!(app.config.to_string_lossy());
@@ -996,6 +996,11 @@ fn send_stream(status: u16, headers: Vec<(String, String)>, reader: Box<dyn std:
 }
 
 fn main() {
+    // the Mac app asks the bundled binary for its build id to spot an older core still running after an update
+    if std::env::args().any(|a| a == "--build-id") {
+        println!("{}", env!("NIMBUS_BUILD_ID"));
+        return;
+    }
     // allocator settings must be in place before tokio starts its threads (memtune.rs)
     memtune::init();
     quietio::init(); // a log file on a full disk must not stop the server (prints would panic)
