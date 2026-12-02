@@ -1706,21 +1706,38 @@ struct LibKey {
     can_delete: bool,
 }
 
-fn lib_cache() -> &'static Mutex<Vec<(LibKey, Arc<Vec<u8>>)>> {
-    static C: OnceLock<Mutex<Vec<(LibKey, Arc<Vec<u8>>)>>> = OnceLock::new();
+type LibCache = Mutex<Vec<(LibKey, f64, Arc<Vec<u8>>)>>;
+
+fn lib_cache() -> &'static LibCache {
+    static C: OnceLock<LibCache> = OnceLock::new();
     C.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+/// While a big library's ratings / tags are being looked up, the meta layer changes many times a second, and an exact
+/// key would rebuild (copy, layer and serialise every title) on every request: a 10,000-title library spent ~0.65 s
+/// per answer doing that. An answer for the same scan and the same rights made under a second ago is reused even if
+/// the meta moved since - a newly cached rating shows a moment later, never a changed file list.
+const META_GRACE: f64 = 1.0;
+
 fn lib_cache_get(k: &LibKey) -> Option<Arc<Vec<u8>>> {
-    lib_cache().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(kk, _)| kk == k).map(|(_, b)| b.clone())
+    let c = lib_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, _, b)) = c.iter().find(|(kk, _, _)| kk == k) {
+        return Some(b.clone());
+    }
+    let t = now();
+    c.iter()
+        .filter(|(kk, at, _)| kk.stamp == k.stamp && kk.can_manage == k.can_manage && kk.can_admin == k.can_admin && kk.can_delete == k.can_delete && t - at < META_GRACE)
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(_, _, b)| b.clone())
 }
 
 fn lib_cache_put(k: LibKey, b: Vec<u8>) {
     let mut c = lib_cache().lock().unwrap_or_else(|e| e.into_inner());
-    // only answers for the current scan / meta are worth keeping; at most one per kind of caller
-    c.retain(|(kk, _)| kk.stamp == k.stamp && kk.meta == k.meta && kk.slot == k.slot && kk != &k);
+    // only answers for the current scan are worth keeping (recent ones of another meta serve the grace above)
+    let t = now();
+    c.retain(|(kk, at, _)| kk.stamp == k.stamp && kk != &k && (kk.meta == k.meta && kk.slot == k.slot || t - at < META_GRACE));
     c.truncate(7);
-    c.push((k, Arc::new(b)));
+    c.push((k, t, Arc::new(b)));
 }
 
 /// /api/library/sizes answer and when it was made (generation, time, bytes); see the endpoint.
