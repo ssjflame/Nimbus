@@ -5,7 +5,7 @@ name: Build Nimbus desktop (Windows + Linux)
 on:
   push:
     branches: [main]
-    paths: ["desktop/**", "server-rs/**", ".github/workflows/build-desktop.yml"]
+    paths: ["desktop/**", "server-rs/**", "tools/ffmpeg.lock", "tools/fetch-ffmpeg.sh", ".github/workflows/build-desktop.yml"]
   workflow_dispatch:
     inputs:
       release_tag:
@@ -85,6 +85,22 @@ jobs:
           sleep 2
           DISPLAY=:98 python3 desktop/src-tauri/tests/mpv_script_test.py "$GITHUB_WORKSPACE/shots"
 
+      # ffmpeg + ffprobe inside the app (bin/ffmpeg): conversion, thumbnails and intro detection with nothing
+      # installed. Pinned static build from the toolchain release, checked against tools/ffmpeg.lock.
+      - name: Bundle ffmpeg
+        id: ffmpeg
+        continue-on-error: ${{ inputs.release_tag == '' }}
+        run: |
+          set -e
+          FF=desktop/src-tauri/bin/ffmpeg
+          tools/fetch-ffmpeg.sh linux64 "$FF"
+          T=$(mktemp -d)
+          "$FF/ffmpeg" -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=24 -t 4 -c:v libx264 -pix_fmt yuv420p "$T/in.mp4"
+          "$FF/ffprobe" -hide_banner -loglevel error -show_entries stream=codec_name -of csv=p=0 "$T/in.mp4"
+          "$FF/ffmpeg" -hide_banner -loglevel error -i "$T/in.mp4" -c:v libx264 -preset veryfast -f hls -hls_time 2 "$T/o.m3u8"
+          ls "$T"/*.ts | wc -l
+          du -sh "$FF"
+
       - name: Build the app (.deb + AppImage)
         working-directory: desktop/src-tauri
         run: |
@@ -116,6 +132,20 @@ jobs:
               sleep 1
             done
             cat "$D/desktop-state.json" || true; echo
+            if [ "${{ steps.ffmpeg.outcome }}" = success ]; then
+              # the server must be using the ffmpeg shipped in the app, not the runner's
+              curl -sf "http://127.0.0.1:$PORT/api/selfcheck" > "$D/selfcheck.json" || true
+              python3 - "$D/selfcheck.json" "$1" <<'PY' || return 1
+          import json, sys
+          try:
+              fi = json.load(open(sys.argv[1])).get("ffmpegInfo") or {}
+          except Exception:
+              print("::warning::%s: no selfcheck answer" % sys.argv[2]); sys.exit(0)
+          print("%s: ffmpeg %s" % (sys.argv[2], fi))
+          if not fi.get("bundled"):
+              print("::error::%s: the server isn't using the ffmpeg shipped with the app" % sys.argv[2]); sys.exit(1)
+          PY
+            fi
             cat "$D/status.json" || { echo "::error::$1: the app's server did not answer"; cat "$D/logs/desktop.log" "$D/logs/server.out.log" "$D/app.out" 2>/dev/null | tail -60; kill $APP 2>/dev/null; return 1; }
             kill -0 $APP || { echo "::error::$1: the app is not running"; tail -40 "$D/app.out"; return 1; }
             sleep 12
@@ -238,6 +268,21 @@ jobs:
           cat mpv-check.log
           if grep -iE "nimbus.*(error|traceback)|option.*not found|error parsing" mpv-check.log; then echo "::error::mpv complained about the Nimbus player config"; exit 1; fi
 
+      - name: Bundle ffmpeg
+        id: ffmpeg
+        shell: bash
+        continue-on-error: ${{ inputs.release_tag == '' }}
+        run: |
+          set -e
+          FF=desktop/src-tauri/bin/ffmpeg
+          tools/fetch-ffmpeg.sh win64 "$FF"
+          T=$(mktemp -d)
+          "$FF/ffmpeg.exe" -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=24 -t 4 -c:v libx264 -pix_fmt yuv420p "$T/in.mp4"
+          "$FF/ffprobe.exe" -hide_banner -loglevel error -show_entries stream=codec_name -of csv=p=0 "$T/in.mp4"
+          "$FF/ffmpeg.exe" -hide_banner -loglevel error -i "$T/in.mp4" -c:v libx264 -preset veryfast -f hls -hls_time 2 "$T/o.m3u8"
+          ls "$T"/*.ts | wc -l
+          du -sh "$FF"
+
       - name: Tauri CLI
         shell: bash
         run: |
@@ -263,6 +308,8 @@ jobs:
           Copy-Item -Recurse server "$p\server"
           Copy-Item -Recurse desktop\src-tauri\bin "$p\bin"
           Remove-Item "$p\bin\.gitkeep" -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$p\licenses" | Out-Null
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, PRIVACY.md "$p\licenses\"
           "Nimbus (portable). Run Nimbus.exe. Needs the Microsoft Edge WebView2 runtime (part of Windows 11; on Windows 10 use Nimbus-windows-setup.exe, which installs it)." | Set-Content "$p\README.txt"
           Compress-Archive -Path $p -DestinationPath out\Nimbus-windows-portable.zip -Force
           Get-ChildItem out
@@ -289,6 +336,13 @@ jobs:
           if ($port) {
             $r = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/api/status" -TimeoutSec 15
             Write-Host "server answered: $($r.Content)"
+            if ("${{ steps.ffmpeg.outcome }}" -eq "success") {
+              try {
+                $sc = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/api/selfcheck" -TimeoutSec 15).Content | ConvertFrom-Json
+                Write-Host "ffmpeg: $($sc.ffmpegInfo | ConvertTo-Json -Compress)"
+                if (-not $sc.ffmpegInfo.bundled) { Write-Host "::error::the server isn't using the ffmpeg shipped with the app"; Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; exit 1 }
+              } catch { Write-Host "::warning::no selfcheck answer: $_" }
+            }
           } elseif ("${{ steps.server.outcome }}" -eq "success") {
             Write-Host "::error::the bundled server did not start"
             if (Test-Path "$d\logs\server.out.log") { Get-Content "$d\logs\server.out.log" -Tail 40 }
