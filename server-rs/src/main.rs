@@ -445,16 +445,53 @@ impl futures_core::Stream for ChunkRx {
     }
 }
 
+/// Read buffers for file pieces, used again instead of allocated per piece. A fresh 512 KB allocation is mapped and
+/// zero-filled by the system every time on macOS (and above glibc's threshold on Linux), so every piece also cost page
+/// faults: streaming a whole file ran at about a third of Python's sendfile on macOS. A piece's buffer goes back here
+/// when the connection has written it; at most POOL_MAX are kept.
+const CHUNK: usize = 512 * 1024;
+const POOL_MAX: usize = 32;
+
+fn buf_pool() -> &'static std::sync::Mutex<Vec<Vec<u8>>> {
+    static P: std::sync::OnceLock<std::sync::Mutex<Vec<Vec<u8>>>> = std::sync::OnceLock::new();
+    P.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+fn take_buf() -> Vec<u8> {
+    buf_pool().lock().unwrap_or_else(|e| e.into_inner()).pop().unwrap_or_else(|| vec![0u8; CHUNK])
+}
+
+/// One piece of a file: the bytes sent are `buf[..len]`; dropping it returns `buf` to the pool.
+struct Piece {
+    buf: Vec<u8>,
+    len: usize,
+}
+
+impl AsRef<[u8]> for Piece {
+    fn as_ref(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+}
+
+impl Drop for Piece {
+    fn drop(&mut self) {
+        let buf = std::mem::take(&mut self.buf);
+        if buf.len() == CHUNK {
+            let mut p = buf_pool().lock().unwrap_or_else(|e| e.into_inner());
+            if p.len() < POOL_MAX {
+                p.push(buf);
+            }
+        }
+    }
+}
+
 /// A whole file (or a big range of it) as a body. One plain thread reads it ahead in 512 KB pieces into a short queue
-/// while the connection sends the pieces before it, so the disk and the network work at the same time; each piece
-/// is read straight into the buffer that is sent (no copy through tokio's file shim, no blocking-pool hop per read).
-/// A client that is slower than the disk fills the queue and the thread waits; one that hangs up closes the queue
-/// and the thread stops at its next piece.
+/// while the connection sends the pieces before it, so the disk and the network work at the same time; each piece is
+/// read straight into a pooled buffer that is sent as it is (no copy, no fresh allocation per piece). A client that is
+/// slower than the disk fills the queue and the thread waits; one that hangs up closes the queue and the thread stops
+/// at its next piece.
 fn file_chunks(file: std::fs::File, start: u64, length: u64) -> AxBody {
-    // under memtune's 1 MB mmap threshold, so each piece comes from (and goes back to) the heap instead of costing an
-    // mmap, a page fault per 4 KB and a munmap; 8 in flight keep 4 MB read ahead of the socket
-    const CHUNK: u64 = 512 * 1024;
-    const FIRST: u64 = 128 * 1024; // a smaller first piece gets the first bytes to a player sooner
+    const FIRST: usize = 128 * 1024; // a smaller first piece gets the first bytes to a player sooner
     let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<axum::body::Bytes>>(8);
     let spawned = std::thread::Builder::new().name("nimbus-file".into()).stack_size(256 * 1024).spawn(move || {
         use std::io::{Read, Seek};
@@ -468,24 +505,33 @@ fn file_chunks(file: std::fs::File, start: u64, length: u64) -> AxBody {
         let mut left = length;
         let mut want = FIRST;
         while left > 0 {
-            let n = std::cmp::min(left, want);
+            let n = std::cmp::min(left, want as u64) as usize;
             want = CHUNK;
-            let mut buf = Vec::with_capacity(n as usize);
-            match (&mut f).take(n).read_to_end(&mut buf) {
-                Ok(0) => {
-                    let _ = tx.blocking_send(Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "file got shorter")));
-                    return;
-                }
-                Ok(got) => {
-                    left -= got as u64;
-                    if tx.blocking_send(Ok(axum::body::Bytes::from(buf))).is_err() {
-                        return; // the client went away
+            let mut buf = take_buf();
+            let mut got = 0;
+            let mut failed = None;
+            while got < n {
+                match f.read(&mut buf[got..n]) {
+                    Ok(0) => break,
+                    Ok(k) => got += k,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(e) => {
+                        failed = Some(e);
+                        break;
                     }
                 }
-                Err(e) => {
-                    let _ = tx.blocking_send(Err(e));
-                    return;
-                }
+            }
+            if let Some(e) = failed {
+                let _ = tx.blocking_send(Err(e));
+                return;
+            }
+            if got == 0 {
+                let _ = tx.blocking_send(Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "file got shorter")));
+                return;
+            }
+            left -= got as u64;
+            if tx.blocking_send(Ok(axum::body::Bytes::from_owner(Piece { buf, len: got }))).is_err() {
+                return; // the client went away
             }
         }
     });
