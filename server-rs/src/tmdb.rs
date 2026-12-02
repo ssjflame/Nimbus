@@ -143,6 +143,11 @@ pub fn foreground() -> Foreground {
     Foreground(())
 }
 
+/// True when no page answer is being built and none finished in the last `ms` milliseconds.
+pub fn quiet_for(ms: u64) -> bool {
+    FG.load(Ordering::SeqCst) == 0 && now_ms().saturating_sub(FG_LAST.load(Ordering::SeqCst)) >= ms
+}
+
 /// Wait (at most BG_MAX_WAIT) until no foreground work is running or was running in the last QUIET_MS.
 pub fn wait_quiet() {
     let start = std::time::Instant::now();

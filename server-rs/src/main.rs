@@ -50,6 +50,7 @@ mod titles;
 mod transcode;
 mod unported;
 mod util;
+mod warm;
 mod vpnguard;
 mod webcache;
 
@@ -701,6 +702,7 @@ async fn async_main() {
         }
     }
     netmon::start();
+    warm::start(app.clone());
     println!("{} (Rust port, experimental) on http://{}:{}", BRAND, host, port);
     println!("  data:    {}", data.display());
     println!("  library: {}", lib.display());
