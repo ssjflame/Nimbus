@@ -58,12 +58,24 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /** The path this profile would play for a title: the film itself, or the next episode of a show. */
-internal fun playableOf(app: NimbusApp, t: Title): String? = if (t.isShow) nextEpisode(app, t)?.videoPath else t.videoPath
+internal fun playableOf(app: NimbusApp, t: Title): String? = if (t.isShow) nextEpisode(app, t)?.videoPath else currentPart(app, t)
+
+/** A split film resumes in the part you were watching (or the next one when that one is finished). */
+internal fun currentPart(app: NimbusApp, t: Title): String? {
+    val sync = app.sync
+    if (t.parts.size < 2 || sync == null) return t.videoPath
+    for (k in t.parts.indices.reversed()) {
+        val o = sync.get("progress/${t.parts[k]}").obj() ?: continue
+        val pos = o["t"].dbl() ?: 0.0; val d = o["d"].dbl() ?: 0.0
+        if (d <= 0) continue
+        return if (pos / d < 0.95 && o["done"]?.toString() != "true") t.parts[k] else t.parts[minOf(k + 1, t.parts.size - 1)]
+    }
+    return t.videoPath
+}
 
 internal fun playTitle(ctx: android.content.Context, app: NimbusApp, t: Title, path: String? = playableOf(app, t)) {
     if (path == null) return
-    val after = t.episodes.mapNotNull { it.videoPath }.let { all -> val i = all.indexOf(path); if (i >= 0) all.drop(i + 1) else emptyList() }
-    ctx.startActivity(PlayerActivity.intent(ctx, path, t.id, after))
+    ctx.startActivity(PlayerActivity.intent(ctx, path, t.id, t.queueAfter(path)))
 }
 
 /** How many tiles sit side by side in grids: the user's choice, else 3 on phones, 4 unfolded, 6 on big screens. */
@@ -323,7 +335,7 @@ fun HomeSkeleton(layout: Layout) {
 }
 
 @Composable
-fun SearchScreen(layout: Layout, open: (Title) -> Unit, st: SearchState = remember { SearchState() }) {
+fun SearchScreen(layout: Layout, open: (Title) -> Unit, st: SearchState = remember { SearchState() }, library: () -> List<Title> = { emptyList() }) {
     val app = app()
     // kept in BrowseData (outside this page), so the query, results and scroll survive fold / unfold, rotation and tab changes
     var q by st::q
@@ -339,8 +351,12 @@ fun SearchScreen(layout: Layout, open: (Title) -> Unit, st: SearchState = rememb
         if (q.trim().length < 2) { results = emptyList(); people = emptyList(); st.loaded = q; return@LaunchedEffect }
         delay(350); busy = true
         try {
-            val o = app.api?.get("/api/catalog/search?q=${enc(q.trim())}&people=1")
-            results = o?.get("results").arr().mapNotNull { it.obj()?.let(Title::from) }
+            // your own titles first, matched ignoring accents and punctuation (files TMDB doesn't know are found too)
+            val needle = foldText(q)
+            val mine = if (needle.isEmpty()) emptyList() else library().filter { foldText(it.title).contains(needle) }.take(30)
+            val o = try { app.api?.get("/api/catalog/search?q=${enc(q.trim())}&people=1") } catch (e: Exception) { if (mine.isEmpty()) throw e else null }
+            val remote = o?.get("results").arr().mapNotNull { it.obj()?.let(Title::from) }
+            results = mine + remote.filter { r -> mine.none { m -> m.id == r.id || (r.tmdbId != null && m.tmdbId == r.tmdbId && m.type == r.type) } }
             people = o?.get("people").arr().mapNotNull { it.obj() }
             st.loaded = q
         } catch (e: Exception) { results = emptyList(); people = emptyList() }
