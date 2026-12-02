@@ -9,6 +9,8 @@ env:    NIMBUS_SERVER_BIN  Rust binary (default server-rs/target/release/nimbus-
 
 What it measures (all wall-clock, from the browser's point of view):
   home_cold_*     first visit: time to the first real row card / first card picture, requests and KB sent over the wire
+  home_*_seen     time until real content (the hero's title or a row card) is actually visible, not behind the start splash
+  home_*_blank    time an empty page / skeleton was on screen (no splash, no opening animation, no real card)
   home_warm_*     a second visit in the same browser (HTTP cache + anything the app kept)
   title_open      click a card -> the title window shows its title
   play_direct     press play on an H.264 MP4 -> the <video> clock is moving
@@ -84,8 +86,12 @@ def title_id(port, name):
 
 
 INIT = """try{localStorage.setItem('ember.profile',JSON.stringify('%s'));sessionStorage.setItem('ember.intro','1')}catch(e){}"""
-PROBE = """({row:document.querySelectorAll('.track .card:not(.sk)').length,
- img:document.querySelectorAll('.track .card .art-img.in, .track .card img.in').length})"""
+PROBE = """(() => { const sp = document.getElementById('bootSplash'), up = !!(sp && !sp.classList.contains('lift'));
+ const seen = !up && [...document.querySelectorAll('.track .card:not(.sk), .hero-title')].some((c) => { const r = c.getBoundingClientRect();
+   return r.height > 0 && r.bottom > 0 && r.top < innerHeight && getComputedStyle(c).visibility === 'visible'; });
+ return {row:document.querySelectorAll('.track .card:not(.sk)').length,
+  img:document.querySelectorAll('.track .card .art-img.in, .track .card img.in').length,
+  seen, splash: up, intro: !!document.getElementById('intro')}; })()"""
 
 
 async def watch_net(ctx, pg):
@@ -104,15 +110,22 @@ async def home_load(pg, base, st, reload=False):
         await pg.reload()
     else:
         await pg.goto(base + "/#/")
+    blank = 0.0; last = 0.0
     for _ in range(300):
-        s = await pg.evaluate(PROBE)
+        try: s = await pg.evaluate(PROBE)
+        except Exception: s = {"row": 0, "img": 0, "seen": False, "splash": False, "intro": False}   # mid-navigation
         now = time.perf_counter() - t0
+        # "blank": neither the start splash, the opening animation nor a real card is on screen (an empty layout / skeleton)
+        if "seen" not in marks and not (s["seen"] or s["splash"] or s["intro"]): blank += now - last
+        last = now
         if s["row"] and "row" not in marks: marks["row"] = now
         if s["img"] and "img" not in marks: marks["img"] = now
-        if len(marks) == 2: break
+        if s["seen"] and "seen" not in marks: marks["seen"] = now
+        if len(marks) == 3 or now > 8: break
         await pg.wait_for_timeout(20)
     await pg.wait_for_timeout(800)   # let lazy pictures in view finish so bytes are comparable
-    return {"row": marks.get("row"), "img": marks.get("img"), "n": st["n"], "kb": st["bytes"] / 1024}
+    return {"row": marks.get("row"), "img": marks.get("img"), "seen": marks.get("seen"), "blank": blank,
+            "n": st["n"], "kb": st["bytes"] / 1024}
 
 
 async def video_moving(pg, timeout=60):
@@ -189,7 +202,7 @@ async def run_kind(kind, port):
     pid = profile(port)
     direct = title_id(port, "Direct Play Film"); conv = title_id(port, "Convert Me Film")
     base = "http://127.0.0.1:%d" % port
-    R = {k: [] for k in ("home_cold_row", "home_cold_img", "home_cold_n", "home_cold_kb", "home_warm_row", "home_warm_img",
+    R = {k: [] for k in ("home_cold_seen", "home_cold_blank", "home_warm_seen", "home_warm_blank", "home_cold_row", "home_cold_img", "home_cold_n", "home_cold_kb", "home_warm_row", "home_warm_img",
                          "home_warm_n", "home_warm_kb", "title_open", "tap_list", "tap_close", "nav_page", "back_home",
                          "back_scroll_ok", "save_retry_ok", "play_direct", "play_convert")}
     async with async_playwright() as p:
@@ -204,6 +217,7 @@ async def run_kind(kind, port):
             w = await home_load(pg, base, st, reload=True)
             for k, v in (("cold", c), ("warm", w)):
                 R["home_%s_row" % k].append(v["row"]); R["home_%s_img" % k].append(v["img"])
+                R["home_%s_seen" % k].append(v["seen"]); R["home_%s_blank" % k].append(v["blank"])
                 R["home_%s_n" % k].append(v["n"]); R["home_%s_kb" % k].append(v["kb"])
             # title window: click the first real card
             await pg.wait_for_timeout(300)

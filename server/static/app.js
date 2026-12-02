@@ -589,9 +589,10 @@ async function intro() {
   document.title = BRAND;
   let seen = false;
   try { seen = sessionStorage.getItem("ember.intro"); sessionStorage.setItem("ember.intro", "1"); } catch {}
-  if (!SHOW_INTRO || seen) { box.remove(); introZoomed(); return; }
+  if (!SHOW_INTRO || seen) { box.remove(); introZoomed(); return; }   // boot.js's splash stays up until boot has drawn the page
   const logo = $("#introLogo");
   logo.innerHTML = wordmarkImg();
+  window.NimbusSplash?.lift(true);   // the opening animation is branded itself: no splash on top of it
   let skipped = false;
   box.onclick = () => { skipped = true; };
   await sleep(1300);
@@ -6560,6 +6561,7 @@ addEventListener("popstate", () => PROFILE && route());
   // already painted, pictures included, when the intro lifts
   if (p) { await INTRO_ZOOM; const drawn = selectProfile(p, true).catch((e) => console.warn(e)); await introDone; await drawn; }
   else { await introDone; showProfileGate(); }
+  window.NimbusSplash?.lift();   // the real page is drawn now (boot.js held the splash until here, 3 s at most)
 })();
 
 

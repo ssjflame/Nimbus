@@ -18,6 +18,22 @@
   <script src="/theme.js"></script>
   <script src="/glass.js"></script>
   <script src="/motion.js"></script>
+  <!-- first paint: the theme's background and a branded splash, before any stylesheet has loaded (no white flash,
+       no empty skeleton of the page). NimbusSplash.lift() fades it once real content is on screen (app.js boot,
+       account.js sign-in screens), at the latest after 3 s. In the Nimbus apps it also tells the window it can show. -->
+  <style id="bootCss">
+    html { background: var(--bg, #0b0d12); color-scheme: dark; }
+    html[data-glass] { background: transparent; }
+    body { margin: 0; }
+    #bootSplash { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center;
+      background: var(--bg, #0b0d12); transition: opacity .24s cubic-bezier(.2,.8,.2,1), visibility 0s linear .24s; }
+    html.booting body > :not(#bootSplash):not(#intro) { visibility: hidden; }
+    #bootSplash img { width: min(46vw, 260px); height: auto; filter: var(--logo-filter, none) drop-shadow(0 10px 40px rgba(var(--accent-rgb, 90,140,255), .3)); }
+    #bootSplash.lift { opacity: 0; visibility: hidden; pointer-events: none; }
+    html.in-mac-app #bootSplash img { display: none; }   /* the Mac app draws its own launch cover (icon) on top */
+    @media (prefers-reduced-motion: reduce) { #bootSplash { transition: none; } }
+  </style>
+  <script src="/boot.js"></script>
   <link rel="stylesheet" href="/icons.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/filters.css">
@@ -53,6 +69,7 @@
   <link rel="stylesheet" href="/setnav.css">
 </head>
 <body>
+  <div id="bootSplash" aria-hidden="true"><img src="/nimbus-wordmark.svg" alt="" draggable="false"></div>
   <!-- opening logo animation -->
   <div id="intro"><div class="intro-logo" id="introLogo"></div></div>
 

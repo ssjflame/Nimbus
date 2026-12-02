@@ -159,6 +159,7 @@
   /* ------------------------------------------------------------ the full-screen flow
      steps: welcome → server (create owner) | connect (code) → signin | invite. Resolves when signed in / set up. */
   function flow(start, opts) {
+    window.NimbusSplash?.lift();   // a welcome / sign-in screen is real content: drop the start splash
     opts = opts || {};
     return new Promise((resolve) => {
       document.getElementById("acct")?.remove();
