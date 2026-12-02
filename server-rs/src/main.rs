@@ -32,6 +32,7 @@ mod migrate;
 mod netmon;
 mod media;
 mod quietio;
+mod reltags;
 mod tmdb;
 mod p2p;
 mod parental;
