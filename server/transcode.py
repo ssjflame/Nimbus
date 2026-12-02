@@ -157,9 +157,12 @@ def _is_hdr(f):
     fp = _ctx.get("ffprobe")
     if fp:
         try:
-            r = subprocess.run([fp, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_transfer",
+            # the stream's tag and the first frame's: FFmpeg 8.1 reports the stream as "unknown" when only the
+            # bitstream (not the container) says PQ, which would skip tone-mapping and wash the picture out
+            r = subprocess.run([fp, "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1",
+                                "-show_entries", "stream=color_transfer:frame=color_transfer",
                                 "-of", "default=nw=1:nk=1", str(f)], capture_output=True, text=True, timeout=120)
-            hdr = r.stdout.strip().lower() in ("smpte2084", "arib-std-b67")
+            hdr = any(t.strip().lower() in ("smpte2084", "arib-std-b67") for t in r.stdout.splitlines())
         except Exception:
             pass
     _hdr_mem[key] = hdr
@@ -400,6 +403,9 @@ class Session(object):
             cmd += ["-preset", "veryfast", "-sc_threshold", "0", "-threads", "0"]
         else:
             cmd += ["-allow_sw", "1", "-realtime", "1"]
+        if _is_hdr(self.f):
+            # the frames are SDR now: say so, or players treat them as PQ/HLG (FFmpeg 8.1 copies the source's tags)
+            cmd += ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"]
         if au:
             cmd += ["-c:a", "aac", "-ac", str(self.ch), "-b:a", "%dk" % self.ab, "-ar", "48000"]
         cmd += ["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",

@@ -658,10 +658,15 @@ impl Transcoder {
         let mut hdr = false;
         if let Some(fp) = &self.ffprobe {
             let mut c = Command::new(fp);
-            c.args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_transfer", "-of", "default=nw=1:nk=1"]).arg(f);
+            // the stream's tag and the first frame's: FFmpeg 8.1 reports the stream as "unknown" when only the
+            // bitstream (not the container) says PQ, which would skip tone-mapping and wash the picture out
+            c.args(["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1",
+                    "-show_entries", "stream=color_transfer:frame=color_transfer", "-of", "default=nw=1:nk=1"]).arg(f);
             if let Some(out) = run_out(c, Duration::from_secs(120)) {
-                let t = out.trim().to_lowercase();
-                hdr = t == "smpte2084" || t == "arib-std-b67";
+                hdr = out.lines().any(|l| {
+                    let t = l.trim().to_lowercase();
+                    t == "smpte2084" || t == "arib-std-b67"
+                });
             }
         }
         lock(&self.hdr).insert(key, hdr);
@@ -1002,6 +1007,10 @@ impl Transcoder {
             add(&["-preset", "veryfast", "-sc_threshold", "0", "-threads", "0"]);
         } else {
             add(&["-allow_sw", "1", "-realtime", "1"]);
+        }
+        if self.is_hdr(&s.f) {
+            // the frames are SDR now: say so, or players treat them as PQ/HLG (FFmpeg 8.1 copies the source's tags)
+            add(&["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"]);
         }
         if !au.is_empty() {
             add(&["-c:a", "aac", "-ac", &s.ch.to_string(), "-b:a", &format!("{}k", s.ab), "-ar", "48000"]);
