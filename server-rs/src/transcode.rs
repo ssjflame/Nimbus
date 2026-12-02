@@ -930,7 +930,10 @@ impl Transcoder {
             }
         }
         let args = self.command(s, n);
-        let Some(ff) = &self.ffmpeg else { return Ok(()) };
+        let Some(ff) = &self.ffmpeg else {
+            let _ = std::fs::write(s.dir.join("ffmpeg.log"), "ffmpeg isn't installed\n");
+            return Ok(());
+        };
         let mut cmd = Command::new(ff);
         cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::null());
         match std::fs::OpenOptions::new().create(true).append(true).open(s.dir.join("ffmpeg.log")) {
@@ -945,7 +948,18 @@ impl Transcoder {
         r.run_start = n;
         r.prod = n - 1;
         r.paused = false;
-        r.proc = cmd.spawn().ok();
+        r.proc = match cmd.spawn() {
+            Ok(c) => Some(c),
+            Err(e) => {
+                // say why, instead of "Conversion stopped unexpectedly" with nothing in the log
+                let why = format!("couldn't start ffmpeg ({}): {}\n", ff.display(), e);
+                eprintln!("[stream] {}", why.trim());
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(s.dir.join("ffmpeg.log")) {
+                    let _ = std::io::Write::write_all(&mut f, why.as_bytes());
+                }
+                None
+            }
+        };
         Ok(())
     }
 
@@ -1071,6 +1085,9 @@ impl Transcoder {
                     // ffmpeg ended: the tail of a film can be shorter than the playlist promised
                     if code_ok == Some(true) && n >= r.run_start {
                         return Ok(None);
+                    }
+                    if s.last_error().is_none() {
+                        eprintln!("[stream] ffmpeg ended (ok: {:?}) with nothing in {}", code_ok, s.dir.join("ffmpeg.log").display());
                     }
                     return Err((400, s.last_error().unwrap_or_else(|| "Conversion stopped unexpectedly".into())));
                 }
