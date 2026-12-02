@@ -28,6 +28,7 @@
 .prow-cov.single { opacity: .75; }
 .sc-unmatched { padding: 14px 16px; border-radius: var(--r-lg); border: 1px solid rgba(var(--warn-rgb, 255, 184, 0), .45); background: rgba(var(--warn-rgb, 255, 184, 0), .08); }
 .sc-unmatched header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.sc-unmatched header .small-btn { flex: none; white-space: nowrap; }
 .sc-unmatched ul { margin: 8px 0 0; padding-left: 18px; color: var(--text-soft); font-size: 13px; columns: 2 220px; }
 .sc-unmatched em { color: var(--text-dim); font-style: normal; font-size: 12px; }
 .sc-foot { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 14px 36px 18px; border-top: 1px solid var(--border); background: var(--bg-elev); }

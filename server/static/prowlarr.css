@@ -112,6 +112,13 @@
   .prow-size { grid-column: 1; } .prow-seeds { grid-column: 2; } .prow-idx { grid-column: 3; }
   .prow-seeds::after { content: " seeds"; font-weight: 500; color: var(--text-dim); }
 }
+/* phones: the release name gets the whole width, the actions sit under the size/seeds line */
+@media (max-width: 520px) {
+  .prow-result { grid-template-columns: auto auto minmax(0, 1fr); }
+  .prow-main { grid-column: 1 / -1; }
+  .prow-links { grid-column: 1 / -1; grid-row: 3; justify-content: stretch; }
+  .prow-links > .btn, .prow-links > button:last-child { flex: 1; justify-content: center; }
+}
 @media (max-width: 620px) {
   .review.prow-sheet { height: 92vh; }
   .prow-query, .prow-query:has([name=season]) { grid-template-columns: 1fr 1fr auto; }
