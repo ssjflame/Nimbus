@@ -935,7 +935,7 @@ impl Catalog {
             jobs.push((format!("/{}/top_rated", k), json!({ "page": wild_page }), Some(k), "wild".to_string(), None));
         }
         let lists: Vec<Vec<(Value, &'static str)>> = par_map(&jobs, 8, &|j: &Job| -> Vec<(Value, &'static str)> {
-            let d = match self.tc12(&j.0, &j.1) {
+            let d = match self.tca12(&j.0, &j.1) {
                 Ok(d) => d,
                 Err(_) => return vec![],
             };

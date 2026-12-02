@@ -568,12 +568,31 @@ impl Catalog {
     pub fn tc12(&self, path: &str, params: &Value) -> CRes<Value> {
         self.tc(path, params, 12.0 * 3600.0)
     }
+    /// `tc` without copying the cached document (read-only use)
+    pub fn tca(&self, path: &str, params: &Value, ttl: f64) -> CRes<Arc<Value>> {
+        Ok(self.tmdb.cached_arc(path, &params_of(params), ttl)?)
+    }
+    pub fn tca12(&self, path: &str, params: &Value) -> CRes<Arc<Value>> {
+        self.tca(path, params, 12.0 * 3600.0)
+    }
 
     pub fn img(&self, path: Option<&Value>, size: &str) -> Value {
         match path.and_then(|p| p.as_str()) {
             Some(p) if !p.is_empty() => json!(format!("{}{}{}", self.img_base, size, p)),
             _ => Value::Null,
         }
+    }
+
+    /// Genre names for TMDB genre ids, looked up in place (genre_map copies the whole map; this runs per title).
+    fn genre_names(&self, ids: &[Value]) -> Vec<String> {
+        {
+            let g = self.genres.lock().unwrap_or_else(|e| e.into_inner());
+            if !g.is_empty() {
+                return ids.iter().filter_map(|x| x.as_i64().and_then(|i| g.get(&i).cloned())).collect();
+            }
+        }
+        let gm = self.genre_map().unwrap_or_default();
+        ids.iter().filter_map(|x| x.as_i64().and_then(|i| gm.get(&i).cloned())).collect()
     }
 
     pub fn genre_map(&self) -> CRes<HashMap<i64, String>> {
@@ -690,7 +709,7 @@ impl Catalog {
     pub fn fetch_meta(&self, kind: &str, tid: i64) -> CRes<Value> {
         let is_show = kind == "tv" || kind == "show";
         let k = if is_show { "tv" } else { "movie" };
-        let d = self.tc(&format!("/{}/{}", k, tid), &json!({"append_to_response": if is_show { "content_ratings,keywords" } else { "release_dates,keywords" }}), 14.0 * 86400.0)?;
+        let d = self.tca(&format!("/{}/{}", k, tid), &json!({"append_to_response": if is_show { "content_ratings,keywords" } else { "release_dates,keywords" }}), 14.0 * 86400.0)?;
         let m = meta_from_details(&d, is_show);
         self.meta_store(k, tid, &m);
         Ok(m)
@@ -874,9 +893,8 @@ impl Catalog {
         if (kind != "movie" && kind != "tv") || !(truthy(item.get("backdrop_path")) || truthy(item.get("poster_path"))) {
             return None;
         }
-        let gm = self.genre_map().unwrap_or_default();
         let date = if truthy(item.get("release_date")) { gs(item, "release_date") } else { gs(item, "first_air_date") };
-        let mut genres: Vec<String> = garr(item, "genre_ids").iter().filter_map(|g| g.as_i64().and_then(|i| gm.get(&i).cloned())).collect();
+        let mut genres: Vec<String> = self.genre_names(garr(item, "genre_ids"));
         if genres.is_empty() {
             genres = garr(item, "genres").iter().map(|g| gs(g, "name").to_string()).collect();
         }
@@ -1039,7 +1057,7 @@ impl Catalog {
                 .iter()
                 .map(|(k, path, params)| {
                     s.spawn(move || -> CRes<(Vec<Value>, i64)> {
-                        match self.tc12(path, params) {
+                        match self.tca12(path, params) {
                             Ok(d) => Ok((self.norm_list(d.get("results"), Some(*k), 40, released), std::cmp::min(gi(&d, "total_pages").filter(|x| *x != 0).unwrap_or(1), 500))),
                             Err(CErr::Offline) | Err(CErr::NotFound) => Ok((vec![], 1)),
                             Err(e) => Err(e),
@@ -1119,7 +1137,7 @@ impl Catalog {
             return Ok(self.new_releases(pg, k, 40)?.0);
         }
         let params = if pg > 1 { with_param(&row.params, "page", json!(pg)) } else { row.params.clone() };
-        let d = self.tc12(&row.path, &params)?;
+        let d = self.tca12(&row.path, &params)?;
         Ok(self.norm_list(d.get("results"), row.kind, 40, Some(true)))
     }
 
@@ -1228,7 +1246,7 @@ impl Catalog {
             let (items, total) = self.new_releases(page, k, 40)?;
             return Ok(json!({"title": row.title, "results": items, "page": page, "total_pages": total}));
         }
-        let d = self.tc12(&row.path, &with_param(&row.params, "page", json!(page)))?;
+        let d = self.tca12(&row.path, &with_param(&row.params, "page", json!(page)))?;
         let total = std::cmp::min(gi(&d, "total_pages").filter(|x| *x != 0).unwrap_or(1), 500);
         if page < total {
             // the page after this one is what the row asks for next: have it cached by then
@@ -1238,7 +1256,7 @@ impl Catalog {
     }
 
     pub fn catalog_search(self: &Arc<Self>, q: &str) -> CRes<Vec<Value>> {
-        let d = self.tc("/search/multi", &json!({"query": q, "include_adult": "false"}), 86400.0)?;
+        let d = self.tca("/search/multi", &json!({"query": q, "include_adult": "false"}), 86400.0)?;
         Ok(self.norm_list(d.get("results"), None, 40, None))
     }
 
@@ -1246,7 +1264,7 @@ impl Catalog {
         let bad = |s: &str| CErr::Msg(format!("invalid literal for int() with base 10: '{}'", s));
         let t: i64 = tid.trim().parse().map_err(|_| bad(tid))?;
         let s: i64 = season.trim().parse().map_err(|_| bad(season))?;
-        let sd = self.tc(&format!("/tv/{}/season/{}", t, s), &Value::Null, 3.0 * 86400.0)?;
+        let sd = self.tca(&format!("/tv/{}/season/{}", t, s), &Value::Null, 3.0 * 86400.0)?;
         let eps: Vec<Value> = garr(&sd, "episodes")
             .iter()
             .map(|e| {

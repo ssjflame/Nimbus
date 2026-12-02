@@ -271,7 +271,7 @@ impl Catalog {
         if recommend {
             for k in ["movie", "tv"] {
                 for pg in 1..=3 {
-                    match self.tc(&format!("/trending/{}/week", k), &json!({ "page": pg }), 6.0 * 3600.0) {
+                    match self.tca(&format!("/trending/{}/week", k), &json!({ "page": pg }), 6.0 * 3600.0) {
                         Ok(d) => {
                             for r in garr(&d, "results") {
                                 if let Some(id) = gi(r, "id") {
@@ -302,7 +302,7 @@ impl Catalog {
                 }
             }
             let lists: Vec<Vec<Value>> = par_map(&jobs, 12, &|j: &(usize, usize, &'static str, &'static str, Value)| -> Vec<Value> {
-                match self.tc12(j.3, &j.4) {
+                match self.tca12(j.3, &j.4) {
                     Ok(d) => self.norm_list(d.get("results"), Some(j.2), 40, Some(true)),
                     Err(_) => vec![],
                 }

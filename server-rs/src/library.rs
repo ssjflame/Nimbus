@@ -786,6 +786,7 @@ impl Library {
     /// Forget the cached scan (after anything that adds, edits or renames files).
     #[allow(dead_code)]
     pub fn invalidate(&self) {
+        sizes_invalidate();
         let mut c = self.inner.cache.lock().unwrap_or_else(|e| e.into_inner());
         c.at = 0.0;
         c.val = None;
@@ -1722,6 +1723,35 @@ fn lib_cache_put(k: LibKey, b: Vec<u8>) {
     c.push((k, Arc::new(b)));
 }
 
+/// /api/library/sizes answer and when it was made (generation, time, bytes); see the endpoint.
+fn sizes_cache() -> &'static Mutex<(u64, f64, Option<Vec<u8>>)> {
+    static C: OnceLock<Mutex<(u64, f64, Option<Vec<u8>>)>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new((0, 0.0, None)))
+}
+
+fn sizes_cache_get() -> Option<Vec<u8>> {
+    let c = sizes_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if now() - c.1 < 20.0 {
+        c.2.clone()
+    } else {
+        None
+    }
+}
+
+fn sizes_cache_put(b: Vec<u8>) {
+    let mut c = sizes_cache().lock().unwrap_or_else(|e| e.into_inner());
+    c.1 = now();
+    c.2 = Some(b);
+}
+
+/// libdelete.invalidate in the Python server: forget the cached file sizes
+pub fn sizes_invalidate() {
+    let mut c = sizes_cache().lock().unwrap_or_else(|e| e.into_inner());
+    c.0 += 1;
+    c.1 = 0.0;
+    c.2 = None;
+}
+
 pub fn endpoints(c: &crate::routes::Ctx) -> Option<crate::http::Resp> {
     if !(c.get() && matches!(c.path, "/api/library" | "/api/library/sizes")) {
         return None;
@@ -1789,10 +1819,18 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
             if !can_manage {
                 return Ok(Resp::error(403, "Only the host can do that"));
             }
-            let lib = app.lib.scan();
+            // reused for 20 s and dropped by any add / delete / rename (Library::invalidate), like libdelete.sizes in
+            // the Python server: one stat per video file is slow on a cloud mount
+            if let Some(b) = sizes_cache_get() {
+                return Ok(Resp { status: 200, headers: Resp::json(&Value::Null, 200).headers, body: crate::http::Body::Bytes(b) });
+            }
+            let lib = app.lib.scan_shared();
             let mut out = serde_json::Map::new();
-            let size = |rel: Option<&str>| rel.and_then(|r| app.lib.resolve(r)).and_then(|f| f.metadata().ok()).map(|m| m.len()).unwrap_or(0);
             let roots = app.lib.roots();
+            // one stat per file, as libdelete._size does (the ids come from the scan, so no realpath / folder check)
+            let size = |rel: Option<&str>| {
+                rel.and_then(|r| app.lib.inner.lib_path(&roots, r)).and_then(|f| f.metadata().or_else(|_| f.symlink_metadata()).ok()).map(|m| m.len()).unwrap_or(0)
+            };
             // the folder a title id lives in ("@gdrive/..." -> that folder, anything else -> the main library)
             let remote_of = |id: &str| -> bool {
                 let first = id.split("/~show/").next().unwrap_or("");
@@ -1801,7 +1839,8 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
                     None => false,
                 }
             };
-            for t in lib["titles"].as_array().cloned().unwrap_or_default() {
+            let empty: Vec<Value> = Vec::new();
+            for t in lib["titles"].as_array().unwrap_or(&empty) {
                 if !truthy(t.get("available")) {
                     continue;
                 }
@@ -1812,7 +1851,7 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
                 if t["type"] == "show" {
                     let mut per = serde_json::Map::new();
                     let mut total = 0u64;
-                    for e in t["episodes"].as_array().cloned().unwrap_or_default() {
+                    for e in t["episodes"].as_array().unwrap_or(&empty) {
                         if let Some(vp) = e["videoPath"].as_str() {
                             let n = size(Some(vp));
                             total += n;
@@ -1826,7 +1865,11 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
                     out.insert(id, json!({"bytes": size(t["videoPath"].as_str()), "files": null, "remote": remote}));
                 }
             }
-            return Ok(Resp::json(&json!({ "sizes": out }), 200));
+            let resp = Resp::json(&json!({ "sizes": out }), 200);
+            if let crate::http::Body::Bytes(b) = &resp.body {
+                sizes_cache_put(b.clone());
+            }
+            return Ok(resp);
         }
     }
     Err("Unknown endpoint".into())

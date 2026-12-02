@@ -113,7 +113,7 @@ impl Catalog {
         let mut pool: Vec<Value> = garr(d.get("videos").unwrap_or(&Value::Null), "results").to_vec();
         let fetch = |path: &str, langs: &str| -> Vec<Value> {
             let params = if !langs.is_empty() { json!({"include_video_language": langs}) } else { json!({"language": ""}) };
-            match self.tc(path, &params, 3.0 * 86400.0) {
+            match self.tca(path, &params, 3.0 * 86400.0) {
                 Ok(v) => garr(&v, "results").to_vec(),
                 Err(_) => vec![],
             }
@@ -404,7 +404,7 @@ impl Catalog {
         let mut pool: Vec<Value> = vec![];
         for pg in [1i64, 2] {
             let params = if pg > 1 { json!({ "page": pg }) } else { json!({}) };
-            match self.tc12(path, &params) {
+            match self.tca12(path, &params) {
                 Ok(d) => pool.extend(self.norm_list(d.get("results"), kind, 40, Some(true))),
                 Err(CErr::Offline) => break,
                 Err(e) => return Err(e),

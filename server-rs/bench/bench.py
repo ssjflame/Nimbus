@@ -164,7 +164,7 @@ def conc(fn, clients, total):
 
 def stat(ts):
     ts = sorted(ts)
-    return {"median": statistics.median(ts), "p95": ts[min(len(ts) - 1, int(len(ts) * 0.95))], "n": len(ts)}
+    return {"median": statistics.median(ts), "p95": ts[min(len(ts) - 1, int(len(ts) * 0.95))], "p99": ts[min(len(ts) - 1, int(len(ts) * 0.99))], "n": len(ts)}
 
 
 def pending(v):
@@ -186,7 +186,8 @@ def settle(port, path, limit=60):
     return time.time() - t0
 
 
-CAT = {"home rows": "/api/catalog/rows?page=home", "title details": "/api/catalog/details?type=movie&id=603", "search": "/api/catalog/search?q=inception"}
+CAT = {"home rows": "/api/catalog/rows?page=home", "title details": "/api/catalog/details?type=movie&id=603", "search": "/api/catalog/search?q=inception",
+       "season": "/api/catalog/season?id=66732&s=2"}
 
 
 def bench_server(kind, libs, R):
@@ -221,6 +222,9 @@ def bench_server(kind, libs, R):
             t = time.perf_counter(); req(port, "GET", "/api/library", timeout=300); re.append((time.perf_counter() - t) * 1000)
         res["library_rescan_ms_" + label] = stat(re)
         if label == "big":
+            t = time.perf_counter(); req(port, "GET", "/api/library/sizes", timeout=300)
+            res["sizes_first_ms_big"] = (time.perf_counter() - t) * 1000
+            res["sizes_ms_big"] = stat(timed(lambda: req(port, "GET", "/api/library/sizes", timeout=300), 10 if QUICK else 40))
             ts, rps = conc(lambda: req(port, "GET", "/api/library", timeout=300), 32, 64 if QUICK else 320)
             res["library_warm_32_ms_big"] = stat(ts); res["library_warm_32_rps_big"] = rps
             res["rss_after_big_library_mb"] = rss_mb(p)
@@ -395,6 +399,8 @@ def table(R, meta):
     row("Library, cached answer (%d titles)" % meta["big"], "library_warm_ms_big")
     row("Library, 32 clients at once (%d titles)" % meta["big"], "library_warm_32_ms_big")
     row("Library answers per second, 32 clients", "library_warm_32_rps_big", kind="rps")
+    row("Library file sizes, first (%d titles)" % meta["big"], "sizes_first_ms_big")
+    row("Library file sizes, again (%d titles)" % meta["big"], "sizes_ms_big")
     for name in CAT:
         k = name.replace(" ", "_")
         row("Catalogue: %s (cached)" % name, "cat_%s_ms" % k)
