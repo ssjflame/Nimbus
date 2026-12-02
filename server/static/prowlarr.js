@@ -772,5 +772,5 @@ window.NimbusProwlarr = (() => {
     });
   }
 
-  return { open, onHost, mountSettings, missingBanner, openFinder, missingInfo };
+  return { open, onHost, mountSettings, missingBanner, openFinder, missingInfo, matches };
 })();

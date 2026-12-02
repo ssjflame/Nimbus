@@ -40,6 +40,7 @@ window.NimbusSetNav = (() => {
     { key: "subtitles", g: "library", is: (n) => n.matches("section.set-card") && /^Subtitles/.test(title(n)), words: "subtitles subs captions opensubtitles subdl download languages srt auto-download" },
     { key: "shrink", g: "library", is: (n) => n.matches(".enc-defaults"), words: "shrink shrinking compress encode re-encode convert smaller files space hevc x265 audio subtitles keep" },
     { key: "prowlarr", g: "downloads", is: (n) => n.matches("#prowlarrSettings"), words: "prowlarr indexers torrents search find releases api key" },
+    { key: "getting", g: "downloads", is: (n) => n.matches(".eg-settings"), words: "get episode episodes season download choices three 3 quick best match automatic torrent missing not downloaded" },
     { key: "vpn", g: "downloads", is: (n) => n.matches("#vpnSettings"), words: "vpn protonvpn proton mullvad nord torrent qbittorrent bind privacy kill switch downloads" },
     { key: "engine", g: "server", is: (n) => n.matches("section.set-card") && /^Playback engine/.test(title(n)), words: "ffmpeg engine formats codecs" },
     { key: "core", g: "server", is: (n) => n.matches("#coreSettings"), words: "core rust python server engine preview" },
