@@ -316,26 +316,40 @@ def lan_ip():
     return ""
 
 
+_TS_PATHS = ("/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale", "/usr/bin/tailscale")
+_TS_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+
+
 def _tailscale_cli():
-    for c in ("tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale",
-              "/opt/homebrew/bin/tailscale", "/usr/bin/tailscale"):
-        p = shutil.which(c) if os.sep not in c else (c if os.access(c, os.X_OK) else None)
-        if p:
-            return p
+    """The Tailscale command, or None. A real command-line tool is preferred over the Mac app's own binary: that one
+    is also the app, and started without a terminal it can come up as the app (and send the browser to its sign-in
+    page) unless TAILSCALE_BE_CLI is set, which tailscale() always does."""
+    p = shutil.which("tailscale")
+    if p:
+        return p
+    for c in _TS_PATHS + (_TS_APP,):
+        if os.access(c, os.X_OK):
+            return c
     return None
 
 
 def tailscale(fresh=False):
-    """{installed, ip, name}: this computer's tailnet address and MagicDNS name, when Tailscale is up."""
+    """{installed, ip, name}: this computer's tailnet address and MagicDNS name, when Tailscale is up.
+
+    Passive unless remote access is set to Tailscale: the address comes from the routing table and nothing is run.
+    Only in Tailscale mode is the one read-only `tailscale status --json` asked for the MagicDNS name, at most once a
+    minute. Nimbus never runs anything else of Tailscale's and never opens it or a browser."""
     now = time.time()
-    if not fresh and _ts_cache["v"] is not None and now - _ts_cache["t"] < 60:
-        return _ts_cache["v"]
-    out = {"installed": False, "ip": "", "name": ""}
+    mode = settings()["mode"]
+    c = _ts_cache["v"]
+    if c is not None and _ts_cache.get("mode") == mode and now - _ts_cache["t"] < 60:
+        return c
     cli = _tailscale_cli()
-    if cli:
-        out["installed"] = True
+    out = {"installed": bool(cli), "ip": "", "name": ""}
+    if cli and mode == "tailscale":
         try:
-            r = subprocess.run([cli, "status", "--json"], capture_output=True, text=True, timeout=4)
+            r = subprocess.run([cli, "status", "--json"], capture_output=True, text=True, timeout=4,
+                               stdin=subprocess.DEVNULL, env=dict(os.environ, TAILSCALE_BE_CLI="1"))
             me = (json.loads(r.stdout or "{}") or {}).get("Self") or {}
             for ip in me.get("TailscaleIPs") or []:
                 if classify(ip) == "tailscale" and ":" not in ip:
@@ -357,7 +371,7 @@ def tailscale(fresh=False):
             pass
         finally:
             s.close()
-    _ts_cache.update(t=now, v=out)
+    _ts_cache.update(t=now, v=out, mode=mode)
     return out
 
 

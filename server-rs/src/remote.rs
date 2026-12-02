@@ -61,7 +61,7 @@ struct St {
     adv: Option<(std::process::Child, Vec<String>)>,
     last_test: Option<Value>,
     public_ip: String,
-    ts: Option<(Instant, Ts)>,
+    ts: Option<(Instant, String, Ts)>,
     kick: Option<mpsc::Sender<bool>>,
     started: bool,
 }
@@ -481,11 +481,16 @@ pub fn lan_ip() -> String {
     String::new()
 }
 
+const TS_APP: &str = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+
+/// The Tailscale command, or None. A real command-line tool is preferred over the Mac app's own binary: that one is
+/// also the app, and started without a terminal it can come up as the app (and send the browser to its sign-in page)
+/// unless TAILSCALE_BE_CLI is set, which `tailscale()` always does.
 fn tailscale_cli() -> Option<String> {
     if let Some(p) = which("tailscale") {
         return Some(p);
     }
-    for c in ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale", "/usr/bin/tailscale"] {
+    for c in ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale", "/usr/bin/tailscale", TS_APP] {
         if is_exec(Path::new(c)) {
             return Some(c.to_string());
         }
@@ -493,19 +498,49 @@ fn tailscale_cli() -> Option<String> {
     None
 }
 
-/// {installed, ip, name}: this computer's tailnet address and MagicDNS name, when Tailscale is up.
-fn tailscale(fresh: bool) -> Ts {
-    if !fresh {
-        if let Some((t, v)) = &st().ts {
-            if t.elapsed() < Duration::from_secs(60) {
-                return v.clone();
+/// `tailscale status --json`, read-only, as a command-line tool (never the app), with a 4 s deadline.
+fn tailscale_status(cli: &str) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(cli).args(["status", "--json"]).env("TAILSCALE_BE_CLI", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut so = child.stdout.take()?;
+    let t = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = so.read_to_end(&mut b);
+        b
+    });
+    let end = Instant::now() + Duration::from_secs(4);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
             }
+        }
+    }
+    t.join().ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// {installed, ip, name}: this computer's tailnet address and MagicDNS name, when Tailscale is up.
+///
+/// Passive unless remote access is set to Tailscale: the address comes from the routing table and nothing is run.
+/// Only in Tailscale mode is the one read-only `tailscale status --json` asked for the MagicDNS name, at most once a
+/// minute. Nimbus never runs anything else of Tailscale's and never opens it or a browser.
+fn tailscale(_fresh: bool) -> Ts {
+    let mode = settings().mode;
+    if let Some((t, m, v)) = &st().ts {
+        if *m == mode && t.elapsed() < Duration::from_secs(60) {
+            return v.clone();
         }
     }
     let mut out = Ts::default();
     if let Some(cli) = tailscale_cli() {
         out.installed = true;
-        if let Some((_, stdout, _)) = run_cmd(&cli, &["status", "--json"], 4) {
+        if mode == "tailscale" {
+            if let Some(stdout) = tailscale_status(&cli) {
             if let Ok(j) = serde_json::from_str::<Value>(&stdout) {
                 let me = &j["Self"];
                 if let Some(ips) = me["TailscaleIPs"].as_array() {
@@ -521,6 +556,7 @@ fn tailscale(fresh: bool) -> Ts {
                 if !name.is_empty() && !clean_host(&name).is_empty() && online {
                     out.name = name;
                 }
+            }
             }
         }
     }
@@ -538,7 +574,7 @@ fn tailscale(fresh: bool) -> Ts {
             }
         }
     }
-    st().ts = Some((Instant::now(), out.clone()));
+    st().ts = Some((Instant::now(), mode, out.clone()));
     out
 }
 
