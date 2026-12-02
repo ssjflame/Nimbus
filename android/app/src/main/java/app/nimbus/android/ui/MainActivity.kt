@@ -19,6 +19,7 @@ import app.nimbus.android.ui.onboarding.Onboarding
 import app.nimbus.android.ui.onboarding.ProfilePicker
 import app.nimbus.android.ui.theme.Nimbus
 import app.nimbus.android.ui.theme.NimbusTheme
+import app.nimbus.android.ui.theme.GlassWindow
 import app.nimbus.android.ui.tv.TvHost
 import app.nimbus.android.ui.tv.isTv
 import kotlinx.coroutines.launch
@@ -43,7 +44,7 @@ class MainActivity : ComponentActivity() {
                     val opacity = (session.pref("glassOpacity", "65").toIntOrNull() ?: 65) / 100f
                     val tv = isTv()
                     Nimbus.apply(session.pref("accent", "nimbus"), session.pref("bg", "navy"), if (glassOn) opacity else null, pageToo = !tv)
-                    app.nimbus.android.ui.theme.GlassWindow.apply(this@MainActivity, glassOn && !tv, session.pref("glassBlur", "1") == "1")
+                    GlassWindow.apply(this@MainActivity, glassOn && !tv, session.pref("glassBlur", "1") == "1")
                 }
                 val size = calculateWindowSizeClass(this)     // recalculated on fold / unfold / rotate / resize
                 TvHost {      // TV remotes: focus ring, focus never lost (no-op on phones)
