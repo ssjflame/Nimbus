@@ -2735,12 +2735,15 @@ function renderSearch(app, q) {
         : `<p class="search-empty">No matches for “${esc(q)}”. Try a different spelling, an actor, or a genre.</p>`;
     });
 }
+// "amelie" finds "Amélie", "dont look up" finds "Don't Look Up", "spider man" finds "Spider-Man"
+const foldText = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  .replace(/[’'`]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 function search(q) {
-  q = q.toLowerCase().trim();
+  q = foldText(q);
   if (!q) return [];
   return LIB.filter((t) => [t.title, t.description, ...(t.genres || []), ...(t.cast || []).map((c) => c?.name || c), t.year]
     .concat(t.type === "show" ? t.episodes.map((e) => e.title) : [])
-    .some((s) => String(s || "").toLowerCase().includes(q)));
+    .some((s) => foldText(s).includes(q)));
 }
 
 /* ---------------------------------------------------------------- router */
