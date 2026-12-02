@@ -239,7 +239,12 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
             return Ok(Resp::json(&json!({"url": cfg.get("prowlarr_url").and_then(|v| v.as_str()).unwrap_or(""), "configured": truthy(cfg.get("prowlarr_api_key"))}), 200));
         }
         if path.starts_with("/api/") {
-            return Ok(unported_resp());
+            // a Python route with no Rust answer yet -> "unported" (the web app offers the Python core); anything else
+            // is unknown on both servers and answers exactly as server.py does
+            if unported::level_for("GET", path).is_some() {
+                return Ok(unported_resp());
+            }
+            return Ok(Resp::error(404, &format!("Unknown endpoint - restart {} after updating server.py", BRAND)));
         }
         // static files (single-page app: unknown paths -> index.html)
         let index = app.static_dir.join("index.html");
@@ -265,7 +270,10 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
         if !can_manage {
             return Ok(Resp::error(403, &format!("Adding and editing titles only works on the computer running {}", BRAND)));
         }
-        return Ok(unported_resp());
+        if unported::level_for("POST", path).is_some() {
+            return Ok(unported_resp());
+        }
+        return Ok(Resp::error(404, "Unknown endpoint"));
     }
     Ok(Resp::error(404, "Unknown endpoint"))
 }
