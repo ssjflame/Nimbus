@@ -184,7 +184,7 @@ jobs:
           if [ "$1" = deb ]; then
             apt-get install -y -qq --no-install-recommends /out/Nimbus-linux.deb >/dev/null
             BIN=$(dpkg -L nimbus | grep '^/usr/bin/.' | head -1)
-            FF=$(dpkg -L nimbus | grep '/ffmpeg$' | head -1)
+            FF=$(for f in $(dpkg -L nimbus | grep '/ffmpeg$'); do [ -f "$f" ] && echo "$f"; done | head -1)
           else
             cd /tmp && cp /out/Nimbus-linux.AppImage . && chmod +x Nimbus-linux.AppImage && ./Nimbus-linux.AppImage --appimage-extract >/dev/null
             BIN=/tmp/squashfs-root/AppRun
@@ -445,7 +445,14 @@ jobs:
           $env:NIMBUS_DATA_DIR = $d
           $env:NIMBUS_DESKTOP_DEBUG = "1"
           $app = Start-Process -FilePath "portable\Nimbus\Nimbus.exe" -PassThru
-          function Fail($m) { Write-Host "::error::$m"; foreach ($f in "$d\logs\desktop.log", "$d\logs\server.out.log") { if (Test-Path $f) { Get-Content $f -Tail 40 } }; Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; exit 1 }
+          function Fail($m) {
+            Write-Host "::error::$m"
+            foreach ($f in "$d\logs\desktop.log", "$d\logs\server.out.log", "$d\logs\server.log") { if (Test-Path $f) { Write-Host "--- $f"; Get-Content $f -Tail 60 } }
+            Get-ChildItem -Recurse -ErrorAction SilentlyContinue (Join-Path $env:TEMP "nimbus-stream-*") | ForEach-Object { Write-Host $_.FullName $_.Length }
+            Get-ChildItem -Recurse -Filter ffmpeg.log -ErrorAction SilentlyContinue (Join-Path $env:TEMP "nimbus-stream-*") | ForEach-Object { Write-Host "--- $($_.FullName)"; Get-Content $_.FullName -Tail 20 }
+            try { Write-Host ((Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/api/selfcheck" -TimeoutSec 10).Content) } catch {}
+            Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; exit 1
+          }
           $port = $null
           foreach ($i in 1..90) {
             Start-Sleep -Seconds 1
@@ -469,8 +476,9 @@ jobs:
           $body = @{ video = $vid; quality = "480p"; client = "nopython" } | ConvertTo-Json -Compress
           $start = (Invoke-WebRequest -UseBasicParsing -Method Post -ContentType "application/json" -Body $body "http://127.0.0.1:$port/api/stream/start" -TimeoutSec 60).Content | ConvertFrom-Json
           if (-not $start.session) { Fail "no stream session" }
+          Write-Host ($start | ConvertTo-Json -Compress -Depth 4)
           $seg = Join-Path $d "seg0.ts"
-          Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/api/stream/$($start.session)/seg-0.ts" -OutFile $seg -TimeoutSec 180
+          try { Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/api/stream/$($start.session)/seg-0.ts" -OutFile $seg -TimeoutSec 180 } catch { Fail "the first HLS segment never came: $($_.ErrorDetails.Message)" }
           if ((Get-Item $seg).Length -lt 10000) { Fail "the first HLS segment is suspiciously small" }
           $codec = & (Resolve-Path "portable\Nimbus\bin\ffmpeg\ffprobe.exe").Path -v error -show_entries stream=codec_name -of csv=p=0 $seg
           if (-not ($codec -match "h264")) { Fail "the segment isn't h264 video: $codec" }
