@@ -102,11 +102,13 @@ window.NimbusEpGet = (() => {
     const n = norm(release);
     return torrents.find((t) => { const m = norm(t.name); return m && (m === n || m.startsWith(n) || n.startsWith(m)); }) || null;
   }
-  function stateText(p) {
+  // Compact state shown in place of the Get button: a thin progress bar while downloading, "Queued" otherwise.
+  function stateHtml(p) {
     const t = torrentFor(p.release);
-    if (!t) return p.where && p.where !== "local" ? `Sent to ${p.whereName || "another device"}` : "Sent to your torrent app";
-    if (t.progress >= 1) return "Downloaded · arriving in your library";
-    return `Downloading ${Math.floor(t.progress * 100)}%`;
+    if (!t) return `<span class="eg-queued">${p.where && p.where !== "local" ? `Queued on ${esc(p.whereName || "another device")}` : "Queued"}</span>`;
+    if (t.progress >= 1) return `<span class="eg-prog done"><i style="--p:100%"></i><b>Finishing…</b></span>`;
+    const pc = Math.max(0, Math.min(99, Math.floor(t.progress * 100)));
+    return `<span class="eg-prog"><i style="--p:${pc}%"></i><b>Downloading ${pc}%</b></span>`;
   }
   function paintPending(box, t, season) {
     const p = pending();
@@ -115,10 +117,25 @@ window.NimbusEpGet = (() => {
       const hit = p[k] || p[ks];
       const st = row.querySelector(".eg-state");
       if (!st) return;
-      if (hit) { st.textContent = stateText(hit); row.classList.add("eg-pending"); row.querySelector(".eg-get")?.setAttribute("hidden", ""); }
+      if (hit) {
+        st.innerHTML = stateHtml(hit);
+        row.classList.add("eg-pending");
+        row.querySelector(".eg-get")?.setAttribute("hidden", "");
+        row.querySelector(".eg-chip")?.setAttribute("hidden", "");
+      }
     });
+    // Season line: no torrent wording, just a small muted "+N downloading" after "7 of 10 downloaded".
+    const n = box.querySelectorAll(".episode.eg-pending").length;
+    const sum = box.querySelector(".eg-sum");
+    if (sum) {
+      let d = sum.querySelector(".eg-dl");
+      if (n) { if (!d) { d = document.createElement("span"); d.className = "eg-dl"; sum.append(d); } d.textContent = ` · +${n} downloading`; }
+      else d?.remove();
+    }
     const sb = box.querySelector(".eg-season-get");
-    if (sb && p[keyOf(t, season, null)]) { sb.disabled = true; sb.querySelector("span").textContent = stateText(p[keyOf(t, season, null)]); }
+    // nothing left to get once every missing, aired episode is already on its way
+    const left = [...box.querySelectorAll(".episode.eg-missing .eg-get")].filter((b) => !b.hasAttribute("hidden")).length;
+    if (sb && (p[keyOf(t, season, null)] || (n && !left))) sb.setAttribute("hidden", "");
   }
   function watch(box, t, season) {
     clearInterval(poller);

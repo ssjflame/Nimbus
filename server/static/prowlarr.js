@@ -434,7 +434,7 @@ window.NimbusProwlarr = (() => {
     if (btn.disabled || btn.classList.contains("busy")) return;
     const sent = () => {
       window.NimbusParental?.note("add", null, btn.closest(".prow-links")?.parentElement?.querySelector(".prow-name")?.textContent || "Prowlarr download");
-      return typeof toast === "function" ? toast("Sent to your torrent app") : null;
+      return typeof toast === "function" ? toast("Download started") : null;
     };
     if (window.NimbusLinked?.chooseTarget) {   // linked devices: pick where it's saved (linked.js); "local" = here, as before
       const where = await NimbusLinked.chooseTarget(btn, { magnet: btn.dataset.magnet || "", grab: btn.dataset.grab || "", title: btn.closest(".prow-links")?.parentElement?.querySelector(".prow-name")?.textContent || "" });
@@ -487,11 +487,14 @@ window.NimbusProwlarr = (() => {
     const ban = h(`<div class="md-newep${n ? " is-new" : ""}" role="status">
       <span class="md-newep-ic">${window.NimbusIcons ? NimbusIcons.icon("download", { size: 18 }) : I.down}</span>
       <div class="md-newep-txt"><b>${esc(head)}</b><span>${esc(info.label || "")}${esc(extra)}${info.next?.airDate ? ` · next ${esc(epCode(info.next))} on ${esc(niceDate(info.next.airDate))}` : ""}</span></div>
-      ${onHost() ? `<button type="button" class="btn btn-accent md-newep-go">${I.search}<span>Find episodes</span></button>` : ""}
-      ${onHost() && window.NimbusSeries && total > 1 ? `<button type="button" class="btn md-newep-all">${window.NimbusIcons ? NimbusIcons.icon("layers", { size: 18 }) || NimbusIcons.icon("download", { size: 18 }) : ""}<span>Complete the series</span></button>` : ""}
+      ${onHost() ? `<button type="button" class="btn btn-accent md-newep-go">${window.NimbusIcons ? NimbusIcons.icon("download", { size: 18 }) : I.down}<span>${total > 1 ? "Complete the series" : "Get it"}</span></button>` : ""}
     </div>`);
-    ban.querySelector(".md-newep-go")?.addEventListener("click", (e) => openFinder(t, "episodes", e.currentTarget));
-    ban.querySelector(".md-newep-all")?.addEventListener("click", (e) => window.NimbusSeries?.open(t, e.currentTarget));
+    // One button: the best-available planner fills every gap. Specific episodes use their own Get button below;
+    // the manual release finder lives in the title's ⋯ menu ("Search releases manually…").
+    ban.querySelector(".md-newep-go")?.addEventListener("click", (e) => {
+      if (window.NimbusSeries) window.NimbusSeries.open(t, e.currentTarget);
+      else openFinder(t, "episodes", e.currentTarget);
+    });
     body.prepend(ban);
   }
 
