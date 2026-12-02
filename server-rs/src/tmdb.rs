@@ -156,7 +156,7 @@ pub fn wait_quiet() {
 
 /// At most MAX_CONNS calls on their way to TMDB at once (TMDB rate-limits bursts, and a burst of brand-new
 /// connections can overflow a small listen backlog: each dropped SYN costs a 1 s retransmit).
-const MAX_CONNS: usize = 10;
+const MAX_CONNS: usize = 6;
 static CONNS: Mutex<usize> = Mutex::new(0);
 static CONNS_CV: Condvar = Condvar::new();
 
