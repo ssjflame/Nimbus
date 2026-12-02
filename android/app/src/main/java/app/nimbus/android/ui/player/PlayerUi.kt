@@ -121,6 +121,13 @@ class PlayerUiState {
     var art: (String?) -> String? = { it }
     var downloaded: (String?) -> Boolean = { false }
     var tabletopTop by mutableStateOf(0)      // px: on a half-folded phone the video ends here and controls go below
+    // live upscaling (Upscaler.kt): this device's settings, whether the pass is running, and a line for the menu
+    var upscaleMode by mutableStateOf("auto")
+    var upscalePreset by mutableStateOf("auto")
+    var upscaleWhen by mutableStateOf("charging")
+    var upscaleActive by mutableStateOf(false)
+    var upscaleNote by mutableStateOf<String?>(null)
+    var animated by mutableStateOf(false)     // the title is animation (Auto picks the Animation preset)
 }
 
 interface PlayerActions {
@@ -139,6 +146,8 @@ interface PlayerActions {
     fun setQuality(id: String)
     /** Plays another copy of the same film (Version section of the Quality menu). */
     fun pickVersion(path: String) {}
+    /** Upscaling section of the Quality menu: key "mode" | "preset" | "when". Applies live, saved on this device. */
+    fun setUpscale(key: String, value: String) {}
     fun brightness(delta: Float): Float
     fun volume(delta: Float): Float
     fun playEpisode(path: String)
@@ -149,7 +158,9 @@ interface PlayerActions {
 internal fun resLabel(h: Int): String = when { h >= 1800 -> "4K"; h >= 1000 -> "1080p"; h >= 700 -> "720p"; h >= 560 -> "576p"; h > 0 -> "${h}p"; else -> "" }
 
 /** What the Quality button and the badge at the top right say: "4K", "Auto · 720p", "1080p (converting)". */
-internal fun qualityBadge(ui: PlayerUiState): String = when {
+internal fun qualityBadge(ui: PlayerUiState): String = qualityBadgeBase(ui) + if (ui.upscaleActive) " · ✦ Upscaled" else ""
+
+private fun qualityBadgeBase(ui: PlayerUiState): String = when {
     ui.local -> "Downloaded"
     ui.qualityId == "original" -> resLabel(ui.sourceHeight).ifEmpty { resLabel(ui.playingHeight) }.ifEmpty { "Original" }
     ui.qualityId == "auto" -> "Auto" + resLabel(ui.playingHeight).let { if (it.isEmpty()) "" else " · $it" } + if (ui.converting || ui.switching) " (converting)" else ""
@@ -398,17 +409,18 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                         Text(clock(pos) + "  /  " + clock(ui.duration), Modifier.padding(start = 8.dp), color = Color.White, fontSize = z.time.sp, maxLines = 1)
                         Spacer(Modifier.weight(1f))
                         val icons = cfg.screenWidthDp < 900       // a phone on its side has no room for words
-                        if (ui.episodes.size > 1) BarButton(Icons.Outlined.VideoLibrary, "Episodes", icons) { sheet = "eps" }
-                        if (ui.hasNext) BarButton(Icons.Filled.SkipNext, "Next episode", icons) { act.next() }
+                        // series: Next episode is always the last button, Episodes just before it
+                        BarButton(Icons.Outlined.AspectRatio, if (ui.fill) "Fill" else "Fit", icons, key = "Fit") { act.setFill(!ui.fill); poke++ }
+                        QualityButton(quality) { sheet = "more" }
                         BarButton(Icons.Outlined.Subtitles, "Subtitles", icons) { sheet = "subs" }
                         BarButton(Icons.Outlined.GraphicEq, "Audio", icons) { sheet = "audio" }
-                        QualityButton(quality) { sheet = "more" }
-                        BarButton(Icons.Outlined.AspectRatio, if (ui.fill) "Fill" else "Fit", icons, key = "Fit") { act.setFill(!ui.fill); poke++ }
+                        if (ui.episodes.size > 1) BarButton(Icons.Outlined.VideoLibrary, "Episodes", icons) { sheet = "eps" }
+                        if (ui.hasNext) BarButton(Icons.Filled.SkipNext, "Next episode", icons) { act.next() }
                     } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        BarButton(Icons.Outlined.AspectRatio, if (ui.fill) "Fill" else "Fit", true) { act.setFill(!ui.fill); poke++ }
+                        QualityButton(quality) { sheet = "more" }
                         BarButton(Icons.Outlined.Subtitles, "Subtitles", true) { sheet = "subs" }
                         BarButton(Icons.Outlined.GraphicEq, "Audio", true) { sheet = "audio" }
-                        QualityButton(quality) { sheet = "more" }
-                        BarButton(Icons.Outlined.AspectRatio, if (ui.fill) "Fill" else "Fit", true) { act.setFill(!ui.fill); poke++ }
                         if (ui.episodes.size > 1) BarButton(Icons.Outlined.VideoLibrary, "Episodes", true) { sheet = "eps" }
                         if (ui.hasNext) BarButton(Icons.Filled.SkipNext, "Next episode", true) { act.next() }
                     }
@@ -506,6 +518,13 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                             SheetRow("Original file" + (if (src.isNotEmpty()) "  ·  $src" else ""), ui.qualityId == "original") { if (ui.qualityId != "original") act.setQuality("original"); sheet = "" }
                             Text("The default is in Settings → Streaming quality.", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Nimbus.Faint, fontSize = 11.sp)
                         }
+                        head("Upscaling")
+                        Segments(listOf("off" to "Off", "auto" to "Auto", "always" to "Always"), ui.upscaleMode) { act.setUpscale("mode", it) }
+                        if (ui.upscaleMode != "off") {
+                            Segments(listOf("auto" to "Auto style", "natural" to "Natural", "sharp" to "Sharp", "animation" to "Animation"), ui.upscalePreset.let { if (it == "apple") "auto" else it }) { act.setUpscale("preset", it) }
+                            Segments(listOf("always" to "On battery too", "charging" to "Only when charging"), ui.upscaleWhen) { act.setUpscale("when", it) }
+                        }
+                        ui.upscaleNote?.let { Text(it, Modifier.padding(horizontal = 14.dp, vertical = 4.dp), color = if (ui.upscaleActive) Nimbus.Sky else Nimbus.Faint, fontSize = 11.sp) }
                         head("Speed"); Segments(listOf("0.75" to "0.75×", "1.0" to "1×", "1.25" to "1.25×", "1.5" to "1.5×", "2.0" to "2×"), ui.speed.toString()) { act.setSpeed(it.toFloat()) }
                     }
                 }

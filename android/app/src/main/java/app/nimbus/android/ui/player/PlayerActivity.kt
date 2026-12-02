@@ -87,6 +87,7 @@ class PlayerActivity : ComponentActivity() {
     private var serverPics: List<app.nimbus.android.data.ServerTrack> = emptyList()
     private var chosenAudio: Int? = null
     private var chosenBurn: Int? = null
+    private var upscaler: UpscaleController? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -119,6 +120,12 @@ class PlayerActivity : ComponentActivity() {
         engine.onUnsupported = { convertOnServer() }
 
         engine.onTracksChanged = { refreshTracks() }
+        upscaler = UpscaleController(this, engine, ui,
+            pref = { k, d -> app.session.current.pref(k, d) }, save = { k, v -> app.session.setPref(k, v) },
+            notice = { m -> runOnUiThread { Toast.makeText(this, m, Toast.LENGTH_SHORT).show() } }).also {
+            val dm = resources.displayMetrics; it.setScreen(dm.widthPixels, dm.heightPixels); it.start()
+        }
+        (engine as? ExoEngine)?.onBeforeLoad = { upscaler?.beforeLoad() }
         engine.onPlayingChanged = { ui.playing = it; keepAwake(it) }
         val prefs = app.session.current
         ui.seekStep = prefs.pref("seekStep", "10").toIntOrNull() ?: 10
@@ -153,6 +160,7 @@ class PlayerActivity : ComponentActivity() {
                         override fun setSpeed(v: Float) { ui.speed = v; engine.setSpeed(v) }
                         override fun setFill(v: Boolean) { ui.fill = v; engine.setZoom(v) }
                         override fun setQuality(id: String) { changeQuality(id) }
+                        override fun setUpscale(key: String, value: String) { upscaler?.set(key, value) }
                         override fun pickVersion(path: String) {
                             if (path == videoPath) return
                             saveProgress()
@@ -232,6 +240,7 @@ class PlayerActivity : ComponentActivity() {
             }
             else -> { lp.height = ViewGroup.LayoutParams.MATCH_PARENT; lp.topMargin = 0 }
         }
+        upscaler?.setScreen(w, if (lp.height > 0) lp.height else h)      // the pass draws at the size the picture is shown
         videoView.layoutParams = lp
         ui.tabletopTop = tabletopFold
         ui.videoTop = top; ui.videoBottom = bottom
@@ -306,6 +315,7 @@ class PlayerActivity : ComponentActivity() {
         ui.playing = engine.isPlaying; ui.buffering = engine.isBuffering || ui.switching; ui.hasNext = queue.isNotEmpty()
         watchStalls()
         watchConverted()
+        upscaler?.evaluate(videoPath)
         val dur = ui.duration
         // the server may still be working the markers out (or the first ask failed): ask again every 5 s while playing,
         // and once more near the end when the credits are still unknown
@@ -542,7 +552,8 @@ class PlayerActivity : ComponentActivity() {
         loadJob?.cancel()
         loadMarkers(path)       // asked for straight away, alongside the stream itself, so Skip intro is ready at second 0
         ui.qualityId = "original"; ui.qualities = emptyList(); ui.sourceHeight = 0; ui.playingHeight = 0; ui.local = app.downloads.localFile(path) != null
-        app.titles[titleId]?.let { t -> ui.versions = if (t.isShow) emptyList() else t.versions; ui.isShow = t.isShow }
+        app.titles[titleId]?.let { t -> ui.versions = if (t.isShow) emptyList() else t.versions; ui.isShow = t.isShow
+            ui.animated = t.genres.any { g -> g.equals("Animation", true) || g.equals("Anime", true) } }
         ui.currentPath = path; ui.episodes = app.titles[titleId]?.episodes?.filter { it.videoPath != null } ?: emptyList()
         ui.art = { api.abs(it) }; ui.downloaded = { p -> p != null && app.downloads.localFile(p) != null }
         app.titles[titleId]?.let { t -> ui.title = t.title; ui.subtitle = t.episodes.firstOrNull { it.videoPath == path }?.let { e -> "S${e.season} E${e.episode}  ${e.title}" } ?: "" }
@@ -638,6 +649,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        upscaler?.stop()
         hlsSession?.let { sid -> (application as NimbusApp).let { app -> app.scope.launch(kotlinx.coroutines.Dispatchers.IO) { app.api?.streamStop(sid) } } }
         if (this::engine.isInitialized) engine.release()
         super.onDestroy()
