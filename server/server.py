@@ -232,6 +232,13 @@ NATIVE_EXT = {".mp4", ".m4v", ".webm", ".mov"}   # browsers can usually open the
 IMAGE_EXT = [".jpg", ".jpeg", ".png", ".webp"]
 SUB_EXT = {".vtt", ".srt"}
 SAFE_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp"}   # no SVG (scripts)
+# what /media/ hands out: a library folder can be any folder on this computer, so everything else in it (documents,
+# keys, an .html that came with a download) stays private even to people who can watch
+MEDIA_SERVE_EXT = VIDEO_EXT | {".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav", ".mka",
+                               ".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp",
+                               ".vtt", ".srt", ".ass", ".ssa"}
+SUB_SERVE_EXT = {".vtt", ".srt", ".ass", ".ssa"}
+SUB_SERVE_MAX = 16 * 1024 * 1024   # /subs/ reads the whole file: a subtitle is never this big
 
 mimetypes.add_type("video/mp4", ".m4v")
 mimetypes.add_type("video/webm", ".webm")
@@ -6580,6 +6587,43 @@ def folder_tidy(rid):
         return None
 
 
+_SYSTEM_DIRS = ("/", "/etc", "/bin", "/sbin", "/usr", "/var", "/private", "/System", "/Library", "/dev", "/proc", "/sys",
+                "/root", "/boot", "/Applications", "C:\\", "C:\\Windows", "C:\\Program Files", "C:\\Users")
+_PRIVATE_SUBDIRS = (".ssh", ".gnupg", ".aws", ".config", ".kube", ".docker", "Library", "AppData", ".local", ".password-store")
+
+
+def folder_refusal(real):
+    """Why a folder can't be a library folder, or None. A library folder's videos, pictures and subtitles can be
+    watched by everyone allowed on this server, so whole drives, home folders, system folders, private settings
+    folders and Nimbus's own data are refused."""
+    try:
+        real = Path(real).resolve()
+    except Exception:
+        return "That folder can't be used"
+    home = Path.home().resolve()
+    bad = {Path(d) for d in _SYSTEM_DIRS} | {home, home.parent}
+    if real in bad or len(real.parts) <= 1:
+        return "Pick a folder with your films or shows in it, not a whole drive, home or system folder"
+    for sub in _PRIVATE_SUBDIRS:
+        try:
+            real.relative_to(home / sub)
+            return "That folder holds private settings, not films or shows"
+        except ValueError:
+            pass
+    for own in (DATA, Path(CONFIG_FILE).parent):
+        try:
+            o = Path(own).resolve()
+        except Exception:
+            continue
+        for a, b in ((real, o), (o, real)):
+            try:
+                a.relative_to(b)
+                return f"That folder holds {BRAND}'s own data"
+            except ValueError:
+                pass
+    return None
+
+
 def folder_action(body):
     cfg = load_config()
     folders = list(cfg.get("library_folders", []) or [])
@@ -6603,6 +6647,9 @@ def folder_action(body):
         except PermissionError:
             raise ValueError(PRIVACY_HINT)
         real = fp.resolve()
+        why = folder_refusal(real)
+        if why:
+            raise ValueError(why)
         for r in roots():
             if real == r["real"]:
                 raise ValueError(f"That folder is already in {BRAND} ({r['name']})")
@@ -8972,12 +9019,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                        "path": FFMPEG if self.can_admin() else None, "install": "brew install ffmpeg"})
             if path.startswith("/media/"):
                 f = lib_path(path[len("/media/"):])
-                if not inside_lib(f) or not f.is_file():
+                if not inside_lib(f) or not f.is_file() or f.suffix.lower() not in MEDIA_SERVE_EXT:
                     return self.send_error_json(404, "Not found")
                 return self.send_file(f, cache=f.suffix.lower() in VIDEO_EXT, untrusted=True)
             if path.startswith("/subs/"):
                 f = lib_path(path[len("/subs/"):])
-                if not inside_lib(f) or not f.is_file():
+                if (not inside_lib(f) or not f.is_file() or f.suffix.lower() not in SUB_SERVE_EXT
+                        or f.stat().st_size > SUB_SERVE_MAX):
                     return self.send_error_json(404, "Not found")
                 text = decode_sub(f.read_bytes()).replace("\r\n", "\n").replace("\r", "\n")   # older .srt files: Windows-1252 / UTF-16
                 sc = sub_scales().get(rel(f))

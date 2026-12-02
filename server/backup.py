@@ -161,7 +161,7 @@ def _write_bytes(path, raw, private=False):
     tmp.replace(path)
 
 
-OWNER_ONLY_CONFIG = re.compile(r"^(remote|p2p|allow_remote_manage$|library_path$)")   # set on the host, by the owner
+OWNER_ONLY_CONFIG = re.compile(r"^(remote|p2p|allow_remote_manage$|library_path$|library_folders$)")   # set on the host, by the owner
 
 
 def restore_backup(data_dir, config_path, blob, app_version=None, owner=True):

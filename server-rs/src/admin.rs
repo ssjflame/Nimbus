@@ -192,6 +192,9 @@ fn folder_action(c: &Ctx, body: &Value) -> Result<Value, String> {
             }
         }
         let real = fp.canonicalize().unwrap_or_else(|_| fp.clone());
+        if let Some(why) = folder_refusal(&real, &c.app.data, &c.app.config) {
+            return Err(why);
+        }
         for r in c.app.lib.roots() {
             if real == r.real {
                 return Err(format!("That folder is already in Nimbus ({})", r.name));
@@ -688,4 +691,43 @@ mod tests {
         assert_eq!(cfg.get("match_threshold"), Some(&json!("low")));
         assert_eq!(tidy_settings(&json!({"match_threshold": "weird"}))["threshold"], json!(0.9));
     }
+}
+
+
+/// Why a folder can't be a library folder (server.py folder_refusal). A library folder's videos, pictures and
+/// subtitles can be watched by everyone allowed on this server, so whole drives, home folders, system folders,
+/// private settings folders and Nimbus's own data are refused.
+pub(crate) fn folder_refusal(real: &std::path::Path, data: &std::path::Path, config: &std::path::Path) -> Option<String> {
+    use std::path::{Path, PathBuf};
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let real = canon(real);
+    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).ok().map(|h| canon(Path::new(&h)));
+    let mut bad: Vec<PathBuf> = ["/", "/etc", "/bin", "/sbin", "/usr", "/var", "/private", "/System", "/Library", "/dev", "/proc",
+        "/sys", "/root", "/boot", "/Applications", "C:\\", "C:\\Windows", "C:\\Program Files", "C:\\Users"]
+        .iter().map(PathBuf::from).collect();
+    if let Some(h) = &home {
+        bad.push(h.clone());
+        if let Some(p) = h.parent() {
+            bad.push(p.to_path_buf());
+        }
+    }
+    if bad.iter().any(|b| *b == real) || real.components().count() <= 1 {
+        return Some("Pick a folder with your films or shows in it, not a whole drive, home or system folder".into());
+    }
+    if let Some(h) = &home {
+        for sub in [".ssh", ".gnupg", ".aws", ".config", ".kube", ".docker", "Library", "AppData", ".local", ".password-store"] {
+            if real.starts_with(h.join(sub)) {
+                return Some("That folder holds private settings, not films or shows".into());
+            }
+        }
+    }
+    for own in [canon(data), config.parent().map(canon).unwrap_or_default()] {
+        if own.as_os_str().is_empty() {
+            continue;
+        }
+        if real.starts_with(&own) || own.starts_with(&real) {
+            return Some("That folder holds Nimbus's own data".into());
+        }
+    }
+    None
 }

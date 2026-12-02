@@ -213,12 +213,11 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
         }
         if let Some(rel) = path.strip_prefix("/media/") {
             return Ok(match app.lib.resolve(rel) {
-                Some(f) if f.is_file() => {
+                Some(f) if f.is_file() && media_served(&f) => {
                     let cache = crate::library::is_video_ext(&f);
                     let ext = f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-                    // a library file that isn't a video / sound / plain picture (an .html or .svg that came with a
-                    // download) is never rendered on this server's origin, where its scripts would act as the viewer
-                    let shown = cache || matches!(ext.as_str(), "mp3" | "m4a" | "aac" | "flac" | "ogg" | "opus" | "wav" | "jpg" | "jpeg" | "png" | "webp" | "gif" | "avif" | "bmp");
+                    // subtitles are text: never rendered as a page on this server's origin
+                    let shown = cache || !matches!(ext.as_str(), "vtt" | "srt" | "ass" | "ssa");
                     let r = Resp::file(f, cache).with_header("Content-Security-Policy", "sandbox; default-src 'none'");
                     if shown { r } else { r.with_header("Content-Type", "application/octet-stream").with_header("Content-Disposition", "attachment") }
                 }
@@ -227,7 +226,7 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
         }
         if let Some(rel) = path.strip_prefix("/subs/") {
             return Ok(match app.lib.resolve(rel) {
-                Some(f) if f.is_file() => {
+                Some(f) if f.is_file() && sub_served(&f) => {
                     let raw = std::fs::read(&f).map_err(|e| e.to_string())?;
                     // older .srt files are often Windows-1252 / UTF-16, not UTF-8 (server.py decode_sub)
                     let mut text = crate::subs::decode_sub(&raw).replace("\r\n", "\n").replace('\r', "\n");
@@ -244,6 +243,21 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
         }
     }
     Err("Unknown endpoint".into())
+}
+
+/// What /media/ hands out (server.py MEDIA_SERVE_EXT): a library folder can be any folder on this computer, so
+/// everything else in it (documents, keys, an .html that came with a download) stays private even to viewers.
+fn media_served(f: &std::path::Path) -> bool {
+    let ext = f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    crate::library::is_video_ext(f) || matches!(ext.as_str(),
+        "mp3" | "m4a" | "aac" | "flac" | "ogg" | "opus" | "wav" | "mka"
+        | "jpg" | "jpeg" | "png" | "webp" | "gif" | "avif" | "bmp" | "vtt" | "srt" | "ass" | "ssa")
+}
+
+/// /subs/ reads the whole file: subtitle files only, never bigger than 16 MB (server.py SUB_SERVE_EXT / SUB_SERVE_MAX).
+fn sub_served(f: &std::path::Path) -> bool {
+    let ext = f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    matches!(ext.as_str(), "vtt" | "srt" | "ass" | "ssa") && f.metadata().map(|m| m.len() <= 16 * 1024 * 1024).unwrap_or(false)
 }
 
 #[cfg(test)]
