@@ -1737,6 +1737,17 @@ fn lib_cache_put(k: LibKey, b: Vec<u8>) {
     let t = now();
     c.retain(|(kk, at, _)| kk.stamp == k.stamp && kk != &k && (kk.meta == k.meta && kk.slot == k.slot || t - at < META_GRACE));
     c.truncate(7);
+    // a 10,000-title answer is tens of MB: keep the kept copies together under 64 MB (always at least the new one)
+    let mut total: usize = b.len();
+    let mut keep = Vec::new();
+    for e in c.drain(..).rev() {
+        if total + e.2.len() <= 64 << 20 {
+            total += e.2.len();
+            keep.push(e);
+        }
+    }
+    keep.reverse();
+    *c = keep;
     c.push((k, t, Arc::new(b)));
 }
 
