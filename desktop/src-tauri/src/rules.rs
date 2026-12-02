@@ -186,6 +186,11 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 }
 
 /// A string as a JavaScript literal (JSON is valid JS for strings once U+2028/9 are escaped).
+/// A bare file name (no folders, no "..", no drive letters): used for shader files picked by name.
+pub fn plain_file_name(n: &str) -> bool {
+    !n.is_empty() && n.len() <= 120 && !n.starts_with('.') && n.chars().all(|c| c.is_ascii_alphanumeric() || "-_. ".contains(c))
+}
+
 pub fn js_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into()).replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
 }
