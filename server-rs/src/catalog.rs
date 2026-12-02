@@ -1199,6 +1199,22 @@ impl Catalog {
             if short.is_empty() {
                 break;
             }
+            if pg == 2 {
+                // a row still short after its second page asks for a third: have those on their way already, so a
+                // cold start waits for one more TMDB round trip here, not two (unused ones are what "view more" reads)
+                let (me, pname, ahead) = (self.clone(), page.to_string(), short.clone());
+                std::thread::spawn(move || {
+                    let reg = me.row_registry();
+                    std::thread::scope(|s| {
+                        for k in &ahead {
+                            let (me, reg, pname) = (&me, &reg, &pname);
+                            s.spawn(move || {
+                                let _ = me.row_fetch(reg, pname, k, 3);
+                            });
+                        }
+                    });
+                });
+            }
             let more = self.fetch_many(&reg, page, &short, pg)?;
             let mut ordered = short.clone();
             ordered.sort_by_key(|k| keys.iter().position(|x| x == k).unwrap_or(0));

@@ -162,11 +162,11 @@ pub fn wait_quiet() {
 /// Calls on their way to TMDB at once. A page somebody is waiting for may use FG_CONNS (a cold home page is ~30 list
 /// calls: at 6 at a time it waited five round trips, now under two); background warming keeps to BG_CONNS so it never
 /// looks like a burst to TMDB. A burst of brand-new connections can overflow a small listen backlog (each dropped SYN
-/// costs a 1 s retransmit), so past BURST calls in flight the next ones start STAGGER apart instead of all at once.
+/// costs a 1 s retransmit), so past BURST calls in flight the next ones start STAGGER (2 ms) apart instead of all at once.
 const FG_CONNS: usize = 24;
 const BG_CONNS: usize = 6;
 const BURST: usize = 6;
-const STAGGER: Duration = Duration::from_millis(3);
+const STAGGER: Duration = Duration::from_millis(2);
 /// (calls in flight, earliest moment the next call past BURST may start)
 static CONNS: Mutex<(usize, Option<std::time::Instant>)> = Mutex::new((0, None));
 static CONNS_CV: Condvar = Condvar::new();
