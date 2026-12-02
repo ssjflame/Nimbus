@@ -37,7 +37,9 @@ local STEPS = {
 
 local function now() return mp.get_time() end
 local function send(name, value)
-  mp.commandv("script-message", "nimbus-" .. name, value == nil and "" or utils.format_json(value))
+  local j = ""
+  if value ~= nil then j = utils.format_json(value) or "null" end
+  mp.commandv("script-message", "nimbus-" .. name, j)
 end
 local function parse(s)
   if not s or s == "" then return nil end
@@ -338,20 +340,15 @@ end
 
 local function hasNext() return S.index + 1 < #S.items end
 
-local function uoscButton(name, def)
-  mp.commandv("script-message-to", "uosc", "set-button", name, utils.format_json(def))
-end
-
+-- The control bar's Quality / Episodes / Next episode buttons are uosc `command:` controls (the app passes the
+-- `controls` list per film or show, see player.rs). What changes while playing is shown here: a short note when
+-- the quality on screen changes.
+local lastLabel = nil
 refreshButtons = function()
   local label = stepLabel()
   if S.upscaleOn then label = label .. " · ✦ Upscaled" end
-  local converting = S.mode == "ladder"
-  uoscButton("nimbus_quality", { icon = "high_quality", active = converting, badge = nil,
-    tooltip = "Quality: " .. label, command = "script-message-to nimbus quality-menu" })
-  uoscButton("nimbus_episodes", { icon = "video_library", tooltip = "Episodes",
-    command = "script-message-to nimbus episodes-menu", hide = #S.items <= 1 })
-  uoscButton("nimbus_next", { icon = "skip_next", tooltip = "Next episode",
-    command = "script-message nimbus-next", hide = not hasNext() })
+  if lastLabel and label ~= lastLabel and mp.get_property_number("time-pos") then mp.osd_message("Quality: " .. label, 1.5) end
+  lastLabel = label
 end
 
 local function menuItem(title, hint, cmd, active, extra)
