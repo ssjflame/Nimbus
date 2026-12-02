@@ -536,8 +536,21 @@ fn destinations(app: &App) -> Vec<Value> {
     for r in &roots {
         used.insert(r.path.to_string_lossy().trim_end_matches('/').to_string());
     }
+    let mnt = mounts();
     for (name, typ) in &rms {
-        let tgt = format!("{}:Nimbus", name);
+        // When a library folder already lives on this remote (a mounted Drive, say), upload straight into it so the
+        // copy shows up in the library; otherwise use a "Nimbus" folder at the top of the remote.
+        let in_lib = mnt.get(name).and_then(|(sub, mp)| {
+            let mreal = mp.canonicalize().unwrap_or_else(|_| mp.clone());
+            roots.iter().find_map(|r| {
+                let rreal = r.path.canonicalize().unwrap_or_else(|_| r.path.clone());
+                let rel = rreal.strip_prefix(&mreal).ok()?;
+                let mut parts: Vec<String> = sub.split('/').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect();
+                parts.extend(rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()));
+                Some(format!("{}:{}", name, parts.join("/")))
+            })
+        });
+        let tgt = in_lib.unwrap_or_else(|| format!("{}:Nimbus", name));
         if used.contains(&tgt) || used.contains(&format!("{}:", name)) {
             continue;
         }
@@ -1865,7 +1878,11 @@ fn may(c: &crate::routes::Ctx) -> bool {
     if c.a.active {
         c.settings_ok()
     } else {
+        // Before accounts exist, only this computer may copy or move files: a relayed request
+        // (reverse proxy, Funnel) is refused even when its peer looks local.
         crate::features::legacy_manage(c.app, c.req)
+            && (crate::util::truthy(crate::util::read_json(&c.app.config).get("allow_remote_manage"))
+                || crate::accounts::Accounts::is_loopback(c.req))
     }
 }
 
