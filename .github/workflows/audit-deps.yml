@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["server-rs/Cargo.lock", ".github/workflows/audit-deps.yml"]
+    paths: ["server-rs/Cargo.lock", "desktop/src-tauri/Cargo.lock", ".github/workflows/audit-deps.yml"]
 
 permissions:
   contents: read
@@ -27,10 +27,7 @@ jobs:
       - name: server-rs and p2p-client (locked versions)
         working-directory: server-rs
         run: cargo audit
-      # The desktop app has no committed lock file yet: audit the versions a build would pick today.
-      - name: Desktop app (versions resolved now)
+      - name: Desktop app (locked versions)
         if: always()
         working-directory: desktop/src-tauri
-        run: |
-          [ -f Cargo.lock ] || cargo generate-lockfile
-          cargo audit
+        run: cargo audit

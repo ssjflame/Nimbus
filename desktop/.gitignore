@@ -2,4 +2,3 @@ src-tauri/target/
 src-tauri/gen/
 src-tauri/bin/*
 !src-tauri/bin/.gitkeep
-src-tauri/Cargo.lock
