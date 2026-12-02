@@ -33,11 +33,11 @@ permissions:
 
 jobs:
   compare:
-    name: ${{ matrix.os == 'macos-14' && 'macOS' || 'Linux' }} · ${{ matrix.part }}
+    name: ${{ matrix.os == 'macos-15' && 'macOS' || 'Linux' }} · ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-14]
+        os: [ubuntu-22.04, macos-15]
         part: [api, e2e]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 300
@@ -46,7 +46,7 @@ jobs:
         id: want
         shell: bash
         run: |
-          only="${{ inputs.only }}"; os="${{ matrix.os == 'macos-14' && 'macos' || 'linux' }}"; part="${{ matrix.part }}"
+          only="${{ inputs.only }}"; os="${{ matrix.os == 'macos-15' && 'macos' || 'linux' }}"; part="${{ matrix.part }}"
           if [ "$only" = "all" ] || [ -z "$only" ] || [ "$only" = "$os" ] || [ "$only" = "$part" ] || [ "$only" = "$os-$part" ]; then echo "run=1" >> "$GITHUB_OUTPUT"; else echo "run=" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@v4
         if: steps.want.outputs.run
@@ -116,7 +116,7 @@ jobs:
           CMP_PY_REF: ${{ inputs.py_ref }}
           CMP_SIZES: ${{ inputs.sizes }}
           CMP_ROUNDS: ${{ inputs.rounds }}
-          CMP_TAG: ${{ matrix.os == 'macos-14' && 'macos' || 'linux' }}-${{ matrix.part }}
+          CMP_TAG: ${{ matrix.os == 'macos-15' && 'macos' || 'linux' }}-${{ matrix.part }}
           LINUX_PY39: ${{ steps.py39.outputs.python-path }}
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then export BENCH_PY="$LINUX_PY39"; else export BENCH_PY=/usr/bin/python3; fi
@@ -125,6 +125,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always() && steps.want.outputs.run
         with:
-          name: bench-compare-${{ matrix.os == 'macos-14' && 'macos' || 'linux' }}-${{ matrix.part }}
+          name: bench-compare-${{ matrix.os == 'macos-15' && 'macos' || 'linux' }}-${{ matrix.part }}
           path: server-rs/bench/compare-out/
           if-no-files-found: ignore
