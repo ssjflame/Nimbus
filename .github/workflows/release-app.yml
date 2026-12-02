@@ -11,7 +11,7 @@ on:
         description: 'Version to release, e.g. v0.2.0 (push the tag first if this release changes .github/workflows; otherwise it is created)'
         required: true
       mac_default_core:
-        description: 'Server core the main Mac download (Nimbus.app.zip) starts with: python or rust. Empty = the repository variable NIMBUS_MAC_DEFAULT_CORE, else python.'
+        description: 'Server core the main Mac download (Nimbus.app.zip) starts with: python or rust. Empty = the repository variable NIMBUS_MAC_DEFAULT_CORE, else rust.'
         required: false
         default: ''
         type: choice
@@ -32,9 +32,9 @@ jobs:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
       # Which core Nimbus.app.zip starts with. The "Run workflow" choice wins; otherwise the repository variable
       # NIMBUS_MAC_DEFAULT_CORE (Settings → Secrets and variables → Actions → Variables) so tag pushes follow it too;
-      # otherwise python. Flipping this to rust is the whole "Rust is the default" switch for the Mac release:
+      # otherwise rust (the apps own default since 5627ae7); set python to make the Python app the main download again;
       # both cores stay inside every app (Settings → Advanced switches; the app falls back by itself).
-      MAC_DEFAULT_CORE: ${{ github.event.inputs.mac_default_core || vars.NIMBUS_MAC_DEFAULT_CORE || 'python' }}
+      MAC_DEFAULT_CORE: ${{ github.event.inputs.mac_default_core || vars.NIMBUS_MAC_DEFAULT_CORE || 'rust' }}
     steps:
       # Manual runs build the branch you pick in "Run workflow" (usually main); the release step
       # creates the tag on that commit if it doesn't exist yet. Tag pushes build the tag itself.
