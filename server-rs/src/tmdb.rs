@@ -154,6 +154,32 @@ pub fn wait_quiet() {
     }
 }
 
+/// At most MAX_CONNS calls on their way to TMDB at once (TMDB rate-limits bursts, and a burst of brand-new
+/// connections can overflow a small listen backlog: each dropped SYN costs a 1 s retransmit).
+const MAX_CONNS: usize = 10;
+static CONNS: Mutex<usize> = Mutex::new(0);
+static CONNS_CV: Condvar = Condvar::new();
+
+struct Slot;
+
+impl Slot {
+    fn take() -> Slot {
+        let mut n = CONNS.lock().unwrap_or_else(|e| e.into_inner());
+        while *n >= MAX_CONNS {
+            n = CONNS_CV.wait(n).unwrap_or_else(|e| e.into_inner());
+        }
+        *n += 1;
+        Slot
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        *CONNS.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        CONNS_CV.notify_one();
+    }
+}
+
 type Gate = Arc<(Mutex<Option<Result<Arc<Value>, TmdbError>>>, Condvar)>;
 
 pub struct Tmdb {
@@ -286,6 +312,7 @@ impl Tmdb {
             req = req.set("Authorization", &format!("Bearer {}", key));
         }
         let _fg = if is_background() { None } else { Some(foreground()) };
+        let _slot = Slot::take();
         let started = std::time::Instant::now();
         let answer = req.call();
         {
