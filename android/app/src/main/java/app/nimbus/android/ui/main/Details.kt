@@ -84,6 +84,8 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     var askDownload by remember(t0.id) { mutableStateOf<List<DownloadItem>?>(null) }   // always confirmed first: what, how big, how much room
     var canFind by remember(t0.id) { mutableStateOf(false) }                             // the server says who may search Prowlarr
     var find by remember(t0.id) { mutableStateOf(false) }
+    var manage by remember(t0.id) { mutableStateOf(false) }                            // Manage: fix match, edit, episodes, shrink, delete (LibraryManage.kt)
+    val libPerms = rememberLibPerms()
     LaunchedEffect(t0.id) { canFind = try { api?.prowlarrAccess()?.let { it.allowed && it.configured } ?: false } catch (e: Exception) { false } }
     val scope = rememberCoroutineScope()
     fun sendRequest(targets: List<String>?) = scope.launch {
@@ -199,6 +201,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                         .takeIf { it.isNotEmpty() }
                 }
                 if (canFind) IconAction(Icons.Filled.Search, "Find") { find = true }
+                if (libPerms?.let { it.editLibrary || it.convert || it.delete } == true && !LocalTv.current && t.videoFiles().isNotEmpty() && !t.id.startsWith("linked:")) IconAction(Icons.Outlined.Tune, "Manage") { manage = true }
                 // the title's trailer, in the YouTube app (or the browser when there isn't one)
                 extra?.s("trailer")?.let { yt ->
                     IconAction(Icons.Outlined.Movie, "Trailer") {
@@ -333,6 +336,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
     }
 
     askDownload?.let { items -> DownloadConfirmSheet(t.title, t.id, t.isShow, api?.abs(t.wide), items) { askDownload = null } }
+    if (manage) libPerms?.let { p -> TitleManageSheet(t, p, onDismiss = { manage = false }) { data.reload++ } }
     if (find) ProwlarrScreen(t, owned = playable != null || t.episodes.isNotEmpty(), onRequested = { requested = it }) { find = false }
 
     if (rate) ModalBottomSheet(onDismissRequest = { rate = false }, containerColor = Nimbus.Surface) {
