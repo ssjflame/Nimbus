@@ -2658,3 +2658,7 @@ html.in-mac-app { --pad: max(16px, 2.2vw); }
   #nav .lib-btn, #nav .set-btn { display: none !important; }
 }
 @media (max-width: 400px) { #nav .nav-nudge { display: none; } }   /* Library → "Needs review" still lists them */
+
+/* Settings → About: app + server versions (version.js) */
+.set-about-line { display: inline-block; margin-top: 6px; }
+.set-about-hint { color: var(--warn, #e0b252); }

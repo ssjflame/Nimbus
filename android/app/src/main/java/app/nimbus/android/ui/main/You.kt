@@ -223,6 +223,20 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                 Item(Icons.Outlined.Download, "Downloads", "Wi-Fi only, storage on this device") { page = "downloads" }
             }
             }
+            // About: which app this is, and which Nimbus (release, Python or Rust core) the server runs. Plain text, not a row.
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            var status by remember { mutableStateOf<kotlinx.serialization.json.JsonObject?>(null) }
+            var asked by remember { mutableStateOf(false) }
+            LaunchedEffect(s.baseUrl, s.standalone) {
+                status = null; asked = false
+                if (!s.standalone) { status = try { app.api?.get("/api/status") } catch (_: Exception) { null }; asked = true }
+            }
+            val about = AboutInfo.describe(UpdateCheck.installedVersion(ctx), LocalTv.current, s.serverName, status, s.standalone, pending = !asked)
+            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("This app: ${about.app}", color = Nimbus.Faint, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                about.server?.let { Text("Server: $it", color = Nimbus.Faint, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+                about.hint?.let { Text(it, color = Nimbus.Dim, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+            }
         }
     }
 }

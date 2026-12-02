@@ -69,6 +69,17 @@ use util::*;
 
 pub const BRAND: &str = "Nimbus";
 const APP_VERSION: i64 = 12;
+
+/// The release this server shipped in ("0.2.4"); "dev" for a checkout. NIMBUS_RELEASE, else static/release.txt
+/// (written by the release workflows) - the same rule as server.py's release_name().
+fn release_name(static_dir: &std::path::Path) -> String {
+    let mut v = std::env::var("NIMBUS_RELEASE").unwrap_or_default().trim().to_string();
+    if v.is_empty() {
+        v = std::fs::read_to_string(static_dir.join("release.txt")).unwrap_or_default().trim().to_string();
+    }
+    let v: String = v.chars().take(24).collect();
+    if !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '+') { v } else { "dev".to_string() }
+}
 const MAX_BODY: usize = 4_100_000;
 
 pub struct App {
@@ -224,7 +235,7 @@ fn route(app: &App, req: &Req, a: &Auth) -> Result<Resp, String> {
             // pictures through the local cache: on for this computer / LAN / tailnet, off for public Funnel visitors
             let img_proxy = cfg.get("img_cache") != Some(&Value::Bool(false)) && !req.has_header("tailscale-funnel-request");
             let mut out = json!({"online": netmon::online(), "tmdb": !key.is_empty(), "ffmpeg": app.lib.has_ffmpeg(), "fanart": fanart, "version": APP_VERSION,
-                                 "imgProxy": img_proxy, "server": "rust",
+                                 "imgProxy": img_proxy, "server": "rust", "release": release_name(&app.static_dir),
                                  "build": concat!("rust-", env!("CARGO_PKG_VERSION"))});
             if can_manage {
                 out["dataDir"] = json!(app.data.to_string_lossy());
