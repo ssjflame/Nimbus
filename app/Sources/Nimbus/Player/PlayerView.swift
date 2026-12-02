@@ -6,6 +6,7 @@ struct PlayerView: View {
     @ObservedObject var model: PlayerModel
     @ObservedObject private var theme = ThemeStore.shared
     @State private var width: CGFloat = 1280
+    @State private var height: CGFloat = 800
 
     /// Docked side panels sit between the title bar and the control bar, flush with the right edge.
     static let dockTop: CGFloat = 92
@@ -21,8 +22,12 @@ struct PlayerView: View {
             content
                 .frame(width: g.size.width, height: g.size.height)
                 .clipped()
-                .onAppear { width = g.size.width }
+                .onAppear { width = g.size.width; height = g.size.height }
                 .onChange(of: g.size.width) { _, w in width = w }
+                .onChange(of: g.size.height) { _, h in height = h }
+                // Docked panels may use the height between the title bar and the control bar, never more: on a small
+                // window their lists scroll instead of running under the controls or off the window.
+                .environment(\.playerPanelMaxHeight, max(160, height - Self.dockTop - Self.dockBottom))
         }
         .preferredColorScheme(.dark)
         .ignoresSafeArea()
@@ -53,7 +58,7 @@ struct PlayerView: View {
                         .tint(Theme.accent)
                     if let pct = model.cachePercent {
                         Text("Buffering \(pct)%")
-                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                            .font(.nimbus(13, weight: .semibold).monospacedDigit())
                             .foregroundStyle(.white.opacity(0.85))
                     }
                 }
@@ -67,7 +72,7 @@ struct PlayerView: View {
             if let osd = model.osdText {
                 VStack {
                     Text(osd)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.nimbus(14, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(Capsule().fill(Color.black.opacity(0.7)))
@@ -165,10 +170,10 @@ struct PlayerView: View {
         .overlay(alignment: .topLeading) {
             if model.showDebugHUD {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Subtitle debug (⌥⌘D)").font(.system(size: 11, weight: .bold))
+                    Text("Subtitle debug (⌥⌘D)").font(.nimbus(11, weight: .bold))
                     ForEach(model.debugLines, id: \.self) { Text($0) }
                 }
-                .font(.system(size: 10.5, design: .monospaced))
+                .font(.nimbus(10.5, design: .monospaced))
                 .foregroundStyle(.white)
                 .padding(10)
                 .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 8))
@@ -201,7 +206,7 @@ private struct TopBar: View {
         HStack(alignment: .center, spacing: 18) {
             Button { model.close() } label: {
                 Image(systemName: "arrow.left")
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(.nimbus(22, weight: .semibold))
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(IconButtonStyle())
@@ -209,20 +214,27 @@ private struct TopBar: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.item.title)
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.nimbus(18, weight: .bold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 if !model.item.subtitle.isEmpty {
                     Text(model.item.subtitle)
-                        .font(.system(size: 13))
+                        .font(.nimbus(13))
                         .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
-            Spacer()
+            .help(model.item.subtitle.isEmpty ? model.item.title : "\(model.item.title) · \(model.item.subtitle)")
+            Spacer(minLength: 12)
             if let hdr = hdrOnly, !hdr.isEmpty {
                 Text(hdr)
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.nimbus(11, weight: .bold))
                     .padding(.horizontal, 7).padding(.vertical, 3)
                     .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.5), lineWidth: 1))
                     .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+                    .fixedSize()
             }
             // the resolution badge opens the Quality menu (same as the control-bar button)
             QualityBadge(model: model, fromTop: true)
@@ -250,42 +262,49 @@ private struct BottomArea: View {
                     model.seek(to: t)
                 }
                 Text(formatTime(max(0, model.duration - model.position)))
-                    .font(.system(size: 14, weight: .medium).monospacedDigit())
+                    .font(.nimbus(14, weight: .medium).monospacedDigit())
                     .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .fixedSize()
                     .frame(minWidth: 56, alignment: .trailing)
             }
             HStack(spacing: 22) {
                 Button { model.togglePause() } label: {
-                    Image(systemName: model.paused ? "play.fill" : "pause.fill").font(.system(size: 26))
+                    Image(systemName: model.paused ? "play.fill" : "pause.fill").font(.nimbus(26))
                 }
                 .buttonStyle(IconButtonStyle()).help(model.paused ? "Play (space)" : "Pause (space)")
 
                 Button { model.seek(by: -10) } label: {
-                    Image(systemName: "gobackward.10").font(.system(size: 24))
+                    Image(systemName: "gobackward.10").font(.nimbus(24))
                 }
                 .buttonStyle(IconButtonStyle()).help("Back 10 seconds (←)")
 
                 Button { model.seek(by: 10) } label: {
-                    Image(systemName: "goforward.10").font(.system(size: 24))
+                    Image(systemName: "goforward.10").font(.nimbus(24))
                 }
                 .buttonStyle(IconButtonStyle()).help("Forward 10 seconds (→)")
 
                 VolumeControl(model: model)
 
-                Spacer()
+                Spacer(minLength: 12)
 
+                // The centre title is the first thing to give way on a narrow window (ellipsis, full text on hover);
+                // the buttons on either side keep their size.
                 Text(model.item.subtitle.isEmpty ? model.item.title : "\(model.item.title)  ·  \(model.item.subtitle)")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.nimbus(15, weight: .semibold))
                     .lineLimit(1)
+                    .truncationMode(.tail)
                     .foregroundStyle(.white.opacity(0.9))
+                    .layoutPriority(-1)
+                    .help(model.item.subtitle.isEmpty ? model.item.title : "\(model.item.title) · \(model.item.subtitle)")
 
-                Spacer()
+                Spacer(minLength: 12)
 
                 // Right group: full screen, Quality, audio/subtitles, then for series Episodes and — always last —
                 // Next episode.
                 Button { model.toggleFullScreen() } label: {
                     Image(systemName: model.isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 21, weight: .semibold))
+                        .font(.nimbus(21, weight: .semibold))
                 }
                 .buttonStyle(IconButtonStyle()).help("Full screen (F)")
 
@@ -294,7 +313,7 @@ private struct BottomArea: View {
                 Button {
                     withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { model.showTrackMenu.toggle() }
                 } label: {
-                    Image(systemName: model.showTrackMenu ? "captions.bubble.fill" : "captions.bubble").font(.system(size: 22))
+                    Image(systemName: model.showTrackMenu ? "captions.bubble.fill" : "captions.bubble").font(.nimbus(22))
                 }
                 .buttonStyle(IconButtonStyle())
                 .help("Audio, subtitles & picture (S for subtitles on/off)")
@@ -303,7 +322,7 @@ private struct BottomArea: View {
                     Button {
                         withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { model.toggleEpisodes() }
                     } label: {
-                        Image(systemName: model.showEpisodes ? "rectangle.stack.fill" : "rectangle.stack").font(.system(size: 21))
+                        Image(systemName: model.showEpisodes ? "rectangle.stack.fill" : "rectangle.stack").font(.nimbus(21))
                             .foregroundStyle(model.showEpisodes ? Theme.accent : Color.white)
                     }
                     .buttonStyle(IconButtonStyle()).help("Episodes (E)")
@@ -311,7 +330,7 @@ private struct BottomArea: View {
 
                 if model.hasNext {
                     Button { model.playNext() } label: {
-                        Image(systemName: "forward.end.fill").font(.system(size: 22))
+                        Image(systemName: "forward.end.fill").font(.nimbus(22))
                     }
                     .buttonStyle(IconButtonStyle()).help("Next episode")
                 }
@@ -356,7 +375,7 @@ private struct Scrubber: View {
                     .offset(x: w * min(max(played, 0), 1) - (active ? 8 : 6))
                 if let f = dragFraction ?? hoverFraction, duration > 0 {
                     Text(formatTime(f * duration))
-                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        .font(.nimbus(12, weight: .semibold).monospacedDigit())
                         .padding(.horizontal, 7).padding(.vertical, 3)
                         .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.8)))
                         .foregroundStyle(.white)
@@ -401,7 +420,7 @@ private struct VolumeControl: View {
     var body: some View {
         HStack(spacing: 8) {
             Button { model.toggleMute() } label: {
-                Image(systemName: icon).font(.system(size: 22)).frame(width: 30)
+                Image(systemName: icon).font(.nimbus(22)).frame(width: 30)
             }
             .buttonStyle(IconButtonStyle()).help("Mute (M)")
             if hovering {
@@ -453,6 +472,9 @@ private struct TrackMenu: View {
     static let rowHeight: CGFloat = 48
     static let maxRows: CGFloat = 5.5
     static let width: CGFloat = 372
+    /// Tabs, dividers, search field and footer around the list.
+    static let chromeHeight: CGFloat = 150
+    @Environment(\.playerPanelMaxHeight) private var panelMax
 
     enum Tab: String, CaseIterable { case audio = "Audio", subtitles = "Subtitles", picture = "Picture" }
 
@@ -504,7 +526,7 @@ private struct TrackMenu: View {
                 } label: {
                     VStack(spacing: 7) {
                         Text(t.rawValue)
-                            .font(.system(size: 13.5, weight: tab == t ? .semibold : .medium))
+                            .font(.nimbus(13.5, weight: tab == t ? .semibold : .medium))
                             .foregroundStyle(tab == t ? Color.white : Color.white.opacity(0.55))
                         ZStack {
                             Capsule().fill(Color.clear).frame(height: 2.5)
@@ -522,7 +544,7 @@ private struct TrackMenu: View {
             }
             Spacer(minLength: 0)
             Button { close() } label: {
-                Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
+                Image(systemName: "xmark").font(.nimbus(11, weight: .bold))
                     .foregroundStyle(.white.opacity(0.6))
                     .frame(width: 24, height: 24)
                     .background(Circle().fill(Color.white.opacity(0.08)))
@@ -535,10 +557,10 @@ private struct TrackMenu: View {
 
     private var searchField: some View {
         HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.5))
+            Image(systemName: "magnifyingglass").font(.nimbus(11.5)).foregroundStyle(.white.opacity(0.5))
             TextField("Search languages", text: $query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
+                .font(.nimbus(12.5))
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.45)) }
                     .buttonStyle(.plain)
@@ -687,7 +709,8 @@ private struct TrackMenu: View {
                 }
                 .padding(.horizontal, 8).padding(.vertical, 8)
             }
-            .frame(height: min(CGFloat(list.count), Self.maxRows) * (Self.rowHeight + 2) + 16)
+            .frame(height: min(min(CGFloat(list.count), Self.maxRows) * (Self.rowHeight + 2) + 16,
+                               max(Self.rowHeight + 16, panelMax - Self.chromeHeight)))
             .onAppear { scrollToSelection(proxy, list) }
             .onChange(of: tab) { _, _ in scrollToSelection(proxy, rows) }
             .onChange(of: cursor) { _, c in
@@ -705,7 +728,7 @@ private struct TrackMenu: View {
     private func rowView(_ row: Row, highlighted: Bool) -> some View {
         switch row {
         case .note(let text):
-            Text(text).font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+            Text(text).font(.nimbus(12)).foregroundStyle(.white.opacity(0.5))
                 .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
                 .padding(.leading, 40)
         case .fold(let count, let open):
@@ -756,8 +779,8 @@ private struct TrackMenu: View {
         case .audio:
             Toggle(isOn: Binding(get: { AppModel.shared.spatialAudio }, set: { AppModel.shared.spatialAudio = $0 })) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Spatial Audio").font(.system(size: 13, weight: .semibold))
-                    Text("Virtual surround on MacBook speakers & AirPods").font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55))
+                    Text("Spatial Audio").font(.nimbus(13, weight: .semibold))
+                    Text("Virtual surround on MacBook speakers & AirPods").font(.nimbus(11.5)).foregroundStyle(.white.opacity(0.55))
                 }
             }
             .toggleStyle(.switch).controlSize(.small).tint(model.accent)
@@ -767,7 +790,7 @@ private struct TrackMenu: View {
             Text(model.viewMode == .original
                  ? "Showing the picture exactly as encoded."
                  : "Z cycles Fit → Zoom → Fill. Cropping is display-only; your file is never changed.")
-                .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55))
+                .font(.nimbus(11.5)).foregroundStyle(.white.opacity(0.55))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -780,7 +803,7 @@ private struct SubtitleFooter: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                Text("Subtitle style").font(.system(size: 13, weight: .semibold))
+                Text("Subtitle style").font(.nimbus(13, weight: .semibold))
                 PillSegment(options: SubtitleMode.allCases.map { ($0, $0.label) }, selection: model.subtitleMode,
                             accent: model.accent) { model.setSubtitleMode($0) }
                 Spacer(minLength: 0)
@@ -788,15 +811,15 @@ private struct SubtitleFooter: View {
             .help(model.subtitleMode == .nimbus ? "Your Nimbus subtitle style on every track"
                                                  : "Styled tracks keep their own colours and font; Position still moves them")
             HStack(spacing: 8) {
-                Text("Position").font(.system(size: 13, weight: .semibold)).padding(.trailing, 4)
-                Text("Lower").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                Text("Position").font(.nimbus(13, weight: .semibold)).padding(.trailing, 4)
+                Text("Lower").font(.nimbus(11.5, weight: .medium)).foregroundStyle(.white.opacity(0.6))
                 Slider(value: Binding(get: { model.subtitleRaise }, set: { model.setSubtitleRaise($0) }),
                        in: SubtitlePlacement.minUserRaisePercent...SubtitlePlacement.maxUserRaisePercent, step: 1)
                     .tint(model.accent)
                     .controlSize(.small)
-                Text("Higher").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                Text("Higher").font(.nimbus(11.5, weight: .medium)).foregroundStyle(.white.opacity(0.6))
                 Button { model.setSubtitleRaise(0) } label: {
-                    Image(systemName: "arrow.counterclockwise").font(.system(size: 11.5, weight: .semibold))
+                    Image(systemName: "arrow.counterclockwise").font(.nimbus(11.5, weight: .semibold))
                         .foregroundStyle(.white.opacity(model.subtitleRaise == 0 ? 0.3 : 0.7))
                 }
                 .buttonStyle(.plain)
@@ -808,17 +831,17 @@ private struct SubtitleFooter: View {
                            model.subtitleRaise > 0 ? "above" : "below"))
             if model.subtitleTracks.contains(where: \.selected) {
                 HStack(spacing: 6) {
-                    Text("Timing").font(.system(size: 13, weight: .semibold)).padding(.trailing, 4)
+                    Text("Timing").font(.nimbus(13, weight: .semibold)).padding(.trailing, 4)
                     StepChip("−0.5") { model.nudgeSubtitles(-0.5) }
                     StepChip("−0.1") { model.nudgeSubtitles(-0.1) }
                     Text(String(format: "%+.1fs", model.subDelay))
-                        .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                        .font(.nimbus(12.5, weight: .semibold).monospacedDigit())
                         .frame(minWidth: 46)
                     StepChip("+0.1") { model.nudgeSubtitles(0.1) }
                     StepChip("+0.5") { model.nudgeSubtitles(0.5) }
                     Spacer(minLength: 0)
                     Button { model.resetSubtitleDelay() } label: {
-                        Image(systemName: "arrow.counterclockwise").font(.system(size: 11.5, weight: .semibold))
+                        Image(systemName: "arrow.counterclockwise").font(.nimbus(11.5, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.7))
                     }
                     .buttonStyle(.plain)
@@ -838,7 +861,7 @@ private struct StepChip: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title).font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+            Text(title).font(.nimbus(11.5, weight: .semibold).monospacedDigit())
                 .padding(.horizontal, 8).padding(.vertical, 4)
                 .background(Capsule().fill(Color.white.opacity(hover ? 0.16 : 0.09)))
         }
@@ -864,7 +887,7 @@ private struct PillSegment<T: Hashable>: View {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { onSelect(value) }
                 } label: {
                     Text(label)
-                        .font(.system(size: 12, weight: value == selection ? .semibold : .medium))
+                        .font(.nimbus(12, weight: value == selection ? .semibold : .medium))
                         .foregroundStyle(value == selection ? Theme.onAccent : Color.white.opacity(0.7))
                         .padding(.horizontal, 12).padding(.vertical, 5)
                         .background {
@@ -898,19 +921,19 @@ private struct PanelRow: View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 12) {
                 Image(systemName: leading ?? "checkmark")
-                    .font(.system(size: leading == nil ? 13 : 11, weight: .bold))
+                    .font(.nimbus(leading == nil ? 13 : 11, weight: .bold))
                     .foregroundStyle(leading == nil ? accent : Color.white.opacity(0.6))
                     .opacity(leading != nil || selected ? 1 : 0)
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                        .font(.nimbus(15, weight: selected ? .semibold : .regular))
                         .foregroundStyle(selected ? Color.white : Color.white.opacity(dimmed ? 0.75 : 0.82))
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if let detail {
                         Text(detail)
-                            .font(.system(size: 12))
+                            .font(.nimbus(12))
                             .foregroundStyle(.white.opacity(0.5))
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -941,7 +964,7 @@ private struct SkipButton: View {
     var body: some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.nimbus(16, weight: .semibold))
                 .padding(.horizontal, 22).padding(.vertical, 11)
                 .foregroundStyle(hover ? Color.black : Color.white)
                 .background(RoundedRectangle(cornerRadius: 4).fill(hover ? Color.white : Color.black.opacity(0.45)))
@@ -973,11 +996,15 @@ private struct NextEpisodeCard: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(next.season.map { s in "Up next · S\(s):E\(next.episode ?? 0)" } ?? "Up next")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.nimbus(11, weight: .bold))
+                    .lineLimit(1)
                     .foregroundStyle(Theme.accent)
                 Text(next.episodeTitle ?? next.subtitle)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.nimbus(16, weight: .semibold))
                     .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 280, alignment: .leading)
+                    .help(next.episodeTitle ?? next.subtitle)
                 HStack(spacing: 10) {
                     Button(action: play) {
                         ZStack(alignment: .leading) {
@@ -986,8 +1013,8 @@ private struct NextEpisodeCard: View {
                                     .frame(width: g.size.width * (1 - secondsLeft / 10))
                             }
                             HStack(spacing: 6) {
-                                Image(systemName: "play.fill").font(.system(size: 12))
-                                Text("Next Episode").font(.system(size: 13, weight: .bold))
+                                Image(systemName: "play.fill").font(.nimbus(12))
+                                Text("Next Episode").font(.nimbus(13, weight: .bold))
                             }
                             .padding(.horizontal, 14)
                         }
@@ -999,7 +1026,7 @@ private struct NextEpisodeCard: View {
                     .buttonStyle(.plain)
                     Button("Watch Credits", action: watchCredits)
                         .buttonStyle(.plain)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.nimbus(13, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.8))
                 }
                 .padding(.top, 4)
@@ -1019,8 +1046,8 @@ private struct ErrorOverlay: View {
     let back: () -> Void
     var body: some View {
         VStack(spacing: 16) {
-            Text(retry == nil ? "This file can't be played" : "Still loading…").font(.system(size: 24, weight: .bold))
-            Text(message).font(.system(size: 14)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).frame(maxWidth: 520)
+            Text(retry == nil ? "This file can't be played" : "Still loading…").font(.nimbus(24, weight: .bold))
+            Text(message).font(.nimbus(14)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).frame(maxWidth: 520)
             HStack(spacing: 12) {
                 if let retry {
                     Button("Try again", action: retry).buttonStyle(NimbusButtonStyle(primary: true))
@@ -1063,13 +1090,17 @@ private struct LoadingOverlay: View {
                     .clipped()
             }
             VStack(spacing: 14) {
-                Text(title).font(.system(size: 30, weight: .bold)).multilineTextAlignment(.center)
+                Text(title).font(.nimbus(30, weight: .bold)).multilineTextAlignment(.center)
+                    .lineLimit(2).minimumScaleFactor(0.7)
                 if !subtitle.isEmpty {
-                    Text(subtitle).font(.system(size: 15, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+                    Text(subtitle).font(.nimbus(15, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(1).truncationMode(.middle)
                 }
                 ProgressView().controlSize(.large).tint(Theme.accent).padding(.top, 8)
-                Text(stage).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
+                Text(stage).font(.nimbus(13, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
+                    .lineLimit(2).multilineTextAlignment(.center)
             }
+            .frame(maxWidth: 640)
             .foregroundStyle(.white)
             .padding(40)
         }
@@ -1096,7 +1127,7 @@ private struct EpisodesPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("Episodes")
-                    .font(.system(size: 13, weight: .heavy))
+                    .font(.nimbus(13, weight: .heavy))
                     .foregroundStyle(.white)
                 if seasons.count > 1 {
                     Menu {
@@ -1110,7 +1141,7 @@ private struct EpisodesPanel: View {
                         }
                     } label: {
                         Text(PlayerModel.seasonName(season))
-                            .font(.system(size: 12.5, weight: .bold))
+                            .font(.nimbus(12.5, weight: .bold))
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
@@ -1119,7 +1150,7 @@ private struct EpisodesPanel: View {
                     .help("Season")
                 } else {
                     Text(PlayerModel.seasonName(season))
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.nimbus(12.5, weight: .semibold))
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: 0)
@@ -1127,7 +1158,7 @@ private struct EpisodesPanel: View {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showEpisodes = false }
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.nimbus(11, weight: .bold))
                         .foregroundStyle(Theme.muted)
                         .frame(width: 26, height: 26)
                 }
@@ -1153,7 +1184,7 @@ private struct EpisodesPanel: View {
                         }
                         if rows.isEmpty {
                             Text("No episodes in this season yet.")
-                                .font(.system(size: 13))
+                                .font(.nimbus(13))
                                 .foregroundStyle(Theme.muted)
                                 .padding(14)
                         }
@@ -1212,22 +1243,25 @@ private struct EpisodeRow: View {
                 thumbnail
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 13.5, weight: .bold))
+                        .font(.nimbus(13.5, weight: .bold))
                         .foregroundStyle(isCurrent ? Theme.accent : Color.white)
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(title)
                     HStack(spacing: 6) {
                         Text(meta)
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.nimbus(11.5, weight: .semibold))
+                            .lineLimit(1)
                         if item.remote {
                             Image(systemName: "icloud")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.nimbus(10, weight: .semibold))
                                 .help("On Google Drive")
                         }
                     }
                     .foregroundStyle(Theme.muted)
                     if let overview = item.overview, !overview.isEmpty {
                         Text(overview)
-                            .font(.system(size: 11.5))
+                            .font(.nimbus(11.5))
                             .foregroundStyle(Theme.muted)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
@@ -1266,7 +1300,7 @@ private struct EpisodeRow: View {
             .overlay(alignment: .bottomTrailing) {
                 if watched {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 9, weight: .heavy))
+                        .font(.nimbus(9, weight: .heavy))
                         .foregroundStyle(Theme.onAccent)
                         .frame(width: 18, height: 18)
                         .background(Circle().fill(Theme.accent))
@@ -1276,7 +1310,7 @@ private struct EpisodeRow: View {
             .overlay(alignment: .bottomLeading) {
                 if isCurrent {
                     Image(systemName: "waveform")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.nimbus(10, weight: .bold))
                         .foregroundStyle(Theme.accent)
                         .padding(.horizontal, 5).padding(.vertical, 3)
                         .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.6)))
@@ -1326,11 +1360,11 @@ private struct QualityBadge: View {
         } label: {
             HStack(spacing: 5) {
                 Text(model.qualityBadge)
-                    .font(.system(size: 12.5, weight: .heavy))
+                    .font(.nimbus(12.5, weight: .heavy))
                     .lineLimit(1)
                     .fixedSize()
                 if model.isConverting {
-                    Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 10, weight: .bold))
+                    Image(systemName: "arrow.triangle.2.circlepath").font(.nimbus(10, weight: .bold))
                 }
             }
             .foregroundStyle(model.isConverting ? model.accent : Color.white)
@@ -1350,40 +1384,10 @@ private struct QualityBadge: View {
 private struct QualityMenu: View {
     @ObservedObject var model: PlayerModel
     @ObservedObject private var theme = ThemeStore.shared
+    @Environment(\.playerPanelMaxHeight) private var panelMax
 
-    private var sourceHeight: Int {
-        switch model.sourceResLabel ?? "" {
-        case "4K": return 2160
-        case let s where s.hasSuffix("p"): return Int(s.dropLast()) ?? 0
-        default: return 0
-        }
-    }
-
-    private var sizes: [StreamQuality] {
-        let h = sourceHeight
-        return [.p1080, .p720, .p480].filter { q in
-            let qh = q == .p1080 ? 1080 : q == .p720 ? 720 : 480
-            return h == 0 || qh <= h + 40
-        }
-    }
-
-    var body: some View {
+    @ViewBuilder private var rows: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Quality").font(.system(size: 13, weight: .heavy))
-                Spacer(minLength: 0)
-                Button {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showQualityMenu = false }
-                } label: {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.6))
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(Color.white.opacity(0.08)))
-                }
-                .buttonStyle(.plain).help("Close (Esc)")
-            }
-            .padding(.leading, 16).padding(.trailing, 10).padding(.top, 12).padding(.bottom, 4)
-
             if model.versions.count > 1 {
                 header("Version")
                 ForEach(model.versions, id: \.path) { v in
@@ -1406,14 +1410,56 @@ private struct QualityMenu: View {
                        accent: model.accent) { pick(.saver) }
 
             UpscaleSection(upscaler: model.upscaler, accent: model.accent)
+        }
+    }
+
+    private var sourceHeight: Int {
+        switch model.sourceResLabel ?? "" {
+        case "4K": return 2160
+        case let s where s.hasSuffix("p"): return Int(s.dropLast()) ?? 0
+        default: return 0
+        }
+    }
+
+    private var sizes: [StreamQuality] {
+        let h = sourceHeight
+        return [.p1080, .p720, .p480].filter { q in
+            let qh = q == .p1080 ? 1080 : q == .p720 ? 720 : 480
+            return h == 0 || qh <= h + 40
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Quality").font(.nimbus(13, weight: .heavy))
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showQualityMenu = false }
+                } label: {
+                    Image(systemName: "xmark").font(.nimbus(11, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(Color.white.opacity(0.08)))
+                }
+                .buttonStyle(.plain).help("Close (Esc)")
+            }
+            .padding(.leading, 16).padding(.trailing, 10).padding(.top, 12).padding(.bottom, 4)
+
+            // On a short window the rows scroll; the header and the Settings link stay put.
+            ViewThatFits(in: .vertical) {
+                rows
+                ScrollView(.vertical, showsIndicators: true) { rows }
+            }
 
             Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1).padding(.top, 6)
             Button { model.openQualitySettings() } label: {
                 HStack(spacing: 4) {
                     Text("Default in Settings: \(model.deviceQualityName)")
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                        .lineLimit(1).truncationMode(.tail)
+                    Image(systemName: "chevron.right").font(.nimbus(9, weight: .bold))
                 }
-                .font(.system(size: 12, weight: .semibold))
+                .font(.nimbus(12, weight: .semibold))
                 .foregroundStyle(model.accent)
                 .padding(.horizontal, 16).padding(.vertical, 11)
                 .contentShape(Rectangle())
@@ -1422,7 +1468,7 @@ private struct QualityMenu: View {
             .help("Settings → Playback")
         }
         .frame(width: 292)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxHeight: panelMax, alignment: .top)
         .dockedPanel()
         .onKeyPress(.escape) {
             withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.showQualityMenu = false }
@@ -1432,7 +1478,7 @@ private struct QualityMenu: View {
 
     private func header(_ text: String) -> some View {
         Text(text.uppercased())
-            .font(.system(size: 10.5, weight: .heavy)).kerning(0.8)
+            .font(.nimbus(10.5, weight: .heavy)).kerning(0.8)
             .foregroundStyle(.white.opacity(0.5))
             .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 3)
     }
@@ -1455,12 +1501,12 @@ private struct QualityRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: "checkmark").font(.system(size: 11.5, weight: .bold))
+                Image(systemName: "checkmark").font(.nimbus(11.5, weight: .bold))
                     .foregroundStyle(accent).opacity(selected ? 1 : 0).frame(width: 14)
-                Text(title).font(.system(size: 14, weight: selected ? .semibold : .regular)).lineLimit(1)
+                Text(title).font(.nimbus(14, weight: selected ? .semibold : .regular)).lineLimit(1)
                 Spacer(minLength: 8)
                 if let detail {
-                    Text(detail).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
+                    Text(detail).font(.nimbus(11.5)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
                 }
             }
             .padding(.horizontal, 10).frame(height: 36)
@@ -1491,10 +1537,10 @@ private struct UpscaleSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Text("UPSCALING").font(.system(size: 10.5, weight: .heavy)).kerning(0.8)
+                Text("UPSCALING").font(.nimbus(10.5, weight: .heavy)).kerning(0.8)
                     .foregroundStyle(.white.opacity(0.5))
                 if upscaler.active != nil {
-                    Text("✦ \(upscaler.active?.label ?? "")").font(.system(size: 10.5, weight: .bold)).foregroundStyle(accent)
+                    Text("✦ \(upscaler.active?.label ?? "")").font(.nimbus(10.5, weight: .bold)).foregroundStyle(accent)
                 }
             }
             .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 5)
@@ -1513,7 +1559,7 @@ private struct UpscaleSection: View {
                     HStack(spacing: 8) {
                         Image(systemName: upscaler.when == .charging ? "checkmark.square.fill" : "square")
                             .foregroundStyle(upscaler.when == .charging ? accent : .white.opacity(0.5))
-                        Text("Only when charging").font(.system(size: 12.5))
+                        Text("Only when charging").font(.nimbus(12.5))
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 8).contentShape(Rectangle())
@@ -1521,7 +1567,7 @@ private struct UpscaleSection: View {
                 .buttonStyle(.plain)
             }
             if let why = upscaler.reason {
-                Text(why).font(.system(size: 11)).foregroundStyle(.white.opacity(0.5))
+                Text(why).font(.nimbus(11)).foregroundStyle(.white.opacity(0.5))
                     .padding(.horizontal, 16).padding(.bottom, 4)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1537,7 +1583,7 @@ private struct UpscaleSection: View {
             ForEach(items, id: \.0) { item in
                 Button { pick(item.0) } label: {
                     Text(item.1)
-                        .font(.system(size: 12, weight: item.0 == selected ? .semibold : .regular))
+                        .font(.nimbus(12, weight: item.0 == selected ? .semibold : .regular))
                         .lineLimit(1).minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity).frame(height: 28)
                         .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -1548,5 +1594,19 @@ private struct UpscaleSection: View {
             }
         }
         .padding(.horizontal, 12)
+    }
+}
+
+// MARK: layout environment
+
+private struct PlayerPanelMaxHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 10_000
+}
+
+extension EnvironmentValues {
+    /// Height a docked side panel may use (between the title bar and the control bar) in the current window.
+    var playerPanelMaxHeight: CGFloat {
+        get { self[PlayerPanelMaxHeightKey.self] }
+        set { self[PlayerPanelMaxHeightKey.self] = newValue }
     }
 }
