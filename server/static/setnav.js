@@ -57,7 +57,6 @@ window.NimbusSetNav = (() => {
   function groupOf(n) {
     const c = cardOf(n);
     if (c) return c.g;
-    if (n.matches(".set-foot")) return "server";
     if (/^Playback/.test(title(n))) return "playback";
     return "library";
   }
@@ -124,14 +123,14 @@ window.NimbusSetNav = (() => {
     let filing = false;
     const file = (n) => {
       if (!isBlock(n)) return;
+      if (n.matches(".set-foot")) { if (n !== body.lastElementChild) body.append(n); return; }   // About · keyboard shortcuts: under everything, in no group
       const g = groupOf(n), k = keyOf(n), c = cardOf(n);
       if (k) { body.querySelectorAll(`.set-group > [data-set-key="${k}"]`).forEach((old) => { if (old !== n) old.remove(); }); n.dataset.setKey = k; }
       tidyTitle(n, g); addDesc(n, c);
       if (n.parentElement === box[g]) return;
       if (k === "account" || k === "devices") box[g].querySelector(".set-gh").after(n);   // the account / device list lead their groups
       else if (k === "library-page") box[g].querySelector(".set-gh").after(n);
-      else if (n.matches(".set-foot")) box[g].append(n);
-      else { const foot = box[g].querySelector(":scope > .set-foot"); if (foot) foot.before(n); else box[g].append(n); }
+      else box[g].append(n);
     };
     const tidy = () => {
       const dangerReal = !!body.querySelector('[data-a="del"]');
