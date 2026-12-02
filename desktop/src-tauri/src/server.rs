@@ -1,5 +1,6 @@
-//! The Nimbus server that runs beside the window: the Python server when this computer has Python 3.9+
-//! (Linux), otherwise the Rust server built from ../../server-rs (always on Windows).
+//! The Nimbus server that runs beside the window: the Rust server built from ../../server-rs (the default on every
+//! platform). The Python server is only a fallback for one more release: Linux with Python 3.9+, and only when the
+//! Rust server can't be started; it is then told why (NIMBUS_CORE_FALLBACK) so Settings → About can say so.
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -224,8 +225,11 @@ pub fn start(resources: &Path, data: &Path, build_id: &str) -> Option<Running> {
     let order: Vec<Kind> = match wanted_kind() {
         Some(Kind::Rust) => vec![Kind::Rust, Kind::Python],
         Some(Kind::Python) => vec![Kind::Python, Kind::Rust],
-        None => vec![Kind::Python, Kind::Rust],
+        None => vec![Kind::Rust, Kind::Python],
     };
+    // why Python ended up running although Rust comes first (shown in Settings → About, kept in logs/desktop.log)
+    let mut rust_failed: Option<String> = None;
+    let rust_first = order.first() == Some(&Kind::Rust);
     for kind in order {
         let mut cmd = match kind {
             Kind::Python => match &python {
@@ -242,9 +246,16 @@ pub fn start(resources: &Path, data: &Path, build_id: &str) -> Option<Running> {
                     c.current_dir(data).env("NIMBUS_STATIC", &static_dir);
                     c
                 }
-                None => continue,
+                None => {
+                    rust_failed = Some("this build doesn't include the Rust core".into());
+                    continue;
+                }
             },
         };
+        if let (Kind::Python, true, Some(why)) = (kind, rust_first, &rust_failed) {
+            log(data, &format!("falling back to the Python server: {}", why));
+            cmd.env("NIMBUS_CORE_FALLBACK", why);
+        }
         cmd.env("PORT", port.to_string())
             .env("NIMBUS_DATA_DIR", data)
             .env("NIMBUS_CONFIG", data.join("config.json"))
@@ -272,6 +283,9 @@ pub fn start(resources: &Path, data: &Path, build_id: &str) -> Option<Running> {
             Ok(c) => c,
             Err(e) => {
                 log(data, &format!("could not start the {} server: {}", kind.name(), e));
+                if kind == Kind::Rust {
+                    rust_failed = Some("the Rust core couldn't be started".into());
+                }
                 continue;
             }
         };
@@ -281,6 +295,9 @@ pub fn start(resources: &Path, data: &Path, build_id: &str) -> Option<Running> {
         while began.elapsed() < Duration::from_secs(40) {
             if let Ok(Some(status)) = child.try_wait() {
                 log(data, &format!("the {} server stopped while starting ({})", kind.name(), status));
+                if kind == Kind::Rust {
+                    rust_failed = Some(format!("the Rust core stopped while starting ({})", status));
+                }
                 break;
             }
             if local_get(port, "/api/status", Duration::from_millis(800)).is_some() {
@@ -295,6 +312,9 @@ pub fn start(resources: &Path, data: &Path, build_id: &str) -> Option<Running> {
         }
         let _ = child.kill();
         let _ = child.wait();
+        if kind == Kind::Rust && rust_failed.is_none() {
+            rust_failed = Some("the Rust core didn't answer within 40 seconds".into());
+        }
     }
     let _ = fs::remove_file(data.join("desktop-server.pid"));
     log(data, "no server could be started on this computer");

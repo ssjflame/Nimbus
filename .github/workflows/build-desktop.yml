@@ -130,8 +130,12 @@ jobs:
             if curl -sf "http://127.0.0.1:$PORT/api/status" >/dev/null; then echo "::warning::$1: the server was still answering 3 s after the app closed"; pkill -f nimbus-server || true; pkill -f "server.py --no-browser" || true; fi
             cp "$D/desktop-state.json" "shots/state_linux_$1.json" 2>/dev/null || true
           }
-          run_once python ""
-          run_once rust rust
+          # automatic = the Rust core (the default); Python is only the fallback and must still start when forced
+          run_once default ""
+          grep -q '"server": *"rust"' "$RUNNER_TEMP/nimbus-default/status.json" || { echo "::error::the default server is not the Rust core"; cat "$RUNNER_TEMP/nimbus-default/logs/desktop.log"; exit 1; }
+          run_once python python
+          grep -q '"server": *"python"' "$RUNNER_TEMP/nimbus-python/status.json" || { echo "::error::NIMBUS_DESKTOP_SERVER=python did not start the Python server"; exit 1; }
+          grep -q '"fallback"' "$RUNNER_TEMP/nimbus-python/status.json" && { echo "::error::a Python server that was asked for must not call itself a fallback"; exit 1; } || true
 
       - name: Publish the screenshots to the ci/desktop-screenshots branch
         if: always()

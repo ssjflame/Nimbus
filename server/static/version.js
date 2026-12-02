@@ -27,7 +27,9 @@
       if (g < 0) hint = "Server is older — some features need an update.";
       else if (g > 0) hint = "This app is older than the server — update it to get everything.";
     }
-    return { appLine, serverLine: `${esc(name)} · ${esc(relTxt)}${st ? " · " + core : ""}`, hint };
+    // the Rust core is the default; a Python server that says "fallback" is only running because Rust couldn't
+    const fb = st && st.server !== "rust" && st.fallback ? String(st.fallback) : "";
+    return { appLine, serverLine: `${esc(name)} · ${esc(relTxt)}${st ? " · " + core + (fb ? " (fallback)" : "") : ""}`, hint, fallback: fb };
   }
   async function mount(foot) {
     if (!foot || foot.querySelector(".set-about")) return;
@@ -39,7 +41,9 @@
     try { const r = await fetch("/api/status", { cache: "no-store" }); if (r.ok) st = await r.json(); } catch (_) { /* shown as unreachable */ }
     const d = describe(st, window.NimbusAccount && window.NimbusAccount.state && window.NimbusAccount.state(), window.NimbusApp);
     box.innerHTML = `<br><span class="set-about-line" data-about="app">This app: ${d.appLine}</span><br><span class="set-about-line" data-about="server">Server: ${d.serverLine}</span>` +
-      (d.hint ? `<br><span class="set-about-line set-about-hint" data-about="hint">${esc(d.hint)}</span>` : "");
+      (d.hint ? `<br><span class="set-about-line set-about-hint" data-about="hint">${esc(d.hint)}</span>` : "") +
+      (d.fallback ? `<br><span class="set-about-line set-about-hint" data-about="fallback">Running on the Python fallback: ${esc(d.fallback)}. ` +
+        `<a class="link-btn" href="https://github.com/ssjflame/Nimbus/issues/new?title=${encodeURIComponent("Rust core fell back to Python: " + d.fallback)}" target="_blank" rel="noopener">Tell us why</a></span>` : "");
   }
   window.NimbusVersion = { mount, describe, gap };
 })();

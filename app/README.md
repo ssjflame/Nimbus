@@ -119,7 +119,7 @@ NimbusApp/
   BRIDGE.md                web page ↔ app contract (play messages, progress callbacks)
   Sources/Nimbus/
     App/        NimbusApp (scenes), AppDelegate, AppModel, main window, menu bar
-    Server/     ServerController (python3 server.py), Drive mount, folder + Python finder
+    Server/     ServerController (Rust core, or python3 server.py as the fallback), Drive mount, folder + Python finder
     Web/        WKWebView, JS bridge + fallback shim
     Player/     libmpv wrapper, Metal view, player model + SwiftUI controls, player window
     Support/    theme (colours from static/style.css), shell + HTTP helpers
