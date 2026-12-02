@@ -148,6 +148,7 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
         "account" -> AccountPage(back)
         "profile" -> ProfileEditPage(back)
         "library" -> LocalLibraryPage(back)
+        "managelib" -> LibraryManagePage(data, layout, back)
         "people" -> PeoplePage(back)
         "alldevices" -> AllDevicesPage(back)
         "servers" -> ServersPage(back)
@@ -204,6 +205,10 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
             if (s.standalone) Group("Library") {
                 Item(Icons.Outlined.Devices, "Library on this device", if (app.local.scanning) "Scanning…" else "${app.local.titles.size} titles") { page = "library" }
             } else {
+                val lp = rememberLibPerms()
+                if (lp != null && (lp.editLibrary || lp.upload || lp.convert || lp.delete)) Group("Library") {
+                    Item(Icons.Outlined.Devices, "Manage the library", "Unmatched files, uploads, shrinking, deleting") { page = "managelib" }
+                }
                 Group("People & devices") {
                     Item(Icons.Outlined.Devices, "Devices") { page = "devices" }
                     Hairline()
@@ -313,6 +318,7 @@ private fun RequestsPage(onBack: () -> Unit) {
                         if (canApprove && rid != null && !r["remote"].bool()) {
                             if (status == "pending") TextButton(onClick = { answer(rid, "approved") }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Approve", color = Nimbus.Sky, fontSize = 13.sp) }
                             if (status == "pending" || status == "approved") TextButton(onClick = { answer(rid, "declined") }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Decline", color = Nimbus.Dim, fontSize = 13.sp) }
+                            RequestApproverActions(r, onChanged = { reload++ }, onError = { actionError = it })
                         }
                     }
                 }
@@ -596,6 +602,7 @@ internal fun settingsIndex(standalone: Boolean, admin: Boolean): List<SettingEnt
         list += SettingEntry("Devices", "People & devices", "devices", Icons.Outlined.Devices, "devices phone tv laptop remove sign out pair add device")
         list += SettingEntry("Add one of my profiles to this device", "People & devices", "addprofile", Icons.Outlined.Person, "profile hand off bring my profile add profile")
         list += SettingEntry("Servers", "Sharing & remote", "servers", Icons.Outlined.Devices, "servers switch server add server remove join")
+        list += SettingEntry("Manage the library", "Library", "managelib", Icons.Outlined.Devices, "library review unmatched match tidy upload shrink convert encode compress delete remove files")
         if (admin) {
             list += SettingEntry("People", "People & devices", "people", Icons.Outlined.Person, "people users invite roles admin member owner permissions pin")
             list += SettingEntry("All devices", "People & devices", "alldevices", Icons.Outlined.Devices, "limits device limits kids device allowed profiles")
