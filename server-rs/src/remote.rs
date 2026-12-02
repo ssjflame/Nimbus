@@ -885,6 +885,34 @@ async fn accept_loop(listener: tokio::net::TcpListener, acceptor: Option<tokio_r
     }
 }
 
+/// The main port when it is open to the network (--lan): its connections take the same guarded path as the other
+/// listeners, so a network peer that never finishes its headers is cut off (slowloris), a silent one is dropped and
+/// their number is capped. This computer's own connections keep no deadline and are never counted.
+pub async fn serve_main(listener: tokio::net::TcpListener, internal_port: u16) {
+    let sem = CONNS.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(MAX_EXTRA_CONNS))).clone();
+    loop {
+        let (sock, addr) = match listener.accept().await {
+            Ok(x) => x,
+            Err(_) => {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+        };
+        let permit = if addr.ip().to_canonical().is_loopback() {
+            None
+        } else {
+            match sem.clone().try_acquire_owned() {
+                Ok(p) => Some(p),
+                Err(_) => continue, // too many network connections: drop this one
+            }
+        };
+        tokio::spawn(async move {
+            let _permit = permit;
+            serve_conn(sock, addr, None, internal_port).await;
+        });
+    }
+}
+
 /// The real peer of a connection that reached the internal listener: (address, came over TLS).
 pub fn extra_peer(internal_source_port: u16) -> Option<(String, bool)> {
     peers().get(&internal_source_port).cloned()
