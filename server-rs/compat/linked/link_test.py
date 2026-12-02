@@ -88,7 +88,9 @@ try:
     st, b7, _ = req("B", "GET", q + "?lt=" + ticket(int(time.time()) + 600), raw=True, headers={"Range": "bytes=0-49"})
     ok("valid ticket streams straight from B (Range)", st == 206 and b7 == src[:50], str(st))
     ok("expired ticket refused", req("B", "GET", q + "?lt=" + ticket(int(time.time()) - 5), raw=True)[0] == 403)
-    ok("tampered ticket refused", req("B", "GET", q + "?lt=" + ticket(int(time.time()) + 600)[:-2] + "00", raw=True)[0] == 403)
+    good = ticket(int(time.time()) + 600)
+    bad = good[:-2] + ("11" if good.endswith("00") else "00")   # 1 signature in 256 ends in 00 already
+    ok("tampered ticket refused", req("B", "GET", q + "?lt=" + bad, raw=True)[0] == 403)
     other = "/media/movies/Shared%20Film%20%282010%29/Shared.Film.2010.2160p.mkv"
     ok("ticket for one file doesn't open another", req("B", "GET", other + "?lt=" + ticket(int(time.time()) + 600), raw=True)[0] == 403)
     ok("ticket signed with the wrong secret refused", req("B", "GET", q + "?lt=" + ticket(int(time.time()) + 600, secret="x" * 40), raw=True)[0] == 403)
