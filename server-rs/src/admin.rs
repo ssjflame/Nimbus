@@ -496,6 +496,34 @@ fn save_subs_config(c: &Ctx, body: &Value) -> Result<Value, String> {
 }
 
 /// "Show in Finder": open the file manager at a library file or folder. `p` = internal path, title id or episode id.
+/// Path.resolve(strict=False) + inside a library folder: the deepest existing ancestor is resolved (symlinks), the
+/// rest is appended as written ("." dropped, ".." steps back).
+fn inside_nonstrict(raw: &Path, roots: &[crate::library::Root]) -> bool {
+    let mut base = raw.to_path_buf();
+    let mut tail: Vec<std::ffi::OsString> = vec![];
+    while !base.exists() {
+        match (base.file_name().map(|n| n.to_os_string()), base.parent().map(|p| p.to_path_buf())) {
+            (Some(n), Some(parent)) => {
+                tail.push(n);
+                base = parent;
+            }
+            _ => return false,
+        }
+    }
+    let mut real = match base.canonicalize() {
+        Ok(r) => r,
+        Err(_) => return false,
+    };
+    for part in tail.into_iter().rev() {
+        if part == ".." {
+            real.pop();
+        } else if part != "." {
+            real.push(part);
+        }
+    }
+    roots.iter().any(|r| real.starts_with(&r.real))
+}
+
 fn reveal(c: &Ctx, p: &str) -> Value {
     let p = p.split("/~show/").next().unwrap_or("").trim();
     if p.is_empty() {
@@ -503,7 +531,12 @@ fn reveal(c: &Ctx, p: &str) -> Value {
     }
     let f = match c.app.lib.resolve(p) {
         Some(f) => f,
-        None => return json!({"error": "That's outside your library folders"}),
+        None => {
+            // resolve() needs the file to exist; Python's inside_lib() resolves non-strictly, so a vanished file that
+            // was inside a library folder says so instead of "outside"
+            let gone = c.app.lib.path_of(p).map(|raw| !raw.exists() && inside_nonstrict(&raw, &c.app.lib.roots())).unwrap_or(false);
+            return json!({"error": if gone { "That file isn't there any more (is the drive connected?)" } else { "That's outside your library folders" }});
+        }
     };
     if !f.exists() {
         return json!({"error": "That file isn't there any more (is the drive connected?)"});

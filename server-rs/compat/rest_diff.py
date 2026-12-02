@@ -53,7 +53,7 @@ PID = {}
 def keys(v): return sorted(v) if isinstance(v, dict) else v
 def norm(name, v):
     return json.loads(json.dumps(v).replace("/restdiff/%s/" % name, "/restdiff/X/"))
-def same(label, method, path, body=None, headers=None, raw_body=None, shape=False, want=None, drop=()):
+def same(label, method, path, body=None, headers=None, raw_body=None, shape=False, want=None, drop=(), status_only=False):
     global ok, bad
     pa, pb = path.replace("{pid}", PID.get("py", "")), path.replace("{pid}", PID.get("rs", ""))
     a, b = norm("py", call("py", method, pa, body, headers, raw_body)), norm("rs", call("rs", method, pb, body, headers, raw_body))
@@ -61,6 +61,7 @@ def same(label, method, path, body=None, headers=None, raw_body=None, shape=Fals
         for v in (a[1], b[1]):
             if isinstance(v, dict): v.pop(k, None)
     if shape: a, b = (a[0], keys(a[1])), (b[0], keys(b[1]))
+    if status_only: a, b = (a[0],), (b[0],)
     good = a == b and (want is None or want(a[0]))
     if good: ok += 1; print("  PASS", label)
     else:
@@ -115,7 +116,10 @@ try:
     same("reveal outside the library", "POST", "/api/reveal", {"path": "../config.json"}, want=lambda s: s == 200)
     same("reveal missing file", "POST", "/api/reveal", {"path": "movies/Gone/Gone.mkv"}, want=lambda s: s == 200)
     same("reveal episode id", "POST", "/api/reveal", {"id": "shows/Show/~show/x"}, want=lambda s: s == 200)
-    same("reveal from another device", "POST", "/api/reveal", {"path": MOVIE}, headers=LAN, want=lambda s: s == 403)
+    # refused by both; the wording differs only because this stand-in "other device" is a loopback peer with a LAN
+    # Host header, which Rust's stricter before-accounts check already refuses one step earlier (COMPAT.md,
+    # "Deliberate differences"). A real LAN device gets the same answer from both.
+    same("reveal from another device", "POST", "/api/reveal", {"path": MOVIE}, headers=LAN, want=lambda s: s == 403, status_only=True)
     print("== profile pictures")
     def first_pid(name):
         st, profs = call(name, "GET", "/api/profiles")
