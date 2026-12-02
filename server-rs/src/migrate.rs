@@ -141,7 +141,7 @@ pub fn migrate_from(old: &Path, data: &Path, config: &Path) -> Option<std::threa
     write_marker(data, old, &log, false);
     println!("  Moved your Nimbus data to {} (copied from {})", data.display(), old.display());
     let rest: Vec<PathBuf> = fs::read_dir(&old_data)
-        .map(|rd| rd.flatten().map(|e| e.path()).collect())
+        .map(|rd| rd.flatten().map(|e| e.path()).collect::<Vec<PathBuf>>())
         .unwrap_or_default()
         .into_iter()
         .filter(|p| p.is_dir() || p.is_file())
@@ -156,8 +156,9 @@ pub fn migrate_from(old: &Path, data: &Path, config: &Path) -> Option<std::threa
     // caches (artwork, TMDB, probes…) follow in the background so start-up stays fast
     let (data, old) = (data.to_path_buf(), old.to_path_buf());
     Some(std::thread::spawn(move || {
-        for p in rest {
-            copy_missing(&p, &data.join(name_of(&p)), &log);
+        for p in rest.iter() {
+            let p: &Path = p.as_path();
+            copy_missing(p, &data.join(name_of(p)), &log);
         }
         write_marker(&data, &old, &log, true);
     }))
