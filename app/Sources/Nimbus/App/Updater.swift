@@ -262,7 +262,11 @@ final class Updater: ObservableObject {
             fail("The update's signature didn't check out, so it wasn't installed.\n\(verify.output)")
             return
         }
-        if let problem = Self.checkUnpacked(newApp, expect: release.version, current: Self.currentVersion) {
+        guard let expected = release?.version else {
+            fail("Lost track of which update was being installed. Check for updates again.")
+            return
+        }
+        if let problem = Self.checkUnpacked(newApp, expect: expected, current: Self.currentVersion) {
             UpdaterLog.write("update: refused: \(problem)")
             fail(problem)
             return
