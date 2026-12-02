@@ -168,7 +168,8 @@ internal fun HiddenTitlesPage(onBack: () -> Unit) {
     var reload by remember { mutableStateOf(0) }
     LaunchedEffect(reload, api) { error = null; items = try { api?.hiddenLinked() ?: emptyList() } catch (e: Exception) { error = e.message ?: "Couldn't load them."; emptyList() } }
     fun restore(e: JsonObject?) = scope.launch {
-        try { api?.unhideLinked(e); app.libraryVersion.value++ }      // Home and the library load again with it back catch (x: Exception) { error = x.message ?: "Couldn't restore that." }
+        try { api?.unhideLinked(e); app.libraryVersion.value++ }      // Home and the library load again with it back
+        catch (x: Exception) { error = x.message ?: "Couldn't restore that." }
         reload++
     }
     SubPage("Hidden from my library", onBack, ready = items != null) {
