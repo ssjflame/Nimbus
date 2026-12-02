@@ -57,8 +57,10 @@ async def play(pg, base, tid, notes, label):
     await js(pg, "id=>{location.hash='#/watch/'+encodeURIComponent(id)}", tid)
     t = await E.video_moving(pg, 90)
     if t is None:
-        err = await js(pg, "document.querySelector('#player .pl-error')?.innerText||''")
-        notes.append("PLAY %s never started (%s)" % (label, str(err).strip()[:120]))
+        err = await js(pg, """(()=>{const p=document.querySelector('#player'), e=p&&p.querySelector('.pl-error');
+            return JSON.stringify({hash:location.hash, open:!!(p&&p.classList.contains('open')), error:e&&getComputedStyle(e).display!=='none'?e.innerText.trim().slice(0,160):'',
+              videos:[...document.querySelectorAll('video')].map(v=>[v.currentTime,v.paused,v.readyState,v.error&&v.error.message])})})()""")
+        notes.append("PLAY %s never started %s" % (label, err))
         return
     # quality: open the menu, try every choice, the picture must keep moving
     for q in ("480p", "saver", "auto", "max"):
@@ -87,6 +89,8 @@ async def play(pg, base, tid, notes, label):
 async def walk(kind, port):
     from playwright.async_api import async_playwright
     pid = E.profile(port)
+    # an owner account, like a real install: Settings then shows People, devices, sharing, PINs, hand-off, limits
+    E.http(port, "POST", "/api/auth/setup", {"name": "Walker", "password": "correct horse battery", "serverName": "Walk"})
     direct = E.title_id(port, "Direct Play Film"); conv = E.title_id(port, "Convert Me Film")
     base = "http://127.0.0.1:%d" % port
     bad, errs, notes = {}, [], []
@@ -99,13 +103,20 @@ async def walk(kind, port):
 
     def on_failed(rq):
         f = (rq.failure or "")
-        if "ERR_ABORTED" in f or "/media/" in rq.url or "/api/stream" in rq.url or "/hls/" in rq.url: return
+        if "ERR_ABORTED" in f or "ERR_FAILED" in f and "127.0.0.1" not in rq.url or "/media/" in rq.url or "/api/stream" in rq.url or "/hls/" in rq.url: return
         bad.setdefault("%s %s -> failed" % (rq.method, norm(rq.url)), {"status": 0, "at": where["at"], "url": rq.url[:200], "why": f})
 
     async with async_playwright() as p:
         b = await p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
         ctx = await b.new_context(viewport={"width": 1440, "height": 900})
         await ctx.add_init_script(E.INIT % pid)
+        # nothing outside this machine (YouTube's trailer player throws its own errors when half-blocked on a CI runner)
+        async def local_only(route):
+            if re.match(r"https?://(127\.0\.0\.1|localhost)[:/]", route.request.url) or route.request.url.startswith(("data:", "blob:")):
+                await route.continue_()
+            else:
+                await route.abort()
+        await ctx.route("**/*", local_only)
         pg = await ctx.new_page()
         pg.on("response", on_response); pg.on("requestfailed", on_failed)
         pg.on("pageerror", lambda e: errs.append("PAGEERROR @%s: %s" % (where["at"], str(e)[:300])))
