@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
@@ -36,7 +37,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // the launch screen (Nimbus mark) stays until there is something real to show — never an empty skeleton of
         // Home — or 1.5 s at most, then fades into the content
-        val splash = androidx.core.splashscreen.SplashScreen.installSplashScreen(this)
+        val splash = installSplashScreen()
         val started = android.os.SystemClock.uptimeMillis()
         val app = application as NimbusApp
         splash.setKeepOnScreenCondition {
@@ -44,7 +45,7 @@ class MainActivity : ComponentActivity() {
             val s = app.session.current
             !(loaded && (!s.signedIn || s.profileId == null || FirstPaint.ready))
         }
-        splash.setOnExitAnimationListener { v ->
+        splash.setOnExitAnimationListener { v: androidx.core.splashscreen.SplashScreenViewProvider ->
             v.view.animate().alpha(0f).setDuration(220).withEndAction { v.remove() }.start()
         }
         enableEdgeToEdge()
