@@ -653,7 +653,7 @@ impl Transcoder {
         let cf = self.data.join("probe").join(format!("{}.json", key));
         if cf.exists() {
             let d = read_json(&cf);
-            if d.as_object().map(|o| !o.is_empty()).unwrap_or(false) {
+            if d.as_object().map(|o| !o.is_empty()).unwrap_or(false) && d.get("v").and_then(|v| v.as_i64()) == Some(PROBE_VERSION) {
                 lock(&self.probes).insert(key, d.clone());
                 return Some(d);
             }
@@ -667,9 +667,14 @@ impl Transcoder {
         let mut vid = Value::Null;
         let mut audio: Vec<Value> = vec![];
         let mut subs: Vec<Value> = vec![];
+        let mut av = 0.0f64; // how long the picture and sound last (a subtitle track can run past them)
         for st in streams {
             let tags = st.get("tags").filter(|v| v.is_object()).unwrap_or(&empty);
             let disp = st.get("disposition").filter(|v| v.is_object()).unwrap_or(&empty);
+            let kind0 = st.get("codec_type").and_then(|v| v.as_str()).unwrap_or("");
+            if (kind0 == "video" || kind0 == "audio") && !truthy(disp.get("attached_pic")) {
+                av = av.max(stream_seconds(st));
+            }
             let lang = tags.get("language").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("und").to_lowercase();
             let codec = st.get("codec_name").cloned().unwrap_or(Value::Null);
             let title = tags.get("title").and_then(|v| v.as_str()).unwrap_or("");
@@ -702,8 +707,12 @@ impl Transcoder {
                 _ => {}
             }
         }
-        let d = json!({"format": fmt.get("format_name").and_then(|v| v.as_str()).unwrap_or(""), "duration": vf(fmt.get("duration")),
-                       "start": vf(fmt.get("start_time")), "video": vid, "audio": audio, "subs": subs});
+        let mut dur = vf(fmt.get("duration"));
+        if av > 0.0 && (dur <= 0.0 || av < dur) {
+            dur = av; // the playable length: a longer subtitle track mustn't stretch the converted stream
+        }
+        let d = json!({"format": fmt.get("format_name").and_then(|v| v.as_str()).unwrap_or(""), "duration": dur,
+                       "start": vf(fmt.get("start_time")), "video": vid, "audio": audio, "subs": subs, "v": PROBE_VERSION});
         let _ = write_json(&cf, &d);
         lock(&self.probes).insert(key, d.clone());
         Some(d)
@@ -1659,4 +1668,32 @@ mod tests {
         assert_eq!(t["pictureSubtitles"], json!([{"index": 1, "lang": "ro", "forced": true, "label": "RO (Forced)", "selected": true}]));
         assert_eq!(tracks_json(&json!({}), None, None), json!({"audioTracks": [], "pictureSubtitles": [], "burn": null}));
     }
+}
+
+
+/// 2: a probe's duration is the picture/sound length, not a longer subtitle track's (PROBE_VERSION in server.py).
+const PROBE_VERSION: i64 = 2;
+
+/// A stream's length: ffprobe's duration, else Matroska's DURATION tag ("00:42:10.123000000").
+fn stream_seconds(st: &Value) -> f64 {
+    let d = vf(st.get("duration"));
+    if d > 0.0 {
+        return d;
+    }
+    if let Some(tags) = st.get("tags").and_then(|v| v.as_object()) {
+        for (k, v) in tags {
+            if k.to_uppercase().starts_with("DURATION") {
+                let t = v.as_str().unwrap_or("").trim();
+                let p: Vec<&str> = t.split(':').collect();
+                if p.len() == 3 {
+                    if let (Ok(h), Ok(m), Ok(sec)) = (p[0].parse::<f64>(), p[1].parse::<f64>(), p[2].parse::<f64>()) {
+                        if p[1].len() == 2 {
+                            return h * 3600.0 + m * 60.0 + sec;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    0.0
 }

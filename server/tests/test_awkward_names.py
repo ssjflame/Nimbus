@@ -9,6 +9,8 @@ Regressions found by the bug hunt of 2 Dec:
   - a subtitle whose name is in the other Unicode form than the video's (macOS: decomposed vs composed) wasn't found
   - Windows-1252 .srt files came out with U+FFFD instead of accents
   - no thumbnail for a .ts file, or for a file whose subtitle track runs past the end of the video (needs ffmpeg)
+  - a film split into parts (CD1/CD2, Part1/Part2) showed only part 1 (or every part as its own film)
+  - a converted stream of a file whose subtitle track outlasts the video ran to the subtitle's end (34 s for 4 s)
 Run with python3.9. Port: QA_PORT (default 8391)."""
 import http.client, json, os, shutil, subprocess, sys, tempfile, time, unicodedata, urllib.parse
 SRV = os.environ.get("NIMBUS_SERVER_DIR", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -70,6 +72,12 @@ NFD, NFC = (lambda x: unicodedata.normalize("NFD", x)), (lambda x: unicodedata.n
 video(NFD("movies/Pokémon (1999)/Pokémon (1999).mkv"))                    # decomposed, like a Mac file name
 put(NFD("movies/Pokémon (1999)/") + NFC("Pokémon (1999).en.srt"), b"1\n00:00:01,000 --> 00:00:02,000\nPika\n")
 video("shows/Breaking.Bad.S02.1080p.BluRay.x264-ROVERS/Breaking.Bad.S02E01.1080p.BluRay.x264-ROVERS.mkv")
+video("movies/The Abyss (1989)/The Abyss (1989) CD1.mkv")          # a film in parts, in its folder
+video("movies/The Abyss (1989)/The Abyss (1989) CD2.mkv")
+video("movies/Heist Film (2001) - Part1.mkv")                       # loose parts next to each other
+video("movies/Heist Film (2001) - Part2.mkv")
+video("movies/Heist Film (2001) - Part3.mkv")
+video("movies/Apollo 13 (1995).mkv")                                # a number in the title is not a part
 
 json.dump({"library": lib}, open(data + "/config.json", "w"))
 log = open(tmp + "/server.log", "w")
@@ -150,7 +158,43 @@ try:
         check("Windows-1252 .srt is decoded (accents, en dash)", st == 200 and "Café crème – naïve" in text and "�" not in text, text)
         check("subtitle is WebVTT with plain newlines", text.startswith("WEBVTT") and "\r" not in text, repr(text[:80]))
 
+    ab = titles.get("movies/The Abyss (1989)") or {}
+    check("film in parts (folder): one title, part 1 plays first", ab.get("videoPath") == "movies/The Abyss (1989)/The Abyss (1989) CD1.mkv",
+          ab.get("videoPath"))
+    check("film in parts (folder): both parts listed in order",
+          [(x.get("part"), x.get("videoPath")) for x in ab.get("parts") or []] ==
+          [(1, "movies/The Abyss (1989)/The Abyss (1989) CD1.mkv"), (2, "movies/The Abyss (1989)/The Abyss (1989) CD2.mkv")], ab.get("parts"))
+    hf = titles.get("movies/Heist Film (2001) - Part1.mkv") or {}
+    check("film in parts (loose): one title named without the part", (hf.get("title"), hf.get("year")) == ("Heist Film", 2001),
+          (hf.get("title"), hf.get("year")))
+    check("film in parts (loose): three parts", [x.get("part") for x in hf.get("parts") or []] == [1, 2, 3], hf.get("parts"))
+    check("film in parts (loose): later parts aren't films of their own",
+          not any(k in titles for k in ("movies/Heist Film (2001) - Part2.mkv", "movies/Heist Film (2001) - Part3.mkv")),
+          [k for k in titles if "Heist" in k])
+    check("a one-file film has no parts", "parts" not in (titles.get("movies/Apollo 13 (1995).mkv") or {"parts": 1}),
+          titles.get("movies/Apollo 13 (1995).mkv"))
+    if hf.get("parts") and FFMPEG:
+        st, b = get("/api/thumb?v=" + urllib.parse.quote(hf["parts"][1]["videoPath"]) + "&w=320", raw=True)
+        check("a later part has its own picture", st == 200 and b[:2] == b"\xff\xd8", (st, b[:80]))
+
     if FFMPEG:
+        c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=120)
+        c.request("POST", "/api/stream/start", json.dumps({"video": "movies/Long Subs (2018).mkv", "quality": "480p"}),
+                  {"Content-Type": "application/json"})
+        r = c.getresponse()
+        try:
+            sj = json.loads(r.read() or b"null")
+        except ValueError:
+            sj = None
+        c.close()
+        dur = (sj or {}).get("duration") or 0
+        check("converted stream lasts as long as the video, not the longer subtitle track", r.status == 200 and 3 <= dur <= 5.5,
+              (r.status, sj))
+        if r.status == 200 and (sj or {}).get("session"):
+            c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=30)
+            c.request("POST", "/api/stream/stop", json.dumps({"session": sj["session"]}), {"Content-Type": "application/json"})
+            c.getresponse().read()
+            c.close()
         for vid in ("movies/Some Movie (2015).ts", "movies/Long Subs (2018).mkv"):
             st, b = get("/api/thumb?v=" + urllib.parse.quote(vid) + "&w=320", raw=True)
             check("thumbnail for " + vid.split("/")[-1], st == 200 and b[:2] == b"\xff\xd8", (st, b[:80]))

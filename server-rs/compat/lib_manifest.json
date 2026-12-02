@@ -89,15 +89,39 @@
    }
   ],
   [
-   "library/movies/Loose.Film.2010.mkv",
+   "library/movies/Split Film (1990)/Split Film (1990) CD1.avi",
    {
     "size": 1411
    }
   ],
   [
-   "library/movies/Loose.Film.2010.mp4",
+   "library/movies/Split Film (1990)/Split Film (1990) CD2.avi",
    {
     "size": 1548
+   }
+  ],
+  [
+   "library/movies/Long.Heist.2001.Part1.mkv",
+   {
+    "size": 1685
+   }
+  ],
+  [
+   "library/movies/Long.Heist.2001.Part2.mkv",
+   {
+    "size": 1822
+   }
+  ],
+  [
+   "library/movies/Loose.Film.2010.mkv",
+   {
+    "size": 1959
+   }
+  ],
+  [
+   "library/movies/Loose.Film.2010.mp4",
+   {
+    "size": 2096
    }
   ],
   [
@@ -118,7 +142,7 @@
   [
    "library/movies/Only Mp4 (2012).mp4",
    {
-    "size": 1685
+    "size": 2233
    }
   ],
   [
@@ -130,25 +154,25 @@
   [
    "library/movies/Kill Bill Vol. 1 [2003]/kb.avi",
    {
-    "size": 1822
+    "size": 2370
    }
   ],
   [
    "library/movies/Kill Bill Vol. 1 [2003]/sample.mkv",
    {
-    "size": 1959
+    "size": 2507
    }
   ],
   [
    "library/movies/Kill Bill Vol. 1 [2003]/kb-trailer.mp4",
    {
-    "size": 2096
+    "size": 2644
    }
   ],
   [
    "library/movies/Kill Bill Vol. 1 [2003]/extra bit.m4v",
    {
-    "size": 2233
+    "size": 2781
    }
   ],
   [
@@ -181,7 +205,7 @@
   [
    "library/movies/.hidden/x.mkv",
    {
-    "size": 2370
+    "size": 2918
    }
   ],
   [
@@ -193,19 +217,19 @@
   [
    "library/movies/.dot.mkv",
    {
-    "size": 2507
+    "size": 3055
    }
   ],
   [
    "library/movies/1917/1917.mkv",
    {
-    "size": 2644
+    "size": 3192
    }
   ],
   [
    "library/movies/Twin A (2001)/a.mkv",
    {
-    "size": 2781
+    "size": 3329
    }
   ],
   [
@@ -220,7 +244,7 @@
   [
    "library/movies/Twin B/b.mp4",
    {
-    "size": 2918
+    "size": 3466
    }
   ],
   [
@@ -234,31 +258,31 @@
   [
    "library/movies/Same Name (2005)/s.mkv",
    {
-    "size": 3055
+    "size": 3603
    }
   ],
   [
    "library/movies/Same.Name.2005.mkv",
    {
-    "size": 3192
+    "size": 3740
    }
   ],
   [
    "library/movies/Same Name (2011)/s.mkv",
    {
-    "size": 3329
+    "size": 3877
    }
   ],
   [
    "library/movies/Blade_Runner.1982.mkv",
    {
-    "size": 3466
+    "size": 4014
    }
   ],
   [
    "library/shows/South Park/Season 10/South Park - S10E01 - The Return of Chef.mkv",
    {
-    "size": 3603
+    "size": 4151
    }
   ],
   [
@@ -270,7 +294,7 @@
   [
    "library/shows/South Park/Season 10/South Park - S10E02 - Smug Alert!.mkv",
    {
-    "size": 3740
+    "size": 4288
    }
   ],
   [
@@ -282,13 +306,13 @@
   [
    "library/shows/South Park/Season 10/South Park - S10E03 - Cartoon Wars (1).mkv",
    {
-    "size": 3877
+    "size": 4425
    }
   ],
   [
    "library/shows/South Park/Season 10/South Park - S10E10 - Miss Teacher.mkv",
    {
-    "size": 4014
+    "size": 4562
    }
   ],
   [
@@ -300,19 +324,19 @@
   [
    "library/shows/South Park/Specials/The Spirit of Christmas.mkv",
    {
-    "size": 4151
+    "size": 4699
    }
   ],
   [
    "library/shows/South Park/Season 0/Behind the scenes 2.mkv",
    {
-    "size": 4288
+    "size": 4836
    }
   ],
   [
    "library/shows/South Park/S11/South Park 11x04 The Snuke.mp4",
    {
-    "size": 4425
+    "size": 4973
    }
   ],
   [
@@ -369,103 +393,103 @@
   [
    "library/shows/Fool Night/Fool.Night.S01E01.1080p.WEB.H264.mkv",
    {
-    "size": 4562
+    "size": 5110
    }
   ],
   [
    "library/shows/Fool Night/Fool.Night.S01E02-E03.Two.Parter.720p.HDTV.mkv",
    {
-    "size": 4699
+    "size": 5247
    }
   ],
   [
    "library/shows/Fool Night/Fool.Night.S01E04.The.End.mkv",
    {
-    "size": 4836
+    "size": 5384
    }
   ],
   [
    "library/shows/Anime Show/[Group] Anime Show - 07 (1080p) [ABCD1234].mkv",
    {
-    "size": 4973
+    "size": 5521
    }
   ],
   [
    "library/shows/Anime Show/[Group] Anime Show - 08v2 [1080p].mkv",
    {
-    "size": 5110
+    "size": 5658
    }
   ],
   [
    "library/shows/Anime Show/Anime Show - 09 - The Title.mkv",
    {
-    "size": 5247
+    "size": 5795
    }
   ],
   [
    "library/shows/Mr. Robot (2015)/1x01 pilot.mp4",
    {
-    "size": 5384
+    "size": 5932
    }
   ],
   [
    "library/shows/Mr. Robot (2015)/s02/Mr Robot 2x03.mkv",
    {
-    "size": 5521
+    "size": 6069
    }
   ],
   [
    "library/shows/Mr. Robot (2015)/Series 3/ep 4.mkv",
    {
-    "size": 5658
+    "size": 6206
    }
   ],
   [
    "library/shows/Mr. Robot (2015)/random.mkv",
    {
-    "size": 5795
+    "size": 6343
    }
   ],
   [
    "library/shows/Mr. Robot (2015)/another one.mkv",
    {
-    "size": 5932
+    "size": 6480
    }
   ],
   [
    "library/shows/Show.Name.S02.1080p.WEB/episode 5.mkv",
    {
-    "size": 6069
+    "size": 6617
    }
   ],
   [
    "library/shows/Show.Name.S02.1080p.WEB/episode 6.mkv",
    {
-    "size": 6206
+    "size": 6754
    }
   ],
   [
    "library/shows/Dup Show/Season 1/Dup S01E01.mkv",
    {
-    "size": 6343
+    "size": 6891
    }
   ],
   [
    "library/shows/Dup Show/Season 1/Dup S01E01.mp4",
    {
-    "size": 6480
+    "size": 7028
    }
   ],
   [
    "library/shows/Dup Show/Season 1/Dup S01E02.mp4",
    {
-    "size": 6617
+    "size": 7165
    }
   ],
   [
    "library/shows/Dup Show/Season 1/sample/Dup S01E03.mkv",
    {
-    "size": 6754
+    "size": 7302
    }
   ],
   [
@@ -477,19 +501,19 @@
   [
    "library/shows/loose-in-shows.S01E01.mkv",
    {
-    "size": 6891
+    "size": 7439
    }
   ],
   [
    "dl/The.Matrix.Reloaded.2003.1080p.BluRay.x264-SPARKS/the.matrix.reloaded.mkv",
    {
-    "size": 7028
+    "size": 7576
    }
   ],
   [
    "dl/The.Matrix.Reloaded.2003.1080p.BluRay.x264-SPARKS/Sample/sample.mkv",
    {
-    "size": 7165
+    "size": 7713
    }
   ],
   [
@@ -501,7 +525,7 @@
   [
    "dl/Dune.Part.Two.2024.2160p.WEB-DL.DDP5.1.Atmos.mkv",
    {
-    "size": 7302
+    "size": 7850
    }
   ],
   [
@@ -517,37 +541,37 @@
   [
    "dl/Fool.Night.S01E04.1080p.WEB.mkv",
    {
-    "size": 7439
+    "size": 7987
    }
   ],
   [
    "dl/Fool.Night.S01E05.mkv",
    {
-    "size": 7576
+    "size": 8124
    }
   ],
   [
    "dl/fool night 1x06.mkv",
    {
-    "size": 7713
+    "size": 8261
    }
   ],
   [
    "dl/Some.Show.S01.720p/Some.Show.S01E01.mkv",
    {
-    "size": 7850
+    "size": 8398
    }
   ],
   [
    "dl/Some.Show.S01.720p/Some.Show.S01E02.mkv",
    {
-    "size": 7987
+    "size": 8535
    }
   ],
   [
    "dl/Some.Show.S02.720p/Some.Show.S02E01.mkv",
    {
-    "size": 8124
+    "size": 8672
    }
   ],
   [
@@ -559,67 +583,67 @@
   [
    "dl/Season Pack S03/a 1.mkv",
    {
-    "size": 8261
+    "size": 8809
    }
   ],
   [
    "dl/Season Pack S03/b 2.mkv",
    {
-    "size": 8398
+    "size": 8946
    }
   ],
   [
    "dl/Nested Movie (2011)/disc/inner/movie.mkv",
    {
-    "size": 8535
+    "size": 9083
    }
   ],
   [
    "dl/Too Deep (2012)/a/b/c/movie.mkv",
    {
-    "size": 8672
+    "size": 9220
    }
   ],
   [
    "dl/extras/x.mkv",
    {
-    "size": 8809
+    "size": 9357
    }
   ],
   [
    "dl/Featurettes/y.mkv",
    {
-    "size": 8946
+    "size": 9494
    }
   ],
   [
    "dl/movies/Inside Movies (2001)/im.mkv",
    {
-    "size": 9083
+    "size": 9631
    }
   ],
   [
    "dl/movies/Loose.Inside.1999.720p.mkv",
    {
-    "size": 9220
+    "size": 9768
    }
   ],
   [
    "dl/shows/Inside Show/Season 1/Inside Show S01E01.mkv",
    {
-    "size": 9357
+    "size": 9905
    }
   ],
   [
    "dl/shows/Loose.Ep.S01E02.mkv",
    {
-    "size": 9494
+    "size": 10042
    }
   ],
   [
    "dl/shows/Loose.Ep.S01E03.mkv",
    {
-    "size": 9631
+    "size": 10179
    }
   ],
   [
@@ -640,43 +664,43 @@
   [
    "dl/Has Seasons/Season 1/one.mkv",
    {
-    "size": 9768
+    "size": 10316
    }
   ],
   [
    "dl/Has Seasons/Season 2/two.mkv",
    {
-    "size": 9905
+    "size": 10453
    }
   ],
   [
    "dl/A.Film.2001.720p.BluRay/afilm.mkv",
    {
-    "size": 10042
+    "size": 10590
    }
   ],
   [
    "dl/A Film (2001).mkv",
    {
-    "size": 10179
+    "size": 10727
    }
   ],
   [
    "dl/A.Film.2019.mkv",
    {
-    "size": 10316
+    "size": 10864
    }
   ],
   [
    "dl/movie.mkv",
    {
-    "size": 10453
+    "size": 11001
    }
   ],
   [
    "dl/[Group] Loose Anime - 03 [720p].mkv",
    {
-    "size": 10590
+    "size": 11138
    }
   ],
   [
@@ -697,7 +721,7 @@
   [
    "films/Folder Film (2003)/ff.mkv",
    {
-    "size": 10727
+    "size": 11275
    }
   ],
   [
@@ -709,7 +733,7 @@
   [
    "films/Loose.Movie.2007.x264.mkv",
    {
-    "size": 10864
+    "size": 11412
    }
   ],
   [
@@ -726,31 +750,31 @@
   [
    "films/Show.Looking.S01E01.mkv",
    {
-    "size": 11001
+    "size": 11549
    }
   ],
   [
    "tv/Some Show/Some.Show.S01E03.mkv",
    {
-    "size": 11138
+    "size": 11686
    }
   ],
   [
    "tv/Some Show/Season 2/Some.Show.S02E02.mkv",
    {
-    "size": 11275
+    "size": 11823
    }
   ],
   [
    "tv/loose.thing.S01E01.mkv",
    {
-    "size": 11412
+    "size": 11960
    }
   ],
   [
    "tv/loose.thing.S01E02.mkv",
    {
-    "size": 11549
+    "size": 12097
    }
   ],
   [

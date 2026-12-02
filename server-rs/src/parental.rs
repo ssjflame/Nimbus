@@ -1039,6 +1039,9 @@ pub fn title_for_ref(app: &App, reference: &str) -> Option<Value> {
                 ids.extend(a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())));
             }
         }
+        if let Some(a) = t.get("parts").and_then(|v| v.as_array()) {   // later parts of a split film
+            ids.extend(a.iter().filter_map(|p| p.get("videoPath").and_then(|x| x.as_str()).map(|s| s.to_string())));
+        }
         for i in ids {
             if i.is_empty() {
                 continue;

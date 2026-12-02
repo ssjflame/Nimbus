@@ -653,6 +653,32 @@ def pretty_name(name, kind="movie"):
     return (t or name), y
 
 
+PART_RE = re.compile(r"(?i)^(.*?)[\s._\-\[(]*(?:cd|disc|disk|part|pt)[\s._-]*([1-9])[\])]?$")
+
+
+def part_of(stem):
+    """'Movie - CD2' -> ('movie', 2): a film split into parts. None when the name isn't a part."""
+    m = PART_RE.match(stem)
+    if not m or not m.group(1).strip(" ._-"):
+        return None
+    return m.group(1).strip(" ._-").lower(), int(m.group(2))
+
+
+def film_parts(video, siblings):
+    """The parts of a split film that `video` (part 1) starts, in order; [] when it isn't a split film."""
+    p = part_of(video.stem)
+    if not p or p[1] != 1:
+        return []
+    found = {1: video}
+    for f in siblings:
+        q = part_of(f.stem)
+        if q and q[0] == p[0] and q[1] not in found:
+            found[q[1]] = f
+    if len(found) < 2:
+        return []
+    return [{"part": n, "video": media_url(f), "videoPath": rel(f)} for n, f in sorted(found.items())]
+
+
 def scan_movie_folder(d, pretty=False, deep=False):
     found = [f for f in d.iterdir() if is_video(f)]
     if not found and deep:
@@ -661,6 +687,16 @@ def scan_movie_folder(d, pretty=False, deep=False):
     info = title_info(d)
     if not videos and not info.get("tmdb_id"):
         return None
+    firsts = sorted((f for f in videos if (part_of(f.stem) or ("", 0))[1] == 1), key=lambda f: f.name.lower())
+    parts = film_parts(firsts[0], videos) if firsts else []
+    if parts:   # a film in parts (CD1, CD2, ...): play part 1, then the rest in order
+        video = firsts[0]
+        title, year = pretty_name(d.name) if pretty else split_title_year(d.name)
+        poster = find_image(d, ["poster", "cover", "folder"])
+        backdrop = find_image(d, ["backdrop", "fanart", "background", video.stem + ".thumb"])
+        m = build_movie(d, video, info, title, year, poster, backdrop, find_image(d, ["logo"]))
+        m["parts"] = parts
+        return m
     video = videos[0] if videos else None  # biggest file = the movie (skips samples/extras)
     title, year = pretty_name(d.name) if pretty else split_title_year(d.name)
     poster = find_image(d, ["poster", "cover", "folder"])
@@ -673,11 +709,20 @@ def scan_loose_movie(f, pretty=False):
     twins = [f] + [t for t in (f.with_suffix(e) for e in VIDEO_EXT if e != f.suffix.lower()) if t.exists() and is_video(t)]
     if len(twins) > 1 and f not in prefer_native(twins):
         return None  # a same-named original (e.g. the MKV) wins over this copy
+    p = part_of(f.stem)
+    sibs = [s for s in f.parent.iterdir() if s != f and is_video(s)] if p else []
+    if p and p[1] > 1 and any(part_of(s.stem) == (p[0], 1) for s in sibs):
+        return None   # a later part of a split film: part 1 carries it
+    parts = film_parts(f, sibs) if p else []
     info = title_info(f)
-    title, year = pretty_name(f.stem) if pretty else split_title_year(f.stem)
+    name = PART_RE.match(f.stem).group(1).strip(" ._-") if parts else f.stem
+    title, year = pretty_name(name) if pretty else split_title_year(name)
     poster = find_image(f.parent, [f.stem + ".poster", f.stem])
     backdrop = find_image(f.parent, [f.stem + ".backdrop", f.stem + ".thumb"])
-    return build_movie(f, f, info, title, year, poster, backdrop, None)
+    m = build_movie(f, f, info, title, year, poster, backdrop, None)
+    if parts:
+        m["parts"] = parts
+    return m
 
 
 def build_movie(node, video, info, title, year, poster, backdrop, logo):
@@ -1152,6 +1197,8 @@ def _scan_library():
     for t in titles:
         if t["type"] == "movie" and t.get("videoPath"):
             idx[t["videoPath"]] = t["id"]
+        for pt in t.get("parts", []) or []:
+            idx[pt["videoPath"]] = t["id"]
         for e in t.get("episodes", []) or []:
             idx[e["videoPath"]] = t["id"]
     VIDEO_INDEX.clear()
@@ -5410,6 +5457,24 @@ def _file_key(f, extra=""):
     return hashlib.sha1(f"{f.resolve()}|{st.st_size}|{int(st.st_mtime)}|{extra}".encode()).hexdigest()
 
 
+PROBE_VERSION = 2   # 2: duration is the picture/sound length, not a longer subtitle track's
+
+
+def _stream_seconds(st):
+    """A stream's length: ffprobe's duration, else Matroska's DURATION tag ("00:42:10.123000000")."""
+    try:
+        if float(st.get("duration") or 0) > 0:
+            return float(st["duration"])
+    except (TypeError, ValueError):
+        pass
+    for k, v in (st.get("tags") or {}).items():
+        if k.upper().startswith("DURATION"):
+            m = re.match(r"^(\d+):(\d{2}):(\d{2}(?:\.\d+)?)$", str(v).strip())
+            if m:
+                return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    return 0.0
+
+
 def probe(f):
     """ffprobe once per file version; cached in data/probe."""
     if not FFPROBE:
@@ -5420,7 +5485,7 @@ def probe(f):
     cf = PROBE_DIR / (key + ".json")
     if cf.exists():
         d = read_json(cf)
-        if d:
+        if d and d.get("v") == PROBE_VERSION:
             _probe_mem[key] = d
             return d
     r = subprocess.run([FFPROBE, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(f)],
@@ -5430,10 +5495,13 @@ def probe(f):
         return None
     fmt = raw.get("format", {})
     vid, audio, subs = None, [], []
+    av = 0.0   # how long the picture and sound last (a subtitle track can run past them)
     for st in raw["streams"]:
         tags, disp = st.get("tags", {}) or {}, st.get("disposition", {}) or {}
         lang = (tags.get("language") or "und").lower()
         kind = st.get("codec_type")
+        if kind in ("video", "audio") and not disp.get("attached_pic"):
+            av = max(av, _stream_seconds(st))
         if kind == "video" and not disp.get("attached_pic") and vid is None:
             num, _, den = (st.get("avg_frame_rate") or "0/1").partition("/")
             pix = st.get("pix_fmt") or ""
@@ -5449,8 +5517,10 @@ def probe(f):
                          "forced": bool(disp.get("forced")), "default": bool(disp.get("default")),
                          "text": st.get("codec_name") in TEXT_SUB_CODECS})
     dur = float(fmt.get("duration") or 0)
+    if av > 0 and (dur <= 0 or av < dur):
+        dur = av   # the playable length: a longer subtitle track mustn't stretch the converted stream
     d = {"format": fmt.get("format_name", ""), "duration": dur, "start": float(fmt.get("start_time") or 0),
-         "video": vid, "audio": audio, "subs": subs}
+         "video": vid, "audio": audio, "subs": subs, "v": PROBE_VERSION}
     PROBE_DIR.mkdir(parents=True, exist_ok=True)
     write_json(cf, d)
     _probe_mem[key] = d

@@ -385,6 +385,23 @@ fn list_dir(d: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(d).map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).collect()).unwrap_or_default()
 }
 
+/// "Movie - CD2" -> ("movie", 2): a film split into parts (part_of in server.py).
+fn part_of(stem: &str) -> Option<(String, u32)> {
+    let c = caps(re!(r"(?i)^(.*?)[\s._\-\[(]*(?:cd|disc|disk|part|pt)[\s._-]*([1-9])[\])]?$"), stem)?;
+    let base = c.get(1).map(|m| m.as_str()).unwrap_or("").trim_matches(|ch: char| " ._-".contains(ch)).to_string();
+    if base.is_empty() {
+        return None;
+    }
+    Some((base.to_lowercase(), c.get(2)?.as_str().parse().ok()?))
+}
+
+/// The name before the part marker ("Movie - CD1" -> "Movie").
+fn part_base(stem: &str) -> String {
+    caps(re!(r"(?i)^(.*?)[\s._\-\[(]*(?:cd|disc|disk|part|pt)[\s._-]*([1-9])[\])]?$"), stem)
+        .and_then(|c| c.get(1).map(|m| m.as_str().trim_matches(|ch: char| " ._-".contains(ch)).to_string()))
+        .unwrap_or_else(|| stem.to_string())
+}
+
 fn sorted_ci(mut v: Vec<PathBuf>) -> Vec<PathBuf> {
     v.sort_by_key(|p| name_of(p).to_lowercase());
     v
@@ -1085,7 +1102,11 @@ impl<'a> Scan<'a> {
         if videos.is_empty() && !truthy(info.get("tmdb_id")) {
             return None;
         }
-        let video = videos.first().cloned();
+        let mut firsts: Vec<PathBuf> = videos.iter().filter(|f| part_of(&stem_of(f)).map(|p| p.1) == Some(1)).cloned().collect();
+        firsts.sort_by_key(|f| name_of(f).to_lowercase());
+        let parts = firsts.first().map(|f| self.film_parts(f, &videos)).unwrap_or_default();
+        // a film in parts (CD1, CD2, ...): play part 1, then the rest in order; else the biggest file is the movie
+        let video = if !parts.is_empty() { firsts.first().cloned() } else { videos.first().cloned() };
         let dname = name_of(d);
         let (title, year) = if pretty { pretty_name(&dname, false) } else { split_title_year(&dname) };
         let poster = self.find_image(d, &["poster".to_string(), "cover".to_string(), "folder".to_string()]);
@@ -1095,7 +1116,32 @@ impl<'a> Scan<'a> {
         }
         let backdrop = self.find_image(d, &stems);
         let logo = self.find_image(d, &["logo".to_string()]);
-        Some(self.build_movie(d, video.as_deref(), &info, title, year, poster, backdrop, logo))
+        let mut m = self.build_movie(d, video.as_deref(), &info, title, year, poster, backdrop, logo);
+        if !parts.is_empty() {
+            m["parts"] = json!(parts);
+        }
+        Some(m)
+    }
+
+    /// The parts of a split film that `video` (part 1) starts, in order; empty when it isn't one.
+    fn film_parts(&mut self, video: &Path, siblings: &[PathBuf]) -> Vec<Value> {
+        let p = match part_of(&stem_of(video)) {
+            Some(p) if p.1 == 1 => p,
+            _ => return vec![],
+        };
+        let mut found: std::collections::BTreeMap<u32, PathBuf> = std::collections::BTreeMap::new();
+        found.insert(1, video.to_path_buf());
+        for f in siblings {
+            if let Some(q) = part_of(&stem_of(f)) {
+                if q.0 == p.0 && !found.contains_key(&q.1) {
+                    found.insert(q.1, f.clone());
+                }
+            }
+        }
+        if found.len() < 2 {
+            return vec![];
+        }
+        found.iter().map(|(n, f)| json!({"part": n, "video": self.media_url(Some(f.as_path())), "videoPath": self.rel(f)})).collect()
     }
 
     fn scan_loose_movie(&mut self, f: &Path, pretty: bool) -> Option<Value> {
@@ -1113,12 +1159,25 @@ impl<'a> Scan<'a> {
         if twins.len() > 1 && !self.prefer_native(twins).iter().any(|x| x == f) {
             return None;
         }
-        let info = self.title_info(f, None);
-        let (title, year) = if pretty { pretty_name(&stem, false) } else { split_title_year(&stem) };
         let parent = f.parent().unwrap_or(Path::new("")).to_path_buf();
+        let p = part_of(&stem);
+        let sibs: Vec<PathBuf> = if p.is_some() { list_dir(&parent).into_iter().filter(|s| s != f && is_video(s)).collect() } else { vec![] };
+        if let Some((base, n)) = &p {
+            if *n > 1 && sibs.iter().any(|s| part_of(&stem_of(s)) == Some((base.clone(), 1))) {
+                return None; // a later part of a split film: part 1 carries it
+            }
+        }
+        let parts = if p.is_some() { self.film_parts(f, &sibs) } else { vec![] };
+        let info = self.title_info(f, None);
+        let name = if parts.is_empty() { stem.clone() } else { part_base(&stem) };
+        let (title, year) = if pretty { pretty_name(&name, false) } else { split_title_year(&name) };
         let poster = self.find_image(&parent, &[format!("{}.poster", stem), stem.clone()]);
         let backdrop = self.find_image(&parent, &[format!("{}.backdrop", stem), format!("{}.thumb", stem)]);
-        Some(self.build_movie(f, Some(f), &info, title, year, poster, backdrop, None))
+        let mut m = self.build_movie(f, Some(f), &info, title, year, poster, backdrop, None);
+        if !parts.is_empty() {
+            m["parts"] = json!(parts);
+        }
+        Some(m)
     }
 
     #[allow(clippy::too_many_arguments)]
