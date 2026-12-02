@@ -1141,12 +1141,19 @@ impl Catalog {
     /// Rows for a page. A title appears in at most one row per page (Top 10 rows first, then in page order).
     pub fn catalog_rows(self: &Arc<Self>, page: &str) -> CRes<Vec<Value>> {
         let reg = self.row_registry();
-        match self.genre_map() {
+        let keys = Catalog::page_keys(page);
+        // genre names and the rows are fetched at the same time: a cold start waits for TMDB once, not twice
+        // (rows that finish first wait on the same in-flight genre request when they name their genres)
+        let (genres, raw) = std::thread::scope(|s| {
+            let g = s.spawn(|| self.genre_map());
+            let raw = self.fetch_many(&reg, page, &keys, 1);
+            (g.join().unwrap_or(Err(CErr::Offline)), raw)
+        });
+        match genres {
             Ok(_) | Err(CErr::Offline) => {}
             Err(e) => return Err(e),
         }
-        let keys = Catalog::page_keys(page);
-        let raw = self.fetch_many(&reg, page, &keys, 1)?;
+        let raw = raw?;
         let mut seen: HashSet<String> = HashSet::new();
         let mut rows: HashMap<String, Vec<Value>> = HashMap::new();
         let mut short: Vec<String> = vec![];
