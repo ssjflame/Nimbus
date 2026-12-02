@@ -55,6 +55,7 @@ import app.nimbus.android.ui.*
 import app.nimbus.android.ui.player.PlayerActivity
 import app.nimbus.android.ui.theme.Accents
 import app.nimbus.android.ui.theme.Nimbus
+import app.nimbus.android.ui.theme.GlassWindow
 import app.nimbus.android.ui.tv.*
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
@@ -400,7 +401,7 @@ private fun AppearancePage(onBack: () -> Unit) {
                 Choice("Background opacity", listOf("40" to "40%", "55" to "55%", "65" to "65%", "75" to "75%", "85" to "85%"), s.pref("glassOpacity", "65"),
                     "Lower shows more of what's behind. Text always keeps a darker layer under it.") { app.session.setPref("glassOpacity", it) }
                 val act = LocalContext.current as? android.app.Activity
-                if (!tvHere && act != null && app.nimbus.android.ui.theme.GlassWindow.canBlur(act)) {
+                if (!tvHere && act != null && GlassWindow.canBlur(act)) {
                     Hairline()
                     Toggle("Blur what's behind", null, s.pref("glassBlur", "1") == "1") { app.session.setPref("glassBlur", if (it) "1" else "0") }
                 }
