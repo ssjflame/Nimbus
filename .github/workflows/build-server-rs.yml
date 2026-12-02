@@ -90,13 +90,12 @@ jobs:
           apt=$(sed -n 's/^# apt: *//p' "$f" | tr '\n' ' ')
           pip=$(sed -n 's/^# pip: *//p' "$f" | tr '\n' ' ')
           if echo " $needs " | grep -q " ffmpeg "; then
-            # a static build (ffmpeg + ffprobe) in seconds; installing the Ubuntu package took 14 minutes on a runner
-            mkdir -p "$HOME/ffmpeg"
-            if curl -fsSL --retry 3 https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz \
-                 | tar -xJ --strip-components=2 -C "$HOME/ffmpeg" --wildcards '*/bin/ffmpeg' '*/bin/ffprobe'; then
+            # the same pinned, checksum-checked ffmpeg the apps ship (tools/ffmpeg.lock), so recorded answers that
+            # depend on ffmpeg (compat/goldens) stay reproducible; a moving nightly made them drift
+            if bash "$GITHUB_WORKSPACE/tools/fetch-ffmpeg.sh" linux64 "$HOME/ffmpeg"; then
               echo "$HOME/ffmpeg" >> "$GITHUB_PATH"; "$HOME/ffmpeg/ffmpeg" -version | head -n 1
             else
-              apt="$apt ffmpeg"
+              echo "::error::couldn't fetch the pinned ffmpeg (tools/ffmpeg.lock)"; exit 1
             fi
           fi
           if [ -n "${apt// }" ]; then

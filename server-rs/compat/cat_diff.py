@@ -111,7 +111,7 @@ def strip(v):
 def settle(a, b):
     """Fields that only say how far a background job had got when the answer was built, compared as equal:
     a title's tags while either side still fetches them (tagsPending), and the order and exact second of the
-    "recent" activity lines (several ratings made within the same few seconds)."""
+    "recent" activity lines (wall-clock seconds; several ratings land within the same second)."""
     if isinstance(a, dict) and isinstance(b, dict):
         if a.get("tagsPending") or b.get("tagsPending"):
             a = {k: v for k, v in a.items() if k not in ("tags", "tagsPending")}
@@ -122,8 +122,8 @@ def settle(a, b):
         for key in ("recent",):
             ra, rb = out_a.get(key), out_b.get(key)
             if isinstance(ra, list) and isinstance(rb, list) and all(isinstance(x, dict) and "at" in x for x in ra + rb):
-                ts = [x["at"] for x in ra + rb if isinstance(x.get("at"), (int, float))]
-                if ts and max(ts) - min(ts) <= 1800:
+                # wall-clock seconds: a recording (compat/goldens) carries the time it was made
+                if True:
                     norm = lambda l: sorted(({k: v for k, v in x.items() if k != "at"} for x in l), key=lambda x: json.dumps(x, sort_keys=True))
                     out_a[key], out_b[key] = norm(ra), norm(rb)
         return out_a, out_b
