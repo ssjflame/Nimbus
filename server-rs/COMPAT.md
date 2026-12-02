@@ -303,7 +303,7 @@ for restricted profiles. `crate::parental::note(..)` / `crate::activity::log(..)
 | `/media/` | limits.py, server.py | rust-lib | written | accounts (ranged streaming with a token) + media |
 | `/subs/` | limits.py, server.py | rust-lib | written | media |
 
-Rust only (no Python equivalent): `/api/catalog/available-rows`, `/api/prowlarr/`, `/api/stream/{}/master.m3u8`, `/api/stream/{}/v-{}.m3u8`, `/media/{}`, `/subs/{}{}`
+Rust only (no Python equivalent): `/api/catalog`, `/api/catalog/available-rows`, `/api/prowlarr/`, `/api/stream/{}/master.m3u8`, `/api/stream/{}/v-{}.m3u8`, `/media/{}`, `/subs/{}{}`
 
 </details>
 <!-- parity:end -->
