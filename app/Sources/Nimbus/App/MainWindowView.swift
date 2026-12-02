@@ -77,7 +77,9 @@ struct MainWindowView: View {
             NimbusWebView(url: url).id("remote " + active.absoluteString)
         } else if client.status == .unreachable {
             StatusPanel(title: "Can't reach \(client.serverName)",
-                        message: "Nimbus will keep trying. Check that the server is on and that this Mac is on the same Wi-Fi, or connected through Tailscale.",
+                        message: client.canUseAnywhere
+                            ? "Nimbus will keep trying, at home and over the internet. Check that the server is on and connected to the internet."
+                            : "Nimbus will keep trying. Check that the server is on and that this Mac is on the same Wi-Fi, or connected through Tailscale.",
                         spinning: false) {
                 HStack(spacing: 12) {
                     Button("Try Again") { client.probe(keepCurrent: false) }

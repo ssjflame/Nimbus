@@ -130,18 +130,23 @@ jobs:
           command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; }
           export PATH="$HOME/.cargo/bin:$PATH"
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          cargo build --release -p nimbus-p2p --bin nimbus-p2p-gateway --target aarch64-apple-darwin
+          cargo build --release -p nimbus-p2p --bin nimbus-p2p-gateway --bin nimbus-p2p-proxy --target aarch64-apple-darwin
           APP="$GITHUB_WORKSPACE/app/build/Build/Products/Release/Nimbus.app"
           OUT="$APP/Contents/Resources/p2p/nimbus-p2p-gateway"
           mkdir -p "$(dirname "$OUT")"
-          if cargo build --release -p nimbus-p2p --bin nimbus-p2p-gateway --target x86_64-apple-darwin; then
-            lipo -create -output "$OUT" target/aarch64-apple-darwin/release/nimbus-p2p-gateway target/x86_64-apple-darwin/release/nimbus-p2p-gateway
+          # nimbus-p2p-proxy: client mode ("Connect to a server") reaches another server through it from anywhere.
+          PROXY="$(dirname "$OUT")/nimbus-p2p-proxy"
+          if cargo build --release -p nimbus-p2p --bin nimbus-p2p-gateway --bin nimbus-p2p-proxy --target x86_64-apple-darwin; then
+            for b in nimbus-p2p-gateway nimbus-p2p-proxy; do
+              lipo -create -output "$(dirname "$OUT")/$b" target/aarch64-apple-darwin/release/$b target/x86_64-apple-darwin/release/$b
+            done
           else
             echo "::warning::Intel slice of the remote-access helper didn't build (Apple Silicon only)"
             cp target/aarch64-apple-darwin/release/nimbus-p2p-gateway "$OUT"
+            cp target/aarch64-apple-darwin/release/nimbus-p2p-proxy "$PROXY"
           fi
-          chmod 755 "$OUT"
-          lipo -info "$OUT"
+          chmod 755 "$OUT" "$PROXY"
+          lipo -info "$OUT"; lipo -info "$PROXY"
           TMP=$(mktemp -d)
           "$OUT" --data "$TMP" --port 9 --status "$TMP/s.json" > "$TMP/out.txt" 2>&1 &
           for i in $(seq 1 30); do grep -q '"id":"[0-9a-z]' "$TMP/s.json" 2>/dev/null && break; sleep 1; done

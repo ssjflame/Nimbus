@@ -13,6 +13,32 @@ struct RemoteLink: Codable, Equatable {
     /// SHA-256 of the server's self-signed certificate (lower-case hex), "" until known.
     var fingerprint: String = ""
     var token: String = ""
+    /// The server's zero-setup remote-access id (iroh; "n=" in the pairing link, server.p2p.id in /api/auth/state).
+    /// When no address answers, the app reaches the server through a local tunnel to this id. "" = not known.
+    var p2p: String = ""
+    /// Relays the server uses for that tunnel (optional hints).
+    var relays: [String] = []
+
+    init() {}
+
+    // Links saved by older versions lack the newer keys: every field is optional when reading.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        urls = try c.decodeIfPresent([String].self, forKey: .urls) ?? []
+        fingerprint = try c.decodeIfPresent(String.self, forKey: .fingerprint) ?? ""
+        token = try c.decodeIfPresent(String.self, forKey: .token) ?? ""
+        p2p = try c.decodeIfPresent(String.self, forKey: .p2p) ?? ""
+        relays = try c.decodeIfPresent([String].self, forKey: .relays) ?? []
+    }
+
+    /// A usable tunnel id (lower-case letters/digits, 16–128 long), or "".
+    static func cleanP2P(_ s: String?) -> String {
+        let v = (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard (16...128).contains(v.count), v.allSatisfy({ ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") }) else { return "" }
+        return v
+    }
 }
 
 /// Thread-safe view of the current link for code that runs off the main thread (URLSession delegates, mpv set-up).
@@ -22,20 +48,52 @@ enum RemoteAuth {
     private static var hosts: Set<String> = []
     private static var token = ""
     private static var fingerprint = ""
+    private static var p2pId = ""
+    /// "127.0.0.1:<port>" while the connected server is reached through the zero-setup tunnel, else "".
+    private static var tunnel = ""
     /// Called (on any thread) when an unknown certificate was accepted on first use, so it can be saved.
     static var onFirstUseFingerprint: ((String) -> Void)?
 
     static func update(_ link: RemoteLink?) {
         lock.lock(); defer { lock.unlock() }
-        guard let link else { hosts = []; token = ""; fingerprint = ""; return }
+        guard let link else { hosts = []; token = ""; fingerprint = ""; p2pId = ""; tunnel = ""; return }
         hosts = Set(link.urls.compactMap { URL(string: $0)?.host?.lowercased() })
         token = link.token
         fingerprint = normalise(link.fingerprint)
+        p2pId = link.p2p
+    }
+
+    /// The tunnel's local address ("127.0.0.1:54321"), or nil when not tunnelled.
+    static func setTunnel(_ authority: String?) {
+        lock.lock(); defer { lock.unlock() }
+        tunnel = authority ?? ""
     }
 
     static var isClient: Bool {
         lock.lock(); defer { lock.unlock() }
-        return !hosts.isEmpty
+        return !hosts.isEmpty || !p2pId.isEmpty
+    }
+
+    /// Whether `url` is the tunnel to the connected server (host AND port: this Mac's own server is also on 127.0.0.1).
+    static func isTunnel(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        return isTunnel(host: url.host, port: url.port)
+    }
+
+    static func isTunnel(host: String?, port: Int?) -> Bool {
+        guard let host = host?.lowercased(), let port, port > 0 else { return false }
+        lock.lock(); defer { lock.unlock() }
+        return !tunnel.isEmpty && tunnel == "\(host):\(port)"
+    }
+
+    /// A page origin (host + port) that belongs to the connected server.
+    static func isRemoteOrigin(host: String?, port: Int?) -> Bool {
+        isRemoteHost(host) || isTunnel(host: host, port: port)
+    }
+
+    /// The connected server, by any of its addresses or through the tunnel.
+    static func isRemote(_ url: URL?) -> Bool {
+        isRemoteHost(url?.host) || isTunnel(url)
     }
 
     static func isRemoteHost(_ host: String?) -> Bool {
@@ -46,7 +104,7 @@ enum RemoteAuth {
 
     /// The token for a request to `url`, or nil when the URL isn't the connected server.
     static func token(for url: URL?) -> String? {
-        guard let url, isRemoteHost(url.host) else { return nil }
+        guard let url, isRemote(url) else { return nil }
         lock.lock(); defer { lock.unlock() }
         return token.isEmpty ? nil : token
     }
@@ -103,7 +161,8 @@ enum RemoteAuth {
     /// picked up again from the page's sign-in cookie.)
     static func loadLink() -> RemoteLink? {
         guard let data = UserDefaults.standard.data(forKey: defaultsKey),
-              var link = try? JSONDecoder().decode(RemoteLink.self, from: data), !link.urls.isEmpty else { return nil }
+              var link = try? JSONDecoder().decode(RemoteLink.self, from: data),
+              !link.urls.isEmpty || !link.p2p.isEmpty else { return nil }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
             kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne,
