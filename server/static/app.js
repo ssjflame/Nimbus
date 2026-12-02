@@ -3213,7 +3213,20 @@ function playTitle(t, ep, from) {
   SFX.play();
   openPlayer(t, ep, from);
 }
+// a film in parts (CD1, CD2, ...): each part plays as the film with that part's file, then the next part follows
+function filmParts(t) { const w = t && (t._whole || t); return w && w.type === "movie" && w.parts && w.parts.length > 1 && (!w.versions || !w.versions.length || w.videoPath === w.parts[0].videoPath) ? w.parts : null; }
+function filmPart(t, i) {
+  const w = t._whole || t, p = w.parts[i];
+  return i === 0 ? w : { ...w, video: p.video, videoPath: p.videoPath, subtitles: [], _whole: w, _part: i };
+}
 function openPlayer(t, ep, from) {
+  if (!ep && filmParts(t) && !t._whole && from == null) {   // resume in the part you were watching
+    const ps = filmParts(t);
+    for (let k = ps.length - 1; k >= 0; k--) {
+      const pg = getProg(ps[k].videoPath);
+      if (pg && pg.d) { t = filmPart(t, pg.t / pg.d < 0.95 ? k : Math.min(k + 1, ps.length - 1)); break; }
+    }
+  }
   hidePreview(true);
   stopPreviews();
   closeModal(true);
@@ -3652,6 +3665,8 @@ function bindScrub() {
 function onEnded() {
   const v = P.video;
   setProg(P.path, v.duration, v.duration, P.t.id);
+  const ps = !P.ep && filmParts(P.t), pi = P.t._part || 0;
+  if (ps && pi + 1 < ps.length) { openPlayer(filmPart(P.t, pi + 1), null, 0); return; }   // straight on to the next part
   if (nextEp()) { P.countingDown = true; P.creditsDismissed = false; showCredits(true, 6); }
   else if (P.ep || !P.creditsState) setTimeout(closePlayer, 1200);
   else showCredits(true);

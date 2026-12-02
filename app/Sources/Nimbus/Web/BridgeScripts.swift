@@ -119,7 +119,27 @@ enum BridgeScripts {
         var items = [], current = 0;
         if (t.type === "show") {
           var eps = (t.episodes || []).filter(function (e) { return e && e.videoPath; });
-          eps.forEach(function (e, i) { var it = item(t, e); if (it) { if (ep && e.videoPath === ep.videoPath) current = items.length; items.push(it); } });
+          // a second copy of the same episode, or one a double episode (S01E16-E17) already covers, isn't the next one
+          var covers = function (a, b) { return b.season === a.season && b.episode >= a.episode && b.episode <= (a.episodeEnd || a.episode); };
+          var prev = null;
+          eps.forEach(function (e, i) {
+            var chosen = ep && e.videoPath === ep.videoPath;
+            if (prev && !chosen && covers(prev, e)) return;
+            var it = item(t, e); if (it) { if (chosen) current = items.length; items.push(it); prev = e; }
+          });
+        } else if (t.parts && t.parts.length > 1 && (!t.versions || !t.versions.length || t.videoPath === t.parts[0].videoPath)) {
+          // a film in parts (CD1, CD2, ...): one item per part, played in order
+          t.parts.forEach(function (p, i) {
+            var it = item(Object.assign({}, t, { video: p.video, videoPath: p.videoPath, subtitles: i === 0 ? t.subtitles : [] }), null);
+            if (it) { it.subtitle = (t.year ? t.year + " · " : "") + "Part " + p.part; items.push(it); }
+          });
+          // resume in the part you were watching (or the next one when the last one you watched is finished)
+          if (from == null && typeof getProg === "function") {
+            for (var k = items.length - 1; k >= 0; k--) {
+              var pg = getProg(items[k].path);
+              if (pg && pg.d) { current = pg.t / pg.d < 0.95 ? k : Math.min(k + 1, items.length - 1); break; }
+            }
+          }
         } else {
           var it = item(t, null); if (it) items.push(it);
         }
