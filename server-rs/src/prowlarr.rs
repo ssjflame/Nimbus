@@ -1146,6 +1146,90 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
     None
 }
 
+// ---------------------------------------------------------------- for "Complete this series" (sercomp.rs)
+/// One release as sercomp.rs plans with it: what the page may see, plus the download link it never sees.
+pub struct Rel {
+    pub v: Map<String, Value>,
+    pub dl: Option<String>,
+}
+
+/// Every show-category release for one search term (cached 30 min, at most 2 searches in flight), unfiltered.
+pub fn series_rows(config: &Value, term: &str) -> Result<Vec<Rel>, PErr> {
+    let (base, key) = credentials(config)?;
+    let indexer_ids = config_indexers(config);
+    let rows = cached_search(&base, &key, term, &indexer_ids)?;
+    Ok(rows.iter().filter_map(result).map(|r| {
+        let dl = r.dl.as_deref().and_then(|d| rebase(d, &base));
+        Rel { v: r.v, dl }
+    }).collect())
+}
+
+/// (title, TMDB show, local (season, episode) pairs, search names) for a show, exactly as the finders use them.
+pub fn series_base(app: &App, tid: &str, tmdb: &str) -> Result<(Value, Option<Value>, Vec<(i64, i64)>, Vec<String>), PErr> {
+    let (t, show, local) = show_context(app, tid, tmdb)?;
+    let names = names_of(&search_names(&t, show.as_ref()));
+    Ok((t, show, local, names))
+}
+
+/// TMDB through the shared cache (for season episode lists).
+pub fn tmdb_get(app: &App, path: &str, ttl: f64) -> Result<Value, PErr> {
+    tmdb_cached(app, path, ttl)
+}
+
+/// What a download link turned out to be.
+pub enum Grabbed {
+    Magnet(String),
+    Torrent(Vec<u8>),
+}
+
+/// Resolve a release's link (a magnet, or Prowlarr's .torrent link) without opening anything.
+pub fn fetch_link(config: &Value, url: &str) -> Result<Grabbed, PErr> {
+    if magnet_re().is_match(url) {
+        return Ok(Grabbed::Magnet(url.to_string()));
+    }
+    let (base, key) = credentials(config)?;
+    if !same_service(url, &base) {
+        return val("That result no longer matches your Prowlarr connection. Search again.");
+    }
+    let f = match fetch(url, &key, "application/x-bittorrent", 30, TORRENT_MAX) {
+        Some(f) => f,
+        None => return up("Could not reach Prowlarr or the download timed out."),
+    };
+    if !(200..300).contains(&f.status) {
+        if (300..400).contains(&f.status) && magnet_re().is_match(&f.location) {
+            return Ok(Grabbed::Magnet(f.location));
+        }
+        return Err(PErr::Upstream(format!("Prowlarr couldn't fetch the torrent (HTTP {}).", f.status)));
+    }
+    if f.body.len() > TORRENT_MAX || !f.body.starts_with(b"d") || !find_sub(&f.body, b"4:info") {
+        return up("Prowlarr didn't return a valid .torrent file.");
+    }
+    Ok(Grabbed::Torrent(f.body))
+}
+
+/// Hand one download to this computer's default torrent app (no Web UI configured).
+pub fn open_in_app(folder: &Path, g: &Grabbed, name: &str) -> Result<(), PErr> {
+    match g {
+        Grabbed::Magnet(m) => open_file(Path::new(m)),
+        Grabbed::Torrent(data) => {
+            let _ = std::fs::create_dir_all(folder);
+            let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).take(60).collect();
+            let path = folder.join(format!("series-{}-{}.torrent", safe, crate::util::token_urlsafe(6)));
+            if std::fs::write(&path, data).is_err() {
+                return up("Couldn't save the torrent file.");
+            }
+            open_file(&path)
+        }
+    }
+}
+
+/// Register a download link for a short-lived grab id (so a page can still use the normal Download button).
+pub fn grab_id_for(url: &str) -> String {
+    let gid = crate::util::token_urlsafe(12);
+    grabs().lock().unwrap().insert(gid.clone(), (url.to_string(), now() + GRAB_TTL));
+    gid
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
