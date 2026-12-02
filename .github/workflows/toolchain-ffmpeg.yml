@@ -1,0 +1,151 @@
+name: "Toolchain: ffmpeg"
+# Builds / collects the ffmpeg + ffprobe that ship inside the apps and publishes them as a PRERELEASE on this repo
+# (tag from tools/ffmpeg.lock, e.g. toolchain-ffmpeg-r1). App builds then download them with tools/fetch-ffmpeg.sh
+# and check the SHA-256 in tools/ffmpeg.lock, so a release never depends on a third-party URL that can change.
+#   Mac:           built from pinned sources by tools/build-ffmpeg-mac.sh (universal, static, VideoToolbox).
+#   Windows/Linux: BtbN FFmpeg-Builds static GPL builds of the 7.1 branch, checked against BtbN's checksums.
+# Run by hand only. Prereleases are never offered by the in-app updaters (they read /releases/latest).
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (empty = TOOLCHAIN_TAG from tools/ffmpeg.lock)"
+        required: false
+        default: ""
+      replace:
+        description: "Replace the assets if that release already exists"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: toolchain-ffmpeg
+  cancel-in-progress: false
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build tools
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          brew install nasm meson ninja cmake autoconf automake libtool pkgconf || true
+      - name: Build universal ffmpeg
+        run: tools/build-ffmpeg-mac.sh out
+      - name: Smoke test
+        run: |
+          set -e
+          cd out
+          ./ffmpeg -hide_banner -encoders | grep -E ' (libx264|libx265|libopus|h264_videotoolbox|aac) '
+          ./ffmpeg -hide_banner -filters | grep -E ' (zscale|tonemap|subtitles|cropdetect|blackdetect|silencedetect) '
+          ./ffmpeg -hide_banner -decoders | grep -E ' libdav1d '
+          T=$(mktemp -d)
+          ./ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=24 -f lavfi -i sine=frequency=440 \
+            -t 6 -c:v libx264 -pix_fmt yuv420p -c:a aac "$T/in.mkv"
+          ./ffprobe -hide_banner -loglevel error -show_entries stream=codec_name -of csv=p=0 "$T/in.mkv"
+          ./ffmpeg -hide_banner -loglevel error -i "$T/in.mkv" -vf "scale=-2:480" -c:v libx264 -preset veryfast -c:a aac \
+            -f hls -hls_time 2 -hls_playlist_type vod "$T/out.m3u8"
+          ls "$T" | grep -c '\.ts$'
+          arch -x86_64 ./ffprobe -version | head -1 || echo "::warning::couldn't run the Intel half here (no Rosetta)"
+          ./ffmpeg -version | head -1
+      - name: Package
+        run: tar -czf ffmpeg-mac.tar.gz -C out . && ls -l ffmpeg-mac.tar.gz && shasum -a 256 ffmpeg-mac.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-mac
+          path: ffmpeg-mac.tar.gz
+          retention-days: 7
+
+  win-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch BtbN 7.1 GPL builds and check them
+        run: |
+          set -euo pipefail
+          gh api repos/BtbN/FFmpeg-Builds/releases/tags/latest > rel.json
+          echo "BtbN release: $(jq -r .name rel.json)"
+          curl -fsSL --retry 4 -o checksums.sha256 "$(jq -r '.assets[]|select(.name=="checksums.sha256").browser_download_url' rel.json)"
+          for plat in win64 linux64; do
+            if [ $plat = win64 ]; then re='^ffmpeg-n7\.1-latest-win64-gpl-7\.1\.zip$'; else re='^ffmpeg-n7\.1-latest-linux64-gpl-7\.1\.tar\.xz$'; fi
+            name=$(jq -r --arg re "$re" '.assets[]|select(.name|test($re)).name' rel.json | head -1)
+            [ -n "$name" ] || { echo "::error::no BtbN asset matches $re"; jq -r '.assets[].name' rel.json; exit 1; }
+            url=$(jq -r --arg n "$name" '.assets[]|select(.name==$n).browser_download_url' rel.json)
+            curl -fsSL --retry 4 -o "$name" "$url"
+            grep " $name\$" checksums.sha256 | sha256sum -c -
+            mkdir -p "x-$plat" "out-$plat"
+            case "$name" in *.zip) unzip -q "$name" -d "x-$plat" ;; *) tar -xJf "$name" -C "x-$plat" ;; esac
+            root=$(ls -d x-$plat/*/ | head -1)
+            cp "$root"bin/ffmpeg* "$root"bin/ffprobe* "out-$plat/"
+            cp "$root"LICENSE.txt "out-$plat/LICENSE.ffmpeg.txt"
+            {
+              echo "ffmpeg and ffprobe for the Nimbus $plat app: the static GPL build '$name' from BtbN FFmpeg-Builds"
+              echo "(https://github.com/BtbN/FFmpeg-Builds, release: $(jq -r .name rel.json))."
+              echo "SHA-256 of that archive: $(sha256sum "$name" | awk '{print $1}')"
+              echo "Source: FFmpeg 7.1 branch (https://github.com/FFmpeg/FFmpeg/tree/release/7.1) and the libraries listed in"
+              echo "BtbN's build scripts; the exact versions are in the -buildconf output below. Licence: GPL-3.0-or-later."
+              echo
+              if [ $plat = linux64 ]; then "out-$plat/ffmpeg" -hide_banner -buildconf; fi
+            } > "out-$plat/SOURCES.txt"
+            tar -czf "ffmpeg-$plat.tar.gz" -C "out-$plat" .
+            ls -l "ffmpeg-$plat.tar.gz"
+          done
+      - name: Smoke test (Linux)
+        run: |
+          set -e
+          B=out-linux64
+          T=$(mktemp -d)
+          $B/ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=24 -f lavfi -i sine -t 6 \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac "$T/in.mkv"
+          $B/ffprobe -hide_banner -loglevel error -show_entries stream=codec_name -of csv=p=0 "$T/in.mkv"
+          $B/ffmpeg -hide_banner -loglevel error -i "$T/in.mkv" -vf scale=-2:480 -c:v libx264 -preset veryfast -c:a aac \
+            -f hls -hls_time 2 -hls_playlist_type vod "$T/out.m3u8"
+          ls "$T" | grep -c '\.ts$'
+          $B/ffmpeg -hide_banner -filters | grep -E ' (zscale|tonemap|subtitles) '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-win-linux
+          path: ffmpeg-*.tar.gz
+          retention-days: 7
+
+  publish:
+    needs: [mac, win-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dl
+          merge-multiple: true
+      - name: Publish prerelease
+        run: |
+          set -euo pipefail
+          . tools/ffmpeg.lock
+          TAG="${{ inputs.tag }}"; TAG="${TAG:-$TOOLCHAIN_TAG}"
+          cd dl
+          sha256sum ffmpeg-*.tar.gz | tee SHA256SUMS
+          notes="Build tools, not an app release: the ffmpeg + ffprobe that ship inside the Nimbus apps. Each archive has SOURCES.txt (exact sources) and the licence. Built by .github/workflows/toolchain-ffmpeg.yml at ${GITHUB_SHA}."
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ "${{ inputs.replace }}" = "true" ]; then gh release upload "$TAG" ffmpeg-*.tar.gz SHA256SUMS --clobber -R "$GITHUB_REPOSITORY"
+            else echo "::error::release $TAG already exists (tick 'replace' or use a new tag)"; exit 1; fi
+          else
+            gh release create "$TAG" ffmpeg-*.tar.gz SHA256SUMS --prerelease --title "Build tools: ffmpeg ($TAG)" \
+              --notes "$notes" --target "$GITHUB_SHA" -R "$GITHUB_REPOSITORY"
+          fi
+          echo "---- put these in tools/ffmpeg.lock ----"
+          echo "TOOLCHAIN_TAG=$TAG"
+          echo "SHA256_MAC=$(grep ffmpeg-mac.tar.gz SHA256SUMS | awk '{print $1}')"
+          echo "SHA256_WIN64=$(grep ffmpeg-win64.tar.gz SHA256SUMS | awk '{print $1}')"
+          echo "SHA256_LINUX64=$(grep ffmpeg-linux64.tar.gz SHA256SUMS | awk '{print $1}')"
