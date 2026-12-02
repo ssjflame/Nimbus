@@ -121,7 +121,9 @@ internal fun nextEpisode(app: NimbusApp, t: Title): Episode? {
     }.maxByOrNull { it.second }?.first
     if (inProgress != null) return inProgress
     val lastDone = eps.indexOfLast { e -> sync.get("progress/${e.videoPath}") != null }
-    return eps.getOrNull(lastDone + 1) ?: eps.firstOrNull()
+    // past a second copy of the same episode and the ones a double episode covered
+    val after = eps.getOrNull(lastDone)?.let { done -> eps.drop(lastDone + 1).firstOrNull { !done.covers(it) } } ?: eps.getOrNull(lastDone + 1)
+    return after ?: eps.firstOrNull()
 }
 
 @Composable

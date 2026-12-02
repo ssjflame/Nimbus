@@ -183,7 +183,7 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
             if (tab == Tab.Home) HomeScreen(data, layout, open) { tab = Tab.Settings }
             else Appear(tab) {
                 when (tab) {
-                    Tab.Search -> SearchScreen(layout, open, data.search)
+                    Tab.Search -> SearchScreen(layout, open, data.search) { data.library }
                     Tab.Lists -> ListScreen(data, layout, open)
                     Tab.Downloads -> DownloadsScreen(data, layout, open)
                     else -> SettingsScreen(data, layout, open)

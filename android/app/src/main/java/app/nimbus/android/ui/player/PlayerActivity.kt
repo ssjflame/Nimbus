@@ -171,8 +171,7 @@ class PlayerActivity : ComponentActivity() {
                         override fun playEpisode(path: String) {
                             if (path == videoPath) return
                             saveProgress()
-                            val all = app.titles[titleId]?.episodes?.mapNotNull { it.videoPath } ?: emptyList()
-                            queue = ArrayList(all.drop(all.indexOf(path) + 1)); start(path)
+                            queue = ArrayList(app.titles[titleId]?.queueAfter(path) ?: emptyList()); start(path)
                         }
                         override fun downloadEpisode(e: Episode) {      // asks first, like everywhere else: size, room left, mobile data
                             val path = e.videoPath ?: return

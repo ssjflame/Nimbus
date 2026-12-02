@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import app.nimbus.android.data.arr
 import app.nimbus.android.data.bool
+import app.nimbus.android.data.foldText
 import app.nimbus.android.data.int
 import app.nimbus.android.data.obj
 import app.nimbus.android.data.s
@@ -68,7 +69,7 @@ class LocalServer(private val ctx: Context, private val lib: LocalLibrary, port:
             path == "/api/catalog/search" -> {
                 val needle = (q("q") ?: "").trim().lowercase()
                 json(buildJsonObject {
-                    put("results", JsonArray(if (needle.isEmpty()) emptyList() else lib.titles.filter { (it.s("title") ?: "").lowercase().contains(needle) }.take(60)))
+                    put("results", JsonArray(if (needle.isEmpty()) emptyList() else lib.titles.filter { foldText(it.s("title")).contains(foldText(needle)) }.take(60)))
                     put("people", JsonArray(emptyList()))
                 })
             }

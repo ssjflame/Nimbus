@@ -22,10 +22,21 @@ fun JsonElement?.dbl(): Double? = (this as? JsonPrimitive)?.let { it.doubleOrNul
 fun JsonElement?.bool(): Boolean = (this as? JsonPrimitive)?.let { it.booleanOrNull ?: (it.content == "true") } ?: false
 fun JsonObject.s(k: String): String? = this[k].str()
 
+/** Search folding, like the web's foldText: "amelie" finds "Amélie", "dont look up" finds "Don't Look Up",
+ *  "spider man" finds "Spider-Man". */
+fun foldText(s: String?): String = java.text.Normalizer.normalize(s ?: "", java.text.Normalizer.Form.NFD)
+    .replace(Regex("\\p{M}+"), "").lowercase().replace(Regex("[\u2019'`]"), "")
+    .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+
 data class Episode(
     val id: String, val season: Int, val episode: Int, val title: String, val description: String,
     val thumb: String?, val videoPath: String?, val runtime: Int?,
-)
+    /** A double episode (S01E16-E17) also covers episode+1..episodeEnd. */
+    val episodeEnd: Int? = null,
+) {
+    /** A second copy of the same episode, or one this double episode already covers. */
+    fun covers(o: Episode): Boolean = o.season == season && o.episode >= episode && o.episode <= (episodeEnd ?: episode)
+}
 
 data class Title(
     val id: String, val type: String, val tmdbId: Int?, val title: String, val year: Int?,
@@ -38,8 +49,26 @@ data class Title(
     /** Logo to draw over [card] (server `cardLogo`: the card is a clean backdrop / frame), and whether the card needs the title written on it. */
     val cardLogo: String? = null,
     val cardNeedsTitle: Boolean = false,
+    /** A film split into parts (CD1, CD2, ...): every part's file, in order; empty for one file. */
+    val parts: List<String> = emptyList(),
 ) {
     val isShow get() = type == "show"
+
+    /** What plays after [path]: the following episodes (skipping a second copy of the same episode and the
+     *  ones a double episode covers) or the remaining parts of a split film. */
+    fun queueAfter(path: String): List<String> {
+        if (!isShow) return parts.indexOf(path).let { i -> if (i >= 0) parts.drop(i + 1) else emptyList() }
+        val eps = episodes.filter { it.videoPath != null }
+        val i = eps.indexOfFirst { it.videoPath == path }
+        if (i < 0) return emptyList()
+        var prev = eps[i]
+        val out = arrayListOf<String>()
+        for (e in eps.drop(i + 1)) {
+            if (prev.covers(e)) continue
+            out.add(e.videoPath!!); prev = e
+        }
+        return out
+    }
     val wide: String? get() = card ?: backdrop ?: poster
 
     companion object {
@@ -72,6 +101,7 @@ data class Title(
                         season = eo["season"].int() ?: 1, episode = eo["episode"].int() ?: 0,
                         title = eo.s("title") ?: "", description = eo.s("description") ?: "",
                         thumb = eo.s("thumb") ?: eo.s("still"), videoPath = eo.s("videoPath"), runtime = eo["runtime"].int(),
+                        episodeEnd = eo["episodeEnd"].int(),
                     )
                 },
                 cardLogo = o.s("cardLogo")?.takeIf { o.s("cardImageKind") != "text" && o.s("cardImage") != null },
@@ -81,6 +111,7 @@ data class Title(
                     val path = vo.s("videoPath") ?: vo.s("video") ?: return@mapNotNull null
                     VideoVersion(vo.s("label") ?: vo.s("quality") ?: vo.s("name") ?: path, path, vo["online"]?.bool() ?: true)
                 },
+                parts = o["parts"].arr().mapNotNull { it.obj()?.s("videoPath") }.takeIf { it.size > 1 && it.first() == o.s("videoPath") } ?: emptyList(),
             )
         }
     }
