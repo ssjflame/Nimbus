@@ -1811,7 +1811,11 @@ fn run_job(job_id: &str, cmd: Vec<String>, mut on_progress: Option<&mut dyn FnMu
         }
     }
     if stop_of(job_id).is_some() || over(&started) {
-        let _ = Command::new("kill").args(["-TERM", &child.id().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        if cfg!(unix) {
+            let _ = Command::new("kill").args(["-TERM", &child.id().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        } else {
+            let _ = child.kill(); // Windows: no SIGTERM, and a `kill` on PATH would be Git's MSYS one (different pids)
+        }
         let t0 = Instant::now();
         loop {
             match child.try_wait() {
