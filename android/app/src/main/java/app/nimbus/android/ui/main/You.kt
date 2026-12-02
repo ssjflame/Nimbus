@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
+import app.nimbus.android.ui.storage.StoragePage
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -154,6 +155,7 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
         "profile" -> ProfileEditPage(back)
         "library" -> LocalLibraryPage(back)
         "managelib" -> LibraryManagePage(data, layout, back)
+        "storage" -> StoragePage(back)
         "people" -> PeoplePage(back)
         "alldevices" -> AllDevicesPage(back)
         "servers" -> ServersPage(back)
@@ -226,10 +228,14 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
             }
             if (s.standalone) Group("Library") {
                 Item(Icons.Outlined.Devices, "Library on this device", if (app.local.scanning) "Scanning…" else "${app.local.titles.size} titles") { page = "library" }
+                Hairline(); Item(Icons.Outlined.CloudUpload, "Storage", "Copy or move to Google Drive, an SD card, a USB drive or another app") { page = "storage" }
             } else {
                 val lp = rememberLibPerms()
-                if (lp != null && (lp.editLibrary || lp.upload || lp.convert || lp.delete)) Group("Library") {
-                    Item(Icons.Outlined.Devices, "Manage the library", "Unmatched files, uploads, shrinking, deleting") { page = "managelib" }
+                val libRow = lp != null && (lp.editLibrary || lp.upload || lp.convert || lp.delete)
+                if (libRow || admin) Group("Library") {
+                    if (libRow) Item(Icons.Outlined.Devices, "Manage the library", "Unmatched files, uploads, shrinking, deleting") { page = "managelib" }
+                    if (libRow && admin) Hairline()
+                    if (admin) Item(Icons.Outlined.CloudUpload, "Storage", "Copy or move films to Google Drive, other clouds and drives") { page = "storage" }
                 }
                 Group("People & devices") {
                     Item(Icons.Outlined.Devices, "Devices") { page = "devices" }
@@ -634,6 +640,7 @@ internal fun settingsIndex(standalone: Boolean, admin: Boolean): List<SettingEnt
         SettingEntry("Don't store downloads on this device", "Downloads", "downloads", Icons.Outlined.Download, "storage space offline tv box"),
         SettingEntry("My ratings", "You", "ratings", Icons.Outlined.StarBorder, "ratings rated stars scores"),
     )
+    if (standalone || admin) list += SettingEntry("Storage", "Library", "storage", Icons.Outlined.CloudUpload, "storage copy move google drive cloud rclone onedrive dropbox mega s3 usb sd card external drive backup free space")
     if (standalone) list += SettingEntry("Library on this device", "Library", "library", Icons.Outlined.Devices, "folders scan tmdb key storage")
     else {
         list += SettingEntry("Requests", "You", "requests", Icons.Outlined.NotificationsNone, "requests request cancel ask for title")

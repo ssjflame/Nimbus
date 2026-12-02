@@ -1,5 +1,6 @@
 package app.nimbus.android.shots
 
+import app.nimbus.android.ui.storage.StoragePage
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -113,6 +114,8 @@ class ScreenshotTest {
                     p.startsWith("/api/profiles") -> """{"profiles":[{"id":"p1","name":"Capybara","color":3,"face":1,"kids":false,"avatar":""}]}"""
                     p.startsWith("/api/sync") -> """{"cursor":"1","changes":[],"more":false}"""
                     p.startsWith("/api/devices") -> """{"devices":[{"id":"a","name":"This phone","platform":"android","current":true},{"id":"b","name":"Jordan's MacBook Pro","platform":"mac"}]}"""
+                    p.startsWith("/api/storage/space") -> """{"free":1240000000000,"total":2000000000000}"""
+                    p.startsWith("/api/storage") -> STORAGE_JSON
                     else -> "{}"
                 }
                 return MockResponse().setHeader("Content-Type", "application/json").setBody(body)
@@ -242,6 +245,7 @@ class ScreenshotTest {
         DetailScreen(t, data(), phone) { }
     }
     @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_22_audio_language() = shot("phone_22_audio_language") { AudioLanguagePage { } }
+    @Test @Config(qualifiers = "w412dp-h915dp-420dpi") fun phone_23_storage() = shot("phone_23_storage") { StoragePage(onBack = { }) }
     @Test @Config(qualifiers = "w344dp-h882dp-420dpi") fun stress_06_outer_filters() = shot("stress_06_outer_filters") {
         FilterSheetBody(BrowseFilter(), catalogue = true, onChange = { }, onDismiss = { }, modifier = androidx.compose.ui.Modifier.fillMaxSize())
     }
@@ -275,4 +279,15 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w915dp-h412dp-land-420dpi") fun stress_05_player_series_labels() = shot("stress_05_player_series_labels") {
         FakeVideo { PlayerOverlay(playerState.apply { episodes = titles(0..0, true)[0].episodes; currentPath = episodes[2].videoPath ?: "" }, noActions) }
     }
+
 }
+
+/** Storage as a computer server answers it: two places, one copy running, one finished (shapes: API_NOTES.md "Storage"). */
+private const val STORAGE_JSON = """{"available":true,"engine":{"rclone":true,"bundled":true},"destinations":[
+ {"id":"lib:a","kind":"library","provider":"local","name":"Films","target":"/Users/jordan/Films","detected":false,"saved":true,"subfolders":false,"libraryRoot":"a","canKeepInLibrary":true},
+ {"id":"rc:gdrive","kind":"cloud","provider":"drive","name":"Google Drive","target":"gdrive:Nimbus","detected":false,"saved":true,"subfolders":true,"libraryRoot":null,"canKeepInLibrary":false},
+ {"id":"dir:x","kind":"folder","provider":"external","name":"Seagate","target":"/Volumes/Seagate","detected":true,"saved":false,"subfolders":true,"libraryRoot":null,"canKeepInLibrary":false}],
+ "jobs":{"running":{"id":"j1","title":"Glass Harbour","op":"move","dest":{"id":"rc:gdrive","name":"Google Drive"},"state":"running","files":1,"filesDone":0,"bytes":7530000000,"bytesDone":2900000000,"speed":21000000,"eta":220,"created":1,"keepInLibrary":true},
+ "queue":[{"id":"j2","title":"Quiet Engines · Season 2","op":"copy","dest":{"id":"rc:gdrive","name":"Google Drive"},"state":"queued","files":8,"filesDone":0,"bytes":12100000000,"bytesDone":0,"speed":0,"eta":null,"created":2,"keepInLibrary":false}],
+ "history":[{"id":"j0","title":"Static Bloom","op":"copy","dest":{"id":"dir:x","name":"Seagate"},"state":"done","files":1,"filesDone":1,"bytes":4200000000,"bytesDone":4200000000,"speed":0,"eta":null,"created":0,"finished":5,"keepInLibrary":false}],"paused":false},
+ "settings":{"bwlimit":"10M"}}"""

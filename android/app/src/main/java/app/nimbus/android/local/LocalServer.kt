@@ -31,6 +31,14 @@ import java.security.MessageDigest
  * This loopback API is the seam for the embedded Rust core (server-rs built for Android): it will listen here instead,
  * and bring linking, sharing and the full catalogue with it.
  */
+/** "bytes=a-b" → (a, b); "bytes=a-" → (a, null); anything else → (null, null). */
+internal fun parseRange(h: String?): Pair<Long?, Long?> {
+    val spec = h?.trim()?.removePrefix("bytes=")?.substringBefore(',') ?: return null to null
+    if (!h!!.trim().startsWith("bytes=") || !spec.contains('-')) return null to null
+    val a = spec.substringBefore('-').trim().toLongOrNull(); val b = spec.substringAfter('-').trim().toLongOrNull()
+    return if (a == null) null to null else a to b
+}
+
 class LocalServer(private val ctx: Context, private val lib: LocalLibrary, port: Int) : NanoHTTPD("127.0.0.1", port) {
     val serverId: String get() = "local-" + lib.token.take(12)
 
@@ -59,6 +67,8 @@ class LocalServer(private val ctx: Context, private val lib: LocalLibrary, port:
                 Json.parseToJsonElement(files["postData"] ?: "{}").obj() ?: JsonObject(emptyMap())
             } catch (e: Exception) { JsonObject(emptyMap()) }
         }
+        if (path == "/api/storage" || path.startsWith("/api/storage/")) return storage(path, post, ::q, body)
+        if (path.startsWith("/media/")) return media(path, s.headers["range"])
         return when {
             path == "/api/profiles" -> if (post) profilesPost(body) else json(buildJsonObject { put("profiles", lib.profiles) })
             path.startsWith("/api/profiles/") && path.endsWith("/avatar") -> avatarPost(path.removePrefix("/api/profiles/").removeSuffix("/avatar"), body, s.method == Method.DELETE)
@@ -88,6 +98,58 @@ class LocalServer(private val ctx: Context, private val lib: LocalLibrary, port:
             path == "/api/auth/logout" -> ok()
             else -> error(Response.Status.NOT_FOUND, "Not available on this phone")
         }
+    }
+
+    // ---- Storage (copy / move to Google Drive, folders, other apps): LocalStorage answers the same shapes as a computer
+    private fun status(code: Int) = when (code) {
+        400 -> Response.Status.BAD_REQUEST; 401 -> Response.Status.UNAUTHORIZED; 403 -> Response.Status.FORBIDDEN; 404 -> Response.Status.NOT_FOUND
+        405 -> Response.Status.METHOD_NOT_ALLOWED; 409 -> Response.Status.CONFLICT; else -> Response.Status.INTERNAL_ERROR
+    }
+
+    private fun storage(path: String, post: Boolean, q: (String) -> String?, body: JsonObject): Response {
+        val st = (ctx.applicationContext as app.nimbus.android.NimbusApp).storage
+        return try { json(st.handle(path, post, q, body)) }
+        catch (e: LocalStorage.Problem) { error(status(e.status), e.message ?: "That didn't work") }
+        catch (e: Drive.NeedsSignIn) { json(buildJsonObject { put("error", "Sign in to Google Drive first"); put("needsSignIn", true) }, Response.Status.UNAUTHORIZED) }
+        catch (e: Drive.NotSetUp) { json(buildJsonObject { put("error", e.message ?: "Google sign-in isn't set up"); put("notSetUp", true) }, Response.Status.INTERNAL_ERROR) }
+        catch (e: java.io.IOException) { error(Response.Status.INTERNAL_ERROR, e.message ?: "Couldn't reach that place") }
+    }
+
+    /**
+     * /media/<path>: the file itself, with ranges. Library files on the phone normally play straight from their document
+     * address; this is for the ones Storage keeps somewhere else ("moved to Google Drive, kept in my library").
+     */
+    private fun media(path: String, range: String?): Response {
+        val vp = path.removePrefix("/media/").split('/').joinToString("/") { java.net.URLDecoder.decode(it, "UTF-8") }
+        val st = (ctx.applicationContext as app.nimbus.android.NimbusApp).storage
+        val (from, to) = parseRange(range)
+        val local = lib.uris[vp]
+        val remote = if (local == null) st.remoteFor(vp) else null
+        if (local == null && remote == null) return error(Response.Status.NOT_FOUND, "Not found")
+        return try {
+            if (remote != null && !remote.id.startsWith("content://")) {
+                val r = st.drive.open(remote.id, from ?: 0, to)
+                val len = r.body?.contentLength() ?: -1L
+                val total = r.header("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: remote.size
+                val res = newFixedLengthResponse(if (r.code == 206) Response.Status.PARTIAL_CONTENT else Response.Status.OK, remote.mime, r.body!!.byteStream(), len)
+                res.addHeader("Accept-Ranges", "bytes")
+                r.header("Content-Range")?.let { res.addHeader("Content-Range", it) } ?: if (r.code == 206) res.addHeader("Content-Range", "bytes ${from ?: 0}-${(from ?: 0) + len - 1}/$total") else Unit
+                res
+            } else {
+                val uri = local ?: android.net.Uri.parse(remote!!.id)
+                val size = ctx.contentResolver.query(uri, arrayOf(android.provider.DocumentsContract.Document.COLUMN_SIZE), null, null, null)?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L } ?: -1L
+                val input = ctx.contentResolver.openInputStream(uri) ?: return error(Response.Status.NOT_FOUND, "Not found")
+                val start = (from ?: 0L).coerceAtLeast(0L)
+                var left = start; while (left > 0) { val n = input.skip(left); if (n <= 0) break; left -= n }
+                val end = if (size > 0) minOf(to ?: (size - 1), size - 1) else -1L
+                val len = if (end >= 0) end - start + 1 else -1L
+                val res = newFixedLengthResponse(if (from != null && size > 0) Response.Status.PARTIAL_CONTENT else Response.Status.OK, remote?.mime ?: "video/x-matroska", input, len)
+                res.addHeader("Accept-Ranges", "bytes")
+                if (from != null && size > 0) res.addHeader("Content-Range", "bytes $start-$end/$size")
+                res
+            }
+        } catch (e: Drive.NeedsSignIn) { error(Response.Status.UNAUTHORIZED, "Sign in to Google Drive again in Storage to play this") }
+        catch (e: Exception) { error(Response.Status.INTERNAL_ERROR, e.message ?: "Couldn't read that file") }
     }
 
     private fun file(f: File, mime: String): Response =
