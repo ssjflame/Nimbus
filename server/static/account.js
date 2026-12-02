@@ -237,6 +237,8 @@
               <label class="acct-field"><span>Server name</span><input name="serverName" type="text" maxlength="40" placeholder="Living room Mac" value="${esc(guess)}" required autofocus></label>
               <label class="acct-field"><span>Your name</span><input name="name" type="text" maxlength="32" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="Your name" required></label>
               ${pwField("password", "Password", "new-password")}${METER}
+              ${AUTH && AUTH.damaged ? `<div class="acct-warn" role="alert"><strong>This server's accounts file is damaged.</strong> Starting fresh creates a new owner; everyone else will need a new invite. The damaged file is kept next to the old one.
+                <label class="acct-check"><input type="checkbox" name="replaceDamaged" value="1" required> Start accounts fresh</label></div>` : ""}
               <p class="acct-err" hidden></p>
               <button type="submit" class="acct-primary">Create server${ICON.arrow}</button>
             </form></section>`);
@@ -248,8 +250,9 @@
             if (!d.serverName) return showErr(el, "Give your server a name.");
             if (!d.name) return showErr(el, "Enter your name.");
             if (d.password.length < 8) return showErr(el, "Use a password with at least 8 characters.");
+            if (AUTH && AUTH.damaged && !d.replaceDamaged) return showErr(el, "Tick “Start accounts fresh” to replace the damaged accounts.");
             showErr(el, ""); busy(f, true, "Creating…");
-            const res = await api("POST", "/api/auth/setup", { name: d.name, password: d.password, serverName: d.serverName, deviceName: deviceName(), platform: platform() });
+            const res = await api("POST", "/api/auth/setup", { name: d.name, password: d.password, serverName: d.serverName, deviceName: deviceName(), platform: platform(), replaceDamaged: !!d.replaceDamaged });
             busy(f, false);
             if (!res.ok) return showErr(el, errText(res, "Couldn't create the account. Try again."));
             res.made = true; signedIn(res);

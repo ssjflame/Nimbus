@@ -170,8 +170,10 @@ def reload():
         _adopt_profiles(owner["id"])
 
 
-def _save():
+def _save(replace_damaged=False):
     global _broken
+    if _broken and not replace_damaged:
+        return   # a damaged accounts file is only replaced when the owner asks (setup with replaceDamaged); until then changes stay in memory
     if _file is None:
         return
     _file.parent.mkdir(parents=True, exist_ok=True)
@@ -1174,6 +1176,8 @@ def _route(h, a, url, path):
             raise AuthError(409, "This server already has an owner. Sign in instead.")
         if not a.loopback:
             raise AuthError(403, "Set this server up on the computer that runs it.")
+        if _broken and body.get("replaceDamaged") is not True:   # never replace damaged accounts without being asked
+            raise AuthError(409, "This server's accounts file is damaged. Confirm that you want to start accounts fresh.")
         name = _clean_name(body.get("name"))
         if not name:
             raise AuthError(400, "Choose a name for your account.")
@@ -1192,7 +1196,7 @@ def _route(h, a, url, path):
             if sname:
                 d["server"]["name"] = sname
             token, dev = _new_device(d, user, body.get("deviceName") or "This computer", body.get("platform") or "server")
-            _save()
+            _save(replace_damaged=_broken)
         _adopt_profiles(user["id"])
         return _send(h, {"user": _public_user(user), "token": token, "device": _public_device(dev, dev), "server": server_info()},
                      200, [_cookie(token)])
