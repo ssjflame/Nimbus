@@ -85,13 +85,20 @@ jobs:
         if: steps.want.outputs.run
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then
+          # The ffmpeg the apps ship (tools/ffmpeg.lock). BtbN's moving "master" nightly made Rust's browser seek
+          # look 3x slower than Python's (2.7 s vs 1.1 s) while the pinned 8.1 build gives Rust 320 ms vs Python 700 ms.
+          plat=linux64; [ "$RUNNER_OS" = "macOS" ] && plat=mac
+          if bash tools/fetch-ffmpeg.sh "$plat" "$HOME/ffmpeg"; then echo "$HOME/ffmpeg" >> "$GITHUB_PATH"
+          elif [ "$RUNNER_OS" = "Linux" ]; then
+            echo "::warning::pinned ffmpeg unavailable; using BtbN's nightly (numbers not comparable)"
             mkdir -p "$HOME/ffmpeg"
             curl -fsSL --retry 3 https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz \
               | tar -xJ --strip-components=2 -C "$HOME/ffmpeg" --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' && echo "$HOME/ffmpeg" >> "$GITHUB_PATH" || true
           else
+            echo "::warning::pinned ffmpeg unavailable; using Homebrew's (numbers not comparable)"
             HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ffmpeg || true
           fi
+          ffmpeg -version | head -1
       - name: Measuring tools
         if: steps.want.outputs.run
         shell: bash
