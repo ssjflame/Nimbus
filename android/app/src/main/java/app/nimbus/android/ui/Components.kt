@@ -141,7 +141,7 @@ private fun BoxScope.CardLogo(url: String?, title: String) {
 /** A 16:9 card (the same wide artwork the desktop rows use). Shows a focus ring so D-pad / TV remotes work. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun TitleCard(t: Title, width: Dp, rank: Int? = null, progress: Float? = null, poster: Boolean = false, fill: Boolean = false, onClick: () -> Unit) {
+fun TitleCard(t: Title, width: Dp, rank: Int? = null, progress: Float? = null, poster: Boolean = false, fill: Boolean = false, tag: Boolean = true, onClick: () -> Unit) {      // tag: the RECOMMENDED label (off on For You, where everything is)
     val api = app().api
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
@@ -163,8 +163,8 @@ fun TitleCard(t: Title, width: Dp, rank: Int? = null, progress: Float? = null, p
             if (!usePoster && t.cardLogo != null) CardLogo(api?.abs(t.cardLogo), t.title)      // clean art: the title's logo goes on top
             else if (!usePoster && (t.card == null || t.cardNeedsTitle)) CardTitleText(t.title)   // plain backdrop: no title baked in, so write it
             if (rank != null) Text("$rank", Modifier.align(Alignment.TopStart).padding(8.dp).background(Color(0xCC000000), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp), color = Color.White, fontWeight = FontWeight.Black, fontSize = 16.sp)
-            if (t.recommended) Text("RECOMMENDED", Modifier.align(Alignment.TopStart).padding(8.dp).background(Color(0xB3000000), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-            if (t.available && !t.recommended && rank == null) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(9.dp).background(Color(0xFF3DDC84), CircleShape))
+            if (t.recommended && tag) Text("RECOMMENDED", Modifier.align(Alignment.TopStart).padding(8.dp).background(Color(0xB3000000), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+            if (t.available && (!t.recommended || !tag) && rank == null) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(9.dp).background(Color(0xFF3DDC84), CircleShape))
             if (progress != null && progress > 0f) {
                 Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0x66FFFFFF))) {
                     Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(4.dp).background(Nimbus.Accent))

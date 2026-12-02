@@ -223,7 +223,7 @@ fun RecommendedScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                     }
                 }
                 fun tiles(key: String, list: List<Title>) = items(list, key = { "$key:${it.id}" }, contentType = { "tile" }) { t ->
-                    TitleCard(t, 0.dp, progress = progressOf(app, t), poster = layout.poster, fill = true) { open(t) }
+                    TitleCard(t, 0.dp, progress = progressOf(app, t), poster = layout.poster, fill = true, tag = false) { open(t) }
                 }
                 if (mine.isNotEmpty()) { header("mine", "In your library", mine, null); tiles("mine", mine.take(wholeLines(mine.size, cols, 3))) }
                 if (!st.loaded && st.error == null) {
