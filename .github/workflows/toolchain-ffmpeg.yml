@@ -3,7 +3,7 @@ name: "Toolchain: ffmpeg"
 # (tag from tools/ffmpeg.lock, e.g. toolchain-ffmpeg-r1). App builds then download them with tools/fetch-ffmpeg.sh
 # and check the SHA-256 in tools/ffmpeg.lock, so a release never depends on a third-party URL that can change.
 #   Mac:           built from pinned sources by tools/build-ffmpeg-mac.sh (universal, static, VideoToolbox).
-#   Windows/Linux: BtbN FFmpeg-Builds static GPL builds of the 7.1 branch, checked against BtbN's checksums.
+#   Windows/Linux: BtbN FFmpeg-Builds static GPL builds of BTBN_BRANCH (tools/ffmpeg.lock), checked against BtbN's checksums.
 # Run by hand only. Prereleases are never offered by the in-app updaters (they read /releases/latest).
 
 on:
@@ -68,14 +68,16 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch BtbN 7.1 GPL builds and check them
+      - name: Fetch BtbN GPL builds and check them
         run: |
           set -euo pipefail
           gh api repos/BtbN/FFmpeg-Builds/releases/tags/latest > rel.json
           echo "BtbN release: $(jq -r .name rel.json)"
           curl -fsSL --retry 4 -o checksums.sha256 "$(jq -r '.assets[]|select(.name=="checksums.sha256").browser_download_url' rel.json)"
+          . tools/ffmpeg.lock
+          B="${BTBN_BRANCH//./\\.}"
           for plat in win64 linux64; do
-            if [ $plat = win64 ]; then re='^ffmpeg-n7\.1-latest-win64-gpl-7\.1\.zip$'; else re='^ffmpeg-n7\.1-latest-linux64-gpl-7\.1\.tar\.xz$'; fi
+            if [ $plat = win64 ]; then re="^ffmpeg-n${B}-latest-win64-gpl-${B}\\.zip$"; else re="^ffmpeg-n${B}-latest-linux64-gpl-${B}\\.tar\\.xz$"; fi
             name=$(jq -r --arg re "$re" '.assets[]|select(.name|test($re)).name' rel.json | head -1)
             [ -n "$name" ] || { echo "::error::no BtbN asset matches $re"; jq -r '.assets[].name' rel.json; exit 1; }
             url=$(jq -r --arg n "$name" '.assets[]|select(.name==$n).browser_download_url' rel.json)
@@ -90,7 +92,7 @@ jobs:
               echo "ffmpeg and ffprobe for the Nimbus $plat app: the static GPL build '$name' from BtbN FFmpeg-Builds"
               echo "(https://github.com/BtbN/FFmpeg-Builds, release: $(jq -r .name rel.json))."
               echo "SHA-256 of that archive: $(sha256sum "$name" | awk '{print $1}')"
-              echo "Source: FFmpeg 7.1 branch (https://github.com/FFmpeg/FFmpeg/tree/release/7.1) and the libraries listed in"
+              echo "Source: FFmpeg $BTBN_BRANCH branch (https://github.com/FFmpeg/FFmpeg/tree/release/$BTBN_BRANCH) and the libraries listed in"
               echo "BtbN's build scripts; the exact versions are in the -buildconf output below. Licence: GPL-3.0-or-later."
               echo
               if [ $plat = linux64 ]; then "out-$plat/ffmpeg" -hide_banner -buildconf; fi
