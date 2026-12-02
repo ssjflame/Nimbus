@@ -170,6 +170,19 @@ def settle(cfg, path, limit):
     return float(limit)
 
 
+def settle_lib(cfg, limit):
+    """Wait until the library answer lists the same number of titles twice in a row (the scan is done).
+    Comparing whole answers, as settle() does, never settles on the Rust server (its answer carries a changing field),
+    which in the first full run cost every Rust round the whole limit and its "evening" row ~120 extra library answers."""
+    t0 = time.time(); last = -1
+    while time.time() - t0 < limit:
+        st, j = req(cfg, "GET", "/api/library", timeout=900)
+        n = len(titles_of(j))
+        if n and n == last: return time.time() - t0
+        last = n; time.sleep(0.25)
+    return float(limit)
+
+
 def titles_of(j):
     if isinstance(j, dict):
         return j.get("titles") or j.get("items") or []
@@ -276,7 +289,7 @@ def api_size_round(cfg, lib, size, R, rnd):
         t = time.perf_counter(); st, j = req(cfg, "GET", "/api/library", timeout=900)
         R.add(cfg, K("scan_first_ms"), (time.perf_counter() - t) * 1000)
         n0 = len(titles_of(j)); R.note(cfg, K("titles"), n0)
-        settle(cfg, "/api/library", 60)
+        settle_lib(cfg, 60)
         R.add(cfg, K("rss_after_library_mb"), rss_mb(p))
         R.add(cfg, K("library_cached_ms"), budget(lambda: req(cfg, "GET", "/api/library", timeout=900), 20, 12))
         def wire():   # what a browser on this computer downloads for the library (it always offers gzip)
@@ -363,7 +376,7 @@ def api_fixed_round(cfg, lib, R, rnd):
         time.sleep(2.0); R.add(cfg, "idle_rss_mb", rss_mb(p))
         c0 = cpu_s(p); t1 = time.perf_counter(); time.sleep(8)      # nobody has asked for anything yet: truly idle
         R.add(cfg, "idle_fresh_cpu_pct", 100 * (cpu_s(p) - c0) / (time.perf_counter() - t1))
-        st, j = req(cfg, "GET", "/api/library", timeout=600); settle(cfg, "/api/library", 30)
+        st, j = req(cfg, "GET", "/api/library", timeout=600); settle_lib(cfg, 30)
         # ---- sync
         def sync():
             st, j = req(cfg, "POST", "/api/profiles", {"action": "create", "name": "Bench", "color": 1, "face": 1})
@@ -480,7 +493,7 @@ def api_fixed_round(cfg, lib, R, rnd):
         p4, _ = launch(cfg, app, lib)
         try:
             t0 = time.perf_counter()
-            req(cfg, "GET", "/api/library", timeout=600); settle(cfg, "/api/library", 30)
+            req(cfg, "GET", "/api/library", timeout=600); settle_lib(cfg, 30)
             for i in range(6): req(cfg, "GET", B.CAT["home rows"]); time.sleep(0.5)
             for i in range(20): req(cfg, "GET", "/api/catalog/details?type=movie&id=%d" % (600 + i))
             for i in range(1, 10): req(cfg, "GET", "/api/catalog/search?q=" + "inception"[:i])
@@ -529,6 +542,25 @@ def run_api():
 
 # ---------------------------------------------------------------- what the app feels like (headless Chromium)
 
+HOME_WAIT_S = 30   # how long a Home may take before the row is reported as n/a (the first full run used e2e.py's ~8 s)
+
+
+async def home_load(E, pg, base, st, reload=False):
+    """e2e.home_load with a longer patience: seconds to the first real row card and the first card picture."""
+    t0 = time.perf_counter(); marks = {}
+    if reload: await pg.reload()
+    else: await pg.goto(base + "/#/")
+    while time.perf_counter() - t0 < HOME_WAIT_S:
+        s = await pg.evaluate(E.PROBE)
+        now = time.perf_counter() - t0
+        if s["row"] and "row" not in marks: marks["row"] = now
+        if s["img"] and "img" not in marks: marks["img"] = now
+        if len(marks) == 2: break
+        await pg.wait_for_timeout(20)
+    await pg.wait_for_timeout(800)
+    return {"row": marks.get("row"), "img": marks.get("img"), "n": st["n"], "kb": st["bytes"] / 1024}
+
+
 async def browser_round(cfg, port, ids, R, size):
     import e2e as E
     from playwright.async_api import async_playwright
@@ -543,7 +575,7 @@ async def browser_round(cfg, port, ids, R, size):
         st = await E.watch_net(ctx, pg)
         async def home(label, reload=False):
             st["n"] = 0; st["bytes"] = 0
-            v = await E.home_load(pg, base, st, reload=reload)
+            v = await home_load(E, pg, base, st, reload=reload)
             for k in ("row", "img"):
                 R.add(cfg, K("home_%s_%s_ms" % (label, k)), None if v[k] is None else v[k] * 1000)
             R.add(cfg, K("home_%s_requests" % label), v["n"]); R.add(cfg, K("home_%s_kb" % label), v["kb"])
@@ -594,7 +626,7 @@ def run_e2e():
                         app = app_dir(cfg, "e2e")
                         p, _ = launch(cfg, app, libs[n])
                         try:
-                            B.req(PORTS[cfg], "GET", "/api/library", timeout=900); settle(cfg, "/api/library", 120)
+                            B.req(PORTS[cfg], "GET", "/api/library", timeout=900); settle_lib(cfg, 120)
                             ids = {}
                             for k, (name, _) in CLIPS.items():
                                 try: ids[k] = E.title_id(PORTS[cfg], name[:-7])
@@ -710,20 +742,19 @@ FIXED_ROWS = [
     ("Streaming a whole 128 MB file", "media_whole_mb_s", "MB/s", False, "loopback; your network is the limit"),
     ("Sign in with a password", "login_ms", "ms", True, "password hashing, slow on purpose"),
     ("A fixed evening: CPU seconds", "session_cpu_s", "cpu-s", True, "scan, browse, search, watch 128 MB"),
-    ("…the same evening: how long it took", "session_active_s", "s", True, ""),
     ("…then 20 s idle: CPU seconds", "session_idle20_cpu_s", "cpu-s", True, ""),
 ]
 E2E_ROWS = [
     ("First ever open → first row on screen", "home_cold_row_ms", "ms", True, ""),
     ("First ever open → first poster", "home_cold_img_ms", "ms", True, ""),
-    ("First ever open: data downloaded", "home_cold_kb", "KB", True, ""),
+    ("First ever open: data downloaded", "home_cold_kb", "KB", True, "counted until 0.8 s after the first poster: a slow server has not sent everything by then; Rust does not compress for a browser on the same computer"),
     ("First ever open: requests", "home_cold_requests", "n", True, ""),
     ("Open again → first row", "home_warm_row_ms", "ms", True, ""),
     ("Open again → first poster", "home_warm_img_ms", "ms", True, ""),
-    ("Open again: data downloaded", "home_warm_kb", "KB", True, ""),
+    ("Open again: data downloaded", "home_warm_kb", "KB", True, "as above"),
     ("Reload → first row", "home_reload_row_ms", "ms", True, ""),
     ("Reload → first poster", "home_reload_img_ms", "ms", True, ""),
-    ("Reload: data downloaded", "home_reload_kb", "KB", True, ""),
+    ("Reload: data downloaded", "home_reload_kb", "KB", True, "as above"),
     ("Click a card → title window", "title_open_ms", "ms", True, ""),
     ("Movies link → first card", "movies_page_ms", "ms", True, ""),
     ("Play → picture moving, plays as it is", "play_direct_ms", "ms", True, ""),
