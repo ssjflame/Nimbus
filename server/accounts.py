@@ -859,7 +859,9 @@ def _send(h, obj, code=200, headers=()):
     except Exception:
         pass
     for k, v in headers:
-        if secure and k == "Set-Cookie" and "Secure" not in v:   # over https the cookie never travels in the clear
+        # over https the cookie never travels in the clear; a request addressed to a loopback name came through the
+        # desktop app's pinned-TLS proxy on the visitor's own computer, whose http://127.0.0.1 origin would refuse it
+        if secure and k == "Set-Cookie" and "Secure" not in v and not _LOOPBACK_HOST.fullmatch(h.headers.get("Host", "") or ""):
             v += "; Secure"
         h.send_header(k, v)
     h.end_headers()

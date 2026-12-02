@@ -4,7 +4,7 @@ remote peers get. The integration half of the Python server's remote tests; runs
     NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 remote_tests.py"""
 import hashlib, http.client, json, os, socket, ssl, stat, sys, time
 import harness as H
-PORT, TPORT, TPORT2 = 8931, 8932, 8933
+PORT, TPORT, TPORT2 = int(os.environ.get("RM_PORT", 8931)), int(os.environ.get("RM_TPORT", 8932)), int(os.environ.get("RM_TPORT2", 8933))
 HEADER_TIMEOUT = 20
 ok = bad = 0
 def check(name, cond, extra=""):
@@ -157,6 +157,12 @@ try:
         cc.request("POST", "/api/auth/login", body=json.dumps({"name": "owner", "password": "correct horse battery 9", "deviceName": "Phone", "platform": "android"}), headers={"Content-Type": "application/json"})
         r = cc.getresponse(); r.read(); ck = r.getheader("Set-Cookie") or ""; cc.close()
         check("sign-in over HTTPS sets a Secure cookie", r.status == 200 and "Secure" in ck, (r.status, ck))
+        # the Windows/Linux app's pinned-TLS proxy addresses the server as 127.0.0.1:<port> from the visitor's own
+        # computer; that cookie lives on an http://127.0.0.1 origin there, which would refuse a Secure one
+        cc = http.client.HTTPSConnection(lip, TPORT2, timeout=10, context=c)
+        cc.request("POST", "/api/auth/login", body=json.dumps({"name": "owner", "password": "correct horse battery 9", "deviceName": "Desktop", "platform": "linux"}), headers={"Content-Type": "application/json", "Host": "127.0.0.1:48321"})
+        r = cc.getresponse(); r.read(); ck = r.getheader("Set-Cookie") or ""; cc.close()
+        check("sign-in through a local pinned proxy (Host 127.0.0.1) sets a cookie without Secure", r.status == 200 and ck and "Secure" not in ck, (r.status, ck))
     st, j = req("POST", "/api/remote/settings", {"mode": "off"})
     time.sleep(0.8)
     check("off: listeners closed", st == 200 and j["listeners"] == [] and not port_open(TPORT2), j)
