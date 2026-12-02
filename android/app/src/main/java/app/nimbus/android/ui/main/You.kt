@@ -391,7 +391,11 @@ private fun AppearancePage(onBack: () -> Unit) {
         }
         val flag: (String, Boolean) -> Unit = { k, v -> app.session.setPref(k, if (v) "1" else "0") }
         Group("Interface") {
-            Toggle("Reduce motion", "Turns off the drifting backgrounds and scale effects.", s.flag("reduceMotion", false)) { flag("reduceMotion", it) }
+            val motion = app.nimbus.android.ui.motionModeOf { k, d -> s.pref(k, d) }
+            Choice("Animations", listOf("full" to "Full", "subtle" to "Subtle", "off" to "Off"), motion,
+                when (motion) { "subtle" -> "Gentle fades only — nothing slides or grows."; "off" -> "No animation. Everything is simply there."; else -> "Pages, windows and rows glide into place." }) { v ->
+                app.session.setPref("motion", v); app.session.setPref("reduceMotion", if (v == "off") "1" else "0")
+            }
             Hairline()
             Toggle("Show what's on my server first", null, s.flag("mineFirst", false)) { flag("mineFirst", it) }
             Hairline()
@@ -623,7 +627,7 @@ internal fun settingsIndex(standalone: Boolean, admin: Boolean): List<SettingEnt
         SettingEntry("Recommendations", "Watching", "recs", Icons.Outlined.AutoAwesome, "recommendations allowed rows per movie show own titles per row wild cards freshness maturity anime never recommend genres taste reset"),
         SettingEntry("Accent colour and background", ap, "appearance", Icons.Outlined.Palette, "theme colour color accent background navy graphite black dark"),
         SettingEntry("Grid columns and tiles", ap, "appearance", Icons.Outlined.Palette, "grid columns posters wide artwork layout"),
-        SettingEntry("Reduce motion", ap, "appearance", Icons.Outlined.Palette, "animations motion effects"),
+        SettingEntry("Animations", ap, "appearance", Icons.Outlined.Palette, "animations motion effects reduce motion full subtle off"),
         SettingEntry("Hide titles that aren't released yet", ap, "appearance", Icons.Outlined.Palette, "upcoming unreleased coming soon"),
         SettingEntry("Show what's on my server first", ap, "appearance", Icons.Outlined.Palette, "my library first own titles"),
         SettingEntry("Download on Wi-Fi only", "Downloads", "downloads", Icons.Outlined.Download, "wifi mobile data offline downloads storage"),

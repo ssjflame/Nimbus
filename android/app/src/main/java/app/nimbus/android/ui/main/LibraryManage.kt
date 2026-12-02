@@ -100,6 +100,7 @@ fun LibraryManagePage(data: BrowseData, layout: Layout, onBack: () -> Unit) {
         "convert" -> ConvertQueuePage(back)
         "upload" -> UploadPage(back, changed) { page = "review" }
         "delete" -> DeletePickPage(data, back, changed)
+        "folders" -> FoldersPage(admin = app.session.current.role.let { it == null || it == "owner" || it == "admin" || it == "coowner" }, back, changed)
         else -> SubPage("Library", onBack, ready = perms != null) {
             when {
                 perms == null -> SkeletonList(3)
@@ -121,6 +122,9 @@ fun LibraryManagePage(data: BrowseData, layout: Layout, onBack: () -> Unit) {
                             if (perms.editLibrary || perms.convert || (perms.upload && !tv)) Hairline()
                             Item(Icons.Outlined.Delete, "Select and delete", "Removes files from the server for everyone", danger = false) { page = "delete" }
                         }
+                    }
+                    if (perms.editLibrary) Group("Where the films live") {
+                        Item(Icons.Outlined.VideoLibrary, "Folders", "The folders on the server that make up the library: rescan, tidy, add or remove") { page = "folders" }
                     }
                     Text("To fix a title's match, edit it or its episodes, open the title and tap Manage.", Modifier.padding(horizontal = 24.dp, vertical = 14.dp), color = Nimbus.Faint, fontSize = 12.sp)
                 }

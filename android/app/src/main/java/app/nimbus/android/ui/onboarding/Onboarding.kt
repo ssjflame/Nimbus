@@ -243,7 +243,7 @@ fun Onboarding(pendingLink: PairLink?, startAt: Int = 0, onLinkUsed: () -> Unit)
 /** A slowly drifting wall of soft poster shapes: gives the first screen the feel of a library before any artwork exists. */
 @Composable
 private fun PosterWall() {
-    val still = app().session.state.collectAsState().value.flag("reduceMotion", false)
+    val still = app.nimbus.android.ui.reduceMotion()
     val drift = rememberInfiniteTransition(label = "wall")
     val a by drift.animateFloat(0f, 1f, infiniteRepeatable(tween(60000, easing = LinearEasing), RepeatMode.Restart), label = "x")
     val shades = listOf(Nimbus.Sky, Nimbus.Blue, Nimbus.Violet, Color(0xFF3C4A6B), Color(0xFF26324D), Color(0xFF6C5BD6), Color(0xFF2E6FB8))

@@ -115,6 +115,12 @@ class PlayerUiState {
     var subFindBusy by mutableStateOf(false)
     var subFindNote by mutableStateOf<String?>(null)
     var subFindLang by mutableStateOf("")
+    // correcting Skip intro / Next episode times by hand (people who may edit the library), like the web's "Intro & credits"
+    var canEditMarkers by mutableStateOf(false)
+    var markerIntro by mutableStateOf<Pair<Double, Double>?>(null)
+    var markerCredits by mutableStateOf<Double?>(null)
+    var markerDraftStart by mutableStateOf<Double?>(null)
+    var markerNote by mutableStateOf<String?>(null)
     var speed by mutableStateOf(1f)
     var fill by mutableStateOf(false)
     var qualityId by mutableStateOf("original")
@@ -169,6 +175,8 @@ interface PlayerActions {
     fun pickVersion(path: String) {}
     /** Upscaling section of the Quality menu: key "mode" | "preset" | "when". Applies live, saved on this device. */
     fun setUpscale(key: String, value: String) {}
+    /** "istart" | "iend" | "cstart" | "iclear" | "cclear" at the current position (saved on the server for everyone). */
+    fun editMarker(what: String) {}
     fun brightness(delta: Float): Float
     fun volume(delta: Float): Float
     fun playEpisode(path: String)
@@ -605,6 +613,17 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                         }
                         ui.upscaleNote?.let { Text(it, Modifier.padding(horizontal = 14.dp, vertical = 4.dp), color = if (ui.upscaleActive) Nimbus.Sky else Nimbus.Faint, fontSize = 11.sp) }
                         head("Speed"); Segments(listOf("0.75" to "0.75×", "1.0" to "1×", "1.25" to "1.25×", "1.5" to "1.5×", "2.0" to "2×"), ui.speed.toString()) { act.setSpeed(it.toFloat()) }
+                        if (ui.canEditMarkers && !ui.local) {
+                            fun t(s: Double?) = if (s == null) "not set" else "%d:%02d".format(s.toInt() / 60, s.toInt() % 60)
+                            head("Intro & credits")
+                            Text("Fix Skip intro and Next episode for this ${if (ui.isShow) "episode" else "film"}, at the point playing now.", Modifier.padding(horizontal = 14.dp, vertical = 4.dp), color = Nimbus.Faint, fontSize = 11.sp)
+                            SheetRow("Intro starts here  ·  ${t(ui.markerDraftStart ?: ui.markerIntro?.first)}", false) { act.editMarker("istart") }
+                            SheetRow("Intro ends here  ·  ${t(ui.markerIntro?.second)}", false) { act.editMarker("iend") }
+                            SheetRow("Credits start here  ·  ${t(ui.markerCredits)}", false) { act.editMarker("cstart") }
+                            if (ui.markerIntro != null) SheetRow("Clear intro", false) { act.editMarker("iclear") }
+                            if (ui.markerCredits != null) SheetRow("Clear credits", false) { act.editMarker("cclear") }
+                            ui.markerNote?.let { Text(it, Modifier.padding(horizontal = 14.dp, vertical = 4.dp), color = Nimbus.Sky, fontSize = 11.sp) }
+                        }
                     }
                 }
             }
