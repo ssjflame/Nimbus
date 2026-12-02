@@ -259,11 +259,11 @@ pub fn start(resources: &Path, data: &Path, build_id: &str) -> Option<Running> {
     let static_dir = server_dir.join("static");
     let python = find_python().filter(|_| server_dir.join("server.py").is_file()); // python-fallback
     let rust = install_rust_server(resources, data, build_id);
+    let ffmpeg = ffmpeg_dir(resources, data, build_id);
     // >>> python-fallback
     // zero-setup remote access: the Rust server has it built in; the Python server runs this helper (remote.py
     // gateway_bin) once an owner account exists, the same as on the Mac
     let gateway = install_bin(resources, data, build_id, "nimbus-p2p-gateway");
-    let ffmpeg = ffmpeg_dir(resources, data, build_id);
     let order: Vec<Kind> = match wanted_kind() {
         Some(Kind::Rust) => vec![Kind::Rust, Kind::Python],
         Some(Kind::Python) => vec![Kind::Python, Kind::Rust],
