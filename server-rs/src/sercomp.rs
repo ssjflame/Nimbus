@@ -151,13 +151,28 @@ fn to_filter(v: &Value) -> SP::Filter {
     f.min_seeders = num(v.get("minSeeders")).map(|x| x as i64);
     f.include = words(v.get("include"));
     f.exclude = words(v.get("exclude"));
+    f.strict = strict_of(v).into_iter().collect();
+    f.smaller = v.get("smaller").and_then(|x| x.as_bool()).unwrap_or(false);
     f
+}
+
+/// `strict`: the label keys that must match exactly (an array, or "resolution,source"); everything else is a preference.
+fn strict_of(v: &Value) -> Vec<String> {
+    let raw: Vec<String> = match v.get("strict") {
+        Some(Value::Array(a)) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+        Some(Value::String(s)) => s.split(',').map(|x| x.trim().to_string()).collect(),
+        _ => vec![],
+    };
+    let mut out: Vec<String> = raw.into_iter().filter(|k| SP::LABEL_KEYS.contains(&k.as_str())).collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// Keep only the filter keys we understand (what gets saved and echoed back).
 fn clean_filter(v: &Value) -> Value {
     let mut m = Map::new();
-    for k in SP::LABEL_KEYS.iter().chain(["remux", "pack", "indexer", "protocol", "minSize", "maxSize", "minSeeders", "include", "exclude", "sort"].iter()) {
+    for k in SP::LABEL_KEYS.iter().chain(["remux", "pack", "indexer", "protocol", "minSize", "maxSize", "maxTotal", "minSeeders", "include", "exclude", "sort", "preset"].iter()) {
         if let Some(x) = v.get(*k) {
             match x {
                 Value::String(s) if !s.is_empty() => {
@@ -169,6 +184,13 @@ fn clean_filter(v: &Value) -> Value {
                 _ => {}
             }
         }
+    }
+    let strict = strict_of(v);
+    if !strict.is_empty() {
+        m.insert("strict".into(), json!(strict));
+    }
+    if v.get("smaller").and_then(|x| x.as_bool()).unwrap_or(false) {
+        m.insert("smaller".into(), json!(true));
     }
     Value::Object(m)
 }
@@ -411,10 +433,21 @@ fn overrides_of(job: &Job) -> Vec<SP::Override> {
     job.overrides.iter().map(|o| SP::Override { eps: eps_of(o.get("eps"), 3000), filter: to_filter(o.get("filter").unwrap_or(&Value::Null)) }).collect()
 }
 
+/// The total-size limit ("maxTotal", GB) of a filter object, in bytes.
+fn max_total(v: &Value) -> Option<i64> {
+    num(v.get("maxTotal")).filter(|g| *g > 0.0).map(|g| (g * 1e9) as i64)
+}
+
 fn compute(job: &Job, fallback: bool) -> SP::Plan {
+    compute_with(job, fallback).0
+}
+
+/// The plan and the filter it was actually made with (a total-size limit may have needed smaller files or a lower
+/// picture; then that filter, not the person's, is returned).
+fn compute_with(job: &Job, fallback: bool) -> (SP::Plan, SP::Filter) {
     let (c, rel) = cands(job);
     let w = SP::World { missing: &job.missing, season_size: &job.season_size, cands: &c, release_eps: &rel };
-    SP::plan(&w, &to_filter(&job.filter), &overrides_of(job), &job.skip, fallback)
+    SP::plan_within(&w, &to_filter(&job.filter), &overrides_of(job), &job.skip, fallback, max_total(&job.filter))
 }
 
 // ---------------------------------------------------------------- what the page sees
@@ -436,7 +469,16 @@ fn suggestion_json(s: &SP::Suggestion, base: &Value, of: usize) -> Value {
     let n = s.finds.len();
     let these = if n == 1 { "this episode".to_string() } else { format!("these {}", n) };
     let text = match s.key.as_str() {
+        "prefer" => {
+            if let Some(Value::Array(a)) = f.get_mut("strict") {
+                a.retain(|x| x.as_str() != Some(s.value.as_str()));
+            }
+            format!("Take the next best {} for {}", key_name(&s.value), these)
+        }
         k if !key_name(k).is_empty() => {
+            if let Some(Value::Array(a)) = f.get_mut("strict") {
+                a.retain(|x| x.as_str() != Some(k));
+            }
             if s.value.is_empty() {
                 f.remove(k);
                 format!("Allow any {} for {}", key_name(k), these)
@@ -484,8 +526,69 @@ fn suggestion_json(s: &SP::Suggestion, base: &Value, of: usize) -> Value {
            "episodes": s.finds.iter().map(ep_json).collect::<Vec<_>>(), "filter": Value::Object(f)})
 }
 
-fn pick_json(job: &Job, p: &SP::Pick) -> Value {
+
+/// "38 episodes in 2160p / 4K, 4 in 1080p (no 2160p / 4K found), 1 not found": the plan grouped by the picture it
+/// gives, with each group's episodes so the page can skip a group or change it.
+fn quality_summary(job: &Job, p: &SP::Plan, base: &SP::Filter, cands: &[SP::Cand]) -> Value {
+    let order = ["2160p / 4K", "1080p", "720p", "SD"];
+    let mut groups: BTreeMap<(usize, String, Vec<&'static str>), Vec<Ep>> = BTreeMap::new();
+    for x in &p.picks {
+        let c = &cands[x.cand];
+        let res = c.tags.get("resolution").and_then(|v| v.iter().filter_map(|l| order.iter().position(|o| o == l)).min());
+        let label = res.map(|i| order[i].to_string()).unwrap_or_else(|| "Unknown quality".to_string());
+        let short: Vec<&'static str> = SP::shortfall(c, base).map(|q| SP::short_keys(&q[..SP::COARSE])).unwrap_or_default();
+        groups.entry((res.unwrap_or(order.len()), label, short)).or_default().extend(x.fills.iter().cloned());
+    }
+    let want = |k: &str| base.labels.get(k).cloned().unwrap_or_default();
+    let mut parts: Vec<String> = Vec::new();
+    let mut out: Vec<Value> = Vec::new();
+    for ((_, label, short), mut eps) in groups {
+        eps.sort();
+        let why: Vec<String> = short.iter().map(|k| format!("no {} found", want(k))).collect();
+        let n = eps.len();
+        let noun = if parts.is_empty() { if n == 1 { "episode in" } else { "episodes in" } } else { "in" };
+        parts.push(if why.is_empty() { format!("{} {} {}", n, noun, label) } else { format!("{} {} {} ({})", n, noun, label, why.join(", ")) });
+        out.push(json!({"label": label, "count": n, "short": !short.is_empty(), "keys": short, "why": why.join(", "),
+                        "covers": SP::eps_label(&eps), "episodes": eps.iter().map(ep_json).collect::<Vec<_>>()}));
+    }
+    if !p.unmatched.is_empty() {
+        parts.push(format!("{} not found", p.unmatched.len()));
+    }
+    let _ = job;
+    json!({"text": parts.join(", "), "groups": out, "target": want("resolution"), "strict": base.strict.iter().collect::<Vec<_>>()})
+}
+
+/// What a total-size limit changed: "Kept under 40 GB: smaller files" / "…: 1080p instead of the best".
+fn limit_text(base: &SP::Filter, used: &SP::Filter) -> String {
+    let res = used.labels.get("resolution").filter(|r| base.labels.get("resolution") != Some(*r));
+    match res {
+        Some(r) => format!("To stay under your size limit: {} with smaller files", r),
+        None => "To stay under your size limit: same quality, smaller files".to_string(),
+    }
+}
+
+fn storage_option_json(o: &SP::StorageOption, base: &Value) -> Value {
+    let mut f = base.as_object().cloned().unwrap_or_default();
+    let text = match o.kind.as_str() {
+        "smaller" => {
+            f.insert("smaller".into(), json!(true));
+            "Same quality, smaller files (HEVC / AV1 first)".to_string()
+        }
+        _ => {
+            f.insert("smaller".into(), json!(true));
+            f.insert("resolution".into(), json!(o.value));
+            if let Some(Value::Array(a)) = f.get_mut("strict") {
+                a.retain(|x| x.as_str() != Some("resolution"));
+            }
+            format!("Step the picture down to {}", o.value)
+        }
+    };
+    json!({"kind": o.kind, "value": o.value, "text": text, "bytes": o.bytes, "fits": o.fits, "lost": o.lost, "filter": Value::Object(f)})
+}
+
+fn pick_json(job: &Job, p: &SP::Pick, base: &SP::Filter, cands: &[SP::Cand]) -> Value {
     let r = &job.rels[p.cand];
+    let short: Vec<&str> = SP::shortfall(&cands[p.cand], base).map(|q| SP::short_keys(&q[..SP::COARSE])).unwrap_or_default();
     let mut tags = serde_json::to_value(&r.tags).unwrap_or(json!({}));
     if let Some(o) = tags.as_object_mut() {
         o.insert("remux".into(), json!(r.remux));
@@ -495,7 +598,7 @@ fn pick_json(job: &Job, p: &SP::Pick) -> Value {
         "title": r.v.get("title"), "size": r.v.get("size"), "seeders": r.v.get("seeders"), "indexer": r.v.get("indexer"),
         "protocol": r.v.get("protocol"), "details": r.v.get("details"), "date": r.v.get("date"),
         "kind": r.kind_label, "tier": r.tier, "fills": p.fills.len(), "covers": SP::eps_label(&p.fills),
-        "episodes": p.fills.iter().map(ep_json).collect::<Vec<_>>(), "tags": tags,
+        "episodes": p.fills.iter().map(ep_json).collect::<Vec<_>>(), "tags": tags, "short": short,
     })
 }
 
@@ -515,14 +618,25 @@ fn state(app: &App, job: &mut Job) -> Value {
         Some(v) => v,
         None => {
             let fallback = true;
-            let p = compute(job, fallback);
+            let (p, used) = compute_with(job, fallback);
             let (c, rel) = cands(job);
             let w = SP::World { missing: &job.missing, season_size: &job.season_size, cands: &c, release_eps: &rel };
             let base = to_filter(&job.filter);
+            let limited = used != base;
             let searched: HashSet<Ep> = job.searched_eps.clone();
             let open: Vec<Ep> = p.unmatched.clone();
             let sugg: Vec<Value> = SP::suggestions(&w, &base, &open).iter().map(|s| suggestion_json(s, &job.filter, open.len())).collect();
-            let picks: Vec<Value> = p.picks.iter().map(|x| pick_json(job, x)).collect();
+            let picks: Vec<Value> = p.picks.iter().map(|x| pick_json(job, x, &base, &c)).collect();
+            let quality = quality_summary(job, &p, &base, &c);
+            let storage = match free_space(app) {
+                Some(free) => {
+                    let opts = SP::storage_options(&w, &base, &overrides_of(job), &job.skip, free);
+                    let wanted = SP::plan_bytes(&w, &p);
+                    json!({"free": free, "needs": wanted, "fits": wanted <= free,
+                           "options": opts.iter().map(|o| storage_option_json(o, &job.filter)).collect::<Vec<_>>()})
+                }
+                None => Value::Null,
+            };
             let total_size: i64 = p.picks.iter().filter_map(|x| job.rels[x.cand].v.get("size").and_then(|v| v.as_i64())).sum();
             let mut by_season: BTreeMap<i64, (usize, usize, Vec<usize>, Vec<Value>)> = BTreeMap::new();
             for e in &job.missing {
@@ -543,14 +657,17 @@ fn state(app: &App, job: &mut Job) -> Value {
                 by_season.entry(e.0).or_default().3.push(ep_json(e));
                 json!({"season": e.0, "episode": e.1, "title": name, "airDate": air, "searched": searched.contains(e) || job.rels.iter().any(|r| r.covers.contains(e))})
             }).collect();
-            let unsearched = p.unmatched.iter().filter(|e| !searched.contains(e) && !job.rels.iter().any(|r| r.covers.contains(e))).count();
+            let unsearched = p.unmatched.iter().filter(|e| !searched.contains(e) && !job.rels.iter().any(|r| r.covers.contains(e))).count()
+                + p.upgradeable.iter().filter(|e| !searched.contains(e)).count();
             let busy: Vec<Value> = p.busy.iter().map(|x| json!({"title": job.rels[x.cand].v.get("title"), "covers": SP::eps_label(&x.fills), "fills": x.fills.len()})).collect();
             let seasons: Vec<Value> = by_season.into_iter().map(|(s, (m, f, ps, un))| json!({"season": s, "missing": m, "filled": f, "picks": ps, "unmatched": un})).collect();
             let v = json!({
                 "torrents": picks.len(), "totalSize": total_size, "picks": picks, "seasons": seasons, "busy": busy,
-                "unmatched": unmatched, "unsearched": unsearched, "suggestions": sugg,
+                "unmatched": unmatched, "unsearched": unsearched, "suggestions": sugg, "quality": quality, "storage": storage,
+                "limited": if limited { json!({"text": limit_text(&base, &used), "maxTotal": job.filter.get("maxTotal")}) } else { Value::Null },
                 "counts": {"missing": job.missing.len(), "planned": p.picks.iter().map(|x| x.fills.len()).sum::<usize>(),
-                           "busy": p.busy.iter().map(|x| x.fills.len()).sum::<usize>(), "unmatched": p.unmatched.len(), "skipped": p.skipped.len()},
+                           "busy": p.busy.iter().map(|x| x.fills.len()).sum::<usize>(), "unmatched": p.unmatched.len(), "skipped": p.skipped.len(),
+                           "short": p.short.len()},
             });
             if job.phase != "searching" {
                 job.cached = Some((key, v.clone()));
@@ -772,7 +889,13 @@ fn episode_terms(job: &Job) -> Vec<(String, Option<Ep>, Option<i64>)> {
     let lead = lead(job);
     let p = compute(job, false);
     let mut out = Vec::new();
-    for e in p.unmatched.iter().filter(|e| !job.searched_eps.contains(e)).take(MAX_EP_SEARCHES) {
+    // what nothing covers yet, then what's only covered below what was asked (a pack in 720p when 4K was asked
+    // for): a single-episode search may find the better copy
+    let mut want: Vec<Ep> = p.unmatched.clone();
+    want.extend(p.upgradeable.iter().cloned());
+    want.sort();
+    want.dedup();
+    for e in want.iter().filter(|e| !job.searched_eps.contains(e)).take(MAX_EP_SEARCHES) {
         if e.0 == 0 {
             continue;
         }
