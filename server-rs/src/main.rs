@@ -9,6 +9,7 @@ mod admin;
 mod avatars;
 mod backup;
 mod bars;
+mod bestcopy;
 mod browse;
 mod catalog;
 mod encode;

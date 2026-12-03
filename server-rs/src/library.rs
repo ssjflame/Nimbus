@@ -751,7 +751,8 @@ impl Inner {
             status.insert(r.id.clone(), st);
             titles.extend(ts);
         }
-        let mut titles = merge_titles(titles, &roots);
+        let best = crate::util::read_json(&self.config).get("bestCopyOnly").and_then(|v| v.as_bool()).unwrap_or(true);
+        let mut titles = merge_titles_q(titles, &roots, best);
         for t in titles.iter_mut() {
             let rid = root_id(t);
             t["rootName"] = json!(roots.iter().find(|r| r.id == rid).map(|r| r.name.clone()).unwrap_or_default());
@@ -769,6 +770,11 @@ impl Inner {
 }
 
 impl Library {
+    /// "Keep only the best copy of each episode" (config bestCopyOnly, on by default).
+    pub fn best_copy_on(&self) -> bool {
+        crate::util::read_json(&self.config).get("bestCopyOnly").and_then(|v| v.as_bool()).unwrap_or(true)
+    }
+
     pub fn new(root: PathBuf, data: PathBuf, config: PathBuf) -> Library {
         let ffmpeg = find_bin("ffmpeg").is_some();
         Library::with_ffmpeg(root, data, config, ffmpeg)
@@ -1621,6 +1627,11 @@ fn sort_episodes(eps: &mut [Value]) {
 /// other copies' ids are listed in the episode's "copies". Every folded-in title id is kept in "merged" / "copies" so
 /// old ids (watch progress, links, lists) still resolve.
 fn merge_titles(titles: Vec<Value>, roots: &[Root]) -> Vec<Value> {
+    merge_titles_q(titles, roots, false)
+}
+
+/// `best_first`: "Keep only the best copy of each episode" — across folders the higher-quality copy plays.
+fn merge_titles_q(titles: Vec<Value>, roots: &[Root], best_first: bool) -> Vec<Value> {
     let rank = |t: &Value| -> (i32, bool) {
         let rid = root_id(t);
         let r = roots.iter().find(|r| r.id == rid).map(|r| if r.main { 0 } else if r.remote { 2 } else { 1 }).unwrap_or(3);
@@ -1722,7 +1733,7 @@ fn merge_titles(titles: Vec<Value>, roots: &[Root]) -> Vec<Value> {
             // remote; available first); within a folder rank, the higher resolution in the file name wins
             // (one folder only: the first copy wins and nothing extra is recorded, exactly as server.py did)
             let cross = roots_in.len() > 1;
-            let mut by_key: BTreeMap<(i64, i64), Vec<(i32, i64, Value)>> = BTreeMap::new();
+            let mut by_key: BTreeMap<(i64, i64), Vec<(crate::bestcopy::Score, i32, i64, Value)>> = BTreeMap::new();
             let mut order: Vec<(i64, i64)> = vec![];
             for g in &group {
                 let gr = rank(g).0;
@@ -1733,16 +1744,18 @@ fn merge_titles(titles: Vec<Value>, roots: &[Root]) -> Vec<Value> {
                         order.push(k);
                         vec![]
                     });
-                    slot.push((gr, -h, e));
+                    // "Keep only the best copy": the higher-quality copy plays wherever it lives; else folder order
+                    let q = if best_first && cross { crate::bestcopy::score(&py_str(e.get("file")), e.get("size").and_then(|v| v.as_u64()).unwrap_or(0)) } else { (0, 0, 0, 0, 0, 0) };
+                    slot.push((q, gr, -h, e));
                 }
             }
             let mut eps: Vec<Value> = vec![];
             for k in order {
                 let mut copies = by_key.remove(&k).unwrap_or_default();
-                copies.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+                copies.sort_by(|a, b| b.0.cmp(&a.0).then((a.1, a.2).cmp(&(b.1, b.2))));
                 let mut it = copies.into_iter();
-                let mut best = it.next().map(|c| c.2).unwrap_or(Value::Null);
-                let others: Vec<Value> = it.map(|c| c.2["id"].clone()).filter(|v| *v != best["id"]).collect();
+                let mut best = it.next().map(|c| c.3).unwrap_or(Value::Null);
+                let others: Vec<Value> = it.map(|c| c.3["id"].clone()).filter(|v| *v != best["id"]).collect();
                 if cross && !others.is_empty() {
                     best["copies"] = json!(others);
                 }
@@ -2185,6 +2198,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn best_copy_plays_across_folders() {
+        let root = |id: &str, main: bool, remote: bool| Root { id: id.into(), path: PathBuf::from(id), real: PathBuf::from(id), name: id.into(), kind: "auto".into(), rename: false, main, remote };
+        let roots = vec![root("main", true, false), root("gdrive", false, true)];
+        let ep = |id: &str, e: i64, file: &str| json!({"id": id, "season": 1, "episode": e, "file": file});
+        let titles = vec![
+            json!({"id": "@gdrive/Show", "type": "show", "title": "Show", "root": "gdrive", "tmdbId": 42, "available": true,
+                   "episodes": [ep("g1", 1, "Show S01E01 2160p WEB-DL.mkv"), ep("g2", 2, "Show S01E02 720p HDTV.mkv")]}),
+            json!({"id": "shows/Show", "type": "show", "title": "Show", "root": "main", "tmdbId": 42, "available": true,
+                   "episodes": [ep("m1", 1, "Show S01E01 720p.mkv"), ep("m2", 2, "Show S01E02 1080p BluRay.mkv")]}),
+        ];
+        let out = merge_titles_q(titles, &roots, true);
+        let eps = out[0]["episodes"].as_array().unwrap();
+        assert_eq!(eps[0]["id"], "g1", "Drive's 4K beats this computer's 720p");
+        assert_eq!(eps[0]["copies"], json!(["m1"]));
+        assert_eq!(eps[1]["id"], "m2", "this computer's BluRay beats Drive's HDTV");
     }
 
     #[test]

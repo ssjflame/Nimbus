@@ -299,6 +299,13 @@ fn move_file(t: &T, src: &Path, dst: &Path, log: &mut Log) -> Result<PathBuf, St
     let from = t.lib.rel_of(src);
     mv(src, &dst).map_err(|e| e.to_string())?;
     log.moves.push(json!({"from": from, "to": t.lib.rel_of(&dst)}));
+    // two copies of the same episode now side by side: keep the better one, the other goes to the Trash
+    if t.lib.best_copy_on() && crate::bestcopy::is_video(&dst) {
+        let retired = crate::bestcopy::settle_always(&dst);
+        if retired.iter().any(|r| r == &dst) {
+            log.moves.pop(); // the moved file itself was the worse copy: it's in the Trash, not at `dst`
+        }
+    }
     Ok(dst)
 }
 

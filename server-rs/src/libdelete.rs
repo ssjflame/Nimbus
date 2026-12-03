@@ -544,6 +544,11 @@ fn os_text(e: &std::io::Error) -> String {
 
 const JXA: &str = "ObjC.import(\"Foundation\");function run(a){var e=$();var ok=$.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(a[0]),null,e);if(!ok){throw new Error(e.isNil()?\"failed\":ObjC.unwrap(e.localizedDescription));}return \"ok\";}";
 
+/// For bestcopy: the Trash on this disk, Err when there is none.
+pub(crate) fn trash_one(p: &Path) -> Result<(), String> {
+    to_trash(p)
+}
+
 /// Move one file or folder to the Trash. Err when it can't (the item is left where it was).
 fn to_trash(p: &Path) -> Result<(), String> {
     if cfg!(target_os = "macos") && trash_env().is_none() {
