@@ -1631,14 +1631,50 @@ fn same_file(a: &Path, b: &Path, size: u64) -> bool {
     }
 }
 
+/// The destination already had a copy at least as good: keep it, set the incoming one aside (never deleted).
+fn note_kept(id: &str, i: usize, kept: &Path, incoming: &Path) {
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    job_set(id, |j| {
+        j["items"][i]["kept"] = json!(name(kept));
+        let mut r = j["replaced"].as_array().cloned().unwrap_or_default();
+        r.push(json!({"kept": name(kept), "skipped": name(incoming)}));
+        j["replaced"] = json!(r);
+    });
+    // moving: the worse incoming copy would otherwise be deleted with the other originals — put it in the Trash instead
+    if job_get(id).map(|j| s(&j, "op") == "move").unwrap_or(false) && incoming.exists() {
+        let _ = crate::bestcopy::retire(incoming);
+    }
+}
+
+/// A worse copy was set aside to make room for a better one.
+fn note_replaced(id: &str, i: usize, worse: &Path, place: &str) {
+    let name = worse.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    job_set(id, |j| {
+        j["items"][i]["replacedWorse"] = json!(name.clone());
+        let mut r = j["replaced"].as_array().cloned().unwrap_or_default();
+        r.push(json!({"replaced": name, "to": place}));
+        j["replaced"] = json!(r);
+    });
+}
+
 fn copy_local(id: &str, i: usize, f: &Value, src: &Path, bw: u64) -> Result<(), Fail> {
     let dst = PathBuf::from(s(f, "dst"));
     let size = std::fs::metadata(src).map(|m| m.len()).map_err(|e| Fail::Retry(e.to_string()))?;
+    let best = app().map(|a| crate::bestcopy::enabled(a)).unwrap_or(false);
+    let mut replace = false;
     if dst.exists() {
         if std::fs::metadata(&dst).map(|m| m.len()).unwrap_or(u64::MAX) == size && same_file(&dst, src, size) {
             return Ok(()); // already there (an earlier run got this far)
         }
-        return Err(Fail::Fatal(format!("A different file is already at {} — Nimbus won't overwrite it", dst.display())));
+        if !best {
+            return Err(Fail::Fatal(format!("A different file is already at {} — Nimbus won't overwrite it", dst.display())));
+        }
+        // "Keep only the best copy": a different copy of the same file is already there — keep the better one
+        if crate::bestcopy::score_path(src) <= crate::bestcopy::score_path(&dst) {
+            note_kept(id, i, &dst, src);
+            return Ok(());
+        }
+        replace = true;
     }
     if let Some(p) = dst.parent() {
         std::fs::create_dir_all(p).map_err(|e| Fail::Retry(format!("Couldn't make the folder: {}", e)))?;
@@ -1681,9 +1717,19 @@ fn copy_local(id: &str, i: usize, f: &Value, src: &Path, bw: u64) -> Result<(), 
             return Err(Fail::Retry(format!("The copy of {} didn't match the original", srcname)));
         }
         if dst.exists() {
-            return Err(Fail::Fatal(format!("A different file is already at {} — Nimbus won't overwrite it", dst.display())));
+            if !replace {
+                return Err(Fail::Fatal(format!("A different file is already at {} — Nimbus won't overwrite it", dst.display())));
+            }
+            let place = crate::bestcopy::retire(&dst).map_err(|e| Fail::Retry(format!("Couldn't set the worse copy aside: {}", e)))?;
+            note_replaced(id, i, &dst, &place);
         }
         std::fs::rename(&part, &dst).map_err(|e| Fail::Retry(e.to_string()))?;
+        if best {
+            // other names for the same episode in that folder (a season pack next to episodes you had)
+            for p in crate::bestcopy::settle_always(&dst) {
+                note_replaced(id, i, &p, "Trash");
+            }
+        }
         Ok(())
     })();
     job_set(id, |j| {
@@ -1713,13 +1759,39 @@ fn remote_stat(target: &str) -> Result<Option<Value>, String> {
 
 fn copy_cloud(id: &str, i: usize, f: &Value, src: &Path) -> Result<(), Fail> {
     let size = std::fs::metadata(src).map(|m| m.len()).map_err(|e| Fail::Retry(e.to_string()))?;
-    let dst = s(f, "dst").to_string();
-    if let Some(ex) = remote_stat(&dst).map_err(Fail::Retry)? {
+    let final_dst = s(f, "dst").to_string();
+    let best = app().map(|a| crate::bestcopy::enabled(a)).unwrap_or(false);
+    let srcname = src.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+    let mut replace = false;
+    if let Some(ex) = remote_stat(&final_dst).map_err(Fail::Retry)? {
         if ex.get("Size").and_then(|v| v.as_i64()) == Some(size as i64) {
             return Ok(()); // already uploaded by an earlier run
         }
-        return Err(Fail::Fatal(format!("A different file is already at {} — Nimbus won't overwrite it", dst)));
+        if !best {
+            return Err(Fail::Fatal(format!("A different file is already at {} — Nimbus won't overwrite it", final_dst)));
+        }
+        let theirs = crate::bestcopy::score(&srcname, ex.get("Size").and_then(|v| v.as_u64()).unwrap_or(0));
+        if crate::bestcopy::score(&srcname, size) <= theirs {
+            note_kept(id, i, Path::new(&final_dst), src);
+            return Ok(());
+        }
+        replace = true;
     }
+    // other names for the same episode already in that folder: keep the better one
+    let mut worse_there: Vec<String> = vec![];
+    if best && crate::bestcopy::is_video(src) {
+        if let Some((dir, _)) = final_dst.rsplit_once('/') {
+            for (name, sz) in remote_same_episode(dir, &srcname) {
+                if crate::bestcopy::score(&name, sz) >= crate::bestcopy::score(&srcname, size) {
+                    note_kept(id, i, Path::new(&name), src);
+                    return Ok(());
+                }
+                worse_there.push(format!("{}/{}", dir, name));
+            }
+        }
+    }
+    // upload under a temporary name when something must be replaced, so the old copy stays until the new one is checked
+    let dst = if replace { format!("{}.nimbus-part", final_dst) } else { final_dst.clone() };
     let rc = rclone_path().ok_or_else(|| Fail::Fatal("Cloud storage needs rclone, which isn't on this computer".into()))?;
     let mut args: Vec<String> = vec!["copyto".into(), src.to_string_lossy().to_string(), dst.clone(), "--retries".into(), "3".into(),
                                      "--low-level-retries".into(), "10".into(), "--use-json-log".into(), "--stats".into(), "1s".into(),
@@ -1769,7 +1841,42 @@ fn copy_cloud(id: &str, i: usize, f: &Value, src: &Path) -> Result<(), Fail> {
         let name = src.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
         return Err(Fail::Retry(format!("The uploaded copy of {} didn't match the original", name)));
     }
+    if replace {
+        set_aside_remote(&final_dst).map_err(|e| Fail::Retry(format!("Couldn't set the worse copy aside: {}", e)))?;
+        note_replaced(id, i, Path::new(&final_dst), ".nimbus-replaced");
+        rclone(&["moveto", &dst, &final_dst], 600).map_err(|e| Fail::Retry(rclone_error(&e)))?;
+    }
+    for w in worse_there {
+        if set_aside_remote(&w).is_ok() {
+            note_replaced(id, i, Path::new(&w), ".nimbus-replaced");
+        }
+    }
     Ok(())
+}
+
+/// Videos in a remote folder that are the same episode as `name`: (file name, size).
+fn remote_same_episode(dir: &str, name: &str) -> Vec<(String, u64)> {
+    let Some(k) = crate::bestcopy::ep_key(name) else { return vec![] };
+    let out = match rclone(&["lsjson", "--files-only", dir], 120) {
+        Ok(o) => o,
+        Err(_) => return vec![],
+    };
+    let arr: Vec<Value> = serde_json::from_str(&out).unwrap_or_default();
+    arr.iter()
+        .filter_map(|e| {
+            let n = e.get("Name")?.as_str()?.to_string();
+            let sz = e.get("Size").and_then(|v| v.as_u64()).unwrap_or(0);
+            (n != name && crate::bestcopy::is_video(Path::new(&n)) && crate::bestcopy::ep_key(&n) == Some(k)).then_some((n, sz))
+        })
+        .collect()
+}
+
+/// Move a remote file into a `.nimbus-replaced` folder beside it (never deleted; works on every rclone backend).
+fn set_aside_remote(target: &str) -> Result<(), String> {
+    let (dir, name) = target.rsplit_once('/').ok_or("bad path")?;
+    let aside = format!("{}/.nimbus-replaced/{}", dir, name);
+    let aside = if remote_stat(&aside).ok().flatten().is_some() { format!("{}.{}", aside, now()) } else { aside };
+    rclone(&["moveto", target, &aside], 600).map(|_| ())
 }
 
 /// Keeping it in the library: wait until the copies show up where the library looks (a cloud mount can lag).

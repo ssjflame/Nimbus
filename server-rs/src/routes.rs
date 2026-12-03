@@ -107,6 +107,7 @@ pub fn dispatch(c: &Ctx) -> Option<Resp> {
         .or_else(|| crate::admin::endpoints(c))
         .or_else(|| crate::avatars::route(c.app, c.req, c.a))
         .or_else(|| crate::backup::endpoints(c))
+        .or_else(|| crate::bestcopy::endpoints(c))
         .or_else(|| crate::bars::endpoints(c))
         .or_else(|| crate::browse::endpoints(c))
         .or_else(|| crate::catalog::endpoints(c))
