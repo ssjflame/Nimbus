@@ -112,7 +112,9 @@ pub fn is_video(p: &Path) -> bool {
     if parent == "sample" || parent == "samples" {
         return false;
     }
-    if is_extra_file(&split_ext(&n).0) {
+    // a "Season 0"/"Specials" folder holds specials, which are episodes even when named like bonus material
+    let specials = parent == "specials" || is_match(re!(r"^(season|s)\s*0+$"), &parent);
+    if !specials && is_extra_file(&split_ext(&n).0) {
         return false;
     }
     is_file_fast(p)
