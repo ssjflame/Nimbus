@@ -281,8 +281,8 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 val sub = listOfNotNull(missing?.s("label")?.takeIf { it.isNotBlank() }, if (newCount > 0 && missCount > newCount) "${missCount - newCount} more missing" else null).joinToString(" · ")
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Nimbus.Surface).padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(34.dp).background(Nimbus.Accent.copy(alpha = 0.18f), CircleShape), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Outlined.FileDownload, null, Modifier.size(18.dp), tint = Nimbus.Accent)
+                        Box(Modifier.size(34.dp).background(Nimbus.Sky.copy(alpha = 0.18f), CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.FileDownload, null, Modifier.size(18.dp), tint = Nimbus.Sky)
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
