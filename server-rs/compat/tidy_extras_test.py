@@ -55,9 +55,12 @@ def main():
         st, libj = req("GET", "/api/library")
         names = json.dumps(libj)
         ok("scanner: extras aren't titles or episodes", st == 200 and "Making the Matrix" not in names and "Gag Reel" not in names and "Bullet Time" not in names and "Behind.The.Scenes" not in names, names[:400])
+        # the library may already be tidying itself (auto tidy at start): let that finish, then ask for the rest
+        end = time.time() + 90
+        while time.time() < end and (status().get("job") or {}).get("status") == "running": time.sleep(0.3)
         st, j = req("POST", "/api/tidy", {"all": True})
-        ok("tidy job started", st == 200 and j.get("job"), j)
-        wait_job(j["job"])
+        ok("tidy ran (on its own or when asked)", st == 200 and ("job" in j), j)
+        if j.get("job"): wait_job(j["job"], 90)
         m = lib / "movies/The Matrix (1999)"
         ok("film renamed into its folder", (m / "The Matrix (1999).mkv").exists())
         ok("featurette + its subtitle in Extras", (m / "Extras/Making the Matrix.mkv").exists() and (m / "Extras/Making the Matrix.en.srt").exists())
