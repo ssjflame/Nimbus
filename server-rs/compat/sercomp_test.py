@@ -132,7 +132,7 @@ try:
     rec("4K strict: S01E04 left unmatched instead", st["plan"]["counts"]["unmatched"] == 1, st["plan"]["counts"])
     s, st = req("POST", "/api/sercomp/plan", {"job": jb, "filter": {"resolution": "720p"}})
     rec("720p asked: the season pack is the best fit now", "Fool.Night.S02.720p.WEB-DL.x264-PACK" in titles(st), titles(st))
-    s, st = req("POST", "/api/sercomp/plan", {"job": jb, "filter": {"maxTotal": 15}})
+    s, st = req("POST", "/api/sercomp/plan", {"job": jb, "filter": {"maxTotal": 20}})
     p = st["plan"]
     rec("total-size limit 20 GB: plan kept under it, and it says what changed", p["totalSize"] <= 20_000_000_000 and p.get("limited") and "size limit" in p["limited"]["text"], (p["totalSize"], p.get("limited")))
     s, st = req("POST", "/api/sercomp/plan", {"job": jb, "filter": {}})
