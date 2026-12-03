@@ -748,7 +748,7 @@ fn bring_extras(t: &T, from: &Path, title_dir: &Path, log: &mut Log) -> Result<(
                 move_file(t, &f, &unique_path(&extras.join(name_of(&f))), log)?;
             }
             remove_if_empty(t, &p, log, &[]);
-        } else if p.is_file() && is_video_ext(&p) && is_extra_file(&stem(&p)) {
+        } else if p.is_file() && is_video_ext(&p) && is_extra_file(&stem(&p)) && !is_specials_dir(from) {
             let side = sidecars(&p);
             let nv = move_file(t, &p, &unique_path(&extras.join(name_of(&p))), log)?;
             let (vst, nst) = (stem(&p), stem(&nv));
@@ -917,6 +917,11 @@ fn named_like_episode(stem: &str, show: &str) -> bool {
 }
 
 /// Bonus material sitting loose in a title folder (not yet in its "Extras" folder).
+fn is_specials_dir(d: &Path) -> bool {
+    let n = name_of(d).to_lowercase();
+    n == "specials" || n.trim_start_matches("season").trim_start_matches('s').trim().chars().all(|c| c == '0') && n != "season" && n != "s" && !n.is_empty() && n.chars().any(|c| c == '0')
+}
+
 fn has_loose_extras(dir: &Path) -> bool {
     std::fs::read_dir(dir)
         .map(|rd| {
@@ -924,7 +929,7 @@ fn has_loose_extras(dir: &Path) -> bool {
                 let n = name_of(&p);
                 !n.starts_with('.')
                     && ((p.is_dir() && is_extra_subdir_name(&n) && n != "Extras" && !matches!(n.to_lowercase().as_str(), "sample" | "samples"))
-                        || (p.is_file() && is_video_ext(&p) && is_extra_file(&stem(&p))))
+                        || (p.is_file() && is_video_ext(&p) && is_extra_file(&stem(&p)) && !is_specials_dir(dir)))
             })
         })
         .unwrap_or(false)
