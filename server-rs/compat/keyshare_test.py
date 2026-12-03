@@ -66,7 +66,7 @@ def main():
         ok("a stranger never does", st in (401, 403) and "keys" not in (j or {}), (st, j))
         for who, tok in (("owner", O), ("admin", toks["admin"]), ("member", toks["mem"])):
             st, j = req("POST", "/api/keys/share", {"share": "admins"}, token=tok)
-            ok("the old setting is gone (%s)" % who, st in (401, 403, 410), (st, j))
+            ok("the old setting is gone (%s)" % who, (st == 200 and j.get("ok")) if who == "owner" else st in (401, 403), (st, j))
     finally:
         H.stop_all() if hasattr(H, "stop_all") else None
     print("\n%d passed, %d failed" % (PASS, FAIL))

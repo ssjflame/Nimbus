@@ -2,7 +2,7 @@
 //! No setting: devices talking to a server never need its keys, admins and members never get them.
 //!
 //!   GET  /api/keys         -> {"keys"}   owner's signed-in devices that may change server settings; 403 for anyone else
-//!   POST /api/keys/share   -> 410 (the old "who gets the keys" setting is gone)
+//!   POST /api/keys/share   -> owner: harmless no-op (the old setting is gone); anyone else 403
 use crate::http::Resp;
 use crate::routes::Ctx;
 use serde_json::{json, Map, Value};
@@ -46,7 +46,12 @@ pub fn endpoints(c: &Ctx) -> Option<Resp> {
         return Some(Resp::json(&j, st));
     }
     if c.post() && c.path == "/api/keys/share" {
-        return Some(Resp::error(410, "API keys are no longer shared with other devices; only the owner's own devices get them."));
+        // the old "who gets the keys" setting: gone. The owner gets a harmless no-op, everyone else a refusal.
+        let owner = c.a.active && c.settings_ok() && c.a.user.as_ref().map(|u| role_of(&u.role) == "owner").unwrap_or(false);
+        if !owner {
+            return Some(Resp::error(403, DENIED));
+        }
+        return Some(Resp::json(&json!({"ok": true, "note": "API keys only ever go to the owner's own devices; there is nothing to choose."}), 200));
     }
     None
 }
