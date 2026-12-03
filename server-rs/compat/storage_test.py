@@ -153,10 +153,27 @@ try:
     j = wait_job(r["jobs"][0])
     check("same files already there: done, nothing rewritten", j and j["state"] == "done", j)
     tgt.write_bytes(b"y" * 50000)
+    # "Keep only the best copy" (on by default): an equally good copy is already there -> kept, job carries on
     c, r = jobs(action="add", items=[{"id": A["id"]}], dest=fd["id"], op="copy")
     j = wait_job(r["jobs"][0], t=60)
-    check("a different file there: fails, never overwritten", j and j["state"] == "failed" and "overwrite" in (j.get("error") or "")
+    check("a different copy there, best-copy on: done, the copy there is kept", j and j["state"] == "done"
+          and tgt.read_bytes()[:1] == b"y" and any("kept" in x for x in (j.get("replaced") or [])), j)
+    # a worse copy there (smaller, same name) -> replaced; the old one is set aside, never deleted
+    tgt.write_bytes(b"z" * 100)
+    c, r = jobs(action="add", items=[{"id": A["id"]}], dest=fd["id"], op="copy")
+    j = wait_job(r["jobs"][0], t=60)
+    aside = list(tgt.parent.glob(".nimbus-replaced/*")) + list((T/"Trash").rglob("*Alpha*")) if (T/"Trash").exists() else list(tgt.parent.glob(".nimbus-replaced/*"))
+    check("a worse copy there: replaced by the better one, old copy set aside", j and j["state"] == "done"
+          and tgt.stat().st_size == 50000 and (aside or any("replaced" in x for x in (j.get("replaced") or []))), (j, aside))
+    # setting off: the old rule — stop, never overwrite
+    c, _ = req("POST", "/api/library/bestcopy", {"on": False})
+    check("best-copy setting off", c == 200)
+    tgt.write_bytes(b"y" * 50000)
+    c, r = jobs(action="add", items=[{"id": A["id"]}], dest=fd["id"], op="copy")
+    j = wait_job(r["jobs"][0], t=60)
+    check("a different file there, best-copy off: fails, never overwritten", j and j["state"] == "failed" and "overwrite" in (j.get("error") or "")
           and tgt.read_bytes()[:1] == b"y", j)
+    req("POST", "/api/library/bestcopy", {"on": True})
 
     print("== move a season to a folder")
     c, r = jobs(action="add", items=[{"id": G["id"], "season": 1}], dest=fd["id"], op="move")
