@@ -6,7 +6,7 @@
 //! Folders with "Tidy & rename files here" off are never touched: their matches go to Nimbus's overlay files.
 use crate::catalog::Catalog;
 use crate::http::Resp;
-use crate::library::{is_video, is_video_ext, parse_media_full, Library, Root};
+use crate::library::{is_extra_file, is_extra_subdir_name, is_video, is_video_ext, parse_media_full, Library, Root};
 use crate::routes::Ctx;
 use crate::tmdb::TmdbError;
 use crate::titles::{apply_tmdb_cat, norm_title, title_sim, tmdb_candidates_cat, tmdb_msg};
@@ -722,6 +722,45 @@ fn bring_art(t: &T, from: &Path, to: &Path, log: &mut Log) -> Result<(), String>
     Ok(())
 }
 
+/// Bonus material beside a title (Blu-ray extras: featurettes, deleted scenes, interviews, trailers…) goes into one
+/// "Extras" folder inside the tidy title folder, with its subtitles. Nothing is deleted; every move is in the undo log.
+fn bring_extras(t: &T, from: &Path, title_dir: &Path, log: &mut Log) -> Result<(), String> {
+    // never sweep a library root or its movies/shows folder: extras there belong to no single title
+    if !from.is_dir() || !inside_lib(t, from) || protected_dirs(t).iter().any(|d| resolve(d) == resolve(from)) {
+        return Ok(());
+    }
+    let extras = title_dir.join("Extras");
+    let items: Vec<PathBuf> = std::fs::read_dir(from).map(|rd| rd.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    for p in items {
+        let n = name_of(&p);
+        if n.starts_with('.') {
+            continue;
+        }
+        if p.is_dir() && is_extra_subdir_name(&n) {
+            if resolve(&p) == resolve(&extras) {
+                continue;
+            }
+            let files: Vec<PathBuf> = std::fs::read_dir(&p).map(|rd| rd.flatten().map(|e| e.path()).filter(|x| x.is_file()).collect()).unwrap_or_default();
+            for f in files {
+                if name_of(&f).starts_with('.') {
+                    continue;
+                }
+                move_file(t, &f, &unique_path(&extras.join(name_of(&f))), log)?;
+            }
+            remove_if_empty(t, &p, log, &[]);
+        } else if p.is_file() && is_video_ext(&p) && is_extra_file(&stem(&p)) {
+            let side = sidecars(&p);
+            let nv = move_file(t, &p, &unique_path(&extras.join(name_of(&p))), log)?;
+            let (vst, nst) = (stem(&p), stem(&nv));
+            for sc in side {
+                let tail = name_of(&sc)[vst.len()..].to_string();
+                move_file(t, &sc, &unique_path(&nv.with_file_name(format!("{}{}", nst, tail))), log)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn has_video_below(d: &Path) -> bool {
     let Ok(rd) = std::fs::read_dir(d) else { return false };
     for e in rd.flatten() {
@@ -800,6 +839,10 @@ fn apply_match(t: &T, vr: &str, cand: &Value, parsed: &Value, log: &mut Log) -> 
         apply_tmdb_cat(&t.cat, &mut info, &d, false);
         write_info_logged(t, &ipath, &info, log)?;
         // bring artwork from the old folder along, then tidy away the empty folder
+        if old_dir != new_dir {
+            bring_extras(t, &old_dir, &new_dir, log)?;
+        }
+        bring_extras(t, &new_dir, &new_dir, log)?;
         if moved_out {
             bring_art(t, &old_dir, &new_dir, log)?;
             remove_if_empty(t, &old_dir, log, &["info.json"]);
@@ -821,6 +864,19 @@ fn apply_match(t: &T, vr: &str, cand: &Value, parsed: &Value, log: &mut Log) -> 
         } else {
             None
         };
+        let sdir_res = resolve(&sdir);
+        if resolve(&old_dir) != sdir_res && old_dir != new_dir {
+            bring_extras(t, &old_dir, &sdir, log)?;
+        }
+        if let Some(os) = old_show.as_ref() {
+            if resolve(os) != sdir_res && os != &old_dir {
+                bring_extras(t, os, &sdir, log)?;
+            }
+        }
+        if resolve(&new_dir) != sdir_res {
+            bring_extras(t, &new_dir, &sdir, log)?;
+        }
+        bring_extras(t, &sdir, &sdir, log)?;
         let extra: &[&str] = if old_show.as_ref() == Some(&old_dir) { &["info.json"] } else { &[] };
         remove_if_empty(t, &old_dir, log, extra);
         if let Some(os) = old_show {
@@ -860,6 +916,20 @@ fn named_like_episode(stem: &str, show: &str) -> bool {
     b.len() >= 5 && b[0].is_ascii_digit() && b[1].is_ascii_digit() && b[2] == b'E' && b[3].is_ascii_digit() && b[4].is_ascii_digit()
 }
 
+/// Bonus material sitting loose in a title folder (not yet in its "Extras" folder).
+fn has_loose_extras(dir: &Path) -> bool {
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten().map(|e| e.path()).any(|p| {
+                let n = name_of(&p);
+                !n.starts_with('.')
+                    && ((p.is_dir() && is_extra_subdir_name(&n) && n != "Extras" && !matches!(n.to_lowercase().as_str(), "sample" | "samples"))
+                        || (p.is_file() && is_video_ext(&p) && is_extra_file(&stem(&p))))
+            })
+        })
+        .unwrap_or(false)
+}
+
 fn untidy_videos(t: &T) -> Vec<String> {
     let kept = kept_set(t);
     let mut out = loose_show_files(t);
@@ -883,14 +953,27 @@ fn untidy_videos(t: &T) -> Vec<String> {
         if is_movie && !vp.is_empty() {
             let title = py_str(ti.get("title"));
             let want = if truthy(ti.get("year")) { format!("{} ({})", title, py_str(ti.get("year"))) } else { title };
-            if !truthy(ti.get("tmdbId")) || stem(Path::new(&vp)) != safe_fs_name(&want) {
+            let loose = lp(t, &vp).ok().and_then(|a| a.parent().map(has_loose_extras)).unwrap_or(false);
+            if !truthy(ti.get("tmdbId")) || stem(Path::new(&vp)) != safe_fs_name(&want) || loose {
                 out.push(vp);
             }
         } else if ti["type"] == "show" {
             let show = safe_fs_name(&py_str(ti.get("title")));
-            for e in eps {
-                if !truthy(ti.get("tmdbId")) || !named_like_episode(&stem(Path::new(&e)), &show) {
-                    out.push(e);
+            let mut queued = false;
+            for e in &eps {
+                if !truthy(ti.get("tmdbId")) || !named_like_episode(&stem(Path::new(e)), &show) {
+                    out.push(e.clone());
+                    queued = true;
+                }
+            }
+            // loose extras in the show folder or a season folder: one episode run brings them into Extras
+            if !queued {
+                if let Some(first) = eps.first() {
+                    let ep_dir = lp(t, first).ok().and_then(|a| a.parent().map(|p| p.to_path_buf()));
+                    let show_dir = ep_dir.as_ref().and_then(|d| d.parent().map(|p| p.to_path_buf()));
+                    if ep_dir.as_deref().map(has_loose_extras).unwrap_or(false) || show_dir.as_deref().map(has_loose_extras).unwrap_or(false) {
+                        out.push(first.clone());
+                    }
                 }
             }
         }

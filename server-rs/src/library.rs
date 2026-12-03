@@ -112,7 +112,36 @@ pub fn is_video(p: &Path) -> bool {
     if parent == "sample" || parent == "samples" {
         return false;
     }
+    if is_extra_file(&split_ext(&n).0) {
+        return false;
+    }
     is_file_fast(p)
+}
+
+/// Folder names that hold a film's or show's bonus material (Blu-ray extras, Plex/Jellyfin extra folders).
+/// Always extras, wherever they sit.
+pub fn is_extra_dir_name(n: &str) -> bool {
+    matches!(
+        n.trim().to_lowercase().as_str(),
+        "extras" | "extra" | "featurettes" | "featurette" | "behind the scenes" | "behindthescenes" | "deleted scenes"
+            | "deletedscenes" | "bonus features" | "special features" | "trailers" | "sample" | "samples"
+    )
+}
+
+/// Extra names that only count inside a title's own folder (a top-level "Shorts" may be a real collection).
+pub fn is_extra_subdir_name(n: &str) -> bool {
+    is_extra_dir_name(n)
+        || matches!(n.trim().to_lowercase().as_str(), "other" | "others" | "scenes" | "shorts" | "deleted" | "interviews" | "interview" | "bonus")
+}
+
+/// A video name that's bonus material: Plex's "-featurette"-style suffixes or the usual words, unless it's numbered
+/// like an episode (an episode called "The Interview" stays an episode).
+pub fn is_extra_file(stem: &str) -> bool {
+    if is_match(re!(r"(?i)\bS\d{1,3}\s*[ ._-]?\s*E\d{1,4}\b|\b\d{1,2}x\d{2,3}\b"), stem) {
+        return false;
+    }
+    is_match(re!(r"(?i)-(behindthescenes|deleted|featurette|interview|scene|short|trailer|other)$"), stem)
+        || is_match(re!(r"(?i)(^|[\s._\-\[(])(featurettes?|behind[\s._-]the[\s._-]scenes|making[\s._-]of|deleted[\s._-]scenes?|gag[\s._-]reel|bloopers?|teaser)([\s._\-\])]|$)"), stem)
 }
 
 fn undot(s: &str) -> String {
@@ -477,7 +506,7 @@ fn videos_in(d: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         }
         let real_dir = is_real_dir_fast(&p);
         if real_dir {
-            if depth > 1 && !matches!(n.to_lowercase().as_str(), "sample" | "samples" | "extras" | "featurettes" | "subs" | "subtitles") {
+            if depth > 1 && !is_extra_subdir_name(&n) && !matches!(n.to_lowercase().as_str(), "subs" | "subtitles") {
                 videos_in(&p, depth - 1, out);
             }
         } else if is_video(&p) {
@@ -491,7 +520,7 @@ fn rglob_videos(d: &Path, out: &mut Vec<PathBuf>) {
     for p in list_dir(d) {
         if is_video(&p) {
             out.push(p);
-        } else if is_real_dir_fast(&p) {
+        } else if is_real_dir_fast(&p) && !is_extra_subdir_name(&name_of(&p)) {
             rglob_videos(&p, out);
         }
     }
@@ -1475,7 +1504,7 @@ impl<'a> Scan<'a> {
     fn classify(&mut self, e: &Path, titles: &mut Vec<Value>, loose: &mut Vec<PathBuf>) {
         if is_dir_fast(&e) {
             let n = name_of(e);
-            if matches!(n.to_lowercase().as_str(), "sample" | "samples" | "extras" | "featurettes") {
+            if is_extra_dir_name(&n) {
                 return;
             }
             let mut vids = vec![];
@@ -2025,6 +2054,19 @@ fn endpoints_inner(c: &crate::routes::Ctx) -> Result<crate::http::Resp, String> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn extras_are_recognised() {
+        for n in ["Making of The Matrix", "The.Matrix.1999-deleted", "Gag Reel", "Behind.The.Scenes", "Bloopers", "Film-featurette", "Teaser 2"] {
+            assert!(super::is_extra_file(n), "{n}");
+        }
+        for n in ["The.Matrix.1999.1080p", "Show - S02E05 - The Interview", "Show 2x05 Making Of", "Inception (2010)"] {
+            assert!(!super::is_extra_file(n), "{n}");
+        }
+        assert!(super::is_extra_dir_name("Behind The Scenes") && super::is_extra_dir_name("Extras"));
+        assert!(!super::is_extra_dir_name("Shorts") && super::is_extra_subdir_name("Shorts"));
+        assert!(!super::is_extra_subdir_name("Season 1") && !super::is_extra_subdir_name("Specials"));
+    }
+
     use super::*;
 
     #[test]
