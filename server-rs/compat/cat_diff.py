@@ -8,6 +8,7 @@ servers say nothing is pending, then the settled answers are compared key by key
 Not compared: the pending counters. Artwork is compared once both servers have finished looking it up."""
 import json, os, shutil, signal, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
+import re
 import oracle   # the 'py' side: the Python server, or its recorded answers (NIMBUS_ORACLE)
 
 Q = Path(__file__).resolve().parent
@@ -98,6 +99,9 @@ HERO_SNAPSHOT = {"artCached", "backdropClean", "cardImage", "cardImageHd", "card
                  "cardTier", "cardPinned", "tagsPending", "tags", "ageRating", "descriptors", "runtime", "seasonsCount",
                  "episodesCount"}
 SKIP = set(ART_KEYS)
+
+
+DATED = re.compile(r"rows\?page=|key=(upcoming|new-|trending)|status=upcoming|/api/recs")
 
 
 def strip(v):
@@ -438,6 +442,11 @@ def main():
             with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
                 list(ex.map(lambda p_: (get(PORT_PY, p_), get(PORT_RS, p_)), want))
             print(f"  (warmed the details of {len(want)} trending titles on both servers)")
+            continue
+        if oracle.MODE == "replay" and DATED.search(path):
+            # recorded answers carry the day they were recorded on: rows built from "the last 60 days" / "upcoming"
+            # (and recommendations drawn from them) shift every day, so only the live pass compares them
+            print(f"  SKIP {path}  (date-relative; compared in the live pass)")
             continue
         SKIP.clear()
         SKIP.update(ART_KEYS | (HERO_SNAPSHOT if "/hero" in path else set()) | ({"refreshedAt", "building"} if "/recs/profile" in path else set()))
