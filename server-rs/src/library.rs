@@ -772,7 +772,7 @@ impl Inner {
 impl Library {
     /// "Keep only the best copy of each episode" (config bestCopyOnly, on by default).
     pub fn best_copy_on(&self) -> bool {
-        crate::util::read_json(&self.config).get("bestCopyOnly").and_then(|v| v.as_bool()).unwrap_or(true)
+        crate::util::read_json(&self.inner.config).get("bestCopyOnly").and_then(|v| v.as_bool()).unwrap_or(true)
     }
 
     pub fn new(root: PathBuf, data: PathBuf, config: PathBuf) -> Library {
