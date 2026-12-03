@@ -1220,7 +1220,7 @@ fn plan(app: &App, body: &Value) -> Result<Value, String> {
 // ------------------------------------------------------------------ jobs
 fn pub_job(j: &Value) -> Value {
     let mut out = Map::new();
-    for k in ["id", "title", "titleId", "op", "state", "files", "filesDone", "bytes", "bytesDone", "speed", "eta", "error", "note", "created", "started", "finished", "keepInLibrary", "where"] {
+    for k in ["id", "title", "titleId", "op", "state", "files", "filesDone", "bytes", "bytesDone", "speed", "eta", "error", "note", "created", "started", "finished", "keepInLibrary", "where", "replaced"] {
         if let Some(v) = j.get(k).filter(|v| !v.is_null()) {
             out.insert(k.into(), v.clone());
         }
