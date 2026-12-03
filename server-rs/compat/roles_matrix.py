@@ -109,7 +109,7 @@ ROUTES = [
  (G, "/api/profiles/attach", None, "user"), (G, "/api/devices?all=1", None, "admin"),
  (P, "/api/awake/settings", {}, "local"), (P, "/api/awake/release", {}, "local"), (P, "/api/vpn/settings", {}, "local"), (P, "/api/vpn/connect", {}, "local"), (P, "/api/vpn/qbt/bind", {}, "local"),
  (P, "/api/vpn/open", {}, "local"), (G, "/api/p2p/status", None, "admin"), (P, "/api/p2p/settings", {}, "admin"),
- (G, "/api/keys", None, "owner"), (P, "/api/keys/share", {}, "owner"),   # API keys for devices: the owner's by default (keyshare suite has the rest)
+ (G, "/api/keys", None, "owner"),   # API keys: the owner's own devices only (keyshare suite has the rest)
  (P, "/api/remote/test", {}, "local"), (P, "/api/reveal", {"path": "x"}, "local"), (P, "/api/remote/settings", {}, "local"),
 ]
 # who may do what
