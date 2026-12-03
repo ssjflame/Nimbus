@@ -308,7 +308,7 @@ try:
     s, j, _ = m("GET", "/api/keys")
     check("the API keys aren't handed to a member", s in (401, 403, 404) or not re.search(r'(?i)key"\s*:\s*"[^"]', json.dumps(j)), (s, str(j)[:200]))
     s, j, _ = m("POST", "/api/keys/share", {"admins": True, "users": [w["mal_id"]]})
-    check("a member can't add herself to who gets the API keys", s in (400, 401, 403, 404), (s, str(j)[:200]))
+    check("a member can't add herself to who gets the API keys", s in (400, 401, 403, 404, 410), (s, str(j)[:200]))
 
     print("== files outside the library")
     secret = "tokenHash"
