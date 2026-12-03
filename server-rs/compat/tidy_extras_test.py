@@ -37,7 +37,7 @@ def put(p, data=b"x" * 2048):
 
 def main():
     H.start_mock(MP)
-    lib = H.ENV / "tidyx"
+    lib = H.ENV / "tidyxlib"
     if lib.exists(): shutil.rmtree(lib)
     rel = lib / "movies/The.Matrix.1999.1080p.BluRay.x264-SPARKS"
     put(rel / "The.Matrix.1999.1080p.BluRay.x264-SPARKS.mkv")
