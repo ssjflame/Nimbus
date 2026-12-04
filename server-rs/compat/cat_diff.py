@@ -481,7 +481,10 @@ def main():
     for key in ("genre-movie-28", "popular-movie", "genre-tv-18", "trending-movie"):
         paths = [f"/api/catalog/row?key={key}&page={n}" for n in range(1, 11)]
         py, rs = walk(PORT_PY, paths, 10), walk(PORT_RS, paths, 10)
-        bad = [f"{a[0]}: rust {b[1]} {b[2]} total {b[3]} / python {a[1]} {a[2]} total {a[3]}" for a, b in zip(py, rs) if a[1:4] != b[1:4]]
+        # past the row's own pages Python returns nothing; the Rust core keeps going (endless View more, endless_test)
+        past = lambda a, b: a[1] == b[1] == 200 and not a[2] and b[2]
+        bad = [f"{a[0]}: rust {b[1]} {b[2]} total {b[3]} / python {a[1]} {a[2]} total {a[3]}" for a, b in zip(py, rs)
+               if not past(a, b) and (a[1:3] != b[1:3] or (a[3] != b[3] and not (b[2] and b[3] and a[3] and b[3] >= a[3])))]
         slow = [f"{b[0]}: rust took {b[4]:.1f}s" for b in rs if b[4] > 10] + [f"{a[0]}: python took {a[4]:.1f}s" for a in py if a[4] > 10]
         if bad or slow:
             failed += 1
