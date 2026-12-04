@@ -195,7 +195,9 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
         // TMDB unreachable / erroring is answered as 200 {"error": ...} with no titles: that is "try again", not "the row ended"
         val err = o.s("error")
         if (err != null && items.isEmpty()) throw ApiException(if (err == "offline" || err.startsWith("TMDB")) 503 else 400, if (err == "offline") "Couldn't reach TMDB" else err)
-        return items to (o["total_pages"].int() ?: o["totalPages"].int() ?: page)
+        val total = o["total_pages"].int() ?: o["totalPages"].int() ?: page
+        // "more": the Rust core keeps a row going past its own pages (related sources), so View more never ends
+        return items to (if (o["more"].bool() && items.isNotEmpty()) maxOf(total, page + 1) else total)
     }
 
     /** Recommendations for a profile (`/api/recs`): `row` is "for-you", "trending", "popular" or a catalogue row key;

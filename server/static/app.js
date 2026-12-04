@@ -1462,7 +1462,8 @@ function rowEl(title, items, opts = {}) {
     title, filters: true,
     items: () => (opts.gridItems ? opts.gridItems() : all),
     tile: (it, i) => { const el = tileEl(it.t || it, { ...tileOpts(it, i), mark: opts.mark }); opts.decorate?.(el, it, i); return el; },
-    loadMore: opts.loadMore && !opts.gridItems ? { fn: opts.loadMore, from: () => (LP.done ? null : LP.page + 1) } : null,
+    loadMore: opts.gridMore ? { fn: opts.gridMore, from: () => 1 }
+      : opts.loadMore && !opts.gridItems ? { fn: opts.loadMore, from: () => (LP.done ? null : LP.page + 1) } : null,
   });
   const L = row.querySelector(".left"), R = row.querySelector(".right"), dots = row.querySelector(".dots");
   let offset = 0;
@@ -2131,7 +2132,7 @@ function infiniteGrid(body, { url, grid, seen = new Set(), keep = () => true, on
     if (j.error === "no_key") { if (CAN_ADMIN && !body.querySelector(".key-banner")) body.prepend(keyBanner()); return finish(""); }
     page++;
     add(j.results || []);
-    if (page >= (j.total_pages || 1) || !(j.results || []).length) return finish(seen.size ? "That's everything 🎬" : "");
+    if ((page >= (j.total_pages || 1) && !j.more) || !(j.results || []).length) return finish(seen.size ? "That's everything 🎬" : "");
     foot.innerHTML = "";
     requestAnimationFrame(() => { if (near()) load(); });   // keep going if the page still isn't full
   };
@@ -2730,6 +2731,27 @@ async function availableRowsData(page, mode) {
   AV_ROWS[k] = { at: Date.now(), sig, rows };
   return rows;
 }
+/* "View more" on a recommended row never runs dry: after the row's own titles it pages through the row's catalogue
+   sources (/api/catalog/row keeps going past a row's own pages — "more"), then what's trending. Titles already in the
+   grid are skipped by the grid itself; a page that's all repeats is skipped here (up to 6 fetches per call). */
+function endlessRecs(r) {
+  const keys = [...new Set([...(r.recs || []), "trending-all"])];
+  let ki = 0, pg = 1;
+  const shown = new Set([...r.own, ...r.fill].map((t) => t.id));
+  return async () => {
+    for (let tries = 0; tries < 6 && ki < keys.length; tries++) {
+      let j = null;
+      try { j = await fetchJSON(`/api/catalog/row?key=${encodeURIComponent(keys[ki])}&page=${pg}`); } catch { return null; }   // null = "tap to retry"
+      if (!j || j.error) { ki++; pg = 1; continue; }
+      const res = (j.results || []).filter((x) => x && x.id && !isUnreleased(x));
+      if ((pg >= (j.total_pages || 1) && !j.more) || !(j.results || []).length) { ki++; pg = 1; } else pg++;
+      const fresh = res.filter((x) => !shown.has(x.id));
+      fresh.forEach((x) => { shown.add(x.id); CAT.set(x.id, { catalog: true, ...x }); });
+      if (fresh.length) return { items: fresh.map((x) => resolve(x) || x), end: false };
+    }
+    return { items: [], end: ki >= keys.length };
+  };
+}
 function availableRows(body, page, kind, mode, alive) {
   const avail = AVAIL().filter((t) => !kind || t.type === kind);
   const add = (r) => r && body.append(r);
@@ -2742,7 +2764,8 @@ function availableRows(body, page, kind, mode, alive) {
   body.append(sk);
   const wrap = h(`<div class="av-rows"></div>`);
   const draw = (rows) => {
-    wrap.replaceChildren(...rows.map((r) => rowEl(r.title, [...r.own, ...r.fill], { key: "av-" + r.key, mark: true, loop: true })).filter(Boolean));
+    wrap.replaceChildren(...rows.map((r) => rowEl(r.title, [...r.own, ...r.fill], { key: "av-" + r.key, mark: true, loop: true,
+      gridMore: mode === "rec" ? endlessRecs(r) : null })).filter(Boolean));
   };
   availableRowsData(page, mode).then((rows) => {
     if (!alive()) return;

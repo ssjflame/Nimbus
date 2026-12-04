@@ -98,7 +98,7 @@ def get(port, path, body=None):
 HERO_SNAPSHOT = {"artCached", "backdropClean", "cardImage", "cardImageHd", "cardImageKind", "cardLogo", "cardNeedsTitle",
                  "cardTier", "cardPinned", "tagsPending", "tags", "ageRating", "descriptors", "runtime", "seasonsCount",
                  "episodesCount"}
-SKIP = set(ART_KEYS)
+SKIP = set(ART_KEYS) | {"more"}   # "more": Rust-only flag that View more keeps going past a row's own pages
 
 
 DATED = re.compile(r"rows\?page=|key=(upcoming|new-|trending)|status=upcoming|/api/recs")
