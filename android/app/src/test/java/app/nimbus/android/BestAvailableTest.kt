@@ -30,7 +30,7 @@ class BestAvailableTest {
         val no1080 = list.filter { "1080p" !in it.title }
         val first = pickThree(no1080, ReleaseFilters(resolution = "1080p")).first()
         assertEquals("Show S02E01 720p HDTV", first.first.title)
-        assertTrue(first.second.startsWith("Next best"))
+        assertTrue(first.second.startsWith("Closest to your filters (720p instead of 1080p"))
     }
 
     @Test fun seriesFilterPresetsAndStrict() {
