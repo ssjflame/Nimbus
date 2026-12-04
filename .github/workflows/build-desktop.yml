@@ -424,6 +424,19 @@ jobs:
           # the page can take a while to load the first time (WebView2 start + first home rows); wait up to 60 s for it
           for ($i = 0; $i -lt 60; $i++) { if ((Test-Path "$d\logs\desktop.log") -and (Select-String -Path "$d\logs\desktop.log" -Pattern "bridge: hello from http://127.0.0.1" -Quiet)) { break }; Start-Sleep -Seconds 1 }
           if (-not (Select-String -Path "$d\logs\desktop.log" -Pattern "bridge: hello from http://127.0.0.1" -Quiet)) { Write-Host "::error::the page never reached the app's bridge"; Get-Content "$d\logs\desktop.log"; Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; exit 1 }
+          # connecting to another Nimbus server: the same steps the window takes, without a window (--diagnose)
+          if ($port) {
+            $cd = Join-Path $env:RUNNER_TEMP "nimbus-client"
+            New-Item -ItemType Directory -Force $cd | Out-Null
+            $env:NIMBUS_DATA_DIR = $cd
+            $p = Start-Process -FilePath "portable\Nimbus\Nimbus.exe" -ArgumentList "--diagnose", "http://127.0.0.1:$port", "--no-tunnel" -PassThru -Wait
+            Get-Content "$cd\logs\connect-check.txt"
+            if ($p.ExitCode -ne 0 -or -not (Select-String -Path "$cd\logs\connect-check.txt" -Pattern "RESULT: OK" -Quiet)) { Write-Host "::error::the app couldn't connect to a Nimbus server (see the check above)"; Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; exit 1 }
+            $p = Start-Process -FilePath "portable\Nimbus\Nimbus.exe" -ArgumentList "--diagnose", "http://127.0.0.1:9", "--no-tunnel" -PassThru -Wait
+            Get-Content "$cd\logs\connect-check.txt"
+            if ($p.ExitCode -eq 0 -or -not (Select-String -Path "$cd\logs\connect-check.txt" -Pattern "no: http://127.0.0.1:9 — " -Quiet)) { Write-Host "::error::a failed connection should explain why"; Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; exit 1 }
+            $env:NIMBUS_DATA_DIR = $d
+          }
           Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
           Get-Process nimbus-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
