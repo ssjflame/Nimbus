@@ -19,6 +19,9 @@ mp, p = port(), port()
 procs = [subprocess.Popen([sys.executable, str(Q / "mock" / "mock.py")], env=dict(os.environ, MOCK_PORT=str(mp), MOCK_LATENCY="0", TZ="UTC", MOCK_SORT_SEED="1"),
                           cwd=str(Q / "mock"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
 mb = "http://127.0.0.1:%d" % mp
+for _ in range(100):   # the TMDB stand-in must answer before the server's first "is TMDB reachable" check
+    try: urllib.request.urlopen(mb + "/3/configuration?api_key=x", timeout=2).read(); break
+    except Exception: time.sleep(0.1)
 env = dict(os.environ, PORT=str(p), NIMBUS_DATA_DIR=str(d / "data"), NIMBUS_CONFIG=str(d / "config.json"), NIMBUS_LIBRARY=str(d / "library"),
            NIMBUS_STATIC=str(Q.parent.parent / "server" / "static"), NIMBUS_P2P="0", TZ="UTC", NIMBUS_NO_WARM="1",
            TMDB_BASE=mb + "/3", TMDB_IMG=mb + "/t/p/", FANART_BASE=mb + "/fanart/v3")
@@ -28,6 +31,11 @@ def get(path):
 for _ in range(150):
     try: get("/api/status"); break
     except Exception: time.sleep(0.1)
+for _ in range(60):     # until the server has seen TMDB online
+    try:
+        if not get("/api/catalog/row?key=popular-movie&page=1").get("offline"): break
+    except Exception: pass
+    time.sleep(0.5)
 ok = bad = 0
 def check(label, cond, got=None):
     global ok, bad
