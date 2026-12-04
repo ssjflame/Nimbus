@@ -107,8 +107,8 @@ fun pickThree(rows: List<Release>, f: ReleaseFilters = ReleaseFilters()): List<P
     val small = pool.filter { it.size != null }.minByOrNull { it.size ?: Long.MAX_VALUE }
     val out = mutableListOf<Pair<Release, String>>()
     fun add(r: Release?, why: String) { if (r != null && out.none { it.first === r }) out += r to why }
-    val short = f.shortOf(best.tags)
-    add(best, if (short.isEmpty()) "Best match for your filters" else "Next best: nothing matches exactly")
+    val miss = f.missOf(best.tags)
+    add(best, if (miss.isEmpty()) "Best match for your filters" else "Closest to your filters (" + miss.joinToString(", ") + ")")
     add(bySeed.first(), "Most people sharing it: fastest to download")
     add(small, "Smallest download")
     for (r in bySeed) { if (out.size >= 3) break; add(r, "Well seeded") }
