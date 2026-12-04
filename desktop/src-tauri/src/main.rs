@@ -293,28 +293,55 @@ fn connect(shared: &Shared, window: &WebviewWindow, candidates: Vec<String>, has
     let p2p = rules::clean_p2p_id(p2p);
     let mut fp = rules::clean_fp(fp);
     let ways = ways_in(&candidates, &fp, false);
-    let mut found: Option<(Active, String)> = anywhere::probe_ways(&ways, "", Duration::from_secs(5)).map(|(base, upstream, id)| (Active { base, tunnel: false, upstream }, id));
+    let log = |line: &str| server::log(&shared.data, &format!("connect: {}", line));
+    log(&format!("trying {} address(es): {} (certificate pin: {}, remote-access id: {})", candidates.len(), candidates.join(", "), if fp.is_empty() { "none" } else { "yes" }, if p2p.is_empty() { "none" } else { "yes" }));
+    let https_skipped: Vec<&String> = candidates.iter().filter(|c| c.starts_with("https://") && !ways.iter().any(|(_, u)| &u == c)).collect();
+    for c in &https_skipped {
+        log(&format!("{}: skipped — no certificate fingerprint to check it against", c));
+    }
+    let mut reasons: Vec<(String, String)> = vec![];
+    let mut found: Option<(Active, String)> = match anywhere::probe_ways_explain(&ways, "", Duration::from_secs(5)) {
+        Ok((base, upstream, id)) => {
+            log(&format!("{} answered (server {})", upstream, id));
+            Some((Active { base, tunnel: false, upstream }, id))
+        }
+        Err(why) => {
+            for (u, r) in &why {
+                log(&format!("{}: {}", u, r));
+            }
+            reasons = why;
+            None
+        }
+    };
     let mut tunnel_err = String::new();
     if found.is_none() && !p2p.is_empty() {
+        log("no address answered; trying the connection from anywhere");
         match anywhere::open(&p2p, "") {
-            Ok(base) => match anywhere::ping_id(&base, Duration::from_secs(10)) {
-                Some(id) => found = Some((Active { base, tunnel: true, upstream: String::new() }, id)),
-                None => tunnel_err = "The connection opened but the server didn't answer.".into(),
+            Ok(base) => match anywhere::ping_detail(&base, Duration::from_secs(10)) {
+                Ok(id) => found = Some((Active { base, tunnel: true, upstream: String::new() }, id)),
+                Err(e) => tunnel_err = format!("the connection opened but the server didn't answer: {}", e),
             },
             Err(e) => tunnel_err = e,
+        }
+        if !tunnel_err.is_empty() {
+            log(&format!("from anywhere: {}", tunnel_err));
         }
     }
     let (mut active, id) = match found {
         Some(f) => f,
         None => {
             let https_only = !candidates.is_empty() && candidates.iter().all(|c| c.starts_with("https://"));
+            let detail: Vec<String> = reasons.iter().take(3).map(|(u, r)| format!("{} — {}", u, r)).collect();
+            let detail = if detail.is_empty() { String::new() } else { format!(" What happened: {}.", detail.join("; ")) };
             let why = if !p2p.is_empty() {
-                format!("Couldn't reach that device from here. Check that Nimbus is open on it and that it's online. ({})", tunnel_err)
+                format!("Couldn't reach that device from here. Check that Nimbus is open on it and that it's online.{} From anywhere: {}.", detail, tunnel_err)
             } else if https_only && fp.is_empty() {
                 "Couldn't check that device's security certificate. Connect with its pairing QR code or link (it carries the certificate), or use its home Wi-Fi address.".to_string()
             } else {
-                "Couldn't reach that device. Check the address, that Nimbus is open there, and that \"home Wi-Fi\" is switched on in its Remote access settings.".to_string()
+                format!("Couldn't reach that device. Check the address, that Nimbus is open there, and that \"home Wi-Fi\" is switched on in its Remote access settings.{}", detail)
             };
+            log(&format!("failed: {}", why));
+            let why = format!("{} (Full details: tray icon → Show log.)", why);
             return json!({"ok": false, "error": why, "event": "nimbus:connect-failed", "detail": {"message": why}});
         }
     };
@@ -751,10 +778,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let login = CheckMenuItem::with_id(app, "login", "Open at login", true, app.autolaunch().is_enabled().unwrap_or(false), None::<&str>)?;
     let connect_item = MenuItem::with_id(app, "connect", "Connect to a Device…", true, None::<&str>)?;
     let updates = MenuItem::with_id(app, "updates", "Check for Updates…", true, None::<&str>)?;
+    let showlog = MenuItem::with_id(app, "log", "Show log", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Nimbus", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &connect_item, &sep, &login, &updates, &sep2, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &connect_item, &sep, &login, &updates, &showlog, &sep2, &quit])?;
     let mut tray = TrayIconBuilder::with_id("nimbus").tooltip("Nimbus").menu(&menu);
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
@@ -776,6 +804,13 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             show_main(app);
             check_updates(app.clone(), true);
         }
+        "log" => {
+            let f = server::data_dir().join("logs").join("desktop.log");
+            if !f.exists() {
+                server::log(&server::data_dir(), "log opened from the tray");
+            }
+            let _ = tauri_plugin_opener::open_path(f.to_string_lossy().to_string(), None::<&str>);
+        }
         "quit" => app.exit(0),
         _ => {}
     })
@@ -788,8 +823,96 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// `Nimbus --diagnose <address or nimbus://pair link> [--no-tunnel]`: check every step of connecting to another Nimbus
+/// device without opening a window, print what happened and keep it in logs/connect-check.txt. Exit code 0 = it works.
+fn diagnose(target: &str, tunnel: bool) -> i32 {
+    let data = server::data_dir();
+    let mut out: Vec<String> = vec![format!("Nimbus desktop {} — connection check for {}", VERSION, target)];
+    let (cands, mut fp, p2p) = if target.starts_with("nimbus://") {
+        match rules::parse_pair_link(target) {
+            Some(p) => (p.urls, rules::clean_fp(&p.fingerprint), rules::clean_p2p_id(&p.p2p)),
+            None => {
+                out.push("FAIL: that isn't a Nimbus pairing link".into());
+                return finish_diag(&data, out, 1);
+            }
+        }
+    } else {
+        match rules::server_base(target) {
+            Some(b) => (vec![b], String::new(), String::new()),
+            None => {
+                out.push("FAIL: that doesn't look like an address".into());
+                return finish_diag(&data, out, 1);
+            }
+        }
+    };
+    out.push(format!("addresses: {}", cands.join(", ")));
+    let ways = ways_in(&cands, &fp, false);
+    let mut ok: Option<(String, String)> = None;
+    match anywhere::probe_ways_explain(&ways, "", Duration::from_secs(6)) {
+        Ok((base, upstream, id)) => {
+            out.push(format!("ok: {} answered as server {}", upstream, id));
+            ok = Some((base, upstream));
+        }
+        Err(why) => {
+            for (u, r) in why {
+                out.push(format!("no: {} — {}", u, r));
+            }
+        }
+    }
+    if let Some((base, upstream)) = &ok {
+        match anywhere::learn(base) {
+            Some(l) => {
+                out.push(format!("auth/state: certificate pin {}, https addresses {}, remote-access id {}", if l.fp.is_empty() { "missing" } else { "present" },
+                    l.urls.iter().filter(|u| u.starts_with("https://")).count(), if l.p2p.is_empty() { "missing" } else { "present" }));
+                if fp.is_empty() {
+                    fp = l.fp.clone();
+                }
+                if !upstream.starts_with("https://") && !fp.is_empty() {
+                    let tls: Vec<(String, String)> = ways_in(&l.urls, &fp, false).into_iter().filter(|(_, u)| u.starts_with("https://")).collect();
+                    match anywhere::probe_ways_explain(&tls, "", Duration::from_secs(4)) {
+                        Ok((_, u, _)) => out.push(format!("ok: encrypted home connection works ({})", u)),
+                        Err(why) => {
+                            for (u, r) in why {
+                                out.push(format!("warn: {} — {} (plain home connection still works)", u, r));
+                            }
+                        }
+                    }
+                }
+            }
+            None => out.push("warn: the server answered /api/ping but not /api/auth/state — it may need updating".into()),
+        }
+    }
+    if ok.is_none() && tunnel && !p2p.is_empty() {
+        match anywhere::open(&p2p, "").and_then(|b| anywhere::ping_detail(&b, Duration::from_secs(10))) {
+            Ok(id) => {
+                out.push(format!("ok: reached server {} from anywhere (tunnel)", id));
+                ok = Some((String::new(), String::new()));
+            }
+            Err(e) => out.push(format!("no: from anywhere — {}", e)),
+        }
+    }
+    let code = if ok.is_some() { 0 } else { 1 };
+    out.push(if code == 0 { "RESULT: OK".into() } else { "RESULT: FAILED".into() });
+    finish_diag(&data, out, code)
+}
+
+fn finish_diag(data: &Path, out: Vec<String>, code: i32) -> i32 {
+    let text = out.join("\n");
+    println!("{}", text);
+    let _ = std::fs::create_dir_all(data.join("logs"));
+    let _ = std::fs::write(data.join("logs").join("connect-check.txt"), format!("{}\n", text));
+    for l in &out {
+        server::log(data, &format!("diagnose: {}", l));
+    }
+    code
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--diagnose") {
+        let target = args.get(i + 1).cloned().unwrap_or_default();
+        std::process::exit(diagnose(&target, !args.iter().any(|a| a == "--no-tunnel")));
+    }
     let background = args.iter().any(|a| a == "--background");
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {

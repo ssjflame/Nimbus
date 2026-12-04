@@ -11,10 +11,39 @@ use std::time::{Duration, Instant};
 
 /// `/api/ping`'s server id, or None when the address doesn't answer like a Nimbus server in time.
 pub fn ping_id(base: &str, timeout: Duration) -> Option<String> {
+    ping_detail(base, timeout).ok()
+}
+
+/// `/api/ping`'s server id, or a short plain-English reason why this address didn't answer like a Nimbus server.
+pub fn ping_detail(base: &str, timeout: Duration) -> Result<String, String> {
     let agent = ureq::AgentBuilder::new().timeout(timeout).build();
-    let body = agent.get(&format!("{}/api/ping", base)).set("User-Agent", "Nimbus-desktop").set("Accept", "application/json").call().ok()?.into_string().ok()?;
-    let v: Value = serde_json::from_str(&body).ok()?;
-    v.get("id").and_then(|x| x.as_str()).map(|s| s.to_string())
+    let pinned = base.starts_with("http://127.0.0.1:") && !base.ends_with(":0");
+    let resp = agent.get(&format!("{}/api/ping", base)).set("User-Agent", "Nimbus-desktop").set("Accept", "application/json").call();
+    let body = match resp {
+        Ok(r) => r.into_string().map_err(|_| "the answer was cut off".to_string())?,
+        Err(ureq::Error::Status(502, _)) if pinned => return Err("its security certificate didn't match the one in the pairing link (or it couldn't be reached over https)".into()),
+        Err(ureq::Error::Status(code, _)) => return Err(format!("it answered with error {} — it may not be a Nimbus server, or it needs updating", code)),
+        Err(ureq::Error::Transport(t)) => return Err(transport_reason(&t)),
+    };
+    let v: Value = serde_json::from_str(&body).map_err(|_| "it answered, but not like a Nimbus server".to_string())?;
+    v.get("id").and_then(|x| x.as_str()).map(|s| s.to_string()).ok_or_else(|| "it answered, but not like a Nimbus server (no server id)".to_string())
+}
+
+fn transport_reason(t: &ureq::Transport) -> String {
+    let msg = t.to_string().to_lowercase();
+    if msg.contains("timed out") || msg.contains("timeout") {
+        "no answer in time (wrong address, the other device asleep, or a firewall blocking it)".into()
+    } else if msg.contains("refused") {
+        "the connection was refused (Nimbus isn't running there, or that port is wrong)".into()
+    } else if msg.contains("dns") || msg.contains("resolve") || msg.contains("lookup") {
+        "that name couldn't be found on this network".into()
+    } else if msg.contains("certificate") || msg.contains("tls") {
+        "the secure connection failed (certificate)".into()
+    } else if msg.contains("unreachable") || msg.contains("no route") {
+        "that address can't be reached from this network".into()
+    } else {
+        format!("couldn't connect ({})", t.kind())
+    }
 }
 
 /// What a server says about itself in `/api/auth/state` that the app keeps: its remote-access id and first relay
@@ -51,14 +80,19 @@ pub fn learn(base: &str) -> Option<Learned> {
 /// ones: an https way in that answers wins straight away; a plain one wins only if no https one answers within
 /// 400 ms of it. Returns (address to use, the server's own address, server id).
 pub fn probe_ways(ways: &[(String, String)], want_id: &str, timeout: Duration) -> Option<(String, String, String)> {
+    probe_ways_explain(ways, want_id, timeout).ok()
+}
+
+/// `probe_ways`, but when nothing answers it says why for each address: (the server's own address, reason).
+pub fn probe_ways_explain(ways: &[(String, String)], want_id: &str, timeout: Duration) -> Result<(String, String, String), Vec<(String, String)>> {
     if ways.is_empty() {
-        return None;
+        return Err(vec![]);
     }
     let (tx, rx) = mpsc::channel();
     for (base, upstream) in ways {
         let (tx, base, upstream) = (tx.clone(), base.clone(), upstream.clone());
         std::thread::spawn(move || {
-            let id = ping_id(&base, timeout);
+            let id = ping_detail(&base, timeout);
             let _ = tx.send((base, upstream, id));
         });
     }
@@ -66,6 +100,7 @@ pub fn probe_ways(ways: &[(String, String)], want_id: &str, timeout: Duration) -
     let deadline = Instant::now() + timeout + Duration::from_millis(500);
     let mut plain: Option<(String, String, String)> = None;
     let mut grace: Option<Instant> = None;
+    let mut why: Vec<(String, String)> = vec![];
     loop {
         let until = match grace {
             Some(g) => g.min(deadline),
@@ -73,20 +108,31 @@ pub fn probe_ways(ways: &[(String, String)], want_id: &str, timeout: Duration) -
         };
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return plain;
+            return plain.ok_or(why);
         }
         match rx.recv_timeout(left) {
-            Ok((base, upstream, Some(id))) if want_id.is_empty() || id == want_id => {
+            Ok((base, upstream, Ok(id))) if want_id.is_empty() || id == want_id => {
                 if upstream.starts_with("https://") {
-                    return Some((base, upstream, id));
+                    return Ok((base, upstream, id));
                 }
                 if plain.is_none() {
                     plain = Some((base, upstream, id));
                     grace = Some(Instant::now() + Duration::from_millis(400));
                 }
             }
-            Ok(_) => continue,
-            Err(_) => return plain,
+            Ok((_, upstream, Ok(_))) => why.push((upstream, "a different Nimbus server answered there".into())),
+            Ok((_, upstream, Err(e))) => why.push((upstream, e)),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if plain.is_none() {
+                    for (_, up) in ways {
+                        if !why.iter().any(|(u, _)| u == up) {
+                            why.push((up.clone(), "no answer in time".into()));
+                        }
+                    }
+                }
+                return plain.ok_or(why);
+            }
+            Err(_) => return plain.ok_or(why),
         }
     }
 }
