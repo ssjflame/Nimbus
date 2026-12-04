@@ -19,7 +19,7 @@ PY = os.environ.get("QA_PY", sys.executable)
 BASE = int(os.environ.get("CATDIFF_PORT", "8831"))
 PORT_PY, PORT_RS, PORT_MOCK = BASE, BASE + 1, BASE + 2
 PROCS = []
-ART_KEYS = {"artPending", "ratingPending", "ref"}   # counters of background work, never compared
+ART_KEYS = {"artPending", "ratingPending", "ref", "more"}   # counters of background work, never compared; "more": Rust-only flag that View more keeps going past a row's own pages
 
 
 def wait(url, t=40):
@@ -98,7 +98,7 @@ def get(port, path, body=None):
 HERO_SNAPSHOT = {"artCached", "backdropClean", "cardImage", "cardImageHd", "cardImageKind", "cardLogo", "cardNeedsTitle",
                  "cardTier", "cardPinned", "tagsPending", "tags", "ageRating", "descriptors", "runtime", "seasonsCount",
                  "episodesCount"}
-SKIP = set(ART_KEYS) | {"more"}   # "more": Rust-only flag that View more keeps going past a row's own pages
+SKIP = set(ART_KEYS)
 
 
 DATED = re.compile(r"rows\?page=|key=(upcoming|new-|trending)|status=upcoming|/api/recs")
@@ -452,6 +452,9 @@ def main():
         SKIP.update(ART_KEYS | (HERO_SNAPSHOT if "/hero" in path else set()) | ({"refreshedAt", "building"} if "/recs/profile" in path else set()))
         (rs_st, rs), (py_st, py) = settled(path)
         out = []
+        if "/api/catalog/row?" in path and isinstance(py, dict) and isinstance(rs, dict) and not py.get("results") and rs.get("more"):
+            # past a row's own pages Python stops; the Rust core keeps going with related sources (deliberate, endless_test)
+            py = dict(py, results=rs.get("results"), total_pages=rs.get("total_pages"))
         if rs_st != py_st:
             out.append(f"status: rust {rs_st} / python {py_st}")
         diff("", *settle(strip(rs), strip(py)), out)
