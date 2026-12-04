@@ -151,10 +151,29 @@ data class ReleaseFilters(
         if (want == null) return if (n > 0) best else 0
         if (want in have || (key == "hdr" && want == "HDR" && have.any { it != "SDR" })) return 0
         if (key in strict) return null
+        // another HDR flavour (DV for HDR10+, say) still counts as HDR; a remux is a Blu-ray
+        if (key == "hdr" && want != "SDR" && have.any { it != "SDR" }) return 0
+        if (key == "source" && want == "BluRay" && "Remux" in have) return 0
         if (n == 0) return 1
         val p = order.indexOf(want).coerceAtLeast(0)
         return if (best > p) best - p else n + 1 + (p - best)
     }
+
+    /** Whether any quality filter is picked (then rows show "Best match" or why they're only an alternative). */
+    val picked: Boolean get() = resolution != null || source != null || hdr != null || audio != null || codec != null
+
+    /** One rank per quality filter that's picked (0 = matches); orders results before the chosen sort. */
+    fun matchOf(t: ReleaseTags): List<Int> = RankKeys.filter { want(it) != null }.map { rank(it, t) ?: 0 }
+
+    /** Why a release isn't an exact match, e.g. "1080p instead of 4K", "WEB-DL instead of BluRay". */
+    fun missOf(t: ReleaseTags): List<String> = RankKeys.filter { want(it) != null && (rank(it, t) ?: 0) > 0 }.map { k ->
+        val have = when (k) { "resolution" -> listOfNotNull(t.resolution); "source" -> listOfNotNull(t.source); "hdr" -> t.hdr.ifEmpty { listOf("SDR") }; "audio" -> t.audio; else -> listOfNotNull(t.codec) }
+        val order = Order[k].orEmpty()
+        val got = have.minByOrNull { order.indexOf(it).let { i -> if (i < 0) 99 else i } } ?: "unknown $k"
+        "$got instead of ${want(k)}"
+    }
+
+    private fun want(key: String): String? = when (key) { "resolution" -> resolution; "source" -> source; "hdr" -> hdr; "audio" -> audio; else -> codec }
 
     /** The picture filters this release falls short of (shown as a "Next best" badge). */
     fun shortOf(t: ReleaseTags): List<String> = listOf("resolution", "source", "hdr").filter { k -> (rank(k, t) ?: 0) in 1..Order.getValue(k).size && when (k) { "resolution" -> resolution; "source" -> source; else -> hdr } != null }
@@ -181,16 +200,18 @@ data class ReleaseFilters(
                 (indexer == null || r.indexer == indexer) &&
                 (pack == null || r.pack == pack)
         }
-        return when (sort) {
-            ReleaseSort.Best -> {
-                val q = kept.associateWith { quality(it.tags)!! }
-                kept.sortedWith { a, b -> q.getValue(a).zip(q.getValue(b)).firstOrNull { it.first != it.second }?.let { it.first - it.second } ?: ((b.seeders ?: -1) - (a.seeders ?: -1)) }
-            }
-            ReleaseSort.Seeders -> kept.sortedByDescending { it.seeders ?: -1 }
-            ReleaseSort.Largest -> kept.sortedByDescending { it.size ?: -1L }
-            ReleaseSort.Smallest -> kept.sortedBy { it.size ?: Long.MAX_VALUE }
-            ReleaseSort.Newest -> kept.sortedByDescending { it.date ?: "" }
+        // closeness to what's picked always comes first; the chosen sort only orders equally close releases
+        val m = kept.associateWith { matchOf(it.tags) }
+        val q = kept.associateWith { quality(it.tags)!! }
+        fun cmp(a: List<Int>, b: List<Int>) = a.zip(b).firstOrNull { it.first != it.second }?.let { it.first - it.second } ?: 0
+        val within: Comparator<Release> = when (sort) {
+            ReleaseSort.Best -> Comparator { a, b -> cmp(q.getValue(a), q.getValue(b)).takeIf { it != 0 } ?: ((b.seeders ?: -1) - (a.seeders ?: -1)) }
+            ReleaseSort.Seeders -> compareByDescending { it.seeders ?: -1 }
+            ReleaseSort.Largest -> compareByDescending { it.size ?: -1L }
+            ReleaseSort.Smallest -> compareBy { it.size ?: Long.MAX_VALUE }
+            ReleaseSort.Newest -> compareByDescending { it.date ?: "" }
         }
+        return kept.sortedWith(Comparator<Release> { a, b -> cmp(m.getValue(a), m.getValue(b)) }.then(within))
     }
 
     companion object {

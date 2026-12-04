@@ -73,6 +73,20 @@ try:
         # the first-run welcome sheet sits over everything on a server with no accounts; this test is about Prowlarr
         page.evaluate("document.getElementById('acct')?.remove()")
 
+        # --- ordering: what you picked comes before the chosen sort (a real search: Project Hail Mary, 4K + Blu-ray + HDR10+, Most seeders)
+        phm = page.evaluate("""() => {
+          const rows = [["Project Hail Mary (2026) [1080p] [WEBRip] [5.1]", 3758], ["Project Hail Mary 2026 1080p WEB Line AC3 H264-DJT", 1221],
+            ["Project.Hail.Mary.(2026)[DUAL ESP-ENG][HDR10 HEVC][Bluray 1080p]-Mang0z4", 1057], ["Project.Hail.Mary.2026.PROPER.HDR.2160p.WEB.h265-GRACE", 760],
+            ["Project Hail Mary 2026 1080p WEB-DL HEVC x265 5.1 BONE", 758], ["Project.Hail.Mary.2026.2160p.WEB-DL.DDP5.1.Atmos.H.265-RDNYB", 738],
+            ["Project.Hail.Mary.2026.2160p.UHD.BluRay.Remux.DV.P7.HDR.MULTi.TrueHD.Atmos-BTM", 479]].map(([title, seeders]) => ({ title, seeders }));
+          const out = NimbusProwlarr.rankRows(rows, { resolution: "2160p / 4K", source: "Blu-ray", range: "HDR10+", sort: "seeds" });
+          return out.map((r) => [r.title, r._miss]);
+        }""")
+        rec("4K Blu-ray HDR release leads despite fewer seeders; DV counts as HDR, remux as Blu-ray",
+            phm and phm[0][0].endswith("Remux.DV.P7.HDR.MULTi.TrueHD.Atmos-BTM") and phm[0][1] == [], phm[:2])
+        rec("1080p releases come after every 4K one and say why",
+            all("2160p" in t for t, _ in phm[:3]) and "1080p instead of 4K" in phm[-1][1], phm)
+
         # --- finder: Complete seasons
         page.evaluate(f"NimbusProwlarr.openFinder({JS_SHOW}, 'complete')")
         F = ".prow-finder"
@@ -91,10 +105,9 @@ try:
         pick(page, F, "resolution", "720p")
         after = visible_titles(page, F)
         nb = page.eval_on_selector_all(F + " .prow-result:not(.prow-sk)", "els => els.map(e => [e.querySelector('.prow-name')?.textContent, !!e.querySelector('.prow-nextbest')])")
-        # better than asked (1080p) is kept but isn't "Next best"; only releases below the pick get that badge
-        low = lambda t: any(x in (t or "") for x in ("480p", "576p", ".SD."))
-        rec("Resolution 720p is a preference: 720p first, everything else kept, Next best only below 720p",
-            len(after) == len(before) and "Fool.Night.Complete.Series.720p" in after and all(b == low(t) for t, b in nb), nb)
+        # every release that isn't 720p says why it's only an alternative ("1080p instead of 720p"); the 720p one doesn't
+        rec("Resolution 720p is a preference: 720p first, everything else kept, alternatives say why",
+            len(after) == len(before) and "Fool.Night.Complete.Series.720p" in after and all(b == ("720p" not in (t or "")) for t, b in nb), nb)
         firsts = page.eval_on_selector_all(F + " .prow-group", "gs => gs.map(g => g.querySelector('.prow-result:not(.prow-sk) .prow-name')?.textContent).filter(Boolean)")
         rec("the 720p release leads its group", "Fool.Night.Complete.Series.720p" in firsts, firsts)
         page.click(F + " .prow-more-f")
