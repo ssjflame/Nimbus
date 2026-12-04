@@ -76,8 +76,8 @@ window.NimbusEpGet = (() => {
     const small = [...pool].filter((r) => r.size != null).sort((a, b) => a.size - b.size)[0];
     const out = [];
     const add = (r, why) => { if (r && !out.some((x) => x.r === r)) out.push({ r, why }); };
-    const short = P?.shortOf && best ? P.shortOf(best, f) : [];
-    add(best, short.length ? "Next best: nothing matches your exact pick" : "Best match for your filters");
+    const miss = P?.missOf && best ? P.missOf(best, f) : [];
+    add(best, miss.length ? `Closest to your filters (${miss.join(", ")})` : "Best match for your filters");
     add(bySeed[0], "Most people sharing it: fastest to download");
     add(small, "Smallest download");
     for (const r of bySeed) { if (out.length >= 3) break; add(r, "Well seeded"); }

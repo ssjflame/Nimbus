@@ -159,6 +159,10 @@ pub fn rank(c: &Cand, f: &Filter, key: &str) -> Option<u16> {
     if f.strict.contains(key) {
         return None;
     }
+    // another HDR flavour (Dolby Vision for HDR10+, say) still counts as HDR
+    if key == "range" && HDR_LABELS.contains(&want) && have.iter().any(|x| HDR_LABELS.contains(&x.as_str())) {
+        return Some(0);
+    }
     let order = order_of(key);
     if order.is_empty() {
         // codec: anything else is fine, just not preferred; language: unknown is fine, another language only isn't
@@ -1131,5 +1135,18 @@ mod tests {
         assert_eq!(g.labels.get("resolution").map(|s| s.as_str()), Some("1080p"));
         let (p, _) = plan_within(&w, &f, &[], &BTreeSet::new(), true, None);
         assert_eq!(plan_bytes(&w, &p), 20_000_000_000);
+    }
+
+    #[test]
+    fn another_hdr_flavour_counts_as_hdr() {
+        let mut f = Filter::default();
+        f.labels.insert("range".into(), "HDR10+".into());
+        let mut dv = cand(1, vec![], 10, 1.0, "2160p / 4K", "Blu-ray");
+        dv.tags.insert("range".into(), vec!["Any HDR".into(), "Dolby Vision".into()]);
+        let sdr = cand(1, vec![], 10, 1.0, "2160p / 4K", "Blu-ray");
+        assert_eq!(rank(&dv, &f, "range"), Some(0));
+        assert!(rank(&sdr, &f, "range").unwrap() > 0);
+        f.strict.insert("range".into());
+        assert_eq!(rank(&dv, &f, "range"), None);
     }
 }

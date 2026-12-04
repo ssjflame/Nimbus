@@ -61,6 +61,7 @@ window.NimbusProwlarr = (() => {
     if (!want) return order.length ? Math.min(order.length, ...have.map((x) => order.indexOf(x)).filter((i) => i >= 0)) : 0;
     if (have.includes(want) || (key === "range" && want === "Any HDR" && have.some((x) => HDRS.includes(x)))) return 0;
     if (strict.includes(key)) return null;
+    if (key === "range" && HDRS.includes(want) && have.some((x) => HDRS.includes(x))) return 0; // another HDR flavour counts as HDR
     if (!order.length) return key === "language" && have.length ? null : 1;
     const n = order.length, p = Math.max(0, order.indexOf(want));
     const q = Math.min(n, ...have.map((x) => order.indexOf(x)).filter((i) => i >= 0));
@@ -70,7 +71,28 @@ window.NimbusProwlarr = (() => {
   function quality(row, f) {
     const t = tagsOf(row), strict = strictOf(f), out = [];
     for (const k of RANK_KEYS) { const r = rankOf(t, f, k, strict); if (r == null) return null; out.push(r); }
+    out.push(f.range && HDRS.includes(f.range) && !(t.range || []).includes(f.range) ? 1 : 0); // the exact HDR flavour first
     return out;
+  }
+  // How close a release is to what was picked: one rank per key the person set (0 = matches), nothing else.
+  const PREF_KEYS = ["resolution", "source", "range", "audio", "channels", "codec", "language"];
+  function matchOf(row, f) {
+    const t = tagsOf(row), strict = strictOf(f);
+    return PREF_KEYS.filter((k) => f[k]).map((k) => rankOf(t, f, k, strict) || 0);
+  }
+  const SHORT = { "2160p / 4K": "4K", "WEB (unspecified)": "WEB", "Any HDR": "HDR", "DD+ / E-AC-3": "DD+", "HEVC / H.265": "HEVC", "AVC / H.264": "H.264" };
+  const short = (x) => SHORT[x] || x;
+  const NAMES = { resolution: "resolution", source: "source", range: "HDR", audio: "audio", channels: "channels", codec: "codec", language: "language" };
+  // Why a release isn't an exact match, e.g. ["1080p instead of 4K", "WEB-DL instead of Blu-ray"]
+  function missOf(row, f) {
+    const t = tagsOf(row), strict = strictOf(f);
+    return PREF_KEYS.filter((k) => f[k] && (rankOf(t, f, k, strict) || 0) > 0).map((k) => {
+      const have = (t[k] || []).filter((x) => x !== "Any HDR" || (t[k] || []).length === 1);
+      const order = ORD[k] || [];
+      const best = have.slice().sort((a, b) => (order.indexOf(a) + 99) % 99 - (order.indexOf(b) + 99) % 99)[0];
+      const got = best ? short(best) : k === "range" ? "SDR" : `unknown ${NAMES[k]}`;
+      return `${got} instead of ${short(f[k])}`;
+    });
   }
   const cmpQ = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0; };
   // which of the picture filters you asked for this release falls short of (for a "Next best" badge)
@@ -220,15 +242,7 @@ window.NimbusProwlarr = (() => {
       onChange: (fn) => listeners.push(fn),
       apply(rows) {
         const f = value();
-        const found = rows.filter((row) => matches(row, f));
-        if (ORDER[f.sort]) found.sort(ORDER[f.sort]);
-        else if (f.sort !== "indexer") {
-          // best match: the quality you asked for first (then the next best), then seeders
-          const q = new Map(found.map((r) => [r, quality(r, f)]));
-          found.sort((a, b) => cmpQ(q.get(a), q.get(b)) || (b.seeders ?? -1) - (a.seeders ?? -1));
-        }
-        for (const r of found) Object.defineProperty(r, "_short", { value: shortOf(r, f), configurable: true, enumerable: false });
-        return found;
+        return rankRows(rows, f);
       },
       // Offer every indexer seen so far (adding as more groups load); keep the current pick.
       addIndexers(rows, replace) {
@@ -241,11 +255,45 @@ window.NimbusProwlarr = (() => {
     };
   }
 
+  // Filter + order releases: closeness to what was picked first, the chosen sort only among equally close ones.
+  function rankRows(rows, f) {
+    const found = rows.filter((row) => matches(row, f));
+    // closeness to what you picked always comes first; the chosen sort only orders releases that are equally close
+    const m = new Map(found.map((r) => [r, matchOf(r, f)]));
+    const q = new Map(found.map((r) => [r, quality(r, f)]));
+    const within = ORDER[f.sort] || (f.sort === "indexer" ? () => 0 : (a, b) => cmpQ(q.get(a), q.get(b)) || (b.seeders ?? -1) - (a.seeders ?? -1));
+    found.sort((a, b) => cmpQ(m.get(a), m.get(b)) || within(a, b));
+    const picked = PREF_KEYS.some((k) => f[k]);
+    for (const r of found) {
+      Object.defineProperty(r, "_miss", { value: picked ? missOf(r, f) : [], configurable: true, enumerable: false });
+      Object.defineProperty(r, "_picked", { value: picked, configurable: true, enumerable: false });
+      Object.defineProperty(r, "_short", { value: shortOf(r, f), configurable: true, enumerable: false });
+    }
+    return found;
+  }
+
+  // Results under "Matches your filters" / "Closest alternatives" headings (only when something was picked and both kinds exist)
+  function grouped(rows, mk) {
+    const out = [];
+    const exact = rows.filter((r) => r._picked && !(r._miss || []).length).length;
+    rows.forEach((r, i) => {
+      if (r._picked && exact && exact < rows.length) {
+        if (i === 0) out.push(h(`<div class="prow-group-h">Matches your filters</div>`));
+        if (i === exact) out.push(h(`<div class="prow-group-h">Closest alternatives</div>`));
+      } else if (r._picked && !exact && i === 0) out.push(h(`<div class="prow-group-h">Nothing matches everything you picked — closest first</div>`));
+      out.push(mk(r));
+    });
+    return out;
+  }
+
   function resultRow(row, chip) {
         const t = tagsOf(row);
         const badges = ["resolution", "source", "codec"].flatMap((key) => t[key] || []);
         if (t.remux) badges.push("Remux");
-        const nextBest = (row._short || []).length ? `<span class="q-badge prow-nextbest" title="No release matches your ${esc(row._short.join(", "))} pick here; this is the next best">Next best</span>` : "";
+        const miss = row._miss || [];
+        const nextBest = !row._picked ? "" : miss.length
+          ? `<span class="q-badge prow-nextbest" title="Closest alternative: ${esc(miss.join(", "))}">${esc(miss.join(" · "))}</span>`
+          : `<span class="q-badge prow-bestmatch" title="Matches everything you picked">Best match</span>`;
         const date = row.date && !Number.isNaN(Date.parse(row.date)) ? new Date(row.date).toLocaleDateString() : "";
         const peers = row.leechers != null ? `${row.leechers} peers` : "";
         return h(`<article class="prow-result">
@@ -348,7 +396,7 @@ window.NimbusProwlarr = (() => {
       else if (!found.length) setState("empty", `None of the ${items.length} results match these filters. Clear a filter to see more.`);
       else setState("", `${found.length === items.length ? found.length : `${found.length} of ${items.length}`} results for “${activeQuery}”`);
       if (found.length) list.append(h(`<div class="prow-cols" aria-hidden="true"><span>Release</span><span>Size</span><span>Seeds</span><span>Indexer</span><span></span></div>`));
-      list.append(...found.slice(0, limit).map((row) => resultRow(row)));
+      list.append(...grouped(found.slice(0, limit), (row) => resultRow(row)));
     }
 
     async function search() {
@@ -560,7 +608,7 @@ window.NimbusProwlarr = (() => {
           list.querySelector(".prow-greset").onclick = () => fb.form.reset();
           more.hidden = true; return;
         }
-        list.replaceChildren(...kept.slice(0, shown).map((r) => resultRow(r, chipOf ? chipOf(r) : "")));
+        list.replaceChildren(...grouped(kept.slice(0, shown), (r) => resultRow(r, chipOf ? chipOf(r) : "")));
         more.hidden = kept.length <= shown;
         more.textContent = `Show ${Math.min(kept.length - shown, 10)} more of ${kept.length - shown}`;
       };
@@ -851,5 +899,5 @@ window.NimbusProwlarr = (() => {
     });
   }
 
-  return { open, onHost, mountSettings, missingBanner, openFinder, missingInfo, matches, quality, cmpQ, shortOf, PRESETS, samePreset };
+  return { open, onHost, mountSettings, missingBanner, openFinder, missingInfo, matches, quality, cmpQ, shortOf, matchOf, missOf, rankRows, PRESETS, samePreset };
 })();

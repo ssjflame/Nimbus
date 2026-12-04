@@ -160,10 +160,18 @@ private fun Badge(text: String, strong: Boolean = false) {
 }
 
 @Composable
-private fun NextBest() {
+private fun NextBest(text: String = "Next best") {
     Text(
-        "Next best", Modifier.background(Nimbus.Sky.copy(alpha = 0.18f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
-        color = Nimbus.Text, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+        text, Modifier.background(Nimbus.Sky.copy(alpha = 0.18f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+        color = Nimbus.Text, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+    )
+}
+
+@Composable
+private fun BestMatch() {
+    Text(
+        "Best match", Modifier.background(Color(0x2E46C878), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+        color = Color(0xFF7BE3A4), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
     )
 }
 
@@ -173,16 +181,16 @@ private fun SmallDownload(enabled: Boolean, onClick: () -> Unit) = AccentButton(
 /** One result: the release name wraps, small quality badges, then size · seeders · indexer and the Download button. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ReleaseRow(r: Release, short: List<String> = emptyList(), onDownload: () -> Unit) {
+fun ReleaseRow(r: Release, short: List<String> = emptyList(), picked: Boolean = false, onDownload: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
         Text(r.title, color = Nimbus.Text, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
         val badges = r.tags.badges
-        if (badges.isNotEmpty() || r.chip != null || short.isNotEmpty()) {
+        if (badges.isNotEmpty() || r.chip != null || short.isNotEmpty() || picked) {
             Spacer(Modifier.height(6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 r.chip?.let { Badge(it, strong = true) }
                 // not what you picked, but the best there is for it (filters are preferences unless set to match exactly)
-                if (short.isNotEmpty()) NextBest()
+                if (short.isNotEmpty()) NextBest(short.joinToString(" · ")) else if (picked) BestMatch()
                 badges.forEach { Badge(it) }
             }
         }
@@ -244,9 +252,20 @@ private fun Busy() {
 }
 
 private fun LazyListScope.releases(key: String, list: List<Release>, limit: Int, filters: ReleaseFilters, onDownload: (Release) -> Unit) {
-    items(list.take(limit).size, key = { i -> "$key#$i" }) { i ->
-        Box(Modifier.padding(horizontal = 20.dp)) { ReleaseRow(list[i], filters.shortOf(list[i].tags)) { onDownload(list[i]) } }
+    val shown = list.take(limit)
+    val exact = if (filters.picked) shown.count { filters.missOf(it.tags).isEmpty() } else 0
+    items(shown.size, key = { i -> "$key#$i" }) { i ->
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            // "Matches your filters" first, then "Closest alternatives" (only when both kinds are there)
+            if (filters.picked && exact in 1 until shown.size && (i == 0 || i == exact)) GroupHeading(if (i == 0) "Matches your filters" else "Closest alternatives")
+            ReleaseRow(shown[i], filters.missOf(shown[i].tags), filters.picked) { onDownload(shown[i]) }
+        }
     }
+}
+
+@Composable
+private fun GroupHeading(text: String) {
+    Text(text.uppercase(), Modifier.padding(top = 12.dp, bottom = 2.dp), color = Nimbus.Dim, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
 }
 
 /** The whole screen. Pure UI over `ProwlarrUi`; `ProwlarrScreen` below wires it to the server. */
