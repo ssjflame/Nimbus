@@ -202,6 +202,8 @@ class H(http.server.BaseHTTPRequestHandler):
             b = f.read_bytes(); self.send_response(200); self.send_header("Content-Type","image/png" if f.suffix == ".png" else "image/jpeg"); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b); return
         p = p.replace("/3", "", 1) if p.startswith("/3/") else p
         seed = sum(map(ord, p + q.get("with_genres","") + q.get("without_genres","") + q.get("with_companies","") + q.get("with_keywords",""))) + int(q.get("page", 1)) * 61
+        if os.environ.get("MOCK_SORT_SEED"):   # endless_test: each sort order is its own list (real TMDB orders differ)
+            seed += sum(map(ord, q.get("sort_by", "") + q.get("vote_count.gte", ""))) * 7 + int(q.get("page", 1)) * 389
         if p == "/genre/movie/list": return self.j({"genres": MG})
         if p == "/genre/tv/list": return self.j({"genres": TG})
         if p in ("/search/company", "/search/collection", "/search/keyword"):

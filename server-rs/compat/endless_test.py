@@ -16,7 +16,7 @@ if W.exists(): shutil.rmtree(W)
 d = W / "rs"; (d / "data").mkdir(parents=True); (d / "library" / "movies").mkdir(parents=True)
 (d / "config.json").write_text(json.dumps({"tmdb_api_key": "qa-key"}))
 mp, p = port(), port()
-procs = [subprocess.Popen([sys.executable, str(Q / "mock" / "mock.py")], env=dict(os.environ, MOCK_PORT=str(mp), MOCK_LATENCY="0", TZ="UTC"),
+procs = [subprocess.Popen([sys.executable, str(Q / "mock" / "mock.py")], env=dict(os.environ, MOCK_PORT=str(mp), MOCK_LATENCY="0", TZ="UTC", MOCK_SORT_SEED="1"),
                           cwd=str(Q / "mock"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
 mb = "http://127.0.0.1:%d" % mp
 env = dict(os.environ, PORT=str(p), NIMBUS_DATA_DIR=str(d / "data"), NIMBUS_CONFIG=str(d / "config.json"), NIMBUS_LIBRARY=str(d / "library"),
@@ -54,8 +54,15 @@ try:
     with sync_playwright() as pw:
         b = pw.chromium.launch(); pg = b.new_page(viewport={"width": 1280, "height": 900})
         pg.route(lambda u: not u.startswith("http://127.0.0.1"), lambda r: r.abort())
-        pg.goto("http://127.0.0.1:%d/#/browse?row=hidden-gems" % p)
-        pg.wait_for_selector(".page-body .grid > *", timeout=30000)
+        pg.goto("http://127.0.0.1:%d/" % p)
+        pg.wait_for_timeout(1500)
+        pg.evaluate("localStorage.clear()")
+        pg.evaluate("document.getElementById('acct')?.remove()")
+        pg.evaluate("location.hash = '#/browse?row=hidden-gems'")
+        try:
+            pg.wait_for_selector(".page-body .grid > *", timeout=30000)
+        except Exception:
+            pg.screenshot(path=str(W / "web_fail.png")); print(pg.evaluate("document.body.innerText.slice(0, 600)")); raise
         counts = []
         for _ in range(14):
             pg.mouse.wheel(0, 20000); pg.wait_for_timeout(700)
