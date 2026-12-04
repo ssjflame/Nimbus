@@ -1252,7 +1252,7 @@ impl Catalog {
             None => return Err(CErr::Msg("Unknown row".into())),
         };
         let page: i64 = if page.is_empty() { 1 } else { page.trim().parse::<i64>().map_err(|_| CErr::Msg(format!("invalid literal for int() with base 10: '{}'", page)))? };
-        let page = std::cmp::max(1, std::cmp::min(if page == 0 { 1 } else { page }, 500));
+        let page = std::cmp::max(1, std::cmp::min(if page == 0 { 1 } else { page }, 5000));
         self.genre_map()?;
         if key == COMING_SOON {
             let (items, total) = self.coming_soon(page, 40)?;
@@ -1262,13 +1262,74 @@ impl Catalog {
             let (items, total) = self.new_releases(page, k, 40)?;
             return Ok(json!({"title": row.title, "results": items, "page": page, "total_pages": total}));
         }
-        let d = self.tca12(&row.path, &with_param(&row.params, "page", json!(page)))?;
-        let total = std::cmp::min(gi(&d, "total_pages").filter(|x| *x != 0).unwrap_or(1), 500);
-        if page < total {
-            // the page after this one is what the row asks for next: have it cached by then
-            self.tmdb.prefetch(&row.path, &params_of(&with_param(&row.params, "page", json!(page + 1))));
+        // the row's own source first (total from page 1, which the row asked for before any later page)
+        let first = self.tca12(&row.path, &with_param(&row.params, "page", json!(1)))?;
+        let total = std::cmp::min(gi(&first, "total_pages").filter(|x| *x != 0).unwrap_or(1), 500);
+        let endless = !row.numbered;
+        if page <= total {
+            let d = if page == 1 { first } else { self.tca12(&row.path, &with_param(&row.params, "page", json!(page)))? };
+            if page < total {
+                // the page after this one is what the row asks for next: have it cached by then
+                self.tmdb.prefetch(&row.path, &params_of(&with_param(&row.params, "page", json!(page + 1))));
+            }
+            let mut o = json!({"title": row.title, "results": self.norm_list(d.get("results"), row.kind, 40, Some(true)), "page": page, "total_pages": total});
+            if endless {
+                o["more"] = json!(true); // "View more" keeps going past the row's own pages (row_more below)
+            }
+            return Ok(o);
         }
-        Ok(json!({"title": row.title, "results": self.norm_list(d.get("results"), row.kind, 40, Some(true)), "page": page, "total_pages": total}))
+        if !endless {
+            return Ok(json!({"title": row.title, "results": [], "page": page, "total_pages": total}));
+        }
+        let (results, more) = self.row_more(row, page - total)?;
+        Ok(json!({"title": row.title, "results": results, "page": page, "total_pages": if more { page + 1 } else { page }, "more": more}))
+    }
+
+    /// Past a row's own pages: related sources, so "View more" never runs dry — the same kind (and genre, when the
+    /// row has one) by popularity, by votes, by score, newest, then what's trending this week and today.
+    /// `n` counts pages past the row's own; each source gives at most 500 (TMDB's limit).
+    fn row_more(self: &Arc<Self>, row: &Row, n: i64) -> CRes<(Vec<Value>, bool)> {
+        let kinds: Vec<&'static str> = match row.kind { Some(k) => vec![k], None => vec!["movie", "tv"] };
+        let genre = row.params.get("with_genres").cloned();
+        let mut sources: Vec<(String, Value, Option<&'static str>)> = vec![];
+        let sorts: [(&str, Option<i64>); 4] = [("popularity.desc", None), ("vote_count.desc", None), ("vote_average.desc", Some(150)), ("date", Some(30))];
+        for (sort, min_votes) in sorts.iter() {
+            for k in &kinds {
+                let sort_by = if *sort == "date" { if *k == "movie" { "primary_release_date.desc" } else { "first_air_date.desc" } } else { *sort };
+                let mut p = json!({"sort_by": sort_by, "include_adult": "false"});
+                if let Some(g) = &genre {
+                    p["with_genres"] = g.clone();
+                }
+                if let Some(v) = min_votes {
+                    p["vote_count.gte"] = json!(v);
+                }
+                if *sort == "date" {
+                    p[if *k == "movie" { "primary_release_date.lte" } else { "first_air_date.lte" }] = json!(today_str());
+                }
+                sources.push((format!("/discover/{}", k), p, Some(*k)));
+            }
+        }
+        let tk = row.kind.unwrap_or("all");
+        for w in ["week", "day"] {
+            sources.push((format!("/trending/{}/{}", tk, w), json!({}), row.kind));
+        }
+        let mut rem = n;
+        for (i, (path, params, kind)) in sources.iter().enumerate() {
+            let first = match self.tca12(path, &with_param(params, "page", json!(1))) {
+                Ok(d) => d,
+                Err(_) => continue,
+            };
+            let t = std::cmp::min(gi(&first, "total_pages").filter(|x| *x != 0).unwrap_or(1), 500);
+            if rem > t {
+                rem -= t;
+                continue;
+            }
+            let d = if rem == 1 { first } else { self.tca12(path, &with_param(params, "page", json!(rem)))? };
+            let items = self.norm_list(d.get("results"), *kind, 40, Some(true));
+            let more = rem < t || i + 1 < sources.len();
+            return Ok((items, more));
+        }
+        Ok((vec![], false))
     }
 
     pub fn catalog_search(self: &Arc<Self>, q: &str) -> CRes<Vec<Value>> {
