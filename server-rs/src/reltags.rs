@@ -153,6 +153,18 @@ mod tests {
         assert_eq!(labels(&tags("X.E-AC-3.mkv"), "audio"), ["DD+ / E-AC-3"]);
         assert_eq!(labels(&tags("X.DD5.1.mkv"), "audio"), ["AC-3"]);
         assert_eq!(labels(&tags("X_1080p_WEB_DL"), "source"), ["WEB-DL"]);
+        // names from a real search (Project Hail Mary): remux / UHD BluRay is Blu-ray, DV P7 is Dolby Vision, PROPER.HDR.WEB is WEB HDR
+        let t = tags("Project.Hail.Mary.2026.2160p.UHD.BluRay.Remux.DV.P7.HDR.MULTi.TrueHD.Atmos-BTM");
+        assert_eq!(labels(&t, "resolution"), ["2160p / 4K"]);
+        assert_eq!(labels(&t, "source"), ["Blu-ray"]);
+        assert!(labels(&t, "range").contains(&"Dolby Vision".to_string()));
+        assert_eq!(t["remux"], json!(true));
+        let t = tags("Project.Hail.Mary.2026.PROPER.HDR.2160p.WEB.h265-GRACE");
+        assert_eq!(labels(&t, "resolution"), ["2160p / 4K"]);
+        assert_eq!(labels(&t, "source"), ["WEB (unspecified)"]);
+        assert_eq!(labels(&t, "range"), ["Any HDR"]);
+        let t = tags("Project.Hail.Mary.2026.2160p.UHD.BluRay.x265.HDR10Plus-GRP");
+        assert!(labels(&t, "range").contains(&"HDR10+".to_string()));
     }
 
     #[test]

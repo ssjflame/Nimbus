@@ -90,6 +90,24 @@ class ReleaseTest {
         assertFalse(ReleaseFilters().any); assertTrue(ReleaseFilters(minSeeders = 5).any)
     }
 
+    @Test fun preferencesComeBeforeTheChosenSort() {
+        // a real search (Project Hail Mary) with 4K + BluRay + HDR10+ picked and "Most seeders": the 4K Blu-ray HDR
+        // releases lead even with fewer seeders; DV counts as HDR and a remux as a Blu-ray
+        val list = listOf(
+            rel("Project Hail Mary (2026) [1080p] [WEBRip] [5.1]", 3_100_000_000L, 3758, "TPB", null),
+            rel("Project.Hail.Mary.2026.PROPER.HDR.2160p.WEB.h265-GRACE", 29_000_000_000L, 760, "TPB", null),
+            rel("Project.Hail.Mary.2026.2160p.WEB-DL.DDP5.1.Atmos.H.265-RDNYB", 25_000_000_000L, 738, "TPB", null),
+            rel("Project.Hail.Mary.2026.2160p.UHD.BluRay.Remux.DV.P7.HDR.MULTi.TrueHD.Atmos-BTM", 86_000_000_000L, 479, "TPB", null),
+        )
+        val f = ReleaseFilters(resolution = "4K", source = "BluRay", hdr = "HDR10+", sort = ReleaseSort.Seeders)
+        val out = f.apply(list)
+        assertEquals("Project.Hail.Mary.2026.2160p.UHD.BluRay.Remux.DV.P7.HDR.MULTi.TrueHD.Atmos-BTM", out.first().title)
+        assertEquals(emptyList<String>(), f.missOf(out.first().tags))
+        assertEquals("Project Hail Mary (2026) [1080p] [WEBRip] [5.1]", out.last().title)
+        assertTrue(f.missOf(out.last().tags).contains("1080p instead of 4K"))
+        assertTrue(f.picked); assertFalse(ReleaseFilters().picked)
+    }
+
     @Test fun packsCodecsAndRememberedFilters() {
         assertEquals("Season pack", packOf("Fool.Night.S03.1080p.WEB-PACK"))
         assertEquals("Single episodes", packOf("Fool.Night.S03E03.2160p.WEB.H265-GRP"))
