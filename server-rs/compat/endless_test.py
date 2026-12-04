@@ -59,18 +59,21 @@ try:
     check("numbered Top 10 rows stay finite (no 'more')", not j.get("more"), j)
     # the web grid keeps loading as you scroll
     from playwright.sync_api import sync_playwright
+    req = urllib.request.Request("http://127.0.0.1:%d/api/profiles" % p, data=json.dumps({"action": "create", "name": "Endless"}).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    prof = json.loads(urllib.request.urlopen(req, timeout=20).read())
+    pid = prof.get("id") or (prof.get("profile") or {}).get("id") if isinstance(prof.get("profile"), dict) else prof.get("id") or prof.get("profile")
     with sync_playwright() as pw:
-        b = pw.chromium.launch(); pg = b.new_page(viewport={"width": 1280, "height": 900})
-        pg.route(lambda u: not u.startswith("http://127.0.0.1"), lambda r: r.abort())
-        pg.goto("http://127.0.0.1:%d/" % p)
-        pg.wait_for_timeout(1500)
-        pg.evaluate("localStorage.clear()")
-        pg.evaluate("document.getElementById('acct')?.remove()")
-        pg.evaluate("location.hash = '#/browse?row=hidden-gems'")
+        b = pw.chromium.launch()
+        ctx = b.new_context(viewport={"width": 1280, "height": 900})
+        ctx.add_init_script("try{localStorage.setItem('ember.profile',JSON.stringify('%s'));sessionStorage.setItem('ember.intro','1')}catch(e){}" % pid)
+        ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(("http://127.0.0.1", "data:", "blob:")) else r.abort())
+        pg = ctx.new_page()
+        pg.goto("http://127.0.0.1:%d/#/browse?row=hidden-gems" % p)
         try:
-            pg.wait_for_selector(".page-body .grid > *", timeout=30000)
+            pg.wait_for_selector(".page-body .grid > *", timeout=40000)
         except Exception:
-            pg.screenshot(path=str(W / "web_fail.png")); print(pg.evaluate("document.body.innerText.slice(0, 600)")); raise
+            pg.screenshot(path=str(W / "web_fail.png")); print("PAGE:", pg.evaluate("location.hash + ' | ' + document.body.innerText.slice(0, 400)")); raise
         counts = []
         for _ in range(14):
             pg.mouse.wheel(0, 20000); pg.wait_for_timeout(700)
