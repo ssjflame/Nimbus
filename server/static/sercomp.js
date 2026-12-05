@@ -214,7 +214,9 @@ window.NimbusSeries = (() => {
       const summary = `${plural(p.torrents, "download")} · ${gb(p.totalSize)} · fills ${c.planned} of ${c.missing} missing episode${c.missing === 1 ? "" : "s"}`
         + (c.busy ? ` · ${c.busy} already downloading` : "") + (c.skipped ? ` · ${c.skipped} skipped` : "");
       const space = st.freeSpace != null ? `<span class="sc-space${p.totalSize > st.freeSpace ? " warn" : ""}">${p.totalSize > st.freeSpace ? "Not enough space: " : ""}${gb(st.freeSpace)} free</span>` : "";
-      chunks.push(`<div class="sc-summary"><b>${summary}</b>${space}</div>`);
+      chunks.push(`<div class="sc-summary"><b>${summary}</b>${space}
+        ${st.skip?.length ? '<button type="button" class="small-btn ghost sc-restore">Restore skipped episodes</button>' : ""}
+        ${!done && (c.unmatched || st.error) ? '<button type="button" class="small-btn ghost sc-again">Check again</button>' : ""}</div>`);
       if (p.quality && p.quality.text && (p.quality.groups.length > 1 || c.unmatched || p.quality.groups.some((g) => g.short))) chunks.push(qualityBlock(st));
       if (p.limited) chunks.push(`<p class="prow-status sc-limited">${ic("info", 16) || I.info}<span>${esc(p.limited.text)} (largest total ${esc(String(p.limited.maxTotal))} GB).</span></p>`);
       if (p.storage && p.storage.fits === false) chunks.push(storageBlock(st));
@@ -240,6 +242,14 @@ window.NimbusSeries = (() => {
         <div class="prow-glist">${p.busy.map((b) => `<div class="prow-result"><div class="prow-main"><span class="prow-name">${esc(b.title)}</span><span class="prow-tags"><span class="sc-covers">${esc(b.covers)}</span></span></div></div>`).join("")}</div></section>`);
       body.innerHTML = chunks.join("");
       body.querySelector(".sc-resume")?.addEventListener("click", searchMore);
+      body.querySelector(".sc-again")?.addEventListener("click", restart);
+      body.querySelector(".sc-restore")?.addEventListener("click", async (e) => {
+        const button = e.currentTarget;
+        button.disabled = true;
+        try { show(await post("/api/sercomp/plan", { job: st.job, skip: [] })); }
+        catch (e) { toastMsg(e.message); }
+        finally { button.disabled = false; }
+      });
       wireUnmatched(st);
       wireQuality(st);
       // footer: the one button
