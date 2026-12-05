@@ -285,11 +285,13 @@ fun SeriesCompleteScreen(t: Title, onDismiss: () -> Unit) {
                         }, onSkip = { eps ->
                             val skip = buildJsonArray { ui.state?.get("skip").arr().forEach { add(it) }; eps.forEach { add(it) } }
                             replan { plus("skip", skip) }
-                        }, onFilter = { f -> setFilter(f) })
+                        }, onFilter = { f -> setFilter(f) }, onRestoreSkipped = {
+                            replan { plus("skip", JsonArray(emptyList())) }
+                        }, onCheckAgain = ::start)
                     }
                 }
                 ui.state?.let { st ->
-                    if (ui.phase == "ready" || ui.phase == "done") Footer(ui, st, onSend = { ui.confirm = true }, onAgain = { start() }, onDone = onDismiss)
+                    if (!ui.loading && (ui.phase == "ready" || ui.phase == "done")) Footer(ui, st, onSend = { ui.confirm = true }, onAgain = { start() }, onDone = onDismiss)
                 }
             }
             if (ui.more) MoreFilters(ui) { f, sp ->
@@ -453,7 +455,15 @@ private fun Progress(ui: SeriesUi, stop: String, onStop: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun PlanView(ui: SeriesUi, onFix: () -> Unit, onSearchMore: () -> Unit, onSkip: (JsonArray) -> Unit = {}, onFilter: (SeriesFilter) -> Unit = {}) {
+internal fun PlanView(
+    ui: SeriesUi,
+    onFix: () -> Unit,
+    onSearchMore: () -> Unit,
+    onSkip: (JsonArray) -> Unit = {},
+    onFilter: (SeriesFilter) -> Unit = {},
+    onRestoreSkipped: () -> Unit = {},
+    onCheckAgain: () -> Unit = {},
+) {
     val st = ui.state ?: return
     val plan = st["plan"].obj() ?: return
     val counts = plan["counts"].obj()
@@ -462,6 +472,7 @@ internal fun PlanView(ui: SeriesUi, onFix: () -> Unit, onSearchMore: () -> Unit,
     val planned = counts?.get("planned").int() ?: 0
     val busy = counts?.get("busy").int() ?: 0
     val unmatched = counts?.get("unmatched").int() ?: 0
+    val skipped = st["skip"].arr().size
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (st["interrupted"].bool()) item(key = "int") {
             Text("Nimbus restarted while this was running. Tap to search the rest.", Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Nimbus.Surface).clickable(onClick = onSearchMore).padding(14.dp), color = Nimbus.Sky, fontSize = 13.sp)
@@ -470,8 +481,18 @@ internal fun PlanView(ui: SeriesUi, onFix: () -> Unit, onSearchMore: () -> Unit,
         item(key = "sum") {
             Column {
                 Text("${plural(plan["torrents"].int() ?: 0, "download")} · ${sizeText(plan["totalSize"].long())} · fills $planned of $missing", color = Nimbus.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                val extra = listOfNotNull(busy.takeIf { it > 0 }?.let { "$it already downloading" }, st["freeSpace"].long()?.let { "${sizeText(it)} free" }).joinToString("  ·  ")
+                val extra = listOfNotNull(
+                    busy.takeIf { it > 0 }?.let { "$it already downloading" },
+                    skipped.takeIf { it > 0 }?.let { "$it skipped" },
+                    st["freeSpace"].long()?.let { "${sizeText(it)} free" },
+                ).joinToString("  ·  ")
                 if (extra.isNotEmpty()) Text(extra, color = Nimbus.Faint, fontSize = 12.sp)
+                if (skipped > 0) TextButton(onClick = onRestoreSkipped) {
+                    Text("Restore skipped episodes", color = Nimbus.Sky)
+                }
+                if (ui.phase != "done" && (unmatched > 0 || !st.s("error").isNullOrBlank())) {
+                    TextButton(onClick = onCheckAgain) { Text("Check again", color = Nimbus.Sky) }
+                }
             }
         }
         // "38 episodes in 2160p / 4K, 4 in 1080p (no 2160p / 4K found), 1 not found": what the best available came to
