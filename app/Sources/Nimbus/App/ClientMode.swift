@@ -331,7 +331,8 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
             if let server = state["server"] as? [String: Any] {
                 if let name = server["name"] as? String, !name.isEmpty { l.name = name }
                 if let id = server["id"] as? String, !id.isEmpty, l.id.isEmpty { l.id = id }
-                if let fp = server["fingerprint"] as? String, l.fingerprint.isEmpty { l.fingerprint = RemoteAuth.normalise(fp) }
+                // a pinned certificate is only replaced through the tunnel, where iroh has already proved it's our server
+                if let fp = server["fingerprint"] as? String, !fp.isEmpty, l.fingerprint.isEmpty || self.viaAnywhere { l.fingerprint = RemoteAuth.normalise(fp) }
                 // Zero-setup remote access: learned on any visit, so devices paired before it existed get it too.
                 if let p2p = server["p2p"] as? [String: Any] {
                     let tid = RemoteLink.cleanP2P(p2p["id"] as? String)
