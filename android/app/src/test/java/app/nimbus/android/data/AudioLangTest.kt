@@ -32,7 +32,9 @@ class AudioLangTest {
         val p = AudioLang.Prefs(order = listOf("eng"))
         assertEquals("jpn", AudioLang.pick(tracks, AudioLang.wanted(p, "Japanese", listOf("Animation"), "")))
         assertEquals("eng", AudioLang.pick(tracks, AudioLang.wanted(p.copy(animeOriginal = false), "Japanese", listOf("Animation"), "")))
-        assertEquals("eng", AudioLang.pick(tracks, AudioLang.wanted(p, "Japanese", listOf("Drama"), "")))
+        assertEquals("jpn", AudioLang.pick(tracks, AudioLang.wanted(p, "Japanese", listOf("Drama"), "")))
+        assertEquals(listOf("kor", "eng"), AudioLang.wanted(p, "Korean", listOf("Drama"), ""))
+        assertEquals(listOf("jpn", "eng"), AudioLang.wanted(p, null, listOf("Anime"), ""))
     }
 
     @Test fun per_show_choice_wins() {

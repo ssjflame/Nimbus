@@ -3,10 +3,10 @@
  * Profile prefs (STATE.prefs, synced to the server like the rest of the profile):
  *   audioLangOrder: ["orig", "jpn", "eng"]   preferred audio languages, first match wins ("orig" = the title's
  *                                            original language)
- *   animeOriginal:  true                      anime always prefers its original language (usually Japanese)
+ *   animeOriginal:  true                      Japanese and Korean titles prefer their original audio
  *   perShowAudio:   { "<showKey>": "jpn" }    the language you last picked for that show (series memory)
  *   autoSubsForForeignAudio: true             turn on subtitles in your language when the audio isn't in it
- *   subLang:        "eng"                     your subtitle language (defaults to the first subtitle-search language)
+ *   subLang:        "eng"                     your subtitle language (English by default)
  * Language codes are ISO 639-2 ("jpn", "eng") — what ffprobe/mpv report for MKV tracks; 2-letter codes are mapped.
  */
 (function () {
@@ -29,7 +29,7 @@
   const NAME_TO_CODE = Object.fromEntries(Object.entries(NAMES).map(([c, n]) => [n.toLowerCase(), c]));
 
   function norm(code) {
-    const k = String(code || "").trim().toLowerCase();
+    const k = String(code || "").trim().toLowerCase().replace(/^([a-z]{2,3})[-_].*$/, "$1");
     if (!k || k === "und" || k === "unk" || k === "mul" || k === "zxx") return "";
     if (k.length === 2) return TWO_TO_THREE[k] || k;
     if (B_TO_T[k]) return B_TO_T[k];
@@ -40,10 +40,7 @@
 
   function prefs() {
     const p = (typeof STATE !== "undefined" && STATE && STATE.prefs) || {};
-    let subLang = norm(p.subLang);
-    if (!subLang) {
-      try { subLang = norm((typeof SUBCFG !== "undefined" && SUBCFG && SUBCFG.langs && SUBCFG.langs[0]) || "en"); } catch (e) { subLang = "eng"; }
-    }
+    const subLang = norm(p.subLang);
     return {
       order: Array.isArray(p.audioLangOrder) && p.audioLangOrder.length ? p.audioLangOrder.map((x) => (x === "orig" ? "orig" : norm(x))).filter(Boolean) : ["orig"],
       animeOriginal: p.animeOriginal !== false,
@@ -72,12 +69,24 @@
     try {
       if (t && t.tmdbId && typeof DETAILS_READY !== "undefined") {
         const d = DETAILS_READY.get(`${t.type === "show" ? "tv" : "movie"}:${t.tmdbId}`);
-        if (d) { lang = lang || norm(d.originalLanguage); if (!genres.length) genres = d.genres || []; }
+        if (d) { lang = lang || norm(d.originalLanguage || d.original_language); if (!genres.length) genres = d.genres || []; }
       }
     } catch (e) {}
     const gs = genres.map((g) => String(typeof g === "string" ? g : g && g.name || "").toLowerCase());
-    const animated = gs.some((g) => g === "animation" || g === "anime");
-    return { lang, anime: animated && lang === "jpn" };
+    if (!lang && gs.includes("anime")) lang = "jpn";
+    return { lang };
+  }
+
+  /** Home and continue-watching can open the player before the title details are cached. */
+  async function loadOrigin(t) {
+    if (!t?.tmdbId || originInfo(t).lang || typeof catalogDetails !== "function") return;
+    let timer;
+    try {
+      await Promise.race([
+        catalogDetails(t.type === "show" ? "tv" : "movie", t.tmdbId),
+        new Promise((resolve) => { timer = setTimeout(resolve, 1500); }),
+      ]);
+    } finally { clearTimeout(timer); }
   }
 
   /** Ordered list of audio language codes to try for this title. */
@@ -86,7 +95,7 @@
     const push = (c) => { c = c === "orig" ? info.lang : norm(c); if (c && !out.includes(c)) out.push(c); };
     const sk = showKey(t);
     if (sk && p.perShow[sk]) push(p.perShow[sk]);
-    if (info.anime && p.animeOriginal) push("orig");
+    if (p.animeOriginal && ["jpn", "kor"].includes(info.lang)) push("orig");
     p.order.forEach(push);
     return out;
   }
@@ -149,7 +158,7 @@
         <h3>Playback · audio language</h3>
         <p class="nl-help">Preferred audio, in order — the first language a file has plays. Switch any time from the player.</p>
         <div class="nl-chips">${CHOICES.map(([c, n]) => { const i = p.order.indexOf(c); return `<button type="button" class="${i >= 0 ? "on" : ""}" data-l="${c}">${i >= 0 ? `<b>${i + 1}</b>` : ""}${n}</button>`; }).join("")}</div>
-        <label class="nl-row"><input type="checkbox" data-k="animeOriginal" ${p.animeOriginal ? "checked" : ""}> <span><b>Anime in its original language</b><small>Japanese audio for anime, even if English is higher in your list</small></span></label>
+        <label class="nl-row"><input type="checkbox" data-k="animeOriginal" ${p.animeOriginal ? "checked" : ""}> <span><b>Original audio for Japanese and Korean titles</b><small>Includes anime and K-dramas, even if English is higher in your list</small></span></label>
         <label class="nl-row"><input type="checkbox" data-k="autoSubsForForeignAudio" ${p.autoSubs ? "checked" : ""}> <span><b>Subtitles for other languages</b><small>Turn on ${name(p.subLang)} subtitles automatically when the audio isn't ${name(p.subLang)}</small></span></label>
         ${Object.keys(p.perShow).length ? `<button type="button" class="btn btn-grey nl-reset">Forget per-show choices (${Object.keys(p.perShow).length})</button>` : ""}`;
     };
@@ -169,5 +178,5 @@
     };
   }
 
-  window.NimbusLang = { norm, name, prefs, savePrefs, showKey, originInfo, wanted, pick, rememberShow, trackLabel, bridgePrefs, mountPlayback };
+  window.NimbusLang = { norm, name, prefs, savePrefs, showKey, originInfo, loadOrigin, wanted, pick, rememberShow, trackLabel, bridgePrefs, mountPlayback };
 })();

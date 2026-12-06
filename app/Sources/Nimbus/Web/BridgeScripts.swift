@@ -159,9 +159,13 @@ enum BridgeScripts {
       }
       var orig = window.openPlayer;
       if (typeof orig !== "function") return;
-      window.openPlayer = function (t, ep, from) {
+      var openSerial = 0;
+      window.openPlayer = async function (t, ep, from) {
+        var serial = ++openSerial;
         try {
           if (enabled() && t && t.available) {
+            await window.NimbusLang?.loadOrigin(t);
+            if (serial !== openSerial) return;
             var req = build(t, ep, from);
             if (req && post(req)) {
               try { if (typeof hidePreview === "function") hidePreview(true); } catch (e) {}

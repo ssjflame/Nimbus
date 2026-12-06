@@ -3651,11 +3651,14 @@ function prefetchPlan(t) {
 async function startPlayback(v, path, src, start, opts = {}) {
   const el = $("#player");
   if (MSClass && window.NimbusQuality && opts.mse == null) opts = { ...opts, mse: true };
+  const origin = !opts.keepTracks && opts.audio == null ? window.NimbusLang?.loadOrigin(P.t) : null;
   let plan = await fetchPlan(path, opts);
   if (P.video !== v) return;
   if (plan && plan.mode === "stream" && plan.vcopy && MSClass && !MSClass.isTypeSupported(plan.mime)) plan = await fetchPlan(path, { ...opts, vt: true });
   if (P.video !== v) return;
   if (plan && !opts.keepTracks && opts.audio == null && window.NimbusLang) {   // preferred audio language (lang.js)
+    await origin;
+    if (P.video !== v) return;
     const best = NimbusLang.pick(plan.audio, NimbusLang.wanted(P.t), (a) => a.index);
     if (best != null && best !== plan.audioIdx) {
       const p2 = await fetchPlan(path, { ...opts, audio: best, vt: opts.vt || (plan.vcopy && plan.mode === "stream" && MSClass && !MSClass.isTypeSupported(plan.mime)) });

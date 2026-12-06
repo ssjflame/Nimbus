@@ -479,7 +479,7 @@ class PlayerActivity : ComponentActivity() {
         fun flag(k: String) = (pref(k) as? kotlinx.serialization.json.JsonPrimitive)?.content != "false"
         val order = pref("audioLangOrder").arr().mapNotNull { it.str() }.filter { it.isNotBlank() }.ifEmpty { listOf("orig") }
         val per = (pref("perShowAudio") as? kotlinx.serialization.json.JsonObject)?.mapNotNull { (k, v) -> v.str()?.let { k to it } }?.toMap() ?: emptyMap()
-        val sub = AudioLang.norm(pref("subLang").str()).ifEmpty { AudioLang.norm(java.util.Locale.getDefault().language).ifEmpty { "eng" } }
+        val sub = AudioLang.norm(pref("subLang").str()).ifEmpty { "eng" }
         return AudioLang.Prefs(order, flag("animeOriginal"), per, flag("autoSubsForForeignAudio"), sub)
     }
 
@@ -489,8 +489,9 @@ class PlayerActivity : ComponentActivity() {
     private fun loadOriginalLanguage() {
         val app = application as NimbusApp
         val t = app.titles[titleId] ?: run { origLang = null; return }
+        origLang = t.originalLanguage
         val api = app.api ?: return
-        origLang = api.cachedDetails(t.type, t.tmdbId)?.get("originalLanguage").str()
+        origLang = origLang ?: api.cachedDetails(t.type, t.tmdbId)?.get("originalLanguage").str()
         val id = t.tmdbId ?: return
         if (origLang != null) return
         lifecycleScope.launch { kotlinx.coroutines.delay(3100); if (!audioChosen) refreshTracks() }     // details slow or failing: choose without them
@@ -508,9 +509,10 @@ class PlayerActivity : ComponentActivity() {
         if (opts.isEmpty()) return false
         val app = application as NimbusApp
         val t = app.titles[titleId]
-        val langs = AudioLang.wanted(langPrefs(), origLang, t?.genres ?: emptyList(), showKey())
+        val prefs = langPrefs()
+        val langs = AudioLang.wanted(prefs, origLang, t?.genres ?: emptyList(), showKey())
         // without the original language yet, wait a moment for the details (unless nothing in the order needs it)
-        val needsOrig = origLang == null && t?.tmdbId != null && ("orig" in langPrefs().order || t.genres.any { it.equals("animation", true) || it.equals("anime", true) })
+        val needsOrig = origLang == null && t?.tmdbId != null && ("orig" in prefs.order || prefs.animeOriginal)
         if (needsOrig && android.os.SystemClock.elapsedRealtime() - origAskedAt < 3000) return false   // refreshTracks runs again when the details arrive
         audioChosen = true
         val best = AudioLang.pick(opts.map { AudioLang.Track(it.id, it.lang, it.label) }, langs) ?: return false

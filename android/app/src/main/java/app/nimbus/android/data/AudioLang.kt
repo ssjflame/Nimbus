@@ -3,7 +3,7 @@ package app.nimbus.android.data
 /**
  * Preferred audio language, the same rules as the web's lang.js (synced profile prefs):
  *   audioLangOrder ["orig", "jpn", "eng"]  first language the file has wins ("orig" = the title's original language)
- *   animeOriginal  true                    anime prefers its original language even if English is higher
+ *   animeOriginal  true                    Japanese and Korean titles prefer original audio even if English is higher
  *   perShowAudio   {"tv:123": "jpn"}       the language last picked for that show
  *   autoSubsForForeignAudio true           subtitles in your language when the audio isn't in it
  * Codes are ISO 639-2 ("jpn", "eng"), what media files carry; 2-letter codes and display names are mapped.
@@ -50,12 +50,11 @@ object AudioLang {
 
     /** Audio languages to try, in order, for a title with original language [origLang] (code or display name). */
     fun wanted(p: Prefs, origLang: String?, genres: List<String>, showKey: String): List<String> {
-        val orig = norm(origLang)
-        val anime = orig == "jpn" && genres.any { it.equals("animation", true) || it.equals("anime", true) }
+        val orig = norm(origLang).ifEmpty { if (genres.any { it.equals("anime", true) }) "jpn" else "" }
         val out = ArrayList<String>()
         fun push(c: String) { val n = if (c == "orig") orig else norm(c); if (n.isNotEmpty() && n !in out) out += n }
         if (showKey.isNotEmpty()) p.perShow[showKey]?.let { push(it) }
-        if (anime && p.animeOriginal) push("orig")
+        if (p.animeOriginal && (orig == "jpn" || orig == "kor")) push("orig")
         p.order.forEach { push(it) }
         return out
     }

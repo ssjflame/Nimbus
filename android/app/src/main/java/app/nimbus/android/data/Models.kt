@@ -53,6 +53,7 @@ data class Title(
     val parts: List<String> = emptyList(),
     /** The linked devices that have this title (server `servers`): name and whether it's reachable. */
     val servers: List<Pair<String, Boolean>> = emptyList(),
+    val originalLanguage: String? = null,
 ) {
     val isShow get() = type == "show"
 
@@ -84,6 +85,7 @@ data class Title(
                 year = o["year"].int(),
                 description = o.s("description") ?: "",
                 genres = o["genres"].arr().mapNotNull { it.str() },
+                originalLanguage = o.s("originalLanguage") ?: o.s("original_language"),
                 poster = o.s("poster") ?: o.s("tmdbPoster"),
                 backdrop = o.s("backdropClean") ?: o.s("backdrop"),
                 card = o.s("cardImage"),

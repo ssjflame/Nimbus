@@ -71,7 +71,7 @@ internal fun AudioLanguagePage(onBack: () -> Unit) {
             }
         }
         Group {
-            Toggle("Anime in its original language", "Japanese audio for anime, even if English is higher in your list", anime) { setSyncPref(app, "animeOriginal", JsonPrimitive(it)); tick++ }
+            Toggle("Original audio for Japanese and Korean titles", "Includes anime and K-dramas, even if English is higher in your list", anime) { setSyncPref(app, "animeOriginal", JsonPrimitive(it)); tick++ }
             Hairline()
             Toggle("Subtitles for other languages", "Turn on subtitles in your language when the audio isn't in it", autoSubs) { setSyncPref(app, "autoSubsForForeignAudio", JsonPrimitive(it)); tick++ }
             if (perShow > 0) { Hairline(); Item(Icons.Filled.Refresh, "Forget per-show choices", "$perShow") { setSyncPref(app, "perShowAudio", JsonObject(emptyMap())); tick++ } }
