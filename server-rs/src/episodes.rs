@@ -26,8 +26,7 @@ macro_rules! fre {
     };
 }
 
-re!(re_quotes, r"['’`]");
-re!(re_nonalnum, r"[^a-z0-9]+");
+re!(re_latin_marks, r"([A-Za-z])\p{M}+");
 re!(re_dots, r"[._]+");
 re!(re_ws, r"\s+");
 re!(re_res, r"(?i)\b(2160p|4k|1080[pi]|720p|576p|480p)\b");
@@ -48,16 +47,22 @@ re!(re_lead_group, r"^\s*(?:\[[^\]]*\]|\([^)]*\))\s*");
 re!(re_trail_group, r"\s*(?:\[[^\]]*\]|\([^)]*\))\s*$");
 re!(re_title_rest, r"^(?:(?:19|20)\d{2}|us|uk|au|nz|ca)+$");
 
+/// Spelling used by indexers that strip punctuation and Latin accents, while keeping other scripts intact.
+pub fn search_spelling(text: &str) -> String {
+    let nfd = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd().normalize(text);
+    let latin_folded = re_latin_marks().replace_all(&nfd, "$1");
+    let folded = icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize(&latin_folded);
+    let plain: String = folded.chars().filter_map(|c| match c {
+        '\'' | '’' | '‘' | '`' | 'ʼ' => None,
+        c => Some(if c.is_alphanumeric() { c } else { ' ' }),
+    }).collect();
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Comparable form of a title: lower-case alphanumerics, '&' -> 'and', leading 'the' dropped.
 pub fn norm(text: &str) -> String {
-    let t = text.to_lowercase().replace('&', " and ");
-    let t = re_quotes().replace_all(&t, "").into_owned();
-    let t = re_nonalnum().replace_all(&t, " ").trim().to_string();
-    let t = match t.strip_prefix("the ") {
-        Some(rest) => rest.to_string(),
-        None => t,
-    };
-    t.replace(' ', "")
+    let t = search_spelling(&text.to_lowercase().replace('&', " and "));
+    t.strip_prefix("the ").unwrap_or(&t).replace(' ', "")
 }
 
 // ---------------------------------------------------------------- dates (no chrono: days since 1970-01-01)

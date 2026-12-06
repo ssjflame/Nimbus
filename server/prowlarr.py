@@ -290,6 +290,26 @@ def _has_category(row, category):
                and category <= item["id"] < category + 1000 for item in row.get("categories") or [])
 
 
+def _search_variants(query):
+    import unicodedata
+    decomposed = unicodedata.normalize("NFD", query)
+    folded = []
+    latin = False
+    for char in decomposed:
+        if unicodedata.category(char).startswith("M"):
+            if not latin:
+                folded.append(char)
+            continue
+        latin = char.isascii() and char.isalpha()
+        folded.append(char)
+    plain = " ".join("".join(
+        char if char.isalnum() else " " for char in unicodedata.normalize("NFC", "".join(folded))
+        if char not in "'’‘`ʼ"
+    ).split())
+    shorter = re.sub(r"^the\s+", "", plain, flags=re.I)
+    return [term for term in dict.fromkeys((query.strip(), plain, shorter)) if term]
+
+
 def search(config, query, kind, year="", indexer=None):
     if kind not in _categories or not query or len(query) > 240:
         raise ValueError("Enter a search title of up to 240 characters.")
@@ -297,15 +317,15 @@ def search(config, query, kind, year="", indexer=None):
     indexer_ids = [indexer] if indexer is not None else config.get("prowlarr_indexer_ids") or []
     category = _categories[kind]
     # Some indexers miss exact TMDB titles with a subtitle separator or leading article.
-    simpler = " ".join(re.sub(r"[:–—]", " ", query).split())
-    simpler = re.sub(r"^the\s+", "", simpler, flags=re.I) or query
+    variants = _search_variants(query)
+    simpler = variants[-1] if variants else query
 
     terms = []
     if kind == "movie" and re.fullmatch(r"(?:18|19|20|21)\d{2}", year) and not re.search(rf"\b{year}\b", query):
         dated = f"{simpler} {year}"
         if len(dated) <= 240:
             terms.append(dated)
-    terms.extend((query, simpler))
+    terms.extend(variants)
 
     for term in dict.fromkeys(terms):
         rows = [_result(row) for row in _search_releases(base, key, term, category, indexer_ids)]
@@ -383,9 +403,7 @@ def _gather(config, terms, keep):
 
 
 def _names(titles):
-    names = [t for t in titles if isinstance(t, str) and t.strip()]
-    simple = [re.sub(r"^the\s+", "", " ".join(re.sub(r"[:–—]", " ", n).split()), flags=re.I) for n in names]
-    return list(dict.fromkeys(names + simple))
+    return list(dict.fromkeys(term for title in titles if isinstance(title, str) for term in _search_variants(title)))
 
 
 def episode_search(config, titles, season, episode, absolute=None, anime=False, packs=False):

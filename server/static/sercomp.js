@@ -54,7 +54,7 @@ window.NimbusSeries = (() => {
       <footer class="sc-foot" hidden></footer>
     </section></div>`);
     const form = wrap.querySelector(".sc-filters"), body = wrap.querySelector(".sc-body"), foot = wrap.querySelector(".sc-foot");
-    let state = null, timer = 0, closed = false, filter = loadFilter(), specials = false, labels = null, packs = [], askedFor = "";
+    let state = null, timer = 0, closed = false, starting = false, filter = loadFilter(), specials = false, searchTitle = "", labels = null, packs = [], askedFor = "";
     const close = () => { closed = true; clearTimeout(timer); wrap.remove(); sourceButton?.focus(); };
     wrap.querySelector("[data-x]").onclick = close;
     wrap.onclick = (e) => { if (e.target === wrap) close(); };
@@ -80,6 +80,8 @@ window.NimbusSeries = (() => {
         ${pill("pack", "Downloads", packs, filter.pack, PACK_TEXT)}
         <button type="button" class="prow-pill prow-more-f" data-n="${more || ""}" aria-expanded="false">More filters ${I.down}</button>
         <button type="button" class="prow-reset" ${Object.keys(filter).length ? "" : "hidden"}>Reset</button></div>
+        <div class="sc-search-title"><label class="field"><span>Search title</span><input name="searchTitle" maxlength="200" value="${esc(searchTitle)}" placeholder="${esc(t.title)}"></label>
+          <button type="button" class="small-btn ghost sc-search-title-go" hidden>Search with this title</button></div>
         <div class="sc-more" hidden>
           <div class="prow-pills">${MORE.map((k) => pill(k, LABEL[k], labels[k] || [], filter[k])).join("")}</div>
           <div class="sc-more-grid">
@@ -96,6 +98,12 @@ window.NimbusSeries = (() => {
           <label class="sc-check"><input type="checkbox" name="specials"${specials ? " checked" : ""}> Include specials (season 0)</label>
         </div>`;
       form.hidden = false;
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        if (!["searching", "sending"].includes(state?.phase)) restart();
+      };
+      form.querySelector(".sc-search-title-go").onclick = restart;
+      updateSearchTitleControl();
       const moreBtn = form.querySelector(".prow-more-f"), morePanel = form.querySelector(".sc-more");
       moreBtn.onclick = () => { morePanel.hidden = !morePanel.hidden; moreBtn.classList.toggle("on", !morePanel.hidden); moreBtn.setAttribute("aria-expanded", String(!morePanel.hidden)); };
       form.querySelector(".prow-reset").onclick = () => { filter = {}; saveFilter(filter); paintFilters(); changed(); };
@@ -107,6 +115,7 @@ window.NimbusSeries = (() => {
       });
       form.onchange = (e) => {
         const el = e.target;
+        if (el.name === "searchTitle") { searchTitle = el.value.trim(); return; }
         if (el.name === "specials") { specials = el.checked; if (state) restart(); return; }
         if (el.dataset.strict) {
           const set = new Set(filter.strict || []);
@@ -141,14 +150,25 @@ window.NimbusSeries = (() => {
     }
     const toastMsg = (m) => (typeof toast === "function" ? toast(m) : null);
 
+    function updateSearchTitleControl() {
+      const button = form.querySelector(".sc-search-title-go");
+      if (button) button.hidden = starting || !state?.job || ["searching", "sending"].includes(state.phase);
+    }
+
     async function restart() {
+      if (closed || starting || ["searching", "sending"].includes(state?.phase)) return;
+      starting = true;
+      updateSearchTitleControl();
+      searchTitle = form.elements.searchTitle?.value.trim() || "";
+      wrap.querySelector(".sc-pop")?.remove();
       body.innerHTML = `<p class="prow-status is-loading">Checking which episodes you're missing…</p>`;
       foot.hidden = true;
       try {
-        const st = await post("/api/sercomp/start", Object.assign(ref(), { filter, specials }));
+        const st = await post("/api/sercomp/start", Object.assign(ref(), { filter, specials, searchTitle }));
         if (st.complete) { body.innerHTML = `<div class="sc-empty">${ic("check", 22)}<div><b>You have every aired episode</b><p>Nothing to complete. New episodes show up in the banner when they air.</p></div></div>`; return; }
         show(st);
       } catch (e) { if (e.rust) needsRust(); else fail(e.message); }
+      finally { starting = false; updateSearchTitleControl(); }
     }
 
     function intro(info) {
@@ -174,6 +194,7 @@ window.NimbusSeries = (() => {
       if (st.filter) { filter = st.filter; saveFilter(filter); }
       if (typeof st.specials === "boolean") specials = st.specials;
       if (form.hidden && labels) paintFilters();
+      updateSearchTitleControl();
       if (st.phase === "searching") return searching(st);
       if (st.phase === "sending") return sending(st);
       plan(st);
@@ -186,10 +207,17 @@ window.NimbusSeries = (() => {
         <div class="sc-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>
         ${cancelText ? `<button type="button" class="small-btn ghost sc-cancel">${esc(cancelText)}</button>` : ""}</div>`;
     }
+    function querySummary(st) {
+      const queries = [...new Set(st.recentQueries || [])];
+      if (!queries.length) return "";
+      return `<p class="sc-note"><b>Recent Prowlarr queries</b> · ${queries.map((q) => `“${esc(q)}”`).join(" · ")}</p>`;
+    }
+
     function searching(st) {
       foot.hidden = true;
       body.innerHTML = bar(st.progress.done, st.progress.total, st.progress.label || "Searching Prowlarr", "Stop searching")
         + `<p class="sc-note">${st.plan && st.plan.counts ? plural(st.plan.counts.missing, "missing episode") + " · " : ""}${plural(st.searches || 0, "search", "searches")} so far. You can close this; the search carries on and the plan is here when you come back.</p>`;
+      body.insertAdjacentHTML("beforeend", querySummary(st));
       body.querySelector(".sc-cancel").onclick = async () => { try { await post("/api/sercomp/cancel", { job: st.job }); } catch {} };
       poll();
     }
@@ -208,7 +236,7 @@ window.NimbusSeries = (() => {
 
     function plan(st) {
       const p = st.plan, c = p.counts, done = st.phase === "done";
-      const chunks = [];
+      const chunks = [querySummary(st)];
       if (st.interrupted) chunks.push(`<p class="prow-status">${I.info}<span>Nimbus restarted while this was running. The plan below is what was found; <button type="button" class="linkish sc-resume">search the rest</button>.</span></p>`);
       if (st.error) chunks.push(`<p class="prow-status is-error">${I.info}<span>${esc(st.error)}</span></p>`);
       const summary = `${plural(p.torrents, "download")} · ${gb(p.totalSize)} · fills ${c.planned} of ${c.missing} missing episode${c.missing === 1 ? "" : "s"}`
@@ -387,6 +415,7 @@ window.NimbusSeries = (() => {
         const st = await getJ(q);
         // a plan made earlier keeps the filters it was made with
         if (st && st.job && st.filter && typeof st.filter === "object") { filter = Object.assign({}, st.filter); specials = !!st.specials; }
+        searchTitle = st?.searchTitle || "";
         paintFilters();
         if (st && st.job) show(st);
         else {

@@ -1883,6 +1883,7 @@ dependencies = [
  "fancy-regex",
  "flate2",
  "futures-core",
+ "icu_normalizer",
  "indexmap",
  "iroh",
  "num-bigint",

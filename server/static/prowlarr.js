@@ -424,6 +424,8 @@ window.NimbusProwlarr = (() => {
         const answer = await request("search", params, run.signal);
         if (run.signal.aborted) return;
         activeQuery = answer.query || term;
+        if (activeQuery !== term) searchField.title = `Prowlarr fallback: ${activeQuery}`;
+        else searchField.removeAttribute("title");
         items = answer.results;
         fb.addIndexers(items, true);
         searched = true;

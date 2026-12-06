@@ -56,6 +56,7 @@ struct Job {
     title: String,
     year: String,
     names: Vec<String>,
+    search_title: String,
     anime: bool,
     missing: Vec<Ep>,
     ep_info: BTreeMap<Ep, (String, String)>,
@@ -375,13 +376,14 @@ fn tier_and_covers(job: &Job, info: &E::Info) -> Option<(u8, Vec<Ep>, usize, Str
 }
 
 /// Add one search's releases to the job (only real releases of this show, de-duplicated).
-fn absorb(job: &mut Job, term: &str, rows: Vec<P::Rel>) {
+fn absorb(job: &mut Job, term: &str, rows: Vec<P::Rel>, ep: Option<Ep>, season: Option<i64>) -> bool {
+    let mut found = false;
     let names: Vec<&str> = job.names.iter().map(|s| s.as_str()).collect();
     let missing: HashSet<Ep> = job.missing.iter().cloned().collect();
     for r in rows {
         let title = r.v.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let ident = (title.to_lowercase(), r.v.get("indexer").map(|v| v.to_string()).unwrap_or_default());
-        if title.is_empty() || job.seen.contains(&ident) {
+        if title.is_empty() {
             continue;
         }
         let info = E::parse(&title);
@@ -397,9 +399,9 @@ fn absorb(job: &mut Job, term: &str, rows: Vec<P::Rel>) {
                 continue;
             }
         }
-        job.seen.insert(ident);
         let covers: Vec<Ep> = covers_all.into_iter().filter(|e| missing.contains(e)).collect();
-        if covers.is_empty() {
+        found |= covers.iter().any(|e| ep.is_none_or(|wanted| *e == wanted) && season.is_none_or(|wanted| e.0 == wanted));
+        if covers.is_empty() || !job.seen.insert(ident) {
             continue;
         }
         let tv = reltags::tags(&title);
@@ -411,6 +413,7 @@ fn absorb(job: &mut Job, term: &str, rows: Vec<P::Rel>) {
         job.rels.push(Rel { v: r.v, url, term: term.to_string(), tier, covers, release_eps, tags, remux, kind_label });
     }
     job.cached = None;
+    found
 }
 
 /// Torrents already in qBittorrent for this show that the searches didn't turn up (another indexer, added by hand):
@@ -713,7 +716,8 @@ fn state(app: &App, job: &mut Job) -> Value {
         "filter": job.filter, "specials": job.specials, "overrides": job.overrides,
         "skip": job.skip.iter().map(ep_json).collect::<Vec<_>>(),
         "plan": plan_v, "freeSpace": free_space(app), "qbt": {"ready": crate::vpnguard::qbt_ready(app)},
-        "send": job.send, "searches": job.queries.len(),
+        "send": job.send, "searches": job.queries.len(), "searchTitle": job.search_title,
+        "recentQueries": job.queries.iter().rev().take(5).collect::<Vec<_>>(),
     })
 }
 
@@ -729,7 +733,7 @@ fn save(app: &App, job: &Job) {
     })).collect();
     let v = json!({
         "id": job.id, "owner": job.owner, "showId": job.show_id, "tmdb": job.tmdb, "title": job.title, "year": job.year,
-        "names": job.names, "anime": job.anime, "missing": job.missing.iter().map(ep_json).collect::<Vec<_>>(),
+        "names": job.names, "searchTitle": job.search_title, "anime": job.anime, "missing": job.missing.iter().map(ep_json).collect::<Vec<_>>(),
         "epInfo": job.ep_info.iter().map(|(e, (n, a))| json!([e.0, e.1, n, a])).collect::<Vec<_>>(),
         "seasonSize": job.season_size.iter().map(|(s, n)| json!([s, n])).collect::<Vec<_>>(),
         "absolute": job.absolute.iter().map(|(a, e)| json!([a, e.0, e.1])).collect::<Vec<_>>(),
@@ -762,6 +766,7 @@ fn load(app: &App, id: &str) -> Option<JobRef> {
         title: s_of(&v, "title"),
         year: s_of(&v, "year"),
         names: v.get("names").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|n| n.as_str().map(String::from)).collect()).unwrap_or_default(),
+        search_title: s_of(&v, "searchTitle"),
         anime: truthy(v.get("anime")),
         missing: eps_of(v.get("missing"), 100000),
         ep_info: pairs("epInfo").iter().filter_map(|x| Some(((x[0].as_i64()?, x[1].as_i64()?), (x[2].as_str()?.to_string(), x[3].as_str()?.to_string())))).collect(),
@@ -855,18 +860,32 @@ fn find_for_show(app: &App, owner: &str, show_id: &str, tmdb: i64) -> Option<Job
 
 // ---------------------------------------------------------------- searching
 fn lead(job: &Job) -> String {
+    if !job.search_title.is_empty() {
+        return job.search_title.clone();
+    }
     job.names.first().cloned().unwrap_or_default()
 }
 
 /// Run a list of search terms (2 at a time), adding what they find. Stops early when cancelled.
 fn run_terms(app: &App, jr: &JobRef, terms: Vec<(String, Option<Ep>, Option<i64>)>, label: &str) {
     let cfg = read_json(&app.config);
-    let cancel = lock(jr).cancel.clone();
-    {
+    let (cancel, lead, titles) = {
         let mut g = lock(jr);
         g.progress.1 += terms.len();
         g.progress.2 = label.to_string();
-    }
+        let lead = lead(&g);
+        let mut titles = P::search_variants(&lead);
+        if g.search_title.is_empty() {
+            for alias in &g.names {
+                for candidate in P::search_variants(alias) {
+                    if titles.len() < 4 && !titles.iter().any(|title| title.eq_ignore_ascii_case(&candidate)) {
+                        titles.push(candidate);
+                    }
+                }
+            }
+        }
+        (g.cancel.clone(), lead, titles)
+    };
     let queue = Arc::new(Mutex::new(terms.into_iter().collect::<std::collections::VecDeque<_>>()));
     let errors = Arc::new(Mutex::new(Vec::<String>::new()));
     let ok_count = Arc::new(Mutex::new(0usize));
@@ -876,7 +895,7 @@ fn run_terms(app: &App, jr: &JobRef, terms: Vec<(String, Option<Ep>, Option<i64>
             let errors = errors.clone();
             let ok_count = ok_count.clone();
             let cancel = cancel.clone();
-            let cfg = &cfg;
+            let (cfg, lead, titles) = (&cfg, &lead, &titles);
             sc.spawn(move || loop {
                 if cancel.load(Ordering::SeqCst) {
                     return;
@@ -886,23 +905,44 @@ fn run_terms(app: &App, jr: &JobRef, terms: Vec<(String, Option<Ep>, Option<i64>
                     Some(x) => x,
                     None => return,
                 };
-                let res = P::series_rows(cfg, &term);
-                let mut g = lock(jr);
-                g.progress.0 += 1;
-                match res {
-                    Ok(rows) => {
-                        *ok_count.lock().unwrap_or_else(|e| e.into_inner()) += 1;
-                        g.queries.push(term.clone());
-                        if let Some(e) = ep {
-                            g.searched_eps.insert(e);
-                        }
-                        if let Some(s) = season {
-                            g.searched_seasons.insert(s);
-                        }
-                        absorb(&mut g, &term, rows);
+                let suffix = term.strip_prefix(lead.as_str()).unwrap_or("");
+                let mut answered = false;
+                for title in titles {
+                    if cancel.load(Ordering::SeqCst) {
+                        return;
                     }
-                    Err(PErr::Value(m)) | Err(PErr::Upstream(m)) => errors.lock().unwrap_or_else(|e| e.into_inner()).push(m),
+                    let query = format!("{}{}", title, suffix);
+                    if query.chars().count() > 240 {
+                        continue;
+                    }
+                    let res = P::series_rows(cfg, &query);
+                    let mut g = lock(jr);
+                    g.queries.push(query.clone());
+                    match res {
+                        Ok(rows) => {
+                            answered = true;
+                            if absorb(&mut g, &query, rows, ep, season) {
+                                break;
+                            }
+                        }
+                        Err(PErr::Value(m)) | Err(PErr::Upstream(m)) => {
+                            errors.lock().unwrap_or_else(|e| e.into_inner()).push(m);
+                            // A service error (including rate limiting) isn't evidence that the spelling is wrong.
+                            break;
+                        }
+                    }
                 }
+                let mut g = lock(jr);
+                if answered {
+                    *ok_count.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+                    if let Some(e) = ep {
+                        g.searched_eps.insert(e);
+                    }
+                    if let Some(s) = season {
+                        g.searched_seasons.insert(s);
+                    }
+                }
+                g.progress.0 += 1;
                 g.updated = now();
             });
         }
@@ -933,7 +973,7 @@ fn episode_terms(job: &Job) -> Vec<(String, Option<Ep>, Option<i64>)> {
         out.push((format!("{} S{:02}E{:02}", lead, e.0, e.1), Some(*e), None));
         if job.anime {
             if let Some((abs, _)) = job.absolute.iter().find(|(_, v)| *v == e) {
-                out.push((format!("{} {:02}", lead, abs), None, None));
+                out.push((format!("{} {:02}", lead, abs), Some(*e), None));
             }
         }
     }
@@ -1171,6 +1211,10 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
                 return Some(Resp::error(400, "Connect Prowlarr in Settings first."));
             }
             let specials = truthy(b.get("specials"));
+            let search_title = b.get("searchTitle").and_then(Value::as_str).unwrap_or("").trim();
+            if search_title.chars().count() > 200 || search_title.chars().any(char::is_control) {
+                return Some(Resp::error(400, "Enter a search title of up to 200 characters."));
+            }
             let owner = owner_key(c);
             // a search already running for this show: show that instead of starting another
             if let Some(j) = find_for_show(app, &owner, &tid, tmdb.parse().unwrap_or(0)) {
@@ -1179,13 +1223,16 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
                     return Some(reply(c, &j));
                 }
             }
-            let (show_id, facts) = match show_facts(app, &tid, &tmdb, specials) {
+            let (show_id, mut facts) = match show_facts(app, &tid, &tmdb, specials) {
                 Ok(x) => x,
                 Err(PErr::Value(m)) => return Some(Resp::error(400, &m)),
                 Err(PErr::Upstream(m)) => return Some(Resp::error(502, &m)),
             };
             if facts.missing.is_empty() {
                 return Some(Resp::json(&json!({"job": null, "complete": true, "show": {"id": show_id, "title": facts.title}}), 200));
+            }
+            if !search_title.is_empty() && !facts.names.iter().any(|name| name.eq_ignore_ascii_case(search_title)) {
+                facts.names.push(search_title.to_string());
             }
             let job = Job {
                 id: crate::util::token_urlsafe(12).replace(['-', '_'], "x"),
@@ -1195,6 +1242,7 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
                 title: facts.title,
                 year: facts.year,
                 names: facts.names,
+                search_title: search_title.to_string(),
                 anime: facts.anime,
                 missing: facts.missing,
                 ep_info: facts.ep_info,

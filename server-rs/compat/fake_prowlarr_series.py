@@ -35,6 +35,12 @@ B = [
   + [R("Fool.Night.S02E%02d.1080p.WEB-DL.H264-FHD" % e, size=2_000_000_000, seeds=40) for e in range(1, 6)]
 STATE = {"name": sys.argv[2] if len(sys.argv) > 2 else "a"}
 def results(query):
+    if STATE["name"] == "titles":
+        if query == "Queens Gambit":
+            return [R("The.Queens.Gambit.S01.1080p.WEB-DL", size=4_000_000_000)]
+        if query.startswith("Fool Nights Story "):
+            return [R("Fool.Nights.Story.S02.1080p.WEB-DL", size=4_000_000_000)]
+        return []
     if STATE["name"] != "b":
         return [dict(r) for r in ALL]
     m = _re.search(r"S(\d\d)E(\d\d)", query)

@@ -563,12 +563,12 @@ fn category(kind: &str) -> Option<i64> {
     }
 }
 
-/// re.sub(r"^the\s+", "", " ".join(re.sub(r"[:–—]", " ", s).split()), flags=re.I)
-fn simplify(s: &str) -> String {
-    let t: String = s.chars().map(|c| if c == ':' || c == '–' || c == '—' { ' ' } else { c }).collect();
-    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
-    static R: OnceLock<Regex> = OnceLock::new();
-    re(&R, r"(?i)^the\s+").replace(&t, "").into_owned()
+pub fn search_variants(s: &str) -> Vec<String> {
+    let plain = E::search_spelling(s);
+    static ARTICLE: OnceLock<Regex> = OnceLock::new();
+    let shorter = re(&ARTICLE, r"(?i)^the\s+").replace(&plain, "").into_owned();
+    dedupe(vec![s.trim().to_string(), plain, shorter]).into_iter()
+        .filter(|term| !term.is_empty()).collect()
 }
 
 fn dedupe(terms: Vec<String>) -> Vec<String> {
@@ -587,10 +587,8 @@ pub fn search(config: &Value, query: &str, kind: &str, year: &str, indexer: Opti
         None => config_indexers(config),
     };
     // Some indexers miss exact TMDB titles with a subtitle separator or leading article.
-    let mut simpler = simplify(query);
-    if simpler.is_empty() {
-        simpler = query.to_string();
-    }
+    let variants = search_variants(query);
+    let simpler = variants.last().cloned().unwrap_or_else(|| query.to_string());
     let mut terms = Vec::new();
     static Y: OnceLock<Regex> = OnceLock::new();
     if kind == "movie" && re(&Y, r"^(?:18|19|20|21)\d{2}$").is_match(year) {
@@ -600,8 +598,7 @@ pub fn search(config: &Value, query: &str, kind: &str, year: &str, indexer: Opti
             terms.push(dated);
         }
     }
-    terms.push(query.to_string());
-    terms.push(simpler.clone());
+    terms.extend(variants);
     for term in dedupe(terms) {
         let rows: Vec<Row> = search_releases(&base, &key, &term, Some(cat), &indexer_ids)?.iter().filter_map(result).collect();
         if !rows.is_empty() {
@@ -715,9 +712,7 @@ fn gather(config: &Value, terms: Vec<String>, keep: &dyn Fn(&Map<String, Value>,
 }
 
 fn names_of(titles: &[String]) -> Vec<String> {
-    let names: Vec<String> = titles.iter().filter(|t| !t.trim().is_empty()).cloned().collect();
-    let simple: Vec<String> = names.iter().map(|n| simplify(n)).collect();
-    dedupe(names.into_iter().chain(simple).collect())
+    dedupe(titles.iter().flat_map(|title| search_variants(title)).collect())
 }
 
 fn too_small(row: &Map<String, Value>, floor: i64) -> bool {
@@ -964,9 +959,9 @@ fn search_names(t: &Value, show: Option<&Value>) -> Vec<String> {
             names.push(s.to_string());
         }
     }
-    // romaji/latin original names help anime searches
+    // Original titles can be indexed in their native script.
     if let Some(orig) = show.and_then(|s| s.get("original_name")).and_then(|v| v.as_str()) {
-        if !orig.is_empty() && orig.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+        if !orig.is_empty() {
             names.push(orig.to_string());
         }
     }
@@ -1177,7 +1172,7 @@ pub fn series_rows(config: &Value, term: &str) -> Result<Vec<Rel>, PErr> {
 pub fn series_base(app: &App, tid: &str, tmdb: &str) -> Result<(Value, Option<Value>, Vec<(i64, i64)>, Vec<String>), PErr> {
     // (episodes already in qBittorrent stay in the show's missing list: sercomp shows them as "busy" releases)
     let (t, show, local) = show_context(app, tid, tmdb)?;
-    let names = names_of(&search_names(&t, show.as_ref()));
+    let names = search_names(&t, show.as_ref());
     Ok((t, show, local, names))
 }
 
@@ -1290,8 +1285,9 @@ mod tests {
 
     #[test]
     fn terms() {
-        assert_eq!(simplify("The Lord of the Rings: The Two Towers"), "Lord of the Rings The Two Towers");
-        assert_eq!(simplify("Thelma"), "Thelma");
+        assert_eq!(search_variants("The Queen’s Gambit"), ["The Queen’s Gambit", "The Queens Gambit", "Queens Gambit"]);
+        assert_eq!(search_variants("Pokémon: 日本"), ["Pokémon: 日本", "Pokemon 日本"]);
+        assert_eq!(search_variants("Thelma"), ["Thelma"]);
         assert_eq!(names_of(&["The Bear".to_string(), "".to_string(), "The Bear".to_string()]), vec!["The Bear".to_string(), "Bear".to_string()]);
         assert_eq!(quote_plus("a b&c/é"), "a+b%26c%2F%C3%A9");
         assert_eq!(search(&json!({}), "x", "book", "", None), Err(PErr::Value("Enter a search title of up to 240 characters.".into())));

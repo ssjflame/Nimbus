@@ -30,6 +30,7 @@ sha2 = "0.10"
 indexmap = "2"
 rand = "0.8"
 regex = "1"
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 fancy-regex = "0.13"
 sha1 = "0.10"
 ureq = { version = "2", default-features = false, features = ["tls"] }

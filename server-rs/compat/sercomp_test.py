@@ -6,7 +6,7 @@ import json, os, time, http.client, shutil, sys, subprocess, urllib.parse, urlli
 import harness as H
 if not H.BIN:
     print("sercomp is Rust-only: set NIMBUS_SERVER_BIN"); sys.exit(2)
-PORT, TMDB, PROW, QBT, PROWB = 8591, 9591, 9592, 9593, 9594
+PORT, TMDB, PROW, QBT, PROWB, PROWC = 8591, 9591, 9592, 9593, 9594, 9595
 F = "/tmp/nimbus_sercomp_%d" % os.getpid(); os.makedirs(F, exist_ok=True)
 R = []
 def rec(n, ok, info=""): R.append(bool(ok)); print(("PASS " if ok else "FAIL ") + n, "" if ok else info, flush=True)
@@ -42,6 +42,8 @@ for name, port in (("fake_tmdb_show.py", TMDB), ("fake_prowlarr_series.py", PROW
 # scenario b on its own port: the server caches searches per Prowlarr URL, so a fresh URL means fresh searches
 H.PROCS.append(subprocess.Popen([sys.executable, str(H.Q / "fake_prowlarr_series.py"), str(PROWB), "b"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
 H.wait_url("http://127.0.0.1:%d/log" % PROWB)
+H.PROCS.append(subprocess.Popen([sys.executable, str(H.Q / "fake_prowlarr_series.py"), str(PROWC), "titles"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+H.wait_url("http://127.0.0.1:%d/log" % PROWC)
 H.wait_url("http://127.0.0.1:%d/3/tv/900" % TMDB); H.wait_url("http://127.0.0.1:%d/log" % PROW); H.wait_url("http://127.0.0.1:%d/added" % QBT)
 FAKEBIN = H.Q / "fakebin"
 for f in FAKEBIN.iterdir(): f.chmod(f.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -148,6 +150,17 @@ try:
     s, x = req("GET", "/api/sercomp/job?job=" + job3); rec("forgotten job is gone", s == 200 and x.get("job") is None, x)
     s, x = req("POST", "/api/sercomp/plan", {"job": "nope"}); rec("unknown job -> 404", s == 404, s)
     req("POST", "/api/vpn/settings", {"mode": "off"})
+    print("=== search title spelling and alias override")
+    req("POST", "/api/prowlarr/config", {"url": "http://127.0.0.1:%d" % PROWC, "key": "testkey"})
+    manual = urllib.parse.urlencode({"q": "The Queen’s Gambit", "kind": "show"})
+    s, found = req("GET", "/api/prowlarr/search?" + manual)
+    rec("manual search reports the spelling that found the release", s == 200 and found["query"] == "Queens Gambit" and len(found["results"]) == 1, found)
+    s, started = req("POST", "/api/sercomp/start", {"id": ID, "searchTitle": "Fóol Night’s Story"})
+    st = wait(started["job"])
+    tried = get(PROWC, "/log")
+    rec("planner tries the override, then its normalized spelling", any(q.startswith("Fóol Night’s Story ") for q in tried) and any(q.startswith("Fool Nights Story ") for q in tried), tried)
+    rec("override is saved and can match an alternate title for the same episodes",
+        st["searchTitle"] == "Fóol Night’s Story" and "Fool.Nights.Story.S02.1080p.WEB-DL" in titles(st) and st["recentQueries"], st)
     saved = os.listdir(APP / "data" / "sercomp")
     rec("plans saved on disk without download links", saved and not any("magnet:" in open(APP / "data" / "sercomp" / n).read() or "/download" in open(APP / "data" / "sercomp" / n).read() for n in saved), saved)
 finally:

@@ -138,6 +138,7 @@ class SeriesUi(val title: Title) {
     var packs by mutableStateOf<List<String>>(emptyList())
     var filter by mutableStateOf(SeriesFilter())
     var specials by mutableStateOf(false)
+    var searchTitle by mutableStateOf("")
     var state by mutableStateOf<JsonObject?>(null)
     var loading by mutableStateOf(true)
     var needsRust by mutableStateOf(false)
@@ -164,8 +165,8 @@ private suspend fun <T> rust(block: suspend () -> T): T = try { block() } catch 
 suspend fun NimbusApi.seriesOptions(): JsonObject = rust { get("/api/sercomp/options") }
 suspend fun NimbusApi.seriesJob(t: Title): JsonObject = rust { get("/api/sercomp/job?${showRef(t)}") }
 suspend fun NimbusApi.seriesJobById(id: String): JsonObject = rust { get("/api/sercomp/job?job=$id") }
-suspend fun NimbusApi.seriesStart(t: Title, f: SeriesFilter, specials: Boolean): JsonObject = rust {
-    post("/api/sercomp/start", buildJsonObject { put("id", t.id); t.tmdbId?.let { put("tmdb", it) }; put("filter", f.json()); put("specials", specials) })
+suspend fun NimbusApi.seriesStart(t: Title, f: SeriesFilter, specials: Boolean, searchTitle: String = ""): JsonObject = rust {
+    post("/api/sercomp/start", buildJsonObject { put("id", t.id); t.tmdbId?.let { put("tmdb", it) }; put("filter", f.json()); put("specials", specials); put("searchTitle", searchTitle) })
 }
 suspend fun NimbusApi.seriesPlan(job: String, body: JsonObject.() -> JsonObject): JsonObject = rust { post("/api/sercomp/plan", buildJsonObject { put("job", job) }.body()) }
 suspend fun NimbusApi.seriesAction(path: String, job: String, anyway: Boolean = false): JsonObject = rust {
@@ -207,6 +208,7 @@ fun SeriesCompleteScreen(t: Title, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as NimbusApp
     val scope = rememberCoroutineScope()
+    var editSearchTitle by remember(t.id) { mutableStateOf(false) }
     val filtersKey = "sercomp.filters." + (app.session.current.profileId ?: "_")
     val ui = remember(t.id) { SeriesUi(t).also { u -> u.filter = try { SeriesFilter.from(Json.parseToJsonElement(app.session.current.pref(filtersKey, "{}")).obj()) } catch (_: Exception) { SeriesFilter() } } }
     // remembered per profile, so the next series starts with the same choices
@@ -222,7 +224,7 @@ fun SeriesCompleteScreen(t: Title, onDismiss: () -> Unit) {
         ui.loading = true; ui.error = null
         scope.launch {
             try {
-                val st = api.seriesStart(t, ui.filter, ui.specials)
+                val st = api.seriesStart(t, ui.filter, ui.specials, ui.searchTitle)
                 if (st["complete"].bool()) ui.complete = true else ui.state = st
             } catch (e: NeedsRust) { ui.needsRust = true } catch (e: Exception) { ui.error = failText(e) }
             ui.loading = false
@@ -244,7 +246,12 @@ fun SeriesCompleteScreen(t: Title, onDismiss: () -> Unit) {
             ui.labels = o["labels"].obj()?.mapValues { (_, v) -> v.arr().mapNotNull { it.str() } } ?: emptyMap()
             ui.packs = o["packs"].arr().mapNotNull { it.str() }
             val st = api.seriesJob(t)
-            if (st.s("job") != null) { ui.state = st; ui.filter = SeriesFilter.from(st["filter"].obj()); ui.specials = st["specials"].bool() }
+            if (st.s("job") != null) {
+                ui.state = st
+                ui.filter = SeriesFilter.from(st["filter"].obj())
+                ui.specials = st["specials"].bool()
+                ui.searchTitle = st.s("searchTitle").orEmpty()
+            }
         } catch (e: NeedsRust) { ui.needsRust = true } catch (e: Exception) { ui.error = failText(e) }
         ui.loading = false
     }
@@ -269,7 +276,15 @@ fun SeriesCompleteScreen(t: Title, onDismiss: () -> Unit) {
                     }
                 }
                 fun setFilter(f: SeriesFilter) { ui.filter = f; if (ui.state != null) replan { plus("filter", f.json()).plus("overrides", JsonArray(emptyList())) } }
-                if (!ui.needsRust && ui.labels.isNotEmpty()) Filters(ui, ::setFilter)
+                if (!ui.needsRust && ui.labels.isNotEmpty()) {
+                    Filters(ui, ::setFilter)
+                    TextButton(
+                        onClick = { editSearchTitle = true },
+                        enabled = !ui.loading && ui.phase != "searching" && ui.phase != "sending",
+                    ) {
+                        Text("Search title · " + ui.searchTitle.ifBlank { t.title }, color = Nimbus.Sky, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
                 Box(Modifier.weight(1f)) {
                     when {
                         ui.needsRust -> Message("This needs the Rust core", "Completing a whole series runs on Nimbus's Rust server. Switch it on in Settings → This server → Server core on the computer running Nimbus.")
@@ -293,6 +308,20 @@ fun SeriesCompleteScreen(t: Title, onDismiss: () -> Unit) {
                 ui.state?.let { st ->
                     if (!ui.loading && (ui.phase == "ready" || ui.phase == "done")) Footer(ui, st, onSend = { ui.confirm = true }, onAgain = { start() }, onDone = onDismiss)
                 }
+            }
+            if (editSearchTitle) {
+                var draft by remember { mutableStateOf(ui.searchTitle) }
+                AlertDialog(
+                    onDismissRequest = { editSearchTitle = false },
+                    containerColor = Nimbus.SurfaceHigh,
+                    title = { Text("Search title") },
+                    text = {
+                        OutlinedTextField(value = draft, onValueChange = { if (it.length <= 200) draft = it },
+                            singleLine = true, placeholder = { Text(t.title) }, label = { Text("Title to search") })
+                    },
+                    confirmButton = { TextButton(onClick = { ui.searchTitle = draft.trim(); editSearchTitle = false; start() }) { Text("Search") } },
+                    dismissButton = { TextButton(onClick = { editSearchTitle = false }) { Text("Cancel") } },
+                )
             }
             if (ui.more) MoreFilters(ui) { f, sp ->
                 ui.more = false
@@ -441,6 +470,7 @@ private fun Progress(ui: SeriesUi, stop: String, onStop: () -> Unit) {
     val send = st["send"].obj()
     val sending = ui.phase == "sending"
     val done = if (sending) (send?.get("at").int() ?: send?.get("sent").int() ?: 0) else (p?.get("done").int() ?: 0)
+    val query = st["recentQueries"].arr().firstOrNull().str()
     val total = if (sending) (send?.get("total").int() ?: 0) else (p?.get("total").int() ?: 0)
     Column(Modifier.fillMaxWidth().padding(20.dp).clip(RoundedCornerShape(14.dp)).background(Nimbus.Surface).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row {
@@ -449,6 +479,7 @@ private fun Progress(ui: SeriesUi, stop: String, onStop: () -> Unit) {
         }
         LinearProgressIndicator(progress = { if (total > 0) done.toFloat() / total else 0f }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)), color = Nimbus.Sky, trackColor = Nimbus.Line)
         if (!sending) Text("You can close this; the search carries on and the plan is here when you come back.", color = Nimbus.Faint, fontSize = 13.sp, lineHeight = 18.sp)
+        if (!sending && query != null) Text("Latest Prowlarr query · $query", color = Nimbus.Faint, fontSize = 13.sp)
         SoftButton(stop, strong = true, onClick = onStop)
     }
 }
@@ -476,6 +507,10 @@ internal fun PlanView(
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (st["interrupted"].bool()) item(key = "int") {
             Text("Nimbus restarted while this was running. Tap to search the rest.", Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Nimbus.Surface).clickable(onClick = onSearchMore).padding(14.dp), color = Nimbus.Sky, fontSize = 13.sp)
+        }
+        val queries = st["recentQueries"].arr().mapNotNull { it.str() }.distinct()
+        if (queries.isNotEmpty()) item(key = "queries") {
+            Text("Recent Prowlarr queries · " + queries.joinToString(" · "), color = Nimbus.Faint, fontSize = 12.sp)
         }
         st.s("error")?.let { e -> item(key = "err") { Text(e, color = Nimbus.Red, fontSize = 13.sp) } }
         item(key = "sum") {
