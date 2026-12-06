@@ -226,7 +226,8 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
             }
             ApprovalHost()
             SaveTo.title?.let { t -> SaveToListDialog(t, data) { SaveTo.title = null } }      // "Save to…" (list picker)
-            if (health == ConnHealth.Status.Down && tab != Tab.Downloads) OfflineBanner(session.serverName, Modifier.align(androidx.compose.ui.Alignment.TopCenter), retry)
+            val secureHint by app.secureDownHint.collectAsState()
+            if (health == ConnHealth.Status.Down && tab != Tab.Downloads) OfflineBanner(session.serverName, Modifier.align(androidx.compose.ui.Alignment.TopCenter), secureHint, retry)
         }
     }
 
@@ -319,7 +320,7 @@ fun KidsBubble(modifier: Modifier = Modifier) {
 
 /** Shown over a page when the server didn't answer: says so plainly and offers another go. Downloads keep working. */
 @Composable
-fun OfflineBanner(server: String?, modifier: Modifier = Modifier, onRetry: () -> Unit) {
+fun OfflineBanner(server: String?, modifier: Modifier = Modifier, hint: String? = null, onRetry: () -> Unit) {
     Row(
         modifier.statusBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
             .background(Nimbus.SurfaceHigh).border(1.dp, Nimbus.Line, androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
@@ -327,7 +328,7 @@ fun OfflineBanner(server: String?, modifier: Modifier = Modifier, onRetry: () ->
     ) {
         Column(Modifier.weight(1f, fill = false)) {
             Text("Can't reach ${server?.takeIf { it.isNotBlank() } ?: "the server"}", color = Nimbus.Text, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Text("Your downloads still play.", color = Nimbus.Dim, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(hint ?: "Your downloads still play.", color = Nimbus.Dim, fontSize = 12.sp, maxLines = if (hint != null) 2 else 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(10.dp))
         Text("Try again", color = Nimbus.Sky, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,

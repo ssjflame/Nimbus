@@ -199,6 +199,9 @@ class NimbusApp : Application(), ImageLoaderFactory {
         return api
     }
 
+    /** Set when the server answers only over plain http but we've pinned its https: says why we won't connect. */
+    val secureDownHint = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
     private val reconnectLock = Mutex()
     private var lastReconnect = 0L
 
@@ -223,6 +226,7 @@ class NimbusApp : Application(), ImageLoaderFactory {
             for ((i, u) in real.withIndex()) {
                 if (!probes[i].await()) continue
                 probes.forEach { it.cancel() }
+                secureDownHint.value = null
                 val pinned = u.startsWith("https://") && s.fingerprint != null
                 if (u != base || (pinned && !s.secure)) session.update { it.copy(baseUrl = u, secure = it.secure || pinned) }
                 if (Failover.isTunnel(base) || warm != null) stopTunnelLater()
@@ -230,12 +234,24 @@ class NimbusApp : Application(), ImageLoaderFactory {
                 return@run true
             }
             // nothing direct answered (mobile data, someone else's Wi-Fi…): the zero-setup tunnel, if the server has one
-            val id = s.p2pId ?: return@run false
-            val tunnel = (warm?.await() ?: openTunnel(id, s.p2pRelay, s.serverId)) ?: return@run false
+            val id = s.p2pId ?: return@run noSecureRoute(s)
+            val tunnel = (warm?.await() ?: openTunnel(id, s.p2pRelay, s.serverId)) ?: return@run noSecureRoute(s)
+            secureDownHint.value = null
             if (tunnel != session.current.baseUrl) session.update { it.copy(baseUrl = tunnel) }
             refreshServerInfo()
             true
         }
+    }
+
+    /** Nothing encrypted answered. If our server still answers over plain http on the home network, say why we
+     *  won't use it (its secure connection isn't running) instead of a bare "can't reach". Always returns false. */
+    private suspend fun noSecureRoute(s: app.nimbus.android.data.Session): Boolean {
+        if (s.secure) {
+            val plain = s.urls.filter { it.startsWith("http://") && !Failover.privateHttp(it) && !(s.p2pId != null && Failover.isTunnel(it)) }
+            val up = plain.any { answers(it, null, s.serverId, 3000) }
+            secureDownHint.value = if (up) "Its secure connection isn't running — update or restart Nimbus on that computer." else null
+        }
+        return false
     }
 
     /** True when the Nimbus at `u` answers and is our server. */
@@ -274,7 +290,10 @@ class NimbusApp : Application(), ImageLoaderFactory {
                 it.copy(
                     urls = Failover.keep(listOfNotNull(it.baseUrl) + info.urls + it.urls, info.p2pId ?: it.p2pId),
                     p2pId = info.p2pId ?: it.p2pId, p2pRelay = if (info.p2pId != null) info.p2pRelay else it.p2pRelay,
-                    fingerprint = it.fingerprint ?: info.fingerprint,      // never replaces a certificate we already pinned
+                    // never replaces a certificate we already pinned — except over the tunnel, where iroh has already
+                    // proved this is our server (its id is the tunnel's key), so a server that made a new certificate
+                    // can't lock its own apps out of the home network
+                    fingerprint = if (it.p2pId != null && Failover.isTunnel(it.baseUrl) && info.fingerprint != null) info.fingerprint else it.fingerprint ?: info.fingerprint,
                     serverName = info.name.ifBlank { it.serverName ?: "" },
                 )
             }

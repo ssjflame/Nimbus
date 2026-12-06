@@ -1024,6 +1024,14 @@ fn main() {
     // allocator settings must be in place before tokio starts its threads (memtune.rs)
     memtune::init();
     quietio::init(); // a log file on a full disk must not stop the server (prints would panic)
+    // a panic anywhere is written to stderr (the app's log) with where it happened, so a crash can be found later
+    std::panic::set_hook(Box::new(|info| {
+        let loc = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
+        let msg = info.payload().downcast_ref::<&str>().map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned()).unwrap_or_default();
+        let thread = std::thread::current().name().unwrap_or("?").to_string();
+        eprintln!("[panic] thread '{}' at {}: {}", thread, loc, msg);
+    }));
     tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime").block_on(async_main());
 }
 

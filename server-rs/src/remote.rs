@@ -272,7 +272,10 @@ pub fn settings() -> Settings {
     let mode = r.get("mode").and_then(|v| v.as_str()).filter(|m| MODES.contains(m)).unwrap_or("off").to_string();
     // HTTPS is on unless switched off: on the home network too, so sign-in tokens and pairing codes never cross
     // Wi-Fi in the clear (apps pin the certificate's fingerprint; browsers keep using http)
-    let tls = if mode == "portforward" { true } else { !matches!(r.get("tls"), Some(Value::Bool(false))) };
+    // Versions before HTTPS-by-default wrote "tls": false whenever any remote setting was saved, so a bare false
+    // is not a choice: only a false the person set on purpose since then (marked "tlsChosen") keeps HTTPS off.
+    let chosen = matches!(r.get("tlsChosen"), Some(Value::Bool(true)));
+    let tls = if mode == "portforward" { true } else { !(chosen && matches!(r.get("tls"), Some(Value::Bool(false)))) };
     Settings {
         lan: truthy(r.get("lan")),
         public_host: clean_host(&py_str(r.get("publicHost"))),
@@ -297,7 +300,8 @@ pub fn set_settings(body: &Value) -> Result<Value, String> {
     if b.contains_key("lan") {
         cur.lan = truthy(b.get("lan"));
     }
-    if b.contains_key("tls") {
+    let tls_chosen = b.contains_key("tls");
+    if tls_chosen {
         cur.tls = truthy(b.get("tls"));
     }
     if b.contains_key("autoMap") {
@@ -336,6 +340,9 @@ pub fn set_settings(body: &Value) -> Result<Value, String> {
     c["remote"]["publicHost"] = json!(cur.public_host);
     c["remote"]["port"] = json!(cur.port);
     c["remote"]["tls"] = json!(cur.tls);
+    if tls_chosen {
+        c["remote"]["tlsChosen"] = json!(true);
+    }
     c["remote"]["ipLookupUrl"] = json!(cur.ip_lookup);
     c["remote"]["autoMap"] = json!(cur.auto_map);
     write_json(&ctx.config, &c).map_err(|e| e.to_string())?;
@@ -946,7 +953,17 @@ fn open_listener(ctx: &Ctx, key: &Key) -> Result<tokio::task::JoinHandle<()>, St
     let acceptor = if *tls {
         ensure_cert(false)?;
         let (c, k) = cert_files();
-        Some(tokio_rustls::TlsAcceptor::from(Arc::new(server_config(&c, &k)?)))
+        let cfg = match server_config(&c, &k) {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                // a certificate another program made (or an old one) that rustls can't load: make a fresh one rather
+                // than leave the home network without HTTPS. Paired apps re-learn the fingerprint from the server.
+                eprintln!("[remote] HTTPS certificate couldn't be loaded ({}); making a new one", e);
+                ensure_cert(true)?;
+                server_config(&c, &k)?
+            }
+        };
+        Some(tokio_rustls::TlsAcceptor::from(Arc::new(cfg)))
     } else {
         None
     };
@@ -1024,6 +1041,7 @@ fn apply_locked(ctx: &Ctx) {
     for key in want.iter().filter(|k| !have.contains(*k)) {
         match open_listener(ctx, key) {
             Ok(h) => {
+                eprintln!("[remote] listening on {}:{}{}", key.0, key.1, if key.2 { " (https)" } else { "" });
                 let mut s = st();
                 s.errors.remove(key);
                 s.listeners.insert(key.clone(), h);
@@ -1035,6 +1053,7 @@ fn apply_locked(ctx: &Ctx) {
                     TLS_SHIFT.store(shift + 1, std::sync::atomic::Ordering::Relaxed);
                     return apply_locked(ctx); // try the next port right away
                 }
+                eprintln!("[remote] couldn't listen on {}:{}{}: {}", key.0, key.1, if key.2 { " (https)" } else { "" }, e);
                 st().errors.insert(key.clone(), e);
             }
         }

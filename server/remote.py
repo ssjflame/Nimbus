@@ -123,7 +123,8 @@ def settings():
             "port": _port_ok(r.get("port"), DEFAULT_TLS_PORT),
             # HTTPS is on unless switched off: on the home network too, so sign-in tokens and pairing codes
             # never cross Wi-Fi in the clear (apps pin the certificate's fingerprint; browsers keep using http)
-            "tls": True if mode == "portforward" else r.get("tls") is not False,
+            # older versions saved "tls": false with any remote setting; only a false chosen since then counts
+            "tls": True if mode == "portforward" else not (r.get("tlsChosen") is True and r.get("tls") is False),
             "ipLookupUrl": str(r.get("ipLookupUrl") or ""),
             "autoMap": r.get("autoMap") is not False}   # ask the router to forward the port by itself (UPnP / NAT-PMP)
 
@@ -140,6 +141,7 @@ def set_settings(body):
         cur["lan"] = bool(body["lan"])
     if "tls" in body:
         cur["tls"] = bool(body["tls"])
+        cur["tlsChosen"] = True
     if "autoMap" in body:
         cur["autoMap"] = bool(body["autoMap"])
     if "port" in body:

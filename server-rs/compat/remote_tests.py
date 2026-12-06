@@ -195,6 +195,24 @@ try:
         time.sleep(0.2)
     st, j = req("GET", "/api/remote/status")
     check("after restart: HTTPS listener comes back with the same certificate", port_open(TPORT) and j["fingerprint"] == hashlib.sha256(der2).hexdigest(), j)
+    # a config written by an older version: "tls": false saved with any remote setting, never chosen on purpose
+    H.stop_all()
+    for _ in range(50):
+        if not port_open(PORT) and not port_open(TPORT): break
+        time.sleep(0.2)
+    cfgj = json.loads((app / "config.json").read_text())
+    cfgj["remote"] = {"mode": "off", "lan": True, "tls": False, "port": TPORT, "publicHost": "", "autoMap": True}
+    (app / "config.json").write_text(json.dumps(cfgj))
+    H.start_server(app, env, PORT, library=lib)
+    for _ in range(100):
+        if port_open(TPORT): break
+        time.sleep(0.2)
+    st, j = req("GET", "/api/remote/status")
+    check("legacy tls:false (not chosen): home-network HTTPS still comes up", st == 200 and j["tls"] is True and port_open(TPORT) and any(l["tls"] for l in j["listeners"]), j)
+    if lip:
+        st, a = req("GET", "/api/auth/state")
+        us = (a.get("server") or {}).get("urls", [])
+        check("legacy config: apps are told the https address", any(u["tls"] for u in us), us)
     logtxt = (app / "qa_server.log").read_text(errors="replace")
     check("no tracebacks / panics in the server log", "Traceback" not in logtxt and "panicked" not in logtxt, logtxt[-800:])
 finally:
