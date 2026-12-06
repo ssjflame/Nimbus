@@ -35,6 +35,8 @@ def build():
     for s in (1, 2):
         for e in (1, 2):
             w(LIB/f"shows/Gamma/Season {s}/Gamma S0{s}E0{e}.mkv", 1000 * s + e)
+    w(LIB/"shows/Overlap/Season 1/Overlap S01E01.mkv", 2000, b"a")
+    w(DRIVE/"shows/Overlap/Season 1/Overlap S01E02.mkv", 2100, b"b")
     w(EXTRA/"Delta.2015.1080p.mkv", 6000)
     cfg = {"library_folders": [{"id": "extra", "name": "Extra", "path": str(EXTRA), "kind": "auto"},
                                {"id": "gdrive", "name": "Google Drive", "path": str(DRIVE), "kind": "auto", "remote": True}],
@@ -81,7 +83,7 @@ def wait_job(jid, states=("done", "failed", "cancelled"), t=40):
 
 build()
 env = dict(os.environ, PORT=str(PORT), NIMBUS_LIBRARY=str(LIB), NIMBUS_DATA_DIR=str(DATA), NIMBUS_CONFIG=str(T/"config.json"),
-           TMDB_BASE="http://127.0.0.1:9/3", TMDB_IMG="http://127.0.0.1:9/", FAKE_RCLONE_HOME=str(RCH), NIMBUS_P2P="0",
+           TMDB_BASE="http://127.0.0.1:9/3", TMDB_IMG="http://127.0.0.1:9/", FAKE_RCLONE_HOME=str(RCH), NIMBUS_P2P="0", NIMBUS_TRASH_DIR=str(T/"Trash"),
            PATH=str(HERE/"fakerclone") + os.pathsep + os.environ.get("PATH", ""), HOME=str(T))
 env.pop("NIMBUS_FFMPEG_DIR", None)
 if BIN:
@@ -203,6 +205,17 @@ try:
     L2 = lib()
     check("still in the library, now from the cloud folder", "Beta" in L2 and (L2["Beta"].get("videoPath") or vid) != vid, L2.get("Beta"))
 
+    print("== move a merged show partly on its cloud destination")
+    overlap = lib()["Overlap"]
+    c, r = jobs(action="add", items=[{"id": overlap["id"]}], dest="rc:gdrive", op="move", keepInLibrary=False)
+    j = wait_job(r["jobs"][0])
+    cloud_season = DRIVE/"shows/Overlap/Season 1"
+    check("move includes episodes from both folders", c == 200 and j["state"] == "done" and j["files"] == 2, j)
+    check("already-uploaded episode stays at its original Drive path", (cloud_season/"Overlap S01E02.mkv").read_bytes() == b"b" * 2100)
+    check("the remaining episode was copied and its source is recoverable", (cloud_season/"Overlap S01E01.mkv").read_bytes() == b"a" * 2000
+          and (T/"Trash/Overlap S01E01.mkv").is_file()
+          and not (LIB/"shows/Overlap/Season 1/Overlap S01E01.mkv").exists())
+
     print("== cancel and pause a slow upload")
     c, r = req("POST", "/api/storage/settings", {"bwlimit": "lots"})
     check("bad speed limit refused", c == 400, r)
@@ -229,6 +242,27 @@ try:
     check("cancelled, originals untouched", j and j["state"] == "cancelled" and (LIB/"movies/Zeta (2014)/Zeta (2014).mkv").is_file()
           and "untouched" in (j.get("note") or ""), j)
     check("no half upload left", not (DRIVE/"movies/Zeta (2014)/Zeta (2014).mkv").exists())
+
+    print("== quit during a multi-file move and reopen")
+    gamma = lib()["Gamma"]
+    c, r = jobs(action="add", items=[{"id": gamma["id"], "season": 2}], dest="rc:gdrive", op="move")
+    interrupted = r["jobs"][0]
+    original_season = LIB/"shows/Gamma/Season 2"
+    end = time.time() + 25
+    while time.time() < end:
+        running = req("GET", "/api/storage")[1]["jobs"]["running"]
+        if running and running["id"] == interrupted and running["filesDone"] == 1:
+            break
+        time.sleep(0.15)
+    check("both originals exist after only one episode was copied",
+          running and running["filesDone"] == 1 and len(list(original_season.glob("*.mkv"))) == 2, running)
+    proc.terminate(); proc.wait(10)
+    env["FAKE_RCLONE_SLOW"] = "0"
+    proc = start()
+    j = wait_job(interrupted)
+    check("reopening completes the interrupted move with both episodes on Drive",
+          j and j["state"] == "done" and len(list((DRIVE/"shows/Gamma/Season 2").glob("*.mkv"))) == 2, j)
+    check("source episodes are recoverable in Trash", len(list((T/"Trash").glob("Gamma S02*.mkv"))) == 2)
 
     print("== the queue survives a restart")
     jobs(action="pauseAll")

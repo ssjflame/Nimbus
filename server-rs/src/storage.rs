@@ -5,7 +5,7 @@
 //!
 //! Jobs run here, one at a time, so a phone can start one and close the app. A job copies every file of a title,
 //! checks each copy (size and a sampled hash locally; cloud uploads are hash-checked by rclone itself and then
-//! compared by size) and, for a move, only then removes the originals. Nothing is ever overwritten: a different file
+//! compared by size) and, for a move, only then moves the originals to Trash. Nothing is ever overwritten: a different file
 //! already at the target stops the job. Secrets never leave this computer: rclone's own config keeps them, clients
 //! only see remote names and types. Owner / admins only. Rust core only (the Python fallback answers 404).
 use crate::http::Resp;
@@ -187,7 +187,6 @@ fn save() {
     active.sort_by(|a, b| a.get("created").and_then(|x| x.as_f64()).unwrap_or(0.0).partial_cmp(&b.get("created").and_then(|x| x.as_f64()).unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal));
     g.jobs = active;
     let v = json!({"jobs": g.jobs, "paused": g.paused, "bwlimit": g.bwlimit});
-    drop(g);
     let _ = write_json(&jobs_file(), &v);
 }
 
@@ -1064,7 +1063,6 @@ struct TitleSel {
     t: Value,
     what: &'static str,
     label: String,
-    units: Vec<(PathBuf, bool)>,
     files: Vec<FileSel>,
 }
 
@@ -1113,11 +1111,9 @@ fn select(app: &App, items: Option<&Value>) -> Result<Vec<TitleSel>, String> {
         };
         let mut files = vec![];
         let mut seen = HashSet::new();
-        let mut kept_units = vec![];
         for (p, is_folder) in &units {
             let (root, real) = planner.anchor(p).ok_or("Refusing to touch something outside the library folders.")?;
             let root_real = root.real.clone();
-            kept_units.push((real.clone(), *is_folder));
             let flist = if *is_folder { libdelete::walk(&real) } else { vec![real.clone()] };
             for f in flist {
                 let name = f.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -1129,7 +1125,7 @@ fn select(app: &App, items: Option<&Value>) -> Result<Vec<TitleSel>, String> {
                 files.push(FileSel { video: crate::library::is_video_ext(&f), src: f, rest, bytes });
             }
         }
-        out.push(TitleSel { t: t.clone(), what, label, units: kept_units, files });
+        out.push(TitleSel { t: t.clone(), what, label, files });
     }
     Ok(out)
 }
@@ -1276,7 +1272,7 @@ fn jobs_action(app: &App, body: &Value, who: Option<String>) -> Result<Value, St
             let keep = body.get("keepInLibrary").and_then(|v| v.as_bool()).unwrap_or(false) && dest.get("canKeepInLibrary").and_then(|v| v.as_bool()).unwrap_or(false);
             let subf = dest.get("subfolders").and_then(|v| v.as_bool()).unwrap_or(true);
             let sel = select(app, body.get("items"))?;
-            let loc_base = if keep { if s(&dest, "kind") == "library" { Some(PathBuf::from(s(&dest, "target"))) } else { local_of_target(s(&dest, "target")) } } else { None };
+            let loc_base = local_of_target(s(&dest, "target"));
             let mut ids = vec![];
             let mut t = now();
             let mut new_jobs = vec![];
@@ -1296,7 +1292,7 @@ fn jobs_action(app: &App, body: &Value, who: Option<String>) -> Result<Value, St
                         p.to_string_lossy().to_string()
                     });
                     let old_id = if f.video { Some(app.lib.rel_of(&f.src)).filter(|r| !r.is_empty()) } else { None };
-                    files.push(json!({"src": f.src.to_string_lossy(), "dst": tgt, "local": local, "bytes": f.bytes, "done": false, "oldId": old_id}));
+                    files.push(json!({"src": f.src.to_string_lossy(), "dst": tgt, "targetPath": local, "local": if keep { local } else { None }, "bytes": f.bytes, "done": false, "oldId": old_id}));
                 }
                 let mut label = if s(&x.t, "title").is_empty() { s(&x.t, "id").to_string() } else { s(&x.t, "title").to_string() };
                 if !x.label.is_empty() {
@@ -1304,11 +1300,10 @@ fn jobs_action(app: &App, body: &Value, who: Option<String>) -> Result<Value, St
                 }
                 let id = rand_hex(12);
                 let total: u64 = files.iter().map(|f| u(f, "bytes")).sum();
-                let units: Vec<Value> = x.units.iter().map(|(p, f)| json!([p.to_string_lossy(), f])).collect();
                 new_jobs.push(json!({"id": id, "title": label, "titleId": s(&x.t, "id"), "op": op, "state": "queued",
                     "dest": {"id": s(&dest, "id"), "name": s(&dest, "name"), "kind": s(&dest, "kind"), "target": s(&dest, "target")},
                     "where": where_of(&dest), "files": files.len(), "filesDone": 0, "bytes": total, "bytesDone": 0, "speed": 0,
-                    "eta": null, "created": t, "keepInLibrary": keep, "items": files, "units": units, "tries": 0, "by": who}));
+                    "eta": null, "created": t, "keepInLibrary": keep, "items": files, "tries": 0, "by": who}));
                 ids.push(id);
                 t += 0.001;
             }
@@ -1488,7 +1483,7 @@ fn worker() {
                                 j["finished"] = json!(now());
                                 j["eta"] = Value::Null;
                                 if s(j, "op") == "move" {
-                                    j["note"] = json!("The originals are untouched.");
+                                    j["note"] = json!("Originals are only moved to Trash after copying completes.");
                                 }
                                 to_log = Some(j.clone());
                             }
@@ -1528,6 +1523,17 @@ fn stopped() -> bool {
     cur().stop.is_some()
 }
 
+fn target_on_disk(f: &Value) -> Option<PathBuf> {
+    f.get("targetPath").and_then(Value::as_str)
+        .or_else(|| f.get("local").and_then(Value::as_str))
+        .map(PathBuf::from)
+        .or_else(|| local_of_target(s(f, "dst")))
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
+}
+
 fn run(id: &str) -> Result<(), Fail> {
     let Some(j) = job_get(id) else { return Ok(()) };
     let dest = j["dest"].clone();
@@ -1547,10 +1553,12 @@ fn run(id: &str) -> Result<(), Fail> {
             let name = src.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
             return Err(Fail::Fatal(format!("A file is missing from the library: {}", name)));
         }
-        if cloud {
-            copy_cloud(id, i, &f, &src)?;
-        } else {
-            copy_local(id, i, &f, &src, bw)?;
+        if !target_on_disk(&f).is_some_and(|target| same_path(&src, &target)) {
+            if cloud {
+                copy_cloud(id, i, &f, &src)?;
+            } else {
+                copy_local(id, i, &f, &src, bw)?;
+            }
         }
         job_set(id, |j| {
             j["items"][i]["done"] = json!(true);
@@ -1569,7 +1577,7 @@ fn run(id: &str) -> Result<(), Fail> {
         wait_visible(id, cloud)?;
     }
     if s(&j, "op") == "move" {
-        finish_move(id);
+        finish_move(id)?;
     } else if keep {
         if let Some(a) = app() {
             a.lib.invalidate();
@@ -1640,10 +1648,6 @@ fn note_kept(id: &str, i: usize, kept: &Path, incoming: &Path) {
         r.push(json!({"kept": name(kept), "skipped": name(incoming)}));
         j["replaced"] = json!(r);
     });
-    // moving: the worse incoming copy would otherwise be deleted with the other originals — put it in the Trash instead
-    if job_get(id).map(|j| s(&j, "op") == "move").unwrap_or(false) && incoming.exists() {
-        let _ = crate::bestcopy::retire(incoming);
-    }
 }
 
 /// A worse copy was set aside to make room for a better one.
@@ -1910,10 +1914,10 @@ fn wait_visible(id: &str, cloud: bool) -> Result<(), Fail> {
     Ok(())
 }
 
-/// Every copy is checked: move watch progress to the new copy (when kept in the library), then remove originals.
-fn finish_move(id: &str) {
-    let Some(j) = job_get(id) else { return };
-    let Some(a) = app() else { return };
+/// Only retire files from the manifest. A selected source can itself be a destination in the same job.
+fn finish_move(id: &str) -> Result<(), Fail> {
+    let Some(j) = job_get(id) else { return Ok(()) };
+    let Some(a) = app() else { return Ok(()) };
     let items = j["items"].as_array().cloned().unwrap_or_default();
     if j.get("keepInLibrary").and_then(|v| v.as_bool()).unwrap_or(false) {
         a.lib.invalidate();
@@ -1931,42 +1935,38 @@ fn finish_move(id: &str) {
     let none = vec![];
     let titles = scan.get("titles").and_then(|v| v.as_array()).unwrap_or(&none);
     let planner = Planner::new(a, titles);
-    let srcs: HashSet<String> = items.iter().map(|f| s(f, "src").to_string()).collect();
-    let mut parents: HashSet<PathBuf> = HashSet::new();
-    for unit in j["units"].as_array().cloned().unwrap_or_default() {
-        let p = PathBuf::from(unit.get(0).and_then(|v| v.as_str()).unwrap_or(""));
-        let is_folder = unit.get(1).and_then(|v| v.as_bool()).unwrap_or(false);
-        if p.as_os_str().is_empty() || planner.anchor(&p).is_none() || !(p.exists() || libdelete::is_symlink(&p)) {
+    let destinations: HashSet<PathBuf> = items.iter().filter_map(target_on_disk)
+        .flat_map(|p| p.canonicalize().ok().into_iter().chain(std::iter::once(p)))
+        .collect();
+    let mut parents = HashSet::new();
+    let mut failures = Vec::new();
+    for f in &items {
+        if f.get("done").and_then(Value::as_bool) != Some(true) {
             continue;
         }
-        if is_folder && !libdelete::is_symlink(&p) {
-            let all = libdelete::walk(&p);
-            let left = all.iter().any(|x| {
-                let n = x.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-                !libdelete::JUNK.contains(&n.as_str()) && !srcs.contains(&x.to_string_lossy().to_string())
-            });
-            if left {
-                // something new appeared inside: remove only what was copied
-                for x in all {
-                    if srcs.contains(&x.to_string_lossy().to_string()) && std::fs::remove_file(&x).is_ok() {
-                        if let Some(par) = x.parent() {
-                            parents.insert(par.to_path_buf());
-                        }
-                    }
-                }
-                continue;
-            }
+        let src = Path::new(s(f, "src"));
+        let Some((_, path)) = planner.anchor(src) else { continue };
+        if (!path.exists() && !libdelete::is_symlink(&path)) || destinations.contains(&path)
+            || path.canonicalize().is_ok_and(|p| destinations.contains(&p)) {
+            continue;
         }
-        if libdelete::remove(&p).is_ok() {
-            if let Some(par) = p.parent() {
-                parents.insert(par.to_path_buf());
+        match libdelete::trash_one(&path) {
+            Ok(()) => {
+                if let Some(parent) = path.parent() {
+                    parents.insert(parent.to_path_buf());
+                }
             }
+            Err(e) => failures.push(e),
         }
     }
-    for d in parents {
-        libdelete::prune(&planner, &d);
+    for parent in parents {
+        libdelete::prune(&planner, &parent);
     }
     a.lib.invalidate();
+    if let Some(error) = failures.first() {
+        return Err(Fail::Fatal(format!("Copies are complete, but some originals couldn't be moved to Trash: {}", error)));
+    }
+    Ok(())
 }
 
 fn log_activity(j: &Value, failed: bool) {
