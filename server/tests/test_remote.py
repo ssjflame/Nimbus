@@ -63,7 +63,9 @@ cfg["remote"] = {"mode": "off", "lan": True}
 _lip = remote.lan_ip; remote.lan_ip = lambda: "192.168.1.10"
 check("lan: HTTPS on unless switched off", remote.settings()["tls"] is True and ("0.0.0.0", 8443, True) in remote._wanted(), remote._wanted())
 cfg["remote"] = {"mode": "off", "lan": True, "tls": False}
-check("lan: tls:false turns HTTPS off", remote.settings()["tls"] is False and not any(k[2] for k in remote._wanted()), remote._wanted())
+check("lan: an old saved tls:false (not chosen) keeps HTTPS on", remote.settings()["tls"] is True, remote._wanted())
+cfg["remote"] = {"mode": "off", "lan": True, "tls": False, "tlsChosen": True}
+check("lan: tls:false chosen on purpose turns HTTPS off", remote.settings()["tls"] is False and not any(k[2] for k in remote._wanted()), remote._wanted())
 cfg["remote"] = {"mode": "off"}
 check("this computer only: no HTTPS listener", not any(k[2] for k in remote._wanted()), remote._wanted())
 remote._ctx["bound_host"] = "0.0.0.0"
