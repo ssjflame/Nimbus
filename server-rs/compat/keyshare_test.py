@@ -1,14 +1,8 @@
-"""API keys for the owner's own devices only (Rust only; keyshare.rs). No setting: admins, members, strangers never get them;
-the old POST /api/keys/share answers 410.
-
-    NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 keyshare_test.py
-"""
+"""Check API key sharing over HTTP against either server core."""
 import http.client, json, os, re, sys, urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness as H
 
-if not H.BIN:
-    print("API keys are Rust only: set NIMBUS_SERVER_BIN to the Rust server"); sys.exit(2)
 MP, SP = 9968, 8968
 PASS = FAIL = 0
 FAILS = []
@@ -22,7 +16,7 @@ def req(method, path, body=None, token=None, headers=None, raw=False):
     h = http.client.HTTPConnection("127.0.0.1", SP, timeout=60)
     hd = dict(LAN if headers is None else headers)
     data = None
-    if method == "POST":
+    if method in ("POST", "PATCH"):
         data = json.dumps(body if body is not None else {}).encode(); hd["Content-Type"] = "application/json"
     if token: hd["Authorization"] = "Bearer " + token
     try:
@@ -50,20 +44,32 @@ def main():
         st, j = local("POST", "/api/pair/start", {})
         st, j = req("POST", "/api/pair/claim", {"code": j["code"], "deviceName": "owner-phone", "platform": "android"})
         O = j["token"]
-        toks = {}
+        toks, users = {}, {}
         for key, name, role in (("admin", "Adm", "admin"), ("mem", "Mem", "member")):
             st, j = local("POST", "/api/users", {"name": name, "role": role}); assert st == 200, (st, j)
+            users[key] = j["user"]["id"]
             st, j = req("POST", "/api/auth/invite/accept", {"code": j["invite"]["code"], "name": name, "password": "password " + name, "deviceName": key + "-dev", "platform": "web"})
             toks[key] = j["token"]
         st, j = req("GET", "/api/keys", token=O)
         ok("the owner's phone gets the keys", st == 200 and j.get("keys") == {"tmdb_api_key": "k1", "os_api_key": "o"}, (st, j))
         ok("never the password, no setting fields", "secret" not in json.dumps(j) and "share" not in j and "canChange" not in j, j)
         st, j = req("GET", "/api/keys", token=toks["admin"])
-        ok("an admin never does (even with the old shareKeys=admins left in config)", st == 403 and "keys" not in j, (st, j))
+        ok("an admin gets no keys by default despite the old shareKeys setting", st == 403 and "keys" not in j, (st, j))
         st, j = req("GET", "/api/keys", token=toks["mem"])
-        ok("a member never does", st == 403 and "keys" not in j, (st, j))
+        ok("a member gets no keys by default", st == 403 and "keys" not in j, (st, j))
         st, j = req("GET", "/api/keys")
         ok("a stranger never does", st in (401, 403) and "keys" not in (j or {}), (st, j))
+        member_url = "/api/users/" + users["mem"]
+        st, _ = req("PATCH", member_url, {"shareArtworkKeys": True}, token=toks["admin"])
+        ok("admin cannot grant artwork keys", st == 403, st)
+        st, j = req("PATCH", member_url, {"shareArtworkKeys": True}, token=O)
+        ok("owner can grant artwork keys to a member", st == 200 and j.get("user", {}).get("shareArtworkKeys") is True, st)
+        st, j = req("GET", "/api/keys", token=toks["mem"])
+        ok("member gets artwork keys only", st == 200 and j.get("keys") == {"tmdb_api_key": "k1"}, (st, j))
+        st, _ = req("PATCH", member_url, {"shareArtworkKeys": False}, token=O)
+        ok("owner can revoke artwork key sharing", st == 200, st)
+        st, j = req("GET", "/api/keys", token=toks["mem"])
+        ok("revoked account gets no keys", st == 403 and "keys" not in j, (st, j))
         for who, tok in (("owner", O), ("admin", toks["admin"]), ("member", toks["mem"])):
             st, j = req("POST", "/api/keys/share", {"share": "admins"}, token=tok)
             ok("the old setting is gone (%s)" % who, (st == 200 and j.get("ok")) if who == "owner" else st in (401, 403), (st, j))

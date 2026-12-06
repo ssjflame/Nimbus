@@ -15,7 +15,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * API keys (TMDB, fanart, subtitles) copied from a server whose owner lets this person's devices have them
- * (`GET /api/keys`: the owner's devices by default, admins' when the owner says so, never members).
+ * (`GET /api/keys`: the owner's devices, plus artwork keys for accounts the owner explicitly approves).
  * "Nimbus on this phone" uses them for posters and descriptions when no key was typed in here.
  *
  * Kept encrypted with a key that never leaves the Android Keystore; when the Keystore can't be used the copy lives in

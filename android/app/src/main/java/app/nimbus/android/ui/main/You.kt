@@ -602,9 +602,13 @@ private fun LocalLibraryPage(onBack: () -> Unit) {
         }
         Group("Artwork and descriptions") {
             Column(Modifier.padding(16.dp)) {
+                val shared = app.local.tmdbKey.isEmpty() && app.local.lookupKey.isNotEmpty()
+                if (shared) Text("Using the TMDB key from a connected Nimbus server.", color = Nimbus.Sky, fontSize = 13.sp)
                 OutlinedTextField(value = key, onValueChange = { key = it; note = null }, singleLine = true, label = { Text("TMDB key (optional)") }, modifier = Modifier.fillMaxWidth().tvField())
                 Spacer(Modifier.height(8.dp))
-                Text("Free at themoviedb.org → Settings → API → \"API Key\". Without one, Nimbus uses the file names and a frame from each video.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
+                Text(if (shared) "Enter a different TMDB key here to use it on this device."
+                    else "Free at themoviedb.org → Settings → API → \"API Key\". Without one, Nimbus uses the file names and a frame from each video.",
+                    color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
                 Spacer(Modifier.height(10.dp))
                 Text(if (key.trim() == app.local.tmdbKey) "Saved" else "Save key", color = if (key.trim() == app.local.tmdbKey) Nimbus.Faint else Nimbus.Sky, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clip(RoundedCornerShape(50)).clickable(enabled = key.trim() != app.local.tmdbKey) {

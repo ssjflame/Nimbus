@@ -587,7 +587,7 @@ def filter_json(h, obj):
 
 def _public_user(u):
     return {"id": u["id"], "name": u["name"], "role": "admin" if u["role"] == "coowner" else u["role"], "rank": rank(u),
-            "perms": perms(u), "grants": {k: v for k, v in _grants(u).items() if k in GRANTS and (v is True or v)} if rank(u) < 2 else {}}
+            "shareArtworkKeys": u.get("shareArtworkKeys") is True, "perms": perms(u), "grants": {k: v for k, v in _grants(u).items() if k in GRANTS and (v is True or v)} if rank(u) < 2 else {}}
 
 
 def _find_user(d, uid=None, name=None):
@@ -1483,6 +1483,11 @@ def _route(h, a, url, path):
                 _save()
                 return _send(h, {"invite": {"code": _fmt_invite(inv["code"]), "expires": int(inv["expires"])}})
             if not sub and m == "PATCH":
+                if "shareArtworkKeys" in body:
+                    if a.role != "owner" or not a.perms["settings"]:
+                        raise AuthError(403, "Only the owner can share artwork API keys.")
+                    if not isinstance(body["shareArtworkKeys"], bool):
+                        raise AuthError(400, "Choose whether to share artwork API keys.")
                 role = body.get("role")
                 if role is not None:
                     role = "admin" if role == "coowner" else role
@@ -1495,6 +1500,8 @@ def _route(h, a, url, path):
                         user.pop("grants", None)
                 if "perms" in body or "grants" in body:
                     _apply_grants(user, body, {x["id"] for x in d["devices"] if x["userId"] == user["id"]})
+                if "shareArtworkKeys" in body:
+                    user["shareArtworkKeys"] = body["shareArtworkKeys"]
                 _save()
                 return _send(h, {"user": _public_user(user)})
             if not sub and m == "DELETE":

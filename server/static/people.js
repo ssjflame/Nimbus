@@ -62,6 +62,7 @@ window.NimbusPeople = (() => {
       <div class="ppl-roles" role="radiogroup" aria-label="Role">${["admin", "member"].map((r) => `<button type="button" role="radio" data-role="${r}" aria-checked="${ROLE[p.role] === ROLE[r]}"${canRole && (r !== "admin" || me.role === "owner") ? "" : " disabled"}>
         <b>${ROLE[r]}</b><span>${ROLE_SUB[r]}</span></button>`).join("")}</div>
       <div class="ppl-perms"></div>
+      ${me.role === "owner" && typeof p.shareArtworkKeys === "boolean" ? `<label class="ppl-opt"><div><b>Share artwork API keys</b><span>Lets this account copy your TMDB and Fanart.tv keys for artwork on its own devices.</span></div><span class="acct-switch"><input type="checkbox" data-share-artwork${p.shareArtworkKeys ? " checked" : ""}><i></i></span></label>` : ""}
       <p class="acct-err" hidden></p></div>`, true);
     const box = w.querySelector(".ppl-perms"), err = w.querySelector(".acct-err");
     const patch = async (body, fb) => {
@@ -77,6 +78,16 @@ window.NimbusPeople = (() => {
       }
       onChange && onChange(p);
       return true;
+    };
+    const artwork = w.querySelector("[data-share-artwork]");
+    if (artwork) artwork.onchange = async () => {
+      artwork.disabled = true;
+      try {
+        await patch({ shareArtworkKeys: artwork.checked }, "Couldn't change artwork sharing.");
+      } finally {
+        artwork.checked = p.shareArtworkKeys;
+        artwork.disabled = false;
+      }
     };
     let only = onlyDevices(p);                 // null = every device
     const valueFor = (on) => (on ? (only && only.length ? only.slice() : true) : false);

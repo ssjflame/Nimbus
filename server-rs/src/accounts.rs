@@ -300,7 +300,7 @@ fn public_user(u: &User) -> Value {
             }
         }
     }
-    json!({"id": u.id, "name": u.name, "role": public_role(u), "rank": rank(Some(u)), "perms": Value::Object(perms(Some(u))), "grants": g})
+    json!({"id": u.id, "name": u.name, "role": public_role(u), "rank": rank(Some(u)), "perms": Value::Object(perms(Some(u))), "grants": g, "shareArtworkKeys": u.extra.get("shareArtworkKeys").and_then(Value::as_bool).unwrap_or(false)})
 }
 
 fn public_device(d: &Device, current: Option<&Device>, owner: Option<&User>) -> Value {
@@ -1640,6 +1640,17 @@ impl Accounts {
                     return Ok(send(json!({"invite": {"code": fmt_invite(&inv.code), "expires": inv.expires as i64}}), 200, vec![]));
                 }
                 if !sub && m == "PATCH" {
+                    let share_artwork = if let Some(value) = b.get("shareArtworkKeys") {
+                        if me.role != "owner" || !a.can("settings") {
+                            return err(403, "Only the owner can share artwork API keys.");
+                        }
+                        match value.as_bool() {
+                            Some(shared) => Some(shared),
+                            None => return err(400, "Choose whether to share artwork API keys."),
+                        }
+                    } else {
+                        None
+                    };
                     if let Some(role) = b.get("role").filter(|v| !v.is_null()) {
                         let role = py_str(Some(role));
                         let role = if role == "coowner" { "admin".to_string() } else { role };
@@ -1657,6 +1668,9 @@ impl Accounts {
                     if b.contains_key("perms") || b.contains_key("grants") {
                         let ids: Vec<String> = d.devices.iter().filter(|x| x.user_id == uid).map(|x| x.id.clone()).collect();
                         apply_grants(&mut d.users[ui], &b, &ids)?;
+                    }
+                    if let Some(shared) = share_artwork {
+                        d.users[ui].extra.insert("shareArtworkKeys".into(), json!(shared));
                     }
                     let out = public_user(&d.users[ui]);
                     self.save(&mut g);

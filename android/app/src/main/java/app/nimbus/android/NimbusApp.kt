@@ -6,6 +6,7 @@ import app.nimbus.android.data.Anywhere
 import app.nimbus.android.data.ConnHealth
 import app.nimbus.android.data.Failover
 import app.nimbus.android.data.Http
+import app.nimbus.android.data.KeyVault
 import app.nimbus.android.data.NimbusApi
 import app.nimbus.android.data.PortableRelay
 import app.nimbus.android.data.SavedServer
@@ -30,6 +31,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -185,11 +189,33 @@ class NimbusApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         session = SessionStore(this, scope, ephemeral = isTour)
-        if (!isTour) watchNetwork()
+        if (!isTour) {
+            watchNetwork()
+            syncSharedKeys()
+        }
         // debug builds: log slow work on the main thread (disk, network) so it gets fixed before it becomes a freeze
         if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) try {
             android.os.StrictMode.setThreadPolicy(android.os.StrictMode.ThreadPolicy.Builder().detectNetwork().detectCustomSlowCalls().penaltyLog().build())
         } catch (e: Exception) { }
+    }
+
+    private fun syncSharedKeys() = scope.launch(Dispatchers.IO) {
+        session.state.distinctUntilChangedBy {
+            listOf(it.serverId, it.baseUrl, it.token, it.fingerprint, it.secure)
+        }.collectLatest { signedIn ->
+            val base = signedIn.baseUrl ?: return@collectLatest
+            if (!signedIn.signedIn || signedIn.standalone) return@collectLatest
+            val server = signedIn.serverId ?: base
+            val client = clientFor(base, signedIn.fingerprint, secure = { signedIn.secure }) { signedIn.token }
+            while (true) {
+                val before = KeyVault.get(this@NimbusApp, "tmdb_api_key")
+                val synced = KeyVault.sync(this@NimbusApp, client, server)
+                if (before != KeyVault.get(this@NimbusApp, "tmdb_api_key") && local.tmdbKey.isEmpty() && local.configured) {
+                    rescanLocal()
+                }
+                delay(if (synced == KeyVault.Outcome.KEEP) 20_000L else 5 * 60_000L)
+            }
+        }
     }
 
     fun clientFor(baseUrl: String, fingerprint: String?, connectSeconds: Long = 8, secure: () -> Boolean = { false }, token: () -> String?): NimbusApi {

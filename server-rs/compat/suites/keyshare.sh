@@ -1,2 +1,2 @@
-# API keys only for the owner's own devices (Rust only), no setting
+# API keys: owner-device sync, per-account artwork sharing, and revocation.
 python3 keyshare_test.py

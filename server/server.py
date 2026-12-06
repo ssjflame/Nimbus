@@ -8674,10 +8674,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not self.is_local_host():   # other devices: just whether the server's VPN is on
                     st = {k: st[k] for k in ("active", "mode", "name", "canConnect", "platform") if k in st}
                 return self.send_json(st)
-            if path == "/api/keys":   # this server's API keys, for the owner's (and chosen admins') devices (keyshare.py)
+            if path == "/api/keys":   # API keys for approved devices (keyshare.py)
                 a_ = getattr(self, "auth", None)
                 on_ = bool(a_ is not None and a_.active and a_.user)
-                st_, j_ = nimbus_keyshare.answer(a_.role if on_ else None, on_ and self.can_admin(), load_config())
+                st_, j_ = nimbus_keyshare.answer(a_.role if on_ else None, on_ and nimbus_limits.device_allows(self, "settings"),
+                                                  load_config(), on_ and a_.user.get("shareArtworkKeys") is True)
                 return self.send_json(j_, st_)
             if path == "/api/awake":   # should this device stay awake right now (this computer only; awake.py)
                 if not self.is_this_computer():
@@ -9147,10 +9148,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_error_json(400, "Request too large.")
                 a_ = getattr(self, "auth", None)
                 on_ = bool(a_ is not None and a_.active and a_.user)
-                st_, j_, cfg_ = nimbus_keyshare.set_share(a_.role if on_ and self.can_admin() else None, self.read_body_json() if n else {}, load_config())
-                if cfg_ is not None:
-                    write_json(CONFIG_FILE, cfg_)
-                return self.send_json(j_, st_)
+                if n:
+                    self.read_body_json()
+                if not (on_ and a_.role == "owner" and self.can_admin()):
+                    return self.send_error_json(403, nimbus_keyshare.DENIED)
+                return self.send_json({"ok": True, "note": "Use People settings to share artwork keys with an account."})
             if path in ("/api/awake/settings", "/api/awake/release"):   # keep-awake rule (this computer only)
                 if not self.is_this_computer() or n > 4096:
                     self.close_connection = True
