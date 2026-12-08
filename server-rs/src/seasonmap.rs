@@ -66,22 +66,30 @@ pub fn best_group(list: &Value, total: i64) -> Option<String> {
         }
         let ty = g.get("type").and_then(|v| v.as_i64()).unwrap_or(0);
         let name = g.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+        // TMDB types: 1 original air date, 2 absolute, 3 DVD, 4 digital, 5 story arc, 6 production, 7 TV.
+        // Re:Zero's real seasons are filed as a Digital/DVD group on TMDB, so those count too.
         let mut score = match ty {
             7 => 40,
             6 => 30,
-            1 => 20,
-            _ => 0,
+            1 => 25,
+            4 => 22,
+            3 => 20,
+            _ => 5,
         };
         if name.contains("season") {
             score += 15;
         }
-        if name.contains("absolute") || ty == 2 || name.contains("arc") || ty == 5 {
+        if name.contains("absolute") || ty == 2 || name.contains("arc") || ty == 5 || name.contains("director") || name.contains("recap") {
             score -= 50;
         }
         if score <= 0 {
             continue;
         }
         let eps = g.get("episode_count").and_then(|v| v.as_i64()).unwrap_or(0);
+        // a grouping that leaves out most episodes (a "best of", one cour) isn't the show's season layout
+        if total > 0 && eps > 0 && eps * 10 < total * 7 {
+            continue;
+        }
         let miss = if total > 0 { (eps - total).abs() } else { 0 };
         let key = (score, -miss, id);
         if best.as_ref().map(|b| (key.0, key.1) > (b.0, b.1)).unwrap_or(true) {
@@ -380,7 +388,8 @@ pub fn endpoints(c: &Ctx) -> Option<Resp> {
         if crate::util::write_json(&overrides_path(&data), &Value::Object(o)).is_err() {
             return Some(Resp::error(500, "Couldn't save that."));
         }
-        // the library re-reads the counts on its next build
+        // work out the new per-season counts now (the library maps absolute episodes with them), then rebuild the library
+        let _ = c.app.cat.tmdb.cached_arc(&format!("/tv/{}", id), &[], 12.0 * 3600.0);
         c.app.lib.invalidate();
         return Some(Resp::json(&options(c, id), 200));
     }
@@ -413,6 +422,19 @@ mod tests {
         ]});
         assert_eq!(best_group(&list, 66).as_deref(), Some("tv01"));
         assert_eq!(best_group(&json!({"results": []}), 66), None);
+    }
+
+    #[test]
+    fn digital_and_dvd_season_groups_count_partial_ones_dont() {
+        // Re:Zero-like: TMDB keeps the real seasons as a Digital group; a director's cut and a one-cour pick don't count
+        let list = json!({"results": [
+            {"id": "dcut", "name": "Director's Cut", "type": 4, "group_count": 2, "episode_count": 85},
+            {"id": "cour", "name": "Season 1 only", "type": 3, "group_count": 2, "episode_count": 25},
+            {"id": "digi", "name": "Digital", "type": 4, "group_count": 5, "episode_count": 85}
+        ]});
+        assert_eq!(best_group(&list, 85).as_deref(), Some("digi"));
+        let dvd = json!({"results": [{"id": "dvd1", "name": "DVD", "type": 3, "group_count": 3, "episode_count": 66}]});
+        assert_eq!(best_group(&dvd, 66).as_deref(), Some("dvd1"));
     }
 
     #[test]

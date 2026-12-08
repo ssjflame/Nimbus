@@ -1719,6 +1719,12 @@ function refreshListRow() {
 /* ---------------------------------------------------------------- catalog (TMDB) */
 const DETAILS = new Map();
 const DETAILS_READY = new Map();   // type:id → resolved details (sync lookup, e.g. the hover card's first paint)
+function forgetDetails(type, tid) {
+  const k = `${type}:${tid}`;
+  DETAILS.delete(k); DETAILS_READY.delete(k);
+  for (const [id, d] of CAT) if (d && String(d.tmdbId) === String(tid) && (d.type || type) === type) CAT.delete(id);
+  window.dispatchEvent(new CustomEvent("nimbus:seasons-changed", { detail: { tmdbId: tid } }));   // missing banner + episode lists drop theirs too
+}
 async function catalogDetails(type, tid) {
   const k = `${type}:${tid}`;
   if (DETAILS.has(k)) return DETAILS.get(k);
@@ -3143,9 +3149,12 @@ async function openSeasonLayout(t) {
     if (!b || !j.canChange) return;
     try {
       await api("/api/seasonlayout", { id: t.tmdbId, layout: b.dataset.id });
+      forgetDetails("show", t.tmdbId);   // the seasons just changed: never reuse this session's copy of the details
       close(); toast("Season layout saved");
       try { await loadLibrary(); } catch {}
-      openModal(t, true);
+      const fresh = LIB.find((x) => x.id === t.id) || LIB.find((x) => x.type === "show" && String(x.tmdbId) === String(t.tmdbId)) || t;
+      if (fresh === t) t._tmdbSeasons = null;   // the old object still holds the old pills
+      openModal(fresh, true);
     } catch (err) { toast(err?.message || "Couldn't save that"); }
   });
   document.body.append(box);

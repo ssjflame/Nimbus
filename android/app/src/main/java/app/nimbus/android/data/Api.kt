@@ -234,6 +234,8 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
         try { return d.await().also { detailsCache.put(k, it) } }
         finally { synchronized(detailsInFlight) { if (detailsInFlight[k] === d) detailsInFlight.remove(k) } }
     }
+    /** Drop the cached details for one title (e.g. its season layout just changed) so the next open refetches. */
+    fun forgetDetails(tmdbId: Int?) { val id = tmdbId ?: return; for (t in listOf("tv", "show", "movie")) detailsCache.take("$t:$id") }
     /** What `details` would return right now without waiting, if it's cached. */
     fun cachedDetails(type: String, tmdbId: Int?): JsonObject? = tmdbId?.let { detailsCache.fresh("$type:$it") }
     /** Fire-and-forget warm-up when a card is focused or pressed; at most two run at once and failures are ignored. */

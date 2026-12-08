@@ -152,6 +152,7 @@ window.NimbusEpGet = (() => {
 
   /* ------------------------------------------------------------ decorate an episode list */
   const SEASON_CACHE = new Map();
+  window.addEventListener("nimbus:seasons-changed", (e) => { const id = String(e.detail?.tmdbId ?? ""); for (const k of [...SEASON_CACHE.keys()]) if (!id || k.startsWith(id + ":")) SEASON_CACHE.delete(k); });
   async function tmdbSeason(t, season) {
     const k = `${t.tmdbId}:${season}`;
     if (!SEASON_CACHE.has(k)) SEASON_CACHE.set(k, fetch(`/api/catalog/season?id=${encodeURIComponent(t.tmdbId)}&s=${season}`).then((r) => (r.ok ? r.json() : { episodes: [] })).then((j) => j.episodes || []).catch(() => []));

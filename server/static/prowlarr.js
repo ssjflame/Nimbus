@@ -515,6 +515,7 @@ window.NimbusProwlarr = (() => {
 
   // ---------------------------------------------------------------- missing episodes + finder
   const MISSING = new Map();   // title id -> Promise of /api/shows/missing
+  window.addEventListener("nimbus:seasons-changed", () => MISSING.clear());   // a new season layout renumbers what's missing
   function missingInfo(t, fresh) {
     if (fresh || !MISSING.has(t.id)) {
       MISSING.set(t.id, fetch(`/api/shows/missing?id=${encodeURIComponent(t.id)}${t.tmdbId ? `&tmdb=${encodeURIComponent(t.tmdbId)}` : ""}`, { cache: "no-store" })

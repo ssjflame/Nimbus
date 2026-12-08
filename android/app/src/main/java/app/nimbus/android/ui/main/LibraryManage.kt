@@ -960,6 +960,7 @@ private fun SeasonLayoutDialog(t: Title, onDismiss: () -> Unit, onDone: (String)
                                 scope.launch {
                                     try {
                                         api?.post("/api/seasonlayout", buildJsonObject { put("id", t.tmdbId ?: 0); put("layout", id) })
+                                        api?.forgetDetails(t.tmdbId)   // the seasons just changed: don't reopen with the old pills
                                         onDone("Seasons updated")
                                     } catch (e: Exception) { error = e.message; busy = false }
                                 }
