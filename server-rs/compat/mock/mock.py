@@ -201,6 +201,33 @@ class H(http.server.BaseHTTPRequestHandler):
             if not f.exists(): self.send_response(404); self.send_header("Content-Length","0"); self.end_headers(); return
             b = f.read_bytes(); self.send_response(200); self.send_header("Content-Type","image/png" if f.suffix == ".png" else "image/jpeg"); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b); return
         p = p.replace("/3", "", 1) if p.startswith("/3/") else p
+        # "Dawnloop" (88001): TMDB files it as ONE 66-episode season; its "Seasons" episode group splits it 25/25/16
+        if p.startswith("/search/tv") and "dawnloop" in q.get("query", "").lower():
+            return self.j({"results": [{"id": 88001, "name": "Dawnloop", "original_name": "Dawnloop", "first_air_date": "2016-04-04", "vote_average": 8.2,
+                                        "vote_count": 3000, "overview": "A loop.", "poster_path": "/p1.jpg", "backdrop_path": "/b1.jpg", "genre_ids": [16], "media_type": "tv", "popularity": 30}], "total_results": 1})
+        if p == "/tv/88001":
+            return self.j({"id": 88001, "name": "Dawnloop", "original_name": "Dawnloop", "first_air_date": "2016-04-04", "overview": "A loop.", "poster_path": "/p1.jpg",
+                           "backdrop_path": "/b1.jpg", "vote_average": 8.2, "vote_count": 3000, "genres": [{"id": 16, "name": "Animation"}], "original_language": "ja",
+                           "number_of_seasons": 1, "number_of_episodes": 66, "credits": {"cast": []}, "videos": {"results": []}, "recommendations": {"results": []},
+                           "content_ratings": {"results": []}, "episode_run_time": [24],
+                           "seasons": [{"season_number": 1, "name": "Season 1", "episode_count": 66, "air_date": "2016-04-04"}]})
+        if p == "/tv/88001/season/1":
+            return self.j({"season_number": 1, "episodes": [{"episode_number": k, "season_number": 1, "name": "Loop Ep %d" % k, "overview": "Loop.",
+                                                              "air_date": "2016-04-04", "runtime": 24, "still_path": None} for k in range(1, 67)]})
+        if p == "/tv/88001/episode_groups":
+            return self.j({"id": 88001, "results": [{"id": "dl88001abs", "type": 2, "name": "Absolute", "group_count": 1, "episode_count": 66},
+                                                    {"id": "dl88001seasons", "type": 6, "name": "Seasons", "group_count": 3, "episode_count": 66}]})
+        if p == "/tv/episode_group/dl88001seasons":
+            sizes, out, n = [25, 25, 16], [], 1
+            for gi, sz in enumerate(sizes):
+                out.append({"name": "Season %d" % (gi + 1), "order": gi + 1, "episodes": [{"episode_number": n + k, "season_number": 1, "name": "Loop Ep %d" % (n + k),
+                            "overview": "Loop.", "air_date": "2016-04-04", "runtime": 24, "order": k} for k in range(sz)]})
+                n += sz
+            return self.j({"id": "dl88001seasons", "name": "Seasons", "type": 6, "groups": out})
+        if p.startswith("/tv/88001/season/"):   # real TMDB: 404 for the seasons it doesn't file
+            b = b'{"success":false,"status_code":34}'; self.send_response(404); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
+        if p.startswith("/tv/88001/"):
+            return self.j({"results": [], "id": 88001})
         seed = sum(map(ord, p + q.get("with_genres","") + q.get("without_genres","") + q.get("with_companies","") + q.get("with_keywords",""))) + int(q.get("page", 1)) * 61
         if os.environ.get("MOCK_SORT_SEED"):   # endless_test: each sort order is its own list (real TMDB orders differ)
             seed += sum(map(ord, q.get("sort_by", "") + q.get("vote_count.gte", ""))) * 7 + int(q.get("page", 1)) * 389
