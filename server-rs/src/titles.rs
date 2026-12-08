@@ -270,6 +270,10 @@ pub fn apply_tmdb_cat(cat: &crate::catalog::Catalog, info: &mut Map<String, Valu
             a.iter().filter(|x| x.get("season_number").and_then(|n| n.as_i64()).unwrap_or(0) > 0).filter_map(|x| x["season_number"].as_i64()).take(20).collect()
         }).unwrap_or_default();
         let mut eps = info.get("episodes").cloned().map(obj).unwrap_or_default();
+        // seasons regrouped from one giant TMDB season (seasonmap.rs): files numbered absolutely ("- 26") are still
+        // season 1 here, before the library moves them, so their names are also filed under that absolute number
+        let regrouped = d.get("nimbusLayout").is_some();
+        let mut before = 0i64;
         for s in seasons {
             let sd = match cat.tmdb.cached(&format!("/tv/{}/season/{}", id, s), &[], 3.0 * 86400.0) {
                 Ok(v) => v,
@@ -286,8 +290,13 @@ pub fn apply_tmdb_cat(cat: &crate::catalog::Catalog, info: &mut Map<String, Valu
                 if truthy(e.get("runtime")) {
                     cur.entry("runtime").or_insert_with(|| e["runtime"].clone());
                 }
+                let n = e.get("episode_number").and_then(|v| v.as_i64()).unwrap_or(0);
+                if regrouped && s > 1 && n > 0 {
+                    eps.entry(ep_key(1, before + n)).or_insert_with(|| Value::Object(cur.clone()));
+                }
                 eps.insert(key, Value::Object(cur));
             }
+            before += sd.get("episodes").and_then(|v| v.as_array()).map(|a| a.len() as i64).unwrap_or(0);
         }
         info.insert("episodes".into(), Value::Object(eps));
         info.insert("stills_v".into(), json!(1));
