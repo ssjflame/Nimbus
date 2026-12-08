@@ -90,7 +90,9 @@ try:
         ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(("http://127.0.0.1", "data:", "blob:")) else r.abort())
         pg = ctx.new_page()
         pg.goto("http://127.0.0.1:%d/" % p)
-        pg.wait_for_function("typeof LIB !== 'undefined' && LIB.some(t => t.title === 'Dawnloop') && LIB.some(t => t.title === 'Breaking Bad')", timeout=40000)
+        for _ in range(160):   # (a polled loop: wait_for_function's string form trips the page's CSP)
+            if pg.evaluate("() => typeof LIB !== 'undefined' && LIB.some(t => t.title === 'Dawnloop') && LIB.some(t => t.title === 'Breaking Bad')"): break
+            pg.wait_for_timeout(250)
 
         def rows():
             return pg.evaluate("""[...document.querySelectorAll('#mdEpisodes .ep-list .episode')].map(r => ({
