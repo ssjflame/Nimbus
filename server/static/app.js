@@ -2109,7 +2109,7 @@ function infiniteGrid(body, { url, grid, seen = new Set(), keep = () => true, on
   if (!g.isConnected) body.append(g);
   const foot = h(`<div class="inf-foot"><div class="spinner"></div></div>`);
   body.append(foot);
-  let page = 0, busy = false, done = false;
+  let page = 0, busy = false, done = false, empties = 0;
   const add = (list) => list.forEach((t) => { t = resolve(t); if (t && !seen.has(t.id) && keep(t)) { seen.add(t.id); g.append(tileEl(t, { mark: true })); } });
   const near = () => foot.getBoundingClientRect().top < innerHeight + 1400;
   const finish = (msg) => { done = true; io.disconnect(); foot.innerHTML = msg ? `<p class="inf-end">${msg}</p>` : ""; onEnd && onEnd(seen.size); };
@@ -2132,7 +2132,8 @@ function infiniteGrid(body, { url, grid, seen = new Set(), keep = () => true, on
     if (j.error === "no_key") { if (CAN_ADMIN && !body.querySelector(".key-banner")) body.prepend(keyBanner()); return finish(""); }
     page++;
     add(j.results || []);
-    if ((page >= (j.total_pages || 1) && !j.more) || !(j.results || []).length) return finish(seen.size ? "That's everything 🎬" : "");
+    empties = (j.results || []).length ? 0 : empties + 1;
+    if ((page >= (j.total_pages || 1) && !j.more) || (!(j.results || []).length && (!j.more || empties > 4))) return finish(seen.size ? "That's everything 🎬" : "");
     foot.innerHTML = "";
     requestAnimationFrame(() => { if (near()) load(); });   // keep going if the page still isn't full
   };

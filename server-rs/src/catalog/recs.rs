@@ -1140,40 +1140,48 @@ impl Catalog {
         // keep going with what's popular and trending (further pages the more it has seen), so it never runs dry
         if items.len() < count && !exclude.is_empty() {
             let mut have: HashSet<String> = items.iter().filter_map(|x| x.get("id").and_then(|v| v.as_str()).map(String::from)).collect();
-            let start = 1 + (seen as i64) / 40;
-            let kind_of = |path: &str| -> Option<&'static str> {
-                if path.contains("movie") {
-                    Some("movie")
-                } else if path.contains("/tv") {
-                    Some("tv")
-                } else {
-                    None
+            // many related sources (popular / most-voted / best-rated / newest, per kind, broad genres, then trending),
+            // walked page by page across all of them: page 1 of every source, then page 2 ... so it never runs dry
+            let mut sources = super::broad_sources(&["movie", "tv"], None);
+            for w in ["week", "day"] {
+                sources.insert(0, (format!("/trending/all/{}", w), json!({}), None));
+            }
+            let ns = sources.len();
+            let mut dead: HashSet<usize> = HashSet::new();
+            let mut v = seen / 20;
+            let mut fetched = 0;
+            while items.len() < count && fetched < 14 && dead.len() < ns && v < ns * 500 {
+                let si = v % ns;
+                let pg = 1 + v / ns;
+                v += 1;
+                if dead.contains(&si) {
+                    continue;
                 }
-            };
-            'more: for path in ["/trending/all/week", "/discover/movie", "/discover/tv", "/trending/all/day"] {
-                for pg in start..start + 4 {
-                    let params = if path.starts_with("/discover") { json!({"sort_by": "popularity.desc", "include_adult": "false", "page": pg}) } else { json!({"page": pg}) };
-                    let d = match self.tca12(path, &params) {
-                        Ok(d) => d,
-                        Err(_) => break,
-                    };
-                    let list = self.norm_list(d.get("results"), kind_of(path), 40, Some(true));
-                    if list.is_empty() {
-                        break;
+                let (path, params, kind) = &sources[si];
+                fetched += 1;
+                let d = match self.tca12(path, &with_param(params, "page", json!(pg))) {
+                    Ok(d) => d,
+                    Err(_) => {
+                        dead.insert(si);
+                        continue;
                     }
-                    for it in list {
-                        let id = match it.get("id").and_then(|v| v.as_str()) {
-                            Some(s) => s.to_string(),
-                            None => continue,
-                        };
-                        if have.contains(&id) || exclude.contains(id.as_str()) || fb.contains(id.as_str()) || in_lists.contains(id.as_str()) {
-                            continue;
-                        }
-                        have.insert(id);
-                        items.push(it);
-                        if items.len() >= count {
-                            break 'more;
-                        }
+                };
+                let total = d.get("total_pages").and_then(|x| x.as_u64()).unwrap_or(1) as usize;
+                if pg >= total.min(500) {
+                    dead.insert(si);
+                }
+                for it in self.norm_list(d.get("results"), *kind, 40, Some(true)) {
+                    let id = match it.get("id").and_then(|v| v.as_str()) {
+                        Some(x) => x.to_string(),
+                        None => continue,
+                    };
+                    if have.contains(&id) || exclude.contains(id.as_str()) || fb.contains(id.as_str()) || in_lists.contains(id.as_str()) || !age_ok(&it, s.get("maturityMax")) {
+                        continue;
+                    }
+                    have.insert(id);
+                    items.push(it);
+                    if items.len() >= count {
+                        break;
                     }
                 }
             }

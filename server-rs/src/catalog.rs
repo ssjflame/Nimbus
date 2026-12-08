@@ -111,6 +111,42 @@ pub fn ymd(secs: f64) -> String {
     format!("{:04}-{:02}-{:02}", y, m, d)
 }
 /// time.strftime("%Y-%m-%d"): today's date where the server is (local time, like the Python server), not UTC.
+/// Related TMDB sources to keep a list going once its own pages run out: popular / most-voted / best-rated / newest
+/// per kind, for the given genre (if any) first, then broad genres. Never adult.
+pub fn broad_sources(kinds: &[&'static str], genre: Option<&Value>) -> Vec<(String, Value, Option<&'static str>)> {
+    let today = today_str();
+    let mut gs: Vec<Option<Value>> = vec![];
+    if let Some(g) = genre {
+        gs.push(Some(g.clone()));
+    }
+    gs.push(None);
+    for g in ["28", "35", "18", "16", "80", "99", "10751", "878", "9648", "10765", "10759", "27", "53", "10749", "14", "12", "36"] {
+        if genre.and_then(|x| x.as_str()) != Some(g) {
+            gs.push(Some(json!(g)));
+        }
+    }
+    let mut out = vec![];
+    for g in gs.iter() {
+        for k in kinds {
+            for (sort, min_votes) in [("popularity.desc", 0), ("vote_count.desc", 0), ("vote_average.desc", 150), ("date", 30)] {
+                let sort_by = if sort == "date" { if *k == "movie" { "primary_release_date.desc" } else { "first_air_date.desc" } } else { sort };
+                let mut p = json!({"sort_by": sort_by, "include_adult": "false"});
+                if let Some(g) = g {
+                    p["with_genres"] = g.clone();
+                }
+                if min_votes > 0 {
+                    p["vote_count.gte"] = json!(min_votes);
+                }
+                if sort == "date" {
+                    p[if *k == "movie" { "primary_release_date.lte" } else { "first_air_date.lte" }] = json!(today.clone());
+                }
+                out.push((format!("/discover/{}", k), p, Some(*k)));
+            }
+        }
+    }
+    out
+}
+
 pub fn today_str() -> String {
     let t = now();
     ymd(t + local_offset(t) as f64)
@@ -1291,24 +1327,7 @@ impl Catalog {
     fn row_more(self: &Arc<Self>, row: &Row, n: i64) -> CRes<(Vec<Value>, bool)> {
         let kinds: Vec<&'static str> = match row.kind { Some(k) => vec![k], None => vec!["movie", "tv"] };
         let genre = row.params.get("with_genres").cloned();
-        let mut sources: Vec<(String, Value, Option<&'static str>)> = vec![];
-        let sorts: [(&str, Option<i64>); 4] = [("popularity.desc", None), ("vote_count.desc", None), ("vote_average.desc", Some(150)), ("date", Some(30))];
-        for (sort, min_votes) in sorts.iter() {
-            for k in &kinds {
-                let sort_by = if *sort == "date" { if *k == "movie" { "primary_release_date.desc" } else { "first_air_date.desc" } } else { *sort };
-                let mut p = json!({"sort_by": sort_by, "include_adult": "false"});
-                if let Some(g) = &genre {
-                    p["with_genres"] = g.clone();
-                }
-                if let Some(v) = min_votes {
-                    p["vote_count.gte"] = json!(v);
-                }
-                if *sort == "date" {
-                    p[if *k == "movie" { "primary_release_date.lte" } else { "first_air_date.lte" }] = json!(today_str());
-                }
-                sources.push((format!("/discover/{}", k), p, Some(*k)));
-            }
-        }
+        let mut sources = broad_sources(&kinds, genre.as_ref());
         let tk = row.kind.unwrap_or("all");
         for w in ["week", "day"] {
             sources.push((format!("/trending/{}/{}", tk, w), json!({}), row.kind));
