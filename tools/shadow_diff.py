@@ -318,5 +318,41 @@ def main():
               % (total_rs + files_rs, LIVE, total_py + files_py, total_rs, total_py, files_rs, files_py))
 
 
+def season_dump(port, label):
+    """Shows whose seasons don't line up (one giant TMDB season, absolute-numbered files, Re:Zero-style): what the
+    library holds per season vs what the details page lists and what each season endpoint answers. Read-only."""
+    if not port:
+        return
+    _, lib, _ = fetch(port, "/api/library")
+    lst = lib.get("titles") if isinstance(lib, dict) else []
+    print("--- season layout check (%s)" % label)
+    n = 0
+    for t in lst or []:
+        if not isinstance(t, dict) or not t.get("tmdbId") or not t.get("episodes"):
+            continue
+        local = {}
+        for e in t["episodes"]:
+            local[e.get("season")] = local.get(e.get("season"), 0) + 1
+        _, d, _ = fetch(port, "/api/catalog/details?type=tv&id=%s" % t["tmdbId"])
+        ts = d.get("tmdbSeasons") if isinstance(d, dict) else None
+        ts = ts if isinstance(ts, list) else []
+        tsn = [(x.get("season"), x.get("episodes") or x.get("episodeCount")) for x in ts if isinstance(x, dict)]
+        odd = len(tsn) != len([k for k in local if k]) or any(c and c > 30 for _, c in tsn) or "zero" in str(t.get("title", "")).lower()
+        if not odd:
+            continue
+        n += 1
+        if n > 8:
+            break
+        print("%s (tmdb %s): library seasons %s | details seasons %s | layout %s" % (t.get("title"), t["tmdbId"], sorted(local.items(), key=lambda x: (x[0] is None, x[0])), tsn, (d or {}).get("nimbusLayout") if isinstance(d, dict) else None))
+        for s, _c in tsn[:6]:
+            code, sd, _ = fetch(port, "/api/catalog/season?id=%s&s=%s" % (t["tmdbId"], s))
+            eps = sd.get("episodes") if isinstance(sd, dict) else None
+            print("    season %s -> %s, %s eps, first %s" % (s, code, len(eps) if isinstance(eps, list) else "-", [(e.get("season"), e.get("episode"), (e.get("title") or "")[:24]) for e in (eps or [])[:2]]))
+
+
 if __name__ == "__main__":
     main()
+    try:
+        season_dump(sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] not in ("", "0") else None, "running app")
+    except Exception as e:
+        print("season layout check failed:", e)
