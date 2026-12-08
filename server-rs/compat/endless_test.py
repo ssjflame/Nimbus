@@ -62,7 +62,13 @@ try:
     req = urllib.request.Request("http://127.0.0.1:%d/api/profiles" % p, data=json.dumps({"action": "create", "name": "Endless"}).encode(),
                                  headers={"Content-Type": "application/json"}, method="POST")
     prof = json.loads(urllib.request.urlopen(req, timeout=20).read())
-    pid = prof.get("id") or (prof.get("profile") or {}).get("id") if isinstance(prof.get("profile"), dict) else prof.get("id") or prof.get("profile")
+    pid = None
+    for src in (prof, get("/api/profiles")):
+        for x in (src.get("profiles") or []) if isinstance(src, dict) else []:
+            if isinstance(x, dict) and x.get("name") == "Endless": pid = x.get("id")
+        if not pid and isinstance(src, dict) and isinstance(src.get("id"), str): pid = src["id"]
+        if pid: break
+    print("profile:", pid)
     # For You sections on Android ask /api/recs again with everything shown in `exclude`: it never runs dry
     for row in ("for-you", "trending", "popular"):
         shown, fresh_pages = [], 0
@@ -76,6 +82,7 @@ try:
             ids = [x.get("id") for x in (j.get("items") or []) if isinstance(x, dict)]
             new = [x for x in ids if x and x not in shown]
             if new: fresh_pages += 1
+            elif i < 3: print("  recs", row, "ask", i, "->", json.dumps(j)[:300])
             shown += new
         check(f"recs {row}: 20 asks in a row, each brings new titles ({fresh_pages}/20)", fresh_pages == 20, fresh_pages)
     with sync_playwright() as pw:
