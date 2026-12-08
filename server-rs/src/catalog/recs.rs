@@ -1148,7 +1148,10 @@ impl Catalog {
             }
             let ns = sources.len();
             let mut dead: HashSet<usize> = HashSet::new();
-            let mut v = seen / 20;
+            // where the last ask for this row stopped walking (several sources list the same titles, so pages
+            // don't map 1:1 onto titles shown); falls back to an estimate after a restart
+            let ck = format!("{}|{}", pid, row);
+            let mut v = cursor_for(&ck, seen).unwrap_or(seen / 20);
             let mut fetched = 0;
             while items.len() < count && fetched < 14 && dead.len() < ns && v < ns * 500 {
                 let si = v % ns;
@@ -1185,6 +1188,7 @@ impl Catalog {
                     }
                 }
             }
+            remember_cursor(&ck, seen + items.len(), v);
         }
         Ok(json!({
             "row": row,
@@ -1328,5 +1332,28 @@ mod tests {
         assert!(age_ok(&json!({"ageRating": {"cert": "12"}}), Some(&json!("15"))));
         assert!(!age_ok(&json!({"ageRating": "18"}), Some(&json!("15"))));
         assert!(age_ok(&json!({"ageRating": "18"}), None));
+    }
+}
+
+static RECS_CURSORS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Vec<(usize, usize)>>>> = std::sync::OnceLock::new();
+
+/// The furthest walk position recorded for this row at or below `seen` titles shown (a little slack for titles
+/// the app dropped as duplicates).
+fn cursor_for(key: &str, seen: usize) -> Option<usize> {
+    let m = RECS_CURSORS.get_or_init(Default::default).lock().ok()?;
+    m.get(key)?.iter().filter(|(n, _)| *n <= seen + 8).map(|(_, v)| *v).max()
+}
+
+fn remember_cursor(key: &str, seen_after: usize, v: usize) {
+    if let Ok(mut m) = RECS_CURSORS.get_or_init(Default::default).lock() {
+        if m.len() > 2000 {
+            m.clear();
+        }
+        let e = m.entry(key.to_string()).or_default();
+        e.retain(|(n, _)| *n != seen_after);
+        e.push((seen_after, v));
+        if e.len() > 64 {
+            e.remove(0);
+        }
     }
 }
