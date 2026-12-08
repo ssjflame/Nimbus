@@ -462,9 +462,17 @@ impl Tmdb {
     /// `cached` without copying the answer: the cached document itself, shared. Read-only callers on hot paths
     /// (catalogue rows, seasons, search) use this; a big TMDB document is otherwise deep-copied on every hit.
     pub fn cached_arc(self: &Arc<Self>, path: &str, params: &[(String, Value)], ttl: f64) -> Result<Arc<Value>, TmdbError> {
-        let v = self.cached_arc_raw(path, params, ttl)?;
         // shows TMDB files as one giant season (or a layout the owner picked): see seasonmap.rs
-        if path.starts_with("/tv/") && !path.starts_with("/tv/episode_group") {
+        let tv = path.starts_with("/tv/") && !path.starts_with("/tv/episode_group");
+        // a regrouped season ("/tv/1/season/3" when TMDB itself has one 66-episode season) comes from the group,
+        // so try it before asking TMDB, which answers 404 for seasons it doesn't have
+        if tv && path.contains("/season/") {
+            if let Some(r) = crate::seasonmap::rewrite(self, path, params, &Value::Null) {
+                return Ok(Arc::new(r));
+            }
+        }
+        let v = self.cached_arc_raw(path, params, ttl)?;
+        if tv && !path.contains("/season/") {
             if let Some(r) = crate::seasonmap::rewrite(self, path, params, &v) {
                 return Ok(Arc::new(r));
             }
