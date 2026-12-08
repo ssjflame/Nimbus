@@ -753,6 +753,11 @@ impl Inner {
         }
         let best = crate::util::read_json(&self.config).get("bestCopyOnly").and_then(|v| v.as_bool()).unwrap_or(true);
         let mut titles = merge_titles_q(titles, &roots, best);
+        // anime numbered straight through ("Re Zero - 45") onto TMDB's real seasons (seasonmap.rs)
+        let season_counts = crate::seasonmap::library_counts(&self.data);
+        for t in titles.iter_mut() {
+            crate::seasonmap::apply_to_title(t, &season_counts);
+        }
         for t in titles.iter_mut() {
             let rid = root_id(t);
             t["rootName"] = json!(roots.iter().find(|r| r.id == rid).map(|r| r.name.clone()).unwrap_or_default());

@@ -462,6 +462,23 @@ impl Tmdb {
     /// `cached` without copying the answer: the cached document itself, shared. Read-only callers on hot paths
     /// (catalogue rows, seasons, search) use this; a big TMDB document is otherwise deep-copied on every hit.
     pub fn cached_arc(self: &Arc<Self>, path: &str, params: &[(String, Value)], ttl: f64) -> Result<Arc<Value>, TmdbError> {
+        let v = self.cached_arc_raw(path, params, ttl)?;
+        // shows TMDB files as one giant season (or a layout the owner picked): see seasonmap.rs
+        if path.starts_with("/tv/") && !path.starts_with("/tv/episode_group") {
+            if let Some(r) = crate::seasonmap::rewrite(self, path, params, &v) {
+                return Ok(Arc::new(r));
+            }
+        }
+        Ok(v)
+    }
+
+    /// The data folder (next to config.json).
+    pub fn data_dir(&self) -> std::path::PathBuf {
+        self.data.clone()
+    }
+
+    /// `cached_arc` exactly as TMDB answered (no season-layout rewrite).
+    pub fn cached_arc_raw(self: &Arc<Self>, path: &str, params: &[(String, Value)], ttl: f64) -> Result<Arc<Value>, TmdbError> {
         let h = cache_key(path, params, &self.lang);
         let mut hit: Option<(f64, Arc<Value>)> = self.mem.lock().unwrap_or_else(|e| e.into_inner()).get(&h).cloned();
         if hit.is_none() {

@@ -680,6 +680,7 @@ fun TitleManageSheet(t: Title, perms: LibPerms, onDismiss: () -> Unit, onChanged
             if (perms.editLibrary && files.isNotEmpty()) SheetRow(Icons.Outlined.AutoFixHigh, "Fix match", "Pick the right film or show on TMDB") { what = "match" }
             if (perms.editLibrary) SheetRow(Icons.Outlined.Edit, "Edit details", "Title, year, genres, age rating, description") { what = "edit" }
             if (perms.editLibrary && t.isShow) SheetRow(Icons.Outlined.VideoLibrary, "Episodes", "Numbers and names, hide an episode") { what = "episodes" }
+            if (perms.editLibrary && t.isShow && t.tmdbId != null) SheetRow(Icons.Outlined.VideoLibrary, "Season layout", "Split one long season into the real ones") { what = "seasons" }
             if (perms.editLibrary) SheetRow(Icons.Outlined.Refresh, if (fetching) "Fetching…" else "Fetch details from TMDB", "Artwork, description, cast and episode names") {
                 if (fetching) return@SheetRow
                 fetching = true
@@ -696,6 +697,7 @@ fun TitleManageSheet(t: Title, perms: LibPerms, onDismiss: () -> Unit, onChanged
         "match" -> FixMatchDialog(t, onDismiss = { what = null }) { msg -> toast = msg; what = null; onChanged() }
         "edit" -> EditTitleDialog(t, onDismiss = { what = null }) { msg -> toast = msg; what = null; onChanged() }
         "episodes" -> EpisodeEditorDialog(t, onDismiss = { what = null }) { msg -> toast = msg; what = null; onChanged() }
+        "seasons" -> SeasonLayoutDialog(t, onDismiss = { what = null }) { msg -> toast = msg; what = null; onChanged() }
         "shrink" -> ShrinkDialog(t, onDismiss = { what = null }) { msg -> toast = msg; what = null }
         "delete" -> DeleteDialog(listOf(DeleteItem(t.id)), onDismiss = { what = null }) { msg -> what = null; onChanged(); toast = msg; onDismiss() }
     }
@@ -922,4 +924,57 @@ fun RequestApproverActions(r: JsonObject, onChanged: () -> Unit, onError: (Strin
         text = { Text("Connect the VPN on the server first, or send it to the torrent app anyway.", color = Nimbus.Dim) },
         confirmButton = { TextButton(onClick = { vpnAsk = false; send(true) }) { Text("Download anyway", color = Nimbus.Red) } },
         dismissButton = { TextButton(onClick = { vpnAsk = false }) { Text("Not now") } })
+}
+
+@Composable
+private fun SeasonLayoutDialog(t: Title, onDismiss: () -> Unit, onDone: (String) -> Unit) {
+    val api = app().api
+    val scope = rememberCoroutineScope()
+    var data by remember { mutableStateOf<JsonObject?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(t.id) {
+        data = try { api?.get("/api/seasonlayout?id=${t.tmdbId}") } catch (e: Exception) { error = "Season layout needs the Rust core (${e.message})"; null }
+    }
+    AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, containerColor = Nimbus.SurfaceHigh,
+        title = { Text("Seasons for “${t.title}”") },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                val d = data
+                when {
+                    error != null -> Text(error ?: "", color = Nimbus.Red, fontSize = 13.sp)
+                    d == null -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    else -> {
+                        val current = d["current"].str() ?: "auto"
+                        val autoName = d["options"].arr().mapNotNull { it.obj() }.firstOrNull { it["id"].str() == d["auto"].str() }?.get("name").str() ?: "TMDB default"
+                        val opts = listOf(Triple("auto", "Automatic", "Uses $autoName")) +
+                            d["options"].arr().mapNotNull { it.obj() }.map { o ->
+                                val n = o["seasons"].int() ?: 0
+                                Triple(o["id"].str() ?: "tmdb", o["name"].str() ?: "Layout", "$n season" + (if (n == 1) "" else "s") + (o["episodes"].int()?.let { " · $it episodes" } ?: ""))
+                            }
+                        Text("Pick how episodes are grouped into seasons. Anime often has one long season on TMDB.", color = Nimbus.Dim, fontSize = 12.sp)
+                        Spacer(Modifier.height(8.dp))
+                        opts.forEach { (id, name, hint) ->
+                            Row(Modifier.fillMaxWidth().clickable(enabled = !busy) {
+                                busy = true
+                                scope.launch {
+                                    try {
+                                        api?.post("/api/seasonlayout", buildJsonObject { put("id", t.tmdbId ?: 0); put("layout", id) })
+                                        onDone("Seasons updated")
+                                    } catch (e: Exception) { error = e.message; busy = false }
+                                }
+                            }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = id == current, onClick = null)
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(name, fontSize = 14.sp)
+                                    Text(hint, color = Nimbus.Dim, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Close") } })
 }

@@ -3114,6 +3114,7 @@ function mdToolsMenu(t) {
       }
     }
     if (t.tmdbId) items.push(`<button type="button" data-a="artpick">${I.artpick}<span>Change artwork</span></button>`);
+    if (t.type === "show" && t.tmdbId) items.push(`<button type="button" data-a="seasonlayout">${I.edit}<span>Season layout…</span></button>`);
     if (t.available && window.NimbusEncode && CAN_ADMIN) items.push(`<button type="button" data-a="shrink">${I.shrink}<span>Shrink file size</span></button>`);
     if (CAN_ADMIN && window.NimbusStorage?.menuItem(t)) items.push(NimbusStorage.menuItem(t));   // Copy or move to… (storage.js)
     const rp = titleRevealPath(t);
@@ -3121,6 +3122,33 @@ function mdToolsMenu(t) {
   }
   if (!items.length) return "";
   return `<span class="md-more-wrap"><button class="round-btn md-more-btn" data-a="tools" title="More" aria-haspopup="menu">${DOTS}</button><div class="md-tools" role="menu">${items.join("")}</div></span>`;
+}
+/* Season layout (Rust core): TMDB files some anime as one long season; pick its real seasons (seasonmap.rs) */
+async function openSeasonLayout(t) {
+  let j;
+  try { j = await fetchJSON(`/api/seasonlayout?id=${encodeURIComponent(t.tmdbId)}`); }
+  catch { return toast("Season layout needs the Rust core — update Nimbus on the server."); }
+  const cur = j.current || "auto";
+  const label = (o) => `${esc(o.name || o.id)}${o.seasons ? ` · ${o.seasons} season${o.seasons === 1 ? "" : "s"}` : ""}`;
+  const autoName = (j.options || []).find((o) => o.id === j.auto)?.name || "TMDB default";
+  const opts = [{ id: "auto", name: `Automatic (${autoName})` }, ...(j.options || [])];
+  const box = h(`<div class="sl-wrap" role="dialog" aria-label="Season layout"><div class="sl-card">
+      <h3>Season layout</h3><p class="sl-hint">TMDB sometimes lists a long anime as one season. Pick how this show's seasons are split; episodes numbered straight through are sorted into these seasons.</p>
+      <div class="sl-opts">${opts.map((o) => `<button type="button" class="sl-opt${o.id === cur ? " on" : ""}" data-id="${esc(o.id)}">${label(o)}</button>`).join("")}</div>
+      <div class="sl-foot"><button type="button" class="btn sl-close">Close</button></div></div></div>`);
+  const close = () => box.remove();
+  box.addEventListener("click", async (e) => {
+    if (e.target === box || e.target.closest(".sl-close")) return close();
+    const b = e.target.closest(".sl-opt");
+    if (!b || !j.canChange) return;
+    try {
+      await api("/api/seasonlayout", { id: t.tmdbId, layout: b.dataset.id });
+      close(); toast("Season layout saved");
+      try { await loadLibrary(); } catch {}
+      openModal(t, true);
+    } catch (err) { toast(err?.message || "Couldn't save that"); }
+  });
+  document.body.append(box);
 }
 let MODAL_OPENER = null;   // the card that opened the title window: focus goes back to it on close (without scrolling)
 function openModal(t, keepScroll, scrollTo) {
@@ -3182,6 +3210,7 @@ function openModal(t, keepScroll, scrollTo) {
     if (a === "prowcomplete") window.NimbusProwlarr?.openFinder(t, "episodes", moreWrap?.querySelector(".md-more-btn"));
     if (a === "sercomp") window.NimbusSeries?.open(t, moreWrap?.querySelector(".md-more-btn"));
     if (a === "artpick") openArtPicker(t);
+    if (a === "seasonlayout") openSeasonLayout(t);
     if (a === "shrink") window.NimbusEncode?.openShrink(t);
     if (a === "storage") window.NimbusStorage?.openCopy({ title: t });
     if (a === "list") listBtn(t, btn, (on) => { btn.innerHTML = on ? I.check : I.plus; });

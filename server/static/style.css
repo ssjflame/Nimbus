@@ -2669,3 +2669,12 @@ html.in-mac-app { --pad: max(16px, 2.2vw); }
 /* Settings → About: app + server versions (version.js) */
 .set-about-line { display: inline-block; margin-top: 6px; }
 .set-about-hint { color: var(--warn, #e0b252); }
+
+/* season layout picker */
+.sl-wrap{position:fixed;inset:0;z-index:2000;display:grid;place-items:center;background:rgba(0,0,0,.55)}
+.sl-card{background:var(--bg2,#1c1c22);color:inherit;border-radius:16px;padding:22px;width:min(440px,92vw);box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.sl-card h3{margin:0 0 6px}.sl-hint{opacity:.75;font-size:14px;margin:0 0 14px}
+.sl-opts{display:flex;flex-direction:column;gap:8px}
+.sl-opt{text-align:left;padding:11px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:transparent;color:inherit;cursor:pointer}
+.sl-opt.on{border-color:var(--accent,#5b9dff);background:rgba(91,157,255,.12)}
+.sl-foot{display:flex;justify-content:flex-end;margin-top:14px}

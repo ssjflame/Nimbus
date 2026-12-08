@@ -49,6 +49,7 @@ mod remote;
 mod reqlog;
 mod routes;
 mod security;
+mod seasonmap;
 mod selfcheck;
 mod sercomp;
 mod sercomp_plan;

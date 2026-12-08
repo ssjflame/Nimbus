@@ -117,6 +117,7 @@ pub fn dispatch(c: &Ctx) -> Option<Resp> {
         .or_else(|| crate::epget::endpoints(c))
         .or_else(|| crate::handoff::endpoints(c))
         .or_else(|| crate::keyshare::endpoints(c))
+        .or_else(|| crate::seasonmap::endpoints(c))
         .or_else(|| crate::legacystream::endpoints(c))
         .or_else(|| crate::libdelete::endpoints(c))
         .or_else(|| crate::library::endpoints(c))
