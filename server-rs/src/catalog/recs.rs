@@ -1003,11 +1003,17 @@ impl Catalog {
             sv.retain(|_, v| !v.is_empty());
             sv.clone()
         };
+        // the app only sends its last 400 ids; past that, titles this row served in the last 15 minutes count as shown
+        let older: HashSet<String> = if seen > exclude.len() {
+            served.iter().filter(|(_, v)| v.iter().any(|(r, _)| r == row)).map(|(k, _)| k.clone()).collect()
+        } else {
+            HashSet::new()
+        };
         let blocked = |key: &str, item_id: &str| -> bool {
             if prof.lib.contains(key) || list_keys.contains(key) || rated_keys.contains(key) {
                 return true;
             }
-            if fb.contains(item_id) || exclude.contains(item_id) || in_lists.contains(item_id) {
+            if fb.contains(item_id) || exclude.contains(item_id) || in_lists.contains(item_id) || older.contains(item_id) {
                 return true;
             }
             let other: HashSet<&str> = served.get(item_id).map(|v| v.iter().filter(|(r, _)| r != row).map(|(r, _)| r.as_str()).collect()).unwrap_or_default();
@@ -1178,7 +1184,7 @@ impl Catalog {
                         Some(x) => x.to_string(),
                         None => continue,
                     };
-                    if have.contains(&id) || exclude.contains(id.as_str()) || fb.contains(id.as_str()) || in_lists.contains(id.as_str()) || !age_ok(&it, s.get("maturityMax")) {
+                    if have.contains(&id) || exclude.contains(id.as_str()) || fb.contains(id.as_str()) || in_lists.contains(id.as_str()) || older.contains(&id) || !age_ok(&it, s.get("maturityMax")) {
                         continue;
                     }
                     have.insert(id);
