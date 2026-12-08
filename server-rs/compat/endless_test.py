@@ -3,7 +3,7 @@
 bringing new titles; and the web grid keeps loading as you scroll.
 
     NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 endless_test.py"""
-import json, os, shutil, socket, subprocess, sys, time, urllib.request
+import json, os, shutil, socket, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 Q = Path(__file__).resolve().parent
 W = Q / "env" / "endless"
@@ -63,6 +63,21 @@ try:
                                  headers={"Content-Type": "application/json"}, method="POST")
     prof = json.loads(urllib.request.urlopen(req, timeout=20).read())
     pid = prof.get("id") or (prof.get("profile") or {}).get("id") if isinstance(prof.get("profile"), dict) else prof.get("id") or prof.get("profile")
+    # For You sections on Android ask /api/recs again with everything shown in `exclude`: it never runs dry
+    for row in ("for-you", "trending", "popular"):
+        shown, fresh_pages = [], 0
+        for i in range(20):
+            ex = ",".join(shown[-400:])   # like the Android app: the last 400 ids, plus how many it shows
+            q = "/api/recs?p=%s&row=%s&count=30&n=%d" % (urllib.parse.quote(str(pid)), row, len(shown)) + ("&exclude=" + urllib.parse.quote(ex) if ex else "")
+            try:
+                j = get(q)
+            except Exception as e:
+                j = {"items": [], "error": str(e)}
+            ids = [x.get("id") for x in (j.get("items") or []) if isinstance(x, dict)]
+            new = [x for x in ids if x and x not in shown]
+            if new: fresh_pages += 1
+            shown += new
+        check(f"recs {row}: 20 asks in a row, each brings new titles ({fresh_pages}/20)", fresh_pages == 20, fresh_pages)
     with sync_playwright() as pw:
         b = pw.chromium.launch()
         ctx = b.new_context(viewport={"width": 1280, "height": 900})

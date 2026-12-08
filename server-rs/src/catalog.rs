@@ -1601,7 +1601,9 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
                     Ok(n) => n.clamp(1, 40) as usize,
                     Err(_) => return Some(Resp::error(400, &format!("invalid literal for int() with base 10: '{}'", cs))),
                 };
-                return Some(match cat.recommend(&pid, &row, count, &ex, &c.app.lib.scan_shared()) {
+                // how many titles "View more" already shows (exclude is capped at 400; n keeps counting)
+                let seen = c.q("n").trim().parse::<usize>().unwrap_or(0).max(ex.len());
+                return Some(match cat.recommend_more(&pid, &row, count, &ex, seen, &c.app.lib.scan_shared()) {
                     Ok(v) => Resp::json(&v, 200),
                     Err(recs::RErr::Bad(m)) => Resp::error(400, &m),
                     Err(recs::RErr::C(CErr::NoKey)) => Resp::json(&json!({"error": "no_key", "items": []}), 200),

@@ -974,6 +974,11 @@ impl Catalog {
     }
 
     pub fn recommend(self: &Arc<Self>, pid: &str, row: &str, count: usize, exclude: &[String], library: &Value) -> Result<Value, RErr> {
+        self.recommend_more(pid, row, count, exclude, exclude.len(), library)
+    }
+
+    /// `recommend` for "View more": `seen` = how many titles the grid already shows (decides how deep the top-up goes).
+    pub fn recommend_more(self: &Arc<Self>, pid: &str, row: &str, count: usize, exclude: &[String], seen: usize, library: &Value) -> Result<Value, RErr> {
         let spec = self.recs_row_spec(row)?;
         let state = crate::state::get_state(&self.data, pid);
         let lib = garr(library, "titles");
@@ -1130,7 +1135,49 @@ impl Catalog {
                 sv.entry(i.clone()).or_default().push((row.to_string(), t_now));
             }
         }
-        let items: Vec<Value> = final_ids.iter().filter_map(|i| byid.get(i).cloned()).collect();
+        let mut items: Vec<Value> = final_ids.iter().filter_map(|i| byid.get(i).cloned()).collect();
+        // "View more" asks again with everything it already shows in `exclude`: once the scored pool is used up,
+        // keep going with what's popular and trending (further pages the more it has seen), so it never runs dry
+        if items.len() < count && !exclude.is_empty() {
+            let mut have: HashSet<String> = items.iter().filter_map(|x| x.get("id").and_then(|v| v.as_str()).map(String::from)).collect();
+            let start = 1 + (seen as i64) / 40;
+            let kind_of = |path: &str| -> Option<&'static str> {
+                if path.contains("movie") {
+                    Some("movie")
+                } else if path.contains("/tv") {
+                    Some("tv")
+                } else {
+                    None
+                }
+            };
+            'more: for path in ["/trending/all/week", "/discover/movie", "/discover/tv", "/trending/all/day"] {
+                for pg in start..start + 4 {
+                    let params = if path.starts_with("/discover") { json!({"sort_by": "popularity.desc", "include_adult": "false", "page": pg}) } else { json!({"page": pg}) };
+                    let d = match self.tca12(path, &params) {
+                        Ok(d) => d,
+                        Err(_) => break,
+                    };
+                    let list = self.norm_list(d.get("results"), kind_of(path), 40, Some(true));
+                    if list.is_empty() {
+                        break;
+                    }
+                    for it in list {
+                        let id = match it.get("id").and_then(|v| v.as_str()) {
+                            Some(s) => s.to_string(),
+                            None => continue,
+                        };
+                        if have.contains(&id) || exclude.contains(id.as_str()) || fb.contains(id.as_str()) || in_lists.contains(id.as_str()) {
+                            continue;
+                        }
+                        have.insert(id);
+                        items.push(it);
+                        if items.len() >= count {
+                            break 'more;
+                        }
+                    }
+                }
+            }
+        }
         Ok(json!({
             "row": row,
             "title": spec.title,

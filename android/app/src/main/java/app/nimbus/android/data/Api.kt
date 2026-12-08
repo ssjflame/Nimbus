@@ -204,7 +204,7 @@ class NimbusApi(val baseUrl: String, val client: OkHttpClient) {
      *  `exclude` = ids already on screen, so asking again brings different titles (how the Recommended page keeps loading). */
     suspend fun recs(profile: String, row: String, count: Int = 30, exclude: Collection<String> = emptyList()): List<Title> {
         val ex = exclude.toList().takeLast(400).joinToString(",")
-        val o = get("/api/recs?p=${enc(profile)}&row=${enc(row)}&count=${count.coerceIn(1, 40)}" + if (ex.isEmpty()) "" else "&exclude=${enc(ex)}")
+        val o = get("/api/recs?p=${enc(profile)}&row=${enc(row)}&count=${count.coerceIn(1, 40)}&n=${exclude.size}" + if (ex.isEmpty()) "" else "&exclude=${enc(ex)}")
         return o["items"].arr().mapNotNull { it.obj()?.let(Title::from) }
     }
     /** This server's API keys, when its owner lets this person's devices copy them (403 otherwise; see KeyVault). */
