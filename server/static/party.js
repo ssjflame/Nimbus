@@ -3,7 +3,7 @@
    starts (wait for everyone), and a 250 ms drift loop (rate nudges under 0.3 s, hard seek beyond). Target < 100 ms. */
 (() => {
   const TK = "nimbus.party";
-  const S = { token: "", view: null, version: 0, off: 0, rtt: 1e9, samples: [], applying: 0, readySeq: 0, openedAt: 0, expect: { play: 0, pause: 0, seeking: 0 }, expectT: 0, timers: [], loopT: 0, startT: 0, myOpen: 0 };
+  const S = { token: "", view: null, version: 0, off: 0, rtt: 1e9, samples: [], applying: 0, readySeq: 0, openedAt: 0, expect: { play: 0, pause: 0, seeking: 0 }, expectT: 0, nudge: 0, timers: [], loopT: 0, startT: 0, myOpen: 0 };
   const $ = (s, r = document) => r.querySelector(s);
   const h = (html) => { const d = document.createElement("div"); d.innerHTML = html.trim(); return d.firstElementChild; };
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -146,9 +146,13 @@
     }
     if (p.state !== "playing" || v.paused) return;
     const d = v.currentTime - target(p, sNow());
-    if (Math.abs(d) > 0.3) { vSeek(v, target(p, sNow() + 150)); v.playbackRate = p.rate; }
-    else if (Math.abs(d) > 0.03) v.playbackRate = p.rate * (1 + Math.max(-0.04, Math.min(0.04, -d / 2)));   // nudges are told apart by size in onMedia
-    else if (v.playbackRate !== p.rate) v.playbackRate = p.rate;
+    if (Math.abs(d) > 0.3) { vSeek(v, target(p, sNow() + 150)); S.nudge = 0; v.playbackRate = p.rate; S.lastDrift = d; return; }
+    // nudge in a few fixed steps with hysteresis: every playbackRate change can cost the decoder a hiccup, so change rarely
+    const a = Math.abs(d);
+    const step = a > 0.12 ? 0.05 : a > (S.nudge ? 0.015 : 0.04) ? 0.025 : 0;
+    const want = step ? -Math.sign(d) * step : 0;
+    if (want !== S.nudge) { S.nudge = want; v.playbackRate = p.rate * (1 + want); }
+    else if (!want && v.playbackRate !== p.rate) v.playbackRate = p.rate;
     S.lastDrift = d;
   }
 
@@ -214,7 +218,7 @@
     if (e.type === "play" && (p.state === "paused" || (p.state === "loading" && p.resume === "paused"))) act({ action: "play", pos: v.currentTime });
     else if (e.type === "pause" && !v.ended && (p.state === "playing" || (p.state === "loading" && p.resume === "playing"))) act({ action: "pause", pos: v.currentTime });
     else if (e.type === "seeking" && Math.abs(v.currentTime - target(p, sNow())) > 1) act({ action: "seek", pos: v.currentTime });
-    else if (e.type === "ratechange" && Math.abs(v.playbackRate / p.rate - 1) > 0.045) act({ action: "rate", rate: v.playbackRate });
+    else if (e.type === "ratechange" && Math.abs(v.playbackRate / p.rate - 1) > 0.055) act({ action: "rate", rate: v.playbackRate });
   }
 
   /* ------------------------------------------------------------- UI */

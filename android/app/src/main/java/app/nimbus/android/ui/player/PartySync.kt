@@ -30,7 +30,7 @@ import kotlin.math.abs
 
 /**
  * Keeps this player on the watch party's clock (same rules as the web's party.js): wait while anyone buffers, start
- * at the shared instant, nudge the speed by up to 4 % for small drift, seek beyond 0.3 s. The user's own
+ * at the shared instant, nudge the speed by 2.5–5 % for small drift, seek beyond 0.3 s. The user's own
  * play / pause / seek go to the party instead of acting locally (or are undone when only the leader may control).
  */
 class PartySync(private val engine: PlayerEngine, private val scope: CoroutineScope, private val say: (String) -> Unit) {
@@ -41,6 +41,8 @@ class PartySync(private val engine: PlayerEngine, private val scope: CoroutineSc
     private var readySeq = 0L
     private var seekedSeq = -1L
     private var startFor = -1.0
+    private var nudge = 0.0
+    private var lastRate = 1.0
 
     fun start() {
         job?.cancel()
@@ -82,9 +84,9 @@ class PartySync(private val engine: PlayerEngine, private val scope: CoroutineSc
             "playing" -> {
                 if (!engine.isPlaying) { quiet { engine.setSpeed(p.rate.toFloat()); engine.play() }; return }
                 val target = PartyMath.target(p, now)
-                when (val fix = PartyMath.correct(cur - target, p.rate, target)) {
-                    is PartyMath.Fix.Seek -> quiet { engine.seekTo(((PartyMath.target(p, now + 150)) * 1000).toLong()) }
-                    is PartyMath.Fix.Rate -> engine.setSpeed(fix.rate.toFloat())
+                when (val fix = PartyMath.correct(cur - target, target, nudge)) {
+                    is PartyMath.Fix.Seek -> { nudge = 0.0; engine.setSpeed(p.rate.toFloat()); quiet { engine.seekTo(((PartyMath.target(p, now + 150)) * 1000).toLong()) } }
+                    is PartyMath.Fix.Rate -> if (fix.nudge != nudge || lastRate != p.rate) { nudge = fix.nudge; lastRate = p.rate; engine.setSpeed((p.rate * (1 + nudge)).toFloat()) }
                 }
             }
         }

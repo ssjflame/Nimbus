@@ -15,7 +15,7 @@ import bench as B   # noqa: E402
 import e2e as E     # noqa: E402
 
 WORK = B.WORK / "party-drift"
-SAMPLE = """() => { const v = typeof P !== 'undefined' && P.video; return v ? { pos: v.currentTime, paused: v.paused, t: Date.now() + NimbusParty.offset,
+SAMPLE = """() => { const v = typeof P !== 'undefined' && P.video; return v ? { pos: v.currentTime, paused: v.paused, t: Date.now() + NimbusParty.offset, d: NimbusParty.drift, r: v.playbackRate,
   state: NimbusParty.state && NimbusParty.state.play.state } : null; }"""
 
 
@@ -82,13 +82,16 @@ async def run(port):
         await asyncio.sleep(3)   # let the drift loop settle
 
         async def drift_samples(n=40):
-            out = []
+            out, own = [], {"A": [], "B": []}
             for _ in range(n):
                 a, bb = await asyncio.gather(A.evaluate(SAMPLE), Bp.evaluate(SAMPLE))
                 if a and bb and not a["paused"] and not bb["paused"]:
                     # bring both to the same server instant (rate 1)
                     out.append(abs((a["pos"] + (bb["t"] - a["t"]) / 1000) - bb["pos"]))
+                    own["A"].append((a.get("d") or 0, a["r"])); own["B"].append((bb.get("d") or 0, bb["r"]))
                 await asyncio.sleep(0.25)
+            for k, xs in own.items():   # each client's own view: drift from the party clock and the speed it plays at
+                if xs: print("    %s: own drift median %+.0f ms, speeds %s" % (k, statistics.median(x[0] for x in xs) * 1000, sorted({round(x[1], 3) for x in xs})))
             return out
         d = await drift_samples()
         if len(d) < 20: fails.append("too few samples while playing (%d)" % len(d))

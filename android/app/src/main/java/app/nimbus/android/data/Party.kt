@@ -54,8 +54,6 @@ data class PartyView(
 /** The sync maths, shared with the unit tests (and the same rules as party.js). */
 object PartyMath {
     const val HARD_SEEK = 0.3
-    const val DEAD_BAND = 0.03
-    const val MAX_NUDGE = 0.04
 
     /** media position (s) the party is at, at server time [nowMs] */
     fun target(p: PartyPlay, nowMs: Double): Double =
@@ -63,14 +61,19 @@ object PartyMath {
 
     sealed class Fix {
         data class Seek(val to: Double) : Fix()
-        data class Rate(val rate: Double) : Fix()
+        /** play at party rate × (1 + nudge) */
+        data class Rate(val nudge: Double) : Fix()
     }
 
-    /** what to do about a playhead [drift] seconds ahead (+) or behind (−) while playing at party rate [rate] */
-    fun correct(drift: Double, rate: Double, target: Double): Fix = when {
-        kotlin.math.abs(drift) > HARD_SEEK -> Fix.Seek(target)
-        kotlin.math.abs(drift) > DEAD_BAND -> Fix.Rate(rate * (1 + (-drift / 2).coerceIn(-MAX_NUDGE, MAX_NUDGE)))
-        else -> Fix.Rate(rate)
+    /**
+     * What to do about a playhead [drift] seconds ahead (+) or behind (−). Nudges come in a few fixed steps with
+     * hysteresis ([nudging] = the nudge in force now), because every speed change can cost the decoder a hiccup.
+     */
+    fun correct(drift: Double, target: Double, nudging: Double = 0.0): Fix {
+        val a = kotlin.math.abs(drift)
+        if (a > HARD_SEEK) return Fix.Seek(target)
+        val step = if (a > 0.12) 0.05 else if (a > (if (nudging != 0.0) 0.015 else 0.04)) 0.025 else 0.0
+        return Fix.Rate(if (step == 0.0) 0.0 else -kotlin.math.sign(drift) * step)
     }
 
     /** clock offset from (sent, server, received) samples: the one with the smallest round trip wins */
