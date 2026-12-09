@@ -281,6 +281,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - name: Zero-setup remote access library (libnimbus_p2p.so)
+        run: NIMBUS_P2P_REQUIRED=1 tools/fetch-p2p-libs.sh
       - name: Build APK
         working-directory: android
         run: |
@@ -288,6 +290,8 @@ jobs:
           export NIMBUS_VERSION_NAME="${TAG#v}" NIMBUS_VERSION_CODE="${{ github.run_number }}"
           ./gradlew --no-daemon assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/Nimbus-android.apk"
+          # Without this library the phone cannot reach the server off-LAN ("Anywhere").
+          unzip -l "$GITHUB_WORKSPACE/Nimbus-android.apk" | grep -q 'lib/arm64-v8a/libnimbus_p2p.so' || { echo "::error::APK lacks libnimbus_p2p.so - remote access would be broken"; exit 1; }
       - name: Attach to the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
