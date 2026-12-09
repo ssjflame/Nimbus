@@ -348,7 +348,7 @@ class TvRemoteTest {
 
     @Test fun you_profileButtons_requests() {
         tv.show { MainShell(size, Tab.Settings) }
-        tv.right(); at("Edit profile", tv.up()); at("Watch party", tv.right()); at("Switch profile", tv.left(2)); at("Edit profile", tv.right())   // three buttons: Up lands on the middle one
+        tv.right(); at("Edit profile", tv.up()); at("Host watch party", tv.right()); at("Switch profile", tv.left(2)); at("Edit profile", tv.right())   // three buttons: Up lands on the middle one
         tv.ok(); tv.settle(4)
         assertTrue("Edit profile opens with focus inside it", tv.focused() !in rail && tv.focused() != "(nothing)")
         at("Edit profile", tv.back())
