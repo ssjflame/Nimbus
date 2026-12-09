@@ -308,7 +308,7 @@ impl St {
             } else if let Some(p) = self.parties.get(&id) {
                 // members dropped by tick lose their tokens
                 let live: Vec<String> = p.members.iter().map(|m| m.token.clone()).collect();
-                let stale: Vec<String> = self.tokens.iter().filter(|(k, v)| v.0 == id && !live.contains(k)).map(|(k, _)| k.clone()).collect();
+                let stale: Vec<String> = self.tokens.iter().filter(|(k, v)| v.0 == id && !live.contains(*k)).map(|(k, _)| k.clone()).collect();
                 for k in stale {
                     self.tokens.remove(&k);
                     self.gone.insert(k, ("You left the party.", t));
