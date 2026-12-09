@@ -265,6 +265,8 @@ suspend fun NimbusApi.me(): Member? = rights().me
 data class DeviceStanding(
     val deviceId: String?, val trusted: Boolean, val limits: Limits, val requirePin: Boolean?, val canSetLimits: Boolean,
     val hasPin: Map<String, Boolean>, val needsSetup: Set<String>,
+    /** false: the server has profile PINs switched off, so no PIN controls are shown */
+    val pins: Boolean = true,
 )
 suspend fun NimbusApi.standing(): DeviceStanding? {
     val o = quiet("GET", "/api/limits/state")
@@ -275,6 +277,7 @@ suspend fun NimbusApi.standing(): DeviceStanding? {
             d?.s("id"), d?.get("trusted").bool(), Limits.from(d?.get("limits").obj()),
             o["settings"].obj()?.let { if (it.containsKey("requirePinForAdmins")) it["requirePinForAdmins"].bool() else null }, o["canSetLimits"].bool(),
             ps.mapNotNull { p -> p.s("id")?.let { it to p["hasPin"].bool() } }.toMap(), ps.filter { it["needsSetup"].bool() }.mapNotNull { it.s("id") }.toSet(),
+            if (o.containsKey("pins")) o["pins"].bool() else true,
         )
     }
     // the earlier shape: the rule sits on the person, trust and limits on the device

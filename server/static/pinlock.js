@@ -218,7 +218,7 @@ window.NimbusPin = (() => {
     const box = el(`<div class="pin-edit"><div class="pin-edit-ic">${LOCK}</div><div class="pin-edit-txt"><b>Profile PIN</b><span></span></div><div class="pin-edit-btns"></div></div>`);
     host.before(box);
     const st = await state(true);
-    if (!st) { box.remove(); return; }                       // a server without profile PINs
+    if (!st || st.pins === false) { box.remove(); return; }  // a server without profile PINs, or PINs switched off
     let me = info(st, p.id) || { hasPin: false, needsSetup: false };
     const mustKeep = () => !!(me.needsSetup || (me.hasPin && st.settings && st.settings.requirePinForAdmins && (auth().user || {}).role !== "member" && auth().user));
     const paint = () => {
@@ -291,6 +291,7 @@ window.NimbusPin = (() => {
     const row = el(`<label class="ppl-opt pin-req"><div><b>Owner and admin profiles need a PIN</b><span>Asked on every device that isn't marked as that person's own. Recommended.</span></div>
       <span class="acct-switch"><input type="checkbox" checked disabled><i></i></span></label>`);
     const box = row.querySelector("input");
+    state(true).then((st) => { if (st && st.pins === false) row.remove(); });   // PINs switched off on this server
     api("GET", "/api/limits/settings").then((r) => { if (!r.ok) { row.remove(); return; } box.checked = r.j.requirePinForAdmins !== false; box.disabled = false; });
     box.addEventListener("change", async () => {
       if (box.checked) {

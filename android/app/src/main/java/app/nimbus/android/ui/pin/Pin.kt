@@ -99,7 +99,7 @@ fun PinSection() {
     var error by remember { mutableStateOf<String?>(null) }
     val name = s.profileName ?: "this profile"
 
-    suspend fun load() { hasPin = try { app.api?.standing()?.hasPin?.get(pid) } catch (e: Exception) { null } }
+    suspend fun load() { hasPin = try { app.api?.standing()?.takeIf { it.pins }?.hasPin?.get(pid) } catch (e: Exception) { null } }
     LaunchedEffect(pid) { load() }
     val has = hasPin ?: return           // older server or offline: no PIN controls
     fun go(work: suspend () -> Unit) {
@@ -157,6 +157,7 @@ fun PinRuleSection() {
     suspend fun load() { try { st = app.api?.standing(); manager = app.api?.rights()?.manager == true } catch (e: Exception) { } }
     LaunchedEffect(s.serverId, s.token) { load() }
     val now = st ?: return
+    if (!now.pins) return                // profile PINs are switched off on this server
     val rule = if (manager) now.requirePin else null
     val id = now.deviceId
     if (rule == null && id == null) return

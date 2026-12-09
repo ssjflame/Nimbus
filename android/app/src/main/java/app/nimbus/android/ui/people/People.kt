@@ -142,7 +142,7 @@ fun ThisDeviceCard(onAllDevices: (() -> Unit)?) {
             if (lines.isNotEmpty()) { Icon(Icons.Outlined.Lock, "Limited", tint = Nimbus.Sky, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(12.dp)) }
             Column(Modifier.weight(1f)) {
                 Text(app.deviceName + (if (lines.isNotEmpty()) "  ·  Limited" else ""), color = Nimbus.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                if (lines.isEmpty()) Text(if (st?.trusted == true) "Your personal device: no PIN is asked here." else "No limits on this device.", color = Nimbus.Dim, fontSize = 13.sp)
+                if (lines.isEmpty()) Text(if (st?.trusted == true && st?.pins != false) "Your personal device: no PIN is asked here." else "No limits on this device.", color = Nimbus.Dim, fontSize = 13.sp)
                 else {
                     lines.forEach { Text("•  $it", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp) }
                     Text("The server's owner or an admin set this, and only they can change it.", Modifier.padding(top = 6.dp), color = Nimbus.Faint, fontSize = 12.sp)
