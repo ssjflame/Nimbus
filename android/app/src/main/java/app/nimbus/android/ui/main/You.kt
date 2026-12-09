@@ -185,7 +185,8 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                     Text("Switch profile", color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).tvFocusKey("Switch profile").clickable { app.session.update { it.copy(profileId = null, profileName = null, profileAvatar = null) } }.padding(horizontal = 16.dp, vertical = 8.dp))
                     Text("Edit profile", color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).tvFocusKey("Edit profile").clickable { page = "profile" }.padding(horizontal = 16.dp, vertical = 8.dp))                    var party by remember { mutableStateOf(false) }
+                        modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).tvFocusKey("Edit profile").clickable { page = "profile" }.padding(horizontal = 16.dp, vertical = 8.dp))
+                    var party by remember { mutableStateOf(false) }
                     Text(if (Party.active) "Watch party" else "Host watch party", color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).tvFocusKey("Watch party").clickable { party = true }.padding(horizontal = 16.dp, vertical = 8.dp))
                     if (party) PartyDialog(app) { party = false }
