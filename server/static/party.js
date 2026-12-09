@@ -183,12 +183,21 @@
       const wait = p.ref - sNow();
       // already playing about there (e.g. we pressed play or seeked ourselves): never stop it, the drift loop trims it
       if (!v.paused && Math.abs(v.currentTime - p.pos - Math.max(0, -wait) / 1000 * p.rate) < 1) vPlay(v, p.rate);
+      else if (!S.view.host && Math.abs(v.currentTime - target(p, Math.max(sNow(), p.ref))) > 1) joinAt(v, p);   // far off (a seek): catch up
       else if (wait > 0) {
         vPause(v); if (Math.abs(v.currentTime - p.pos) > 0.1) vSeek(v, p.pos);
         S.startT = setTimeout(() => vPlay(v, p.rate), wait);
       } else vPlay(v, p.rate);
     }
     waitBox(p.state === "loading" ? (p.waiting.length ? `Waiting for ${p.waiting.slice(0, 3).join(", ")}${p.waiting.length > 3 ? "…" : ""}…` : "Starting…") : "");
+  }
+  // Catch up with a running party without making anyone wait: pause, jump to where the party will be a moment from
+  // now (time to buffer), and start exactly when the clock gets there.
+  function joinAt(v, p, lead = 1500) {
+    clearTimeout(S.startT);
+    const at = Math.max(sNow() + lead, p.ref);
+    vPause(v); vSeek(v, target(p, at)); S.nudge = 0; v.playbackRate = p.rate; S.seekedAt = Date.now();
+    S.startT = setTimeout(() => { const q = S.view?.play; if (q && q.seq === p.seq && q.state === "playing") vPlay(v, q.rate); }, Math.max(0, at - sNow()));
   }
   function blockedAutoplay() { waitBox("Tap to join the party's playback", () => { waitBox(""); schedule(); }); }
   // ready = this seq's position is buffered a little ahead
@@ -208,7 +217,7 @@
   function drift() {
     const v = V(), p = S.view?.play; if (!v || !p || !p.titleId || S.view.blocked || S.optOut) return;
     if (p.state === "loading") { vPause(v); return checkReady(); }   // only a new title waits for everyone
-    if (p.state === "playing" && sNow() < p.ref - 50 && v.paused) return;
+    if (p.state === "playing" && v.paused && (sNow() < p.ref - 50 || Date.now() - (S.seekedAt || 0) < 3000)) return;   // a start is scheduled
     if (p.state !== "playing" || v.paused) { if (S.nudge) { S.nudge = 0; v.playbackRate = p.rate; } return; }
     if (v.seeking || v.readyState < 3) return;
     const lead = !!S.view.host;
@@ -216,12 +225,14 @@
     S.lastDrift = d;
     if (Math.abs(d) > (lead ? 1.5 : 1.0)) {
       if (Date.now() - (S.seekedAt || 0) < 4000) return;    // give the last hard seek time to land
-      S.seekedAt = Date.now();
-      vSeek(v, target(p, sNow() + 400)); S.nudge = 0; v.playbackRate = p.rate; return;
+      if (lead) { S.seekedAt = Date.now(); vSeek(v, target(p, sNow() + 400)); S.nudge = 0; v.playbackRate = p.rate; }
+      else joinAt(v, p, 1200);
+      return;
     }
     // a few fixed speed steps with hysteresis: every playbackRate change can cost the decoder a hiccup
-    const a = Math.abs(d), dead = lead ? 0.25 : 0.04;
-    const step = a > 0.35 ? 0.06 : a > 0.12 ? 0.04 : a > (S.nudge ? 0.015 : dead) ? 0.02 : 0;
+    const a = Math.abs(d), dead = lead ? 0.08 : 0.04;
+    // guests catch up briskly (a few seconds at up to 10 %, pitch kept); the leader only ever drifts a hair
+    const step = a > 0.25 ? (lead ? 0.04 : 0.1) : a > 0.12 ? (lead ? 0.03 : 0.05) : a > (S.nudge ? 0.015 : dead) ? 0.02 : 0;
     const want = step ? -Math.sign(d) * step : 0;
     if (want !== S.nudge) { S.nudge = want; v.playbackRate = p.rate * (1 + want); }
     else if (!want && Math.abs(v.playbackRate - p.rate) > 1e-3) v.playbackRate = p.rate;
