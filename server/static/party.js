@@ -1,0 +1,283 @@
+/* Watch parties (server: party.rs). Host from the profile menu → 6-digit code → friends join and watch in sync.
+   Sync: a shared clock (min-RTT offset to the server), every action scheduled at a common future instant, buffer-aware
+   starts (wait for everyone), and a 250 ms drift loop (rate nudges under 0.5 s, hard seek beyond). Target < 100 ms. */
+(() => {
+  const TK = "nimbus.party";
+  const S = { token: "", view: null, version: 0, off: 0, rtt: 1e9, samples: [], applying: 0, readySeq: 0, openedAt: 0, timers: [], loopT: 0, startT: 0, myOpen: 0 };
+  const $ = (s, r = document) => r.querySelector(s);
+  const h = (html) => { const d = document.createElement("div"); d.innerHTML = html.trim(); return d.firstElementChild; };
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const say = (m) => (typeof toast === "function" ? toast(m) : console.log(m));
+  const sNow = () => Date.now() + S.off;   // server time, ms
+
+  async function call(path, body) {
+    const opt = body === undefined ? { cache: "no-store" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: S.token, ...body }) };
+    const r = await fetch("/api/party/" + path, opt);
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 410) { ended(j.reason); throw new Error(j.reason || "The party has ended."); }
+    if (!r.ok) throw new Error(j.error || "Something went wrong.");
+    return j;
+  }
+
+  /* ------------------------------------------------------------- shared clock */
+  async function sample() {
+    const t0 = Date.now();
+    const j = await call("clock").catch(() => null);
+    const t1 = Date.now();
+    if (!j) return;
+    S.samples.push({ rtt: t1 - t0, off: j.t - (t0 + t1) / 2 });
+    if (S.samples.length > 10) S.samples.shift();
+    const best = S.samples.reduce((a, b) => (b.rtt < a.rtt ? b : a));
+    S.off = best.off; S.rtt = best.rtt;
+  }
+  async function syncClock() { for (let i = 0; i < 5; i++) await sample(); }
+
+  /* ------------------------------------------------------------- lifecycle */
+  async function start(j) {
+    S.token = j.token; S.version = 0;
+    try { sessionStorage.setItem(TK, S.token); } catch (e) {}
+    hook();
+    await syncClock();
+    apply(j);
+    poll();
+    clearInterval(S.beatT); S.beatT = setInterval(beat, 2000);
+    clearInterval(S.clockT); S.clockT = setInterval(sample, 10000);
+    clearInterval(S.loopT); S.loopT = setInterval(drift, 250);
+  }
+  function ended(reason) {
+    if (!S.token) return;
+    S.token = ""; S.view = null;
+    try { sessionStorage.removeItem(TK); } catch (e) {}
+    [S.beatT, S.clockT, S.loopT].forEach(clearInterval);
+    clearTimeout(S.startT);
+    $("#partyStrip")?.remove(); $("#partyWait")?.remove(); $("#partyDlg")?.remove();
+    const v = P.video; if (v) { v.playbackRate = 1; }
+    say(reason || "You left the watch party.");
+  }
+  async function poll() {
+    const tok = S.token;
+    while (S.token === tok) {
+      try {
+        const j = await call(`events?token=${encodeURIComponent(tok)}&since=${S.version}`);
+        if (S.token === tok) apply(j);
+      } catch (e) {
+        if (!S.token) return;
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+  }
+  async function beat() {
+    if (!S.token) return;
+    checkReady();
+    try { const j = await call("beat", { ready: S.readySeq }); apply(j); } catch (e) {}
+  }
+
+  /* ------------------------------------------------------------- applying party state */
+  const findTitle = (id) => (typeof LIB !== "undefined" ? LIB.find((t) => t.id === id) : null);
+  function apply(j) {
+    if (!j || !S.token || j.version < S.version) return;
+    S.version = j.version;
+    const prev = S.view; S.view = j;
+    strip();
+    if ($("#partyDlg")) render();
+    const p = j.play;
+    if (!p.titleId) return;
+    if (j.blocked) { waitBox("This title isn't available on your profile, so it won't play for you."); if (P.video && !P.video.paused) silently(() => P.video.pause()); return; }
+    // a new title / episode: open it here too
+    if (!P.video || !P.t || P.t.id !== p.titleId || (P.ep?.id || "") !== (p.epId || "")) {
+      const t = findTitle(p.titleId);
+      if (!t) { waitBox("Getting this title…"); return; }
+      const ep = p.epId && t.episodes ? t.episodes.find((e) => e.id === p.epId) : null;
+      S.readySeq = 0;
+      S.myOpen++;
+      try { history.pushState({ player: true }, "", typeof watchHash === "function" ? watchHash(t, ep) : location.hash); P.pushed = true; } catch (e) {}
+      window.openPlayer(t, ep, p.pos);
+      S.myOpen--;
+      // after the player's own automatic subtitle pick, use the party's
+      setTimeout(() => { const q = S.view?.play; if (q) { applySubs(q.subs); applyAudio(q.audio); } }, 2200);
+    }
+    if (prev && JSON.stringify(prev.play.subs) !== JSON.stringify(p.subs)) applySubs(p.subs);
+    if (prev && JSON.stringify(prev.play.audio) !== JSON.stringify(p.audio)) applyAudio(p.audio);
+    schedule();
+  }
+  function silently(fn) { S.applying++; try { fn(); } finally { setTimeout(() => S.applying--, 400); } }
+  function target(p, now) { return p.state === "playing" && now > p.ref ? p.pos + ((now - p.ref) / 1000) * p.rate : p.pos; }
+  function schedule() {
+    const v = P.video, p = S.view?.play; if (!v || !p) return;
+    clearTimeout(S.startT);
+    if (p.state === "loading") {
+      silently(() => { if (!v.paused) v.pause(); if (Math.abs(v.currentTime - p.pos) > 0.25) v.currentTime = p.pos; });
+      checkReady();
+    } else if (p.state === "paused") {
+      const at = Math.max(0, p.ref - sNow());
+      S.startT = setTimeout(() => silently(() => { v.pause(); if (Math.abs(v.currentTime - p.pos) > 0.05) v.currentTime = p.pos; }), at);
+    } else if (p.state === "playing") {
+      const wait = p.ref - sNow();
+      if (wait > 0) {
+        silently(() => { if (!v.paused) v.pause(); if (Math.abs(v.currentTime - p.pos) > 0.1) v.currentTime = p.pos; });
+        S.startT = setTimeout(() => silently(() => { v.playbackRate = p.rate; v.play().catch(blockedAutoplay); }), wait);
+      } else silently(() => { v.playbackRate = p.rate; if (v.paused) v.play().catch(blockedAutoplay); });
+    }
+    waitBox(p.state === "loading" ? (p.waiting.length ? `Waiting for ${p.waiting.slice(0, 3).join(", ")}${p.waiting.length > 3 ? "…" : ""}…` : "Starting…") : "");
+  }
+  function blockedAutoplay() { waitBox("Tap to join the party's playback", () => { waitBox(""); schedule(); }); }
+  // ready = this seq's position is buffered a little ahead
+  function checkReady() {
+    const v = P.video, p = S.view?.play; if (!v || !p || S.readySeq >= p.seq) return;
+    if (p.state !== "loading") return;
+    let ahead = 0;
+    for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= p.pos + 0.3 && v.buffered.end(i) > p.pos) ahead = v.buffered.end(i) - p.pos;
+    if (v.readyState >= 3 && (ahead >= 2 || ahead + p.pos >= (v.duration || 1e9) - 0.5)) {
+      S.readySeq = p.seq;
+      call("beat", { ready: p.seq }).then(apply).catch(() => {});
+    }
+  }
+  // drift correction, every 250 ms
+  function drift() {
+    const v = P.video, p = S.view?.play; if (!v || !p || S.view.blocked) return;
+    if (p.state === "loading" || (p.state === "playing" && sNow() < p.ref - 50)) {   // the player's own autoplay must wait
+      if (!v.paused) silently(() => v.pause());
+      return checkReady();
+    }
+    if (p.state !== "playing" || v.paused) return;
+    const d = v.currentTime - target(p, sNow());
+    if (Math.abs(d) > 0.5) silently(() => { v.currentTime = target(p, sNow() + 150) ; v.playbackRate = p.rate; });
+    else if (Math.abs(d) > 0.03) v.playbackRate = p.rate * (1 + Math.max(-0.04, Math.min(0.04, -d / 2)));   // nudges are told apart by size in onMedia
+    else if (v.playbackRate !== p.rate) v.playbackRate = p.rate;
+    S.lastDrift = d;
+  }
+
+  function applySubs(val) {
+    const v = P.video; if (!v || typeof setSubTrack !== "function") return;
+    S.applying++;
+    try {
+      if (!val || val.i == null || val.i < 0) ORIG.setSubTrack(null);
+      else {
+        const el = v.querySelector(`track[data-i="${val.i}"]`);
+        if (el && el.track !== SUBS.track) ORIG.setSubTrack(el.track);
+        if (typeof val.off === "number" && val.off !== SUBS.offset) ORIG.setSubOffset(val.off);
+      }
+    } catch (e) {} finally { S.applying--; }
+  }
+  function applyAudio(val) {
+    if (!val || val.i == null || !P.plan || P.plan.audioIdx === val.i) return;
+    S.applying++; Promise.resolve(ORIG.switchAudio(val.i)).finally(() => { S.applying--; schedule(); });
+  }
+
+  /* ------------------------------------------------------------- hooks: local actions → party */
+  const ORIG = {};
+  function canCtl() { return S.view && S.view.canControl; }
+  function act(body) { return call("act", body).then(apply).catch((e) => { say(e.message); schedule(); }); }
+  function hook() {
+    if (ORIG.done) return; ORIG.done = true;
+    ["openPlayer", "setSubTrack", "setSubOffset", "switchAudio"].forEach((k) => (ORIG[k] = window[k]));
+    window.openPlayer = function (t, ep, from) {
+      S.openedAt = Date.now();
+      if (!S.token || S.myOpen) return ORIG.openPlayer.apply(this, arguments);
+      const p = S.view?.play;
+      if (p && p.titleId === t.id && (p.epId || "") === (ep?.id || "")) return ORIG.openPlayer.apply(this, arguments);
+      if (!S.view?.canPick) { say("Only the party leader picks what to watch."); return; }
+      call("act", { action: "media", titleId: t.id, epId: ep?.id || "", at: from != null ? +from || 0 : 0 }).then(apply).catch((e) => say(e.message));
+    };
+    window.setSubTrack = function (track) {
+      const r = ORIG.setSubTrack.apply(this, arguments);
+      if (S.token && !S.applying && canCtl() && Date.now() - S.openedAt > 4000) { const el = track && typeof trackEl === "function" ? trackEl(track) : null; act({ action: "subs", value: { i: el ? +el.dataset.i : -1, off: SUBS.offset } }); }
+      return r;
+    };
+    window.setSubOffset = function (off) {
+      const r = ORIG.setSubOffset.apply(this, arguments);
+      if (S.token && !S.applying && canCtl()) { clearTimeout(S.subT); S.subT = setTimeout(() => act({ action: "subs", value: { i: SUBS.el ? +SUBS.el.dataset.i : -1, off: SUBS.offset } }), 300); }
+      return r;
+    };
+    window.switchAudio = function (i) {
+      if (S.token && !S.applying && Date.now() - S.openedAt > 4000) { if (!canCtl()) { say("Only the party leader controls playback."); return; } act({ action: "audio", value: { i } }); }
+      return ORIG.switchAudio.apply(this, arguments);
+    };
+    // play / pause / seek / speed from any control (buttons, keys, scrub bar, remote) arrive as media events
+    document.addEventListener("play", onMedia, true);
+    document.addEventListener("pause", onMedia, true);
+    document.addEventListener("seeking", onMedia, true);
+    document.addEventListener("ratechange", onMedia, true);
+  }
+  function onMedia(e) {
+    const v = e.target, p = S.view?.play;
+    if (!S.token || v !== P.video || S.applying || !p || !p.titleId || S.view.blocked) return;
+    if (!canCtl()) { schedule(); if (e.type !== "ratechange") say("Only the party leader controls playback."); return; }
+    if (e.type === "play" && (p.state === "paused" || (p.state === "loading" && p.resume === "paused"))) act({ action: "play", pos: v.currentTime });
+    else if (e.type === "pause" && !v.ended && (p.state === "playing" || (p.state === "loading" && p.resume === "playing"))) act({ action: "pause", pos: v.currentTime });
+    else if (e.type === "seeking" && Math.abs(v.currentTime - target(p, sNow())) > 1) act({ action: "seek", pos: v.currentTime });
+    else if (e.type === "ratechange" && Math.abs(v.playbackRate / p.rate - 1) > 0.045) act({ action: "rate", rate: v.playbackRate });
+  }
+
+  /* ------------------------------------------------------------- UI */
+  const avatar = (m) => `<span class="pt-av${m.stale ? " stale" : ""}" title="${esc(m.name)}${m.host ? " (leader)" : ""}">${typeof avatarSVG === "function" ? avatarSVG(m.look || {}) : esc(m.name[0] || "?")}${m.host ? '<i class="pt-crown">★</i>' : ""}</span>`;
+  function strip() {
+    const j = S.view; if (!j) return;
+    let s = $("#partyStrip");
+    if (!s) { s = h(`<div id="partyStrip" class="party-strip" role="button" tabindex="0" title="Watch party"></div>`); s.onclick = open; document.body.append(s); }
+    s.innerHTML = j.members.map(avatar).join("") + (j.host ? `<button class="pt-set" title="Party settings">⚙</button>` : "");
+  }
+  function waitBox(msg, onTap) {
+    let w = $("#partyWait");
+    if (!msg) return w?.remove();
+    if (!w) { w = h(`<div id="partyWait" class="party-wait"></div>`); document.body.append(w); }
+    w.textContent = msg;
+    w.onclick = onTap || null;
+    w.classList.toggle("tap", !!onTap);
+  }
+  function open() {
+    $("#partyDlg")?.remove();
+    const d = h(`<div id="partyDlg" class="party-dlg" role="dialog" aria-modal="true"><div class="pd-card"></div></div>`);
+    d.onclick = (e) => { if (e.target === d) d.remove(); };
+    document.body.append(d);
+    render();
+  }
+  function render() {
+    const c = $("#partyDlg .pd-card"); if (!c) return;
+    const j = S.view;
+    if (!S.token || !j) {
+      c.innerHTML = `<h2>Watch party</h2><p class="pd-sub">Watch together, in sync, with up to 6 people.</p>
+        <button class="btn btn-white pd-host">Host watch party</button>
+        <div class="pd-or">or join with a code</div>
+        <input class="pd-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000" aria-label="6-digit party code">
+        <p class="pd-err"></p>`;
+      const err = (m) => ($(".pd-err", c).textContent = m);
+      $(".pd-host", c).onclick = async () => { try { start(await call("host", {})); } catch (e) { err(e.message); } };
+      const inp = $(".pd-code", c);
+      inp.oninput = async () => {
+        const code = inp.value.replace(/\D/g, "");
+        if (code.length !== 6) return err("");
+        inp.disabled = true;
+        try { await start(await call("join", { code })); say("You joined the watch party"); }
+        catch (e) { err(e.message); inp.disabled = false; inp.select(); }
+      };
+      setTimeout(() => inp.focus(), 50);
+      return;
+    }
+    const me = j.me;
+    c.innerHTML = `<h2>${j.host ? "Party settings" : "Watch party"}</h2>
+      ${j.host ? `<div class="pd-codebig" title="Share this code">${esc(j.code.slice(0, 3))} ${esc(j.code.slice(3))}</div><p class="pd-sub">Friends enter this code from their profile menu → Host watch party.</p>` : ""}
+      <ul class="pd-members">${j.members.map((m) => `<li>${avatar(m)}<span class="pd-name">${esc(m.name)}${m.id === me ? " (you)" : ""}${m.host ? " · leader" : ""}${m.blocked ? " · can't watch this" : ""}</span>
+        ${j.host && m.id !== me ? `<button class="pd-mini" data-lead="${esc(m.id)}">Make leader</button><button class="pd-mini" data-kick="${esc(m.id)}">Remove</button>` : ""}</li>`).join("")}</ul>
+      ${j.host ? `<label class="pd-row"><input type="checkbox" data-s="anyoneControl" ${j.settings.anyoneControl ? "checked" : ""}> Anyone can control playback</label>
+        <label class="pd-row"><input type="checkbox" data-s="guestsPick" ${j.settings.guestsPick ? "checked" : ""}> Guests can pick what to watch</label>
+        <button class="btn pd-end">End party</button>` : `<button class="btn pd-leave">Leave party</button>`}`;
+    const manage = (body) => call("manage", body).then((r) => (r.ended ? ended("You ended the watch party.") : apply(r))).catch((e) => say(e.message));
+    c.querySelectorAll("[data-s]").forEach((x) => (x.onchange = () => manage({ action: "settings", [x.dataset.s]: x.checked })));
+    c.querySelectorAll("[data-lead]").forEach((x) => (x.onclick = () => manage({ action: "transfer", who: x.dataset.lead })));
+    c.querySelectorAll("[data-kick]").forEach((x) => (x.onclick = () => manage({ action: "kick", who: x.dataset.kick })));
+    const end = $(".pd-end", c); if (end) end.onclick = () => manage({ action: "end" });
+    const leave = $(".pd-leave", c); if (leave) leave.onclick = () => call("leave", {}).finally(() => ended("You left the watch party."));
+  }
+
+  // resume after a reload
+  (async () => {
+    let tok = ""; try { tok = sessionStorage.getItem(TK) || ""; } catch (e) {}
+    if (!tok) return;
+    for (let i = 0; i < 40 && (typeof LIB === "undefined" || !LIB.length); i++) await new Promise((r) => setTimeout(r, 250));
+    S.token = tok;
+    try { const j = await call("mine?token=" + encodeURIComponent(tok)); S.token = ""; start({ ...j, token: tok }); } catch (e) { S.token = ""; try { sessionStorage.removeItem(TK); } catch (_) {} }
+  })();
+
+  window.NimbusParty = { get active() { return !!S.token; }, open, get state() { return S.view; }, get drift() { return S.lastDrift; }, get offset() { return S.off; } };
+})();

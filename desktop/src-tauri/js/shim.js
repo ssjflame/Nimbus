@@ -137,7 +137,8 @@
   };
   window.openPlayer = function (t, ep, from) {
     try {
-      if (enabled() && !window.__nimbusSkipNative && t && t.available) {
+      // in a watch party everyone uses the web player, whose clock the party keeps in sync (party.js)
+      if (enabled() && !window.__nimbusSkipNative && !(window.NimbusParty && window.NimbusParty.active) && t && t.available) {
         last = [t, ep, from];
         var req = build(t, ep, from);
         if (req && post(req)) {

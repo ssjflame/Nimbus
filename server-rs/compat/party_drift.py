@@ -1,0 +1,139 @@
+"""Watch party sync in two real headless Chromium clients against the Rust server.
+
+Client A hosts from the profile menu, client B joins with the 6-digit code, A plays a film: it must start for B on its
+own, then the two playheads are sampled on the shared clock. Also checks that pause and seek reach B.
+Fails when the median drift is over 100 ms or any sample after settling is over 300 ms (CI machines are noisy).
+
+    NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 party_drift.py
+"""
+import asyncio, os, shutil, statistics, sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "bench"))
+import bench as B   # noqa: E402
+import e2e as E     # noqa: E402
+
+WORK = B.WORK / "party-drift"
+SAMPLE = """() => { const v = window.P && P.video; return v ? { pos: v.currentTime, paused: v.paused, t: Date.now() + NimbusParty.offset,
+  state: NimbusParty.state && NimbusParty.state.play.state } : null; }"""
+
+
+async def wait(pg, code, timeout=30, arg=None):
+    for _ in range(int(timeout * 4)):
+        if await pg.evaluate(code, arg) if arg is not None else await pg.evaluate(code):
+            return True
+        await asyncio.sleep(0.25)
+    return False
+
+
+async def run(port):
+    from playwright.async_api import async_playwright
+    pid = E.profile(port)
+    film = E.title_id(port, "Direct Play Film")
+    base = "http://127.0.0.1:%d/" % port
+    fails, errs = [], []
+    async with async_playwright() as p:
+        b = await p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
+        pages = []
+        for name in "AB":
+            ctx = await b.new_context(viewport={"width": 1280, "height": 800})
+            await ctx.add_init_script(E.INIT % pid)
+            pg = await ctx.new_page()
+            pg.on("pageerror", lambda e, n=name: errs.append("%s PAGEERROR %s" % (n, e)))
+            await pg.goto(base)
+            await wait(pg, "() => typeof LIB !== 'undefined' && LIB.length > 0 && !!window.NimbusParty")
+            pages.append(pg)
+        A, Bp = pages
+        # host from the profile menu
+        await A.click(".avatar")
+        await A.click("#profileMenu button:has-text('Host watch party')")
+        await A.click(".pd-host")
+        ok = await wait(A, "() => NimbusParty.active && NimbusParty.state && NimbusParty.state.code.length === 6")
+        if not ok: fails.append("host: no code"); return fails, errs
+        code = await A.evaluate("NimbusParty.state.code")
+        await A.keyboard.press("Escape"); await A.evaluate("document.getElementById('partyDlg')?.remove()")
+        await Bp.click(".avatar")
+        await Bp.click("#profileMenu button:has-text('Host watch party')")
+        await Bp.fill(".pd-code", code)
+        if not await wait(Bp, "() => NimbusParty.active && NimbusParty.state.members.length === 2"):
+            fails.append("join by code failed"); return fails, errs
+        await Bp.evaluate("document.getElementById('partyDlg')?.remove()")
+        if not await A.evaluate("document.querySelectorAll('#partyStrip .pt-av').length") == 2:
+            fails.append("host doesn't show 2 avatars")
+        # A plays the film → B must start on its own
+        await A.evaluate("(id) => playTitle(LIB.find((t) => t.id === id), null, 0)", film)
+        for n, pg in (("A", A), ("B", Bp)):
+            if not await wait(pg, "() => window.P && P.video && !P.video.paused && P.video.currentTime > 0.5", 45):
+                fails.append("%s never started playing" % n)
+        if fails: return fails, errs
+        await asyncio.sleep(3)   # let the drift loop settle
+
+        async def drift_samples(n=40):
+            out = []
+            for _ in range(n):
+                a, bb = await asyncio.gather(A.evaluate(SAMPLE), Bp.evaluate(SAMPLE))
+                if a and bb and not a["paused"] and not bb["paused"]:
+                    # bring both to the same server instant (rate 1)
+                    out.append(abs((a["pos"] + (bb["t"] - a["t"]) / 1000) - bb["pos"]))
+                await asyncio.sleep(0.25)
+            return out
+        d = await drift_samples()
+        if len(d) < 20: fails.append("too few samples while playing (%d)" % len(d))
+        else:
+            med, mx = statistics.median(d), max(d)
+            print("  drift while playing: median %.0f ms, max %.0f ms over %d samples" % (med * 1000, mx * 1000, len(d)))
+            if med > 0.1: fails.append("median drift %.0f ms > 100 ms" % (med * 1000))
+            if mx > 0.3: fails.append("max drift %.0f ms > 300 ms" % (mx * 1000))
+        # pause on A → B pauses at the same position
+        await A.evaluate("P.video.pause()")
+        if not await wait(Bp, "() => P.video.paused && NimbusParty.state.play.state === 'paused'", 5): fails.append("pause didn't reach B")
+        await asyncio.sleep(1)
+        a, bb = await A.evaluate(SAMPLE), await Bp.evaluate(SAMPLE)
+        print("  paused at A %.3f / B %.3f" % (a["pos"], bb["pos"]))
+        if abs(a["pos"] - bb["pos"]) > 0.15: fails.append("paused positions differ by %.0f ms" % (abs(a["pos"] - bb["pos"]) * 1000))
+        # seek on A while paused, then play
+        await A.evaluate("P.video.currentTime = 30")
+        if not await wait(Bp, "() => Math.abs(P.video.currentTime - 30) < 0.3 && NimbusParty.state.play.state === 'paused'", 15): fails.append("seek didn't reach B")
+        await A.evaluate("P.video.play()")
+        if not await wait(Bp, "() => !P.video.paused && P.video.currentTime > 30.2", 10): fails.append("play after seek didn't reach B")
+        await asyncio.sleep(2)
+        d = await drift_samples(20)
+        if d:
+            print("  drift after seek: median %.0f ms, max %.0f ms" % (statistics.median(d) * 1000, max(d) * 1000))
+            if statistics.median(d) > 0.1: fails.append("median drift after seek %.0f ms" % (statistics.median(d) * 1000))
+        # leader ends the party → B is told
+        await A.evaluate("NimbusParty.open()")
+        await A.click(".pd-end")
+        if not await wait(Bp, "() => !NimbusParty.active", 25): fails.append("B wasn't told the party ended")
+        await b.close()
+    return fails, errs
+
+
+def main():
+    if not B.BIN.exists():
+        print("needs the Rust server (NIMBUS_SERVER_BIN)"); return 2
+    if WORK.exists(): shutil.rmtree(WORK)
+    WORK.mkdir(parents=True)
+    lib = WORK / "library"
+    B.make_library(lib, 10, 2)
+    E.make_media(lib)
+    B.start_mock(0)
+    try:
+        app = B.app_dir("rust", "party")
+        p, _ = B.launch("rust", app, lib)
+        try:
+            B.settle(B.PORTS["rust"], "/api/library")
+            fails, errs = asyncio.run(run(B.PORTS["rust"]))
+        finally:
+            B.stop(p)
+    finally:
+        for p in list(B.PROCS): B.stop(p)
+    for e in errs: print("  " + e); fails.append(e)
+    for f in fails: print("  FAIL " + f)
+    print("party drift: %s" % ("FAIL" if fails else "PASS"))
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

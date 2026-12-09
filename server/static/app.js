@@ -6635,6 +6635,7 @@ function profileEditor(p) {
     const items = [["Manage Profiles", () => showProfileGate(true)], ["Switch Profile", () => showProfileGate(false)]];
     if (window.NimbusTheme) items.push(["Appearance", () => NimbusTheme.openPanel()]);
     if (window.NimbusRecs) items.push(["Recommendations", () => NimbusRecs.openPanel()]);
+    if (window.NimbusParty) items.push([NimbusParty.active ? "Watch party" : "Host watch party", () => NimbusParty.open()]);
     if (window.NimbusAccount?.enabled()) items.push(["Account", () => (location.hash = "#/account")]);
     if (CAN_MANAGE) items.push(["Library", () => (location.hash = "#/manage?tab=library")]);
     items.push(["Settings", () => (location.hash = "#/settings")]);
