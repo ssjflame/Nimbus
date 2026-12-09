@@ -184,6 +184,17 @@ pub fn admin_level(user: Option<&User>) -> bool {
 }
 
 // ------------------------------------------------------------------ PINs
+/// Profile PINs are switched off for now (the owner asked): nothing asks for one, nothing can set one, and PINs
+/// already stored are left alone but ignored. Device limits, trust and parental controls are unaffected.
+/// NIMBUS_PINS=1 turns them back on (the pins compat suite runs that way so the code stays tested).
+fn pins_on() -> bool {
+    std::env::var("NIMBUS_PINS").map(|v| v == "1").unwrap_or(false)
+}
+
+fn pins_off_err() -> (u16, Value) {
+    (410, json!({"error": "Profile PINs are turned off.", "pin": "off"}))
+}
+
 fn hash_pin(pin: &str) -> Result<Value, String> {
     crate::parental::hash_pin(pin, None).map_err(|_| "A PIN is 4 to 8 digits.".to_string())
 }
@@ -205,6 +216,9 @@ fn empty(v: Option<&Value>) -> bool {
 }
 
 pub fn has_pin(pid: &str) -> bool {
+    if !pins_on() {
+        return false;
+    }
     let mut s = st();
     s.map("pins").get(pid).map(|r| truthy(r.get("hash"))).unwrap_or(false)
 }
@@ -419,7 +433,7 @@ fn grant(key: &str, pid: &str) -> i64 {
 }
 
 fn needs_setup(owner: Option<&User>) -> bool {
-    if !admin_level(owner) {
+    if !pins_on() || !admin_level(owner) {
         return false;
     }
     let mut s = st();
@@ -620,7 +634,7 @@ fn state(a: &Auth) -> Value {
     json!({"device": {"id": a.device.as_ref().map(|d| d.id.clone()), "local": a.local, "trusted": tr, "limits": lim.json()},
            "profiles": out.into_iter().filter(|x| x["allowed"] == json!(true)).collect::<Vec<_>>(),
            "current": if cur_ok { json!(cur) } else { Value::Null },
-           "settings": settings_view(), "canSetLimits": admin_level(a.user.as_ref()) && !lim.limited()})
+           "settings": settings_view(), "canSetLimits": admin_level(a.user.as_ref()) && !lim.limited(), "pins": pins_on()})
 }
 
 fn open(a: &Auth, b: &Value) -> R {
@@ -704,6 +718,9 @@ fn prove(acc: &Accounts, a: &Auth, pid: &str, b: &Value) -> Result<(), (u16, Val
 }
 
 fn set_pin(acc: &Accounts, a: &Auth, b: &Value) -> R {
+    if !pins_on() {
+        return Err(pins_off_err());
+    }
     let p = own_profile(a, b.get("profile"))?;
     let pid = pid_of(&p);
     if limits_of(a).no_settings {
@@ -743,6 +760,9 @@ fn set_pin(acc: &Accounts, a: &Auth, b: &Value) -> R {
 }
 
 fn reset_pin(acc: &Accounts, a: &Auth, b: &Value) -> R {
+    if !pins_on() {
+        return Err(pins_off_err());
+    }
     let pid = if truthy(b.get("profile")) { py_str(b.get("profile")) } else { String::new() };
     let p = profiles().into_iter().find(|x| pid_of(x) == pid).ok_or_else(|| bad("Unknown profile", 404))?;
     if limits_of(a).no_settings {

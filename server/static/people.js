@@ -466,7 +466,7 @@ window.NimbusPeople = (() => {
       if (boss) { const b = el(`<button type="button" class="acct-ghost sm">All devices</button>`); b.onclick = () => allDevices(me, users); bar.append(b); }
       const [hm, ls] = st.local ? [null, null] : await Promise.all([api("GET", "/api/handoff/me"), P().state(true)]);
       if (hm && hm.ok && hm.j.device) { const b = el(`<button type="button" class="acct-ghost sm">Add a profile to this device</button>`); b.onclick = () => askHere(null, () => location.reload()); bar.append(b); }
-      if (ls && ls.device && ls.device.id && !devCard.querySelector(".ppl-trust")) {
+      if (ls && ls.pins !== false && ls.device && ls.device.id && !devCard.querySelector(".ppl-trust")) {   // pointless while PINs are off
         const t = el(`<label class="ppl-opt ppl-trust"><div><b>This is my personal device</b><span>Don't ask for profile PINs here. Leave off on anything other people use.</span></div><span class="acct-switch"><input type="checkbox"${ls.device.trusted ? " checked" : ""}><i></i></span></label>`);
         const sw = t.querySelector("input");
         sw.addEventListener("change", async () => { if (!(await P().trust(ls.device.id, sw.checked))) sw.checked = !sw.checked; else say(sw.checked ? "Profiles open here without a PIN" : "This device asks for profile PINs again"); });
