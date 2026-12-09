@@ -70,6 +70,9 @@ try:
     t2 = j.get("token")
     s, j, _ = req(PP, "GET", "/api/profiles", token=t2)
     ok("signed in: API works through the tunnel", s == 200 and "profiles" in j, (s, j))
+    s, j, _ = req(PP, "GET", "/api/library", token=t2)
+    names = [t.get("title") for t in (j.get("titles") or [])] if s == 200 else []
+    ok("library loads through the tunnel, with titles (the phone off-LAN)", s == 200 and any(n and "Test Film" in n for n in names), (s, names[:5]))
     film = H.ENV / "library" / "movies" / "Test Film (2020)" / "Test Film (2020).mkv"
     data = film.read_bytes()
     s, b, hd = req(PP, "GET", "/media/movies/Test%20Film%20(2020)/Test%20Film%20(2020).mkv", token=t2, headers={"Range": "bytes=100-1123"}, raw=True)
