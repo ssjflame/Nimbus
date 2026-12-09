@@ -1,5 +1,6 @@
 package app.nimbus.android.ui.main
 
+import app.nimbus.android.data.ContinueRules
 import app.nimbus.android.ui.comments.CommentsSection
 import app.nimbus.android.ui.comments.EpisodeCommentsLink
 import app.nimbus.android.ui.comments.rememberComments
@@ -232,7 +233,7 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                 }
                 // Show in Continue Watching (on by default; off keeps it out of the row for this profile, synced)
                 if (t0.available) {
-                    var cwShown by remember(t0.id, data.version) { mutableStateOf(!app.nimbus.android.data.ContinueRules.hidden(app.sync?.get(app.nimbus.android.data.ContinueRules.hiddenKey(t0.id)))) }
+                    var cwShown by remember(t0.id, data.version) { mutableStateOf(!ContinueRules.hidden(app.sync?.get(ContinueRules.hiddenKey(t0.id)))) }
                     IconAction(if (cwShown) Icons.Filled.Check else Icons.Outlined.VisibilityOff, if (cwShown) "In Continue" else "Not in Continue", tint = if (cwShown) Nimbus.Text else Nimbus.Dim) {
                         cwShown = !cwShown; setContinueShown(app, t0, cwShown); data.version++
                     }

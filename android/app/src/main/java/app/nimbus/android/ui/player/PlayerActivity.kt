@@ -1,5 +1,6 @@
 package app.nimbus.android.ui.player
 
+import app.nimbus.android.data.ContinueRules
 import app.nimbus.android.data.ConnHealth
 import app.nimbus.android.data.AudioLang
 
@@ -991,8 +992,8 @@ class PlayerActivity : ComponentActivity() {
         // Continue Watching needs over half really played (ContinueRules, same as the web): "w" = watched seconds
         val prev = app.sync?.get("progress/$videoPath") as? kotlinx.serialization.json.JsonObject
         val now = System.currentTimeMillis()
-        val w = app.nimbus.android.data.ContinueRules.watched(prev, if (ended && dur > 0) dur else pos, dur, now)
-        val finished = ended && app.nimbus.android.data.ContinueRules.mayFinish(prev, w, dur)
+        val w = ContinueRules.watched(prev, if (ended && dur > 0) dur else pos, dur, now)
+        val finished = ended && ContinueRules.mayFinish(prev, w, dur)
         app.sync?.set("progress/$videoPath", buildJsonObject {
             put("t", if (finished && dur > 0) dur else pos); put("d", dur); put("at", now); put("w", w)
             if (titleId.isNotEmpty()) put("title", titleId)

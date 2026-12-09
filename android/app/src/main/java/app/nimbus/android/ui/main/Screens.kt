@@ -1,5 +1,6 @@
 package app.nimbus.android.ui.main
 
+import app.nimbus.android.data.ContinueRules
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -112,14 +113,14 @@ internal fun progressOf(app: NimbusApp, t: Title): Float? {
 /** In the Continue Watching row: started, more than half really played (ContinueRules), and not switched off. */
 internal fun inContinueWatching(app: NimbusApp, t: Title): Boolean {
     val sync = app.sync ?: return false
-    if (progressOf(app, t) == null || app.nimbus.android.data.ContinueRules.hidden(sync.get(app.nimbus.android.data.ContinueRules.hiddenKey(t.id)))) return false
+    if (progressOf(app, t) == null || ContinueRules.hidden(sync.get(ContinueRules.hiddenKey(t.id)))) return false
     val path = if (t.isShow) t.episodes.mapNotNull { e -> sync.get("progress/${e.videoPath}").obj()?.let { e.videoPath to (it["at"].dbl() ?: 0.0) } }.maxByOrNull { it.second }?.first else t.videoPath
-    return app.nimbus.android.data.ContinueRules.halfWatched(sync.get("progress/$path").obj())
+    return ContinueRules.halfWatched(sync.get("progress/$path").obj())
 }
 
 /** Show in Continue Watching on/off for a title (synced per profile like the web's prefs["cwoff.<id>"]). */
 internal fun setContinueShown(app: NimbusApp, t: Title, on: Boolean) {
-    app.sync?.set(app.nimbus.android.data.ContinueRules.hiddenKey(t.id), JsonPrimitive(if (on) "" else "1"))
+    app.sync?.set(ContinueRules.hiddenKey(t.id), JsonPrimitive(if (on) "" else "1"))
     app.syncNow()
 }
 
