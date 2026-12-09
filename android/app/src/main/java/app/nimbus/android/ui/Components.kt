@@ -157,7 +157,7 @@ fun TitleCard(t: Title, width: Dp, rank: Int? = null, progress: Float? = null, p
                 .onGloballyPositioned { bounds[0] = it.boundsInRoot() }
                 .clip(RoundedCornerShape(8.dp)).background(Nimbus.SurfaceHigh)
                 .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(8.dp))
-                .tvRemember().pressScale(src).combinedClickable(interactionSource = src, indication = null, onLongClick = { SaveTo.title = t }) { CardOrigin.rect = bounds[0]; onClick() },      // hold a card: Save to…
+                .tvRemember().pressScale(src).combinedClickable(interactionSource = src, indication = null, onLongClick = { CardMenu.title = t }) { CardOrigin.rect = bounds[0]; onClick() },      // hold a card: the title's quick menu (CardMenuDialog)
         ) {
             var shown by remember(t.id, usePoster) { mutableStateOf(false) }
             AsyncImage(model = api?.abs(if (usePoster) t.poster else t.wide), contentDescription = t.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), onSuccess = { shown = true })

@@ -230,6 +230,13 @@ fun DetailScreen(t0: Title, data: BrowseData, layout: Layout, open: (Title) -> U
                         .map { e -> DownloadItem(e.videoPath ?: "", "${e.episode}. ${e.title.ifBlank { "Episode ${e.episode}" }}", minutes(e.runtime) ?: "", "S${e.season} E${e.episode} · ${e.title}") }
                         .takeIf { it.isNotEmpty() }
                 }
+                // Show in Continue Watching (on by default; off keeps it out of the row for this profile, synced)
+                if (t0.available) {
+                    var cwShown by remember(t0.id, data.version) { mutableStateOf(!app.nimbus.android.data.ContinueRules.hidden(app.sync?.get(app.nimbus.android.data.ContinueRules.hiddenKey(t0.id)))) }
+                    IconAction(if (cwShown) Icons.Filled.Check else Icons.Outlined.VisibilityOff, if (cwShown) "In Continue" else "Not in Continue", tint = if (cwShown) Nimbus.Text else Nimbus.Dim) {
+                        cwShown = !cwShown; setContinueShown(app, t0, cwShown); data.version++
+                    }
+                }
                 if (versions.size > 1) IconAction(Icons.Outlined.Devices, "Play from") { playFrom = "play" }
                 if (t0.id.startsWith("linked:") || t.id.startsWith("linked:")) IconAction(Icons.Outlined.VisibilityOff, "Hide") { hideAsk = true }      // a title from a linked device: hide it from my library
                 // films: search releases directly; shows: "Complete the series" lives in the missing-episodes banner and the

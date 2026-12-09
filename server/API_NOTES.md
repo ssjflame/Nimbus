@@ -672,6 +672,7 @@ taste-profile cache key, so rows rebuild straight away.
 ## Prowlarr (host only: loopback peer, localhost Host, same-origin)
 - `GET /api/prowlarr/config` → `{url, configured}`; `POST` `{url, key}` tests + saves, `{clear:true}` forgets.
 - `GET /api/prowlarr/indexers` → `{indexers:[{id,name}], selected}`; `POST {ids:[…]}` saves default indexers.
+- `POST /api/prowlarr/minseeders {value}` (settings, Rust core only) saves `prowlarr_min_seeders` (default 1; 0 = off). Every Prowlarr search drops torrents with a known seeder count below it; usenet always passes. `GET /api/prowlarr/config` returns it as `minSeeders`.
 - `GET /api/prowlarr/search?q=&kind=movie|show&year=&indexer=` → `{query, results:[{title, indexer, protocol, size, seeders, leechers, date, details, magnet, grab}]}`.
   `grab` is an opaque id (valid 6 h) for torrent results whose `.torrent` link points at the configured Prowlarr; the link itself is never sent to the page.
 - `POST /api/prowlarr/grab {id}` → downloads the `.torrent` through Prowlarr (API key, no redirects, ≤5 MB, must be bencoded), saves it in `<data>/torrents/` and opens it with the default torrent app → `{opened:true}`; if Prowlarr redirects to a magnet link → `{magnet}` for the page to open. Unknown/expired id → 400, upstream problems → 502.

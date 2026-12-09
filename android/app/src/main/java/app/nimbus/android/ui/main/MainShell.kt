@@ -219,6 +219,7 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
             }
             ApprovalHost()
             SaveTo.title?.let { t -> SaveToListDialog(t, data) { SaveTo.title = null } }      // "Save to…" (list picker)
+            app.nimbus.android.ui.CardMenu.title?.let { t -> CardMenuDialog(t, data, open) { app.nimbus.android.ui.CardMenu.title = null } }      // hold a card: quick menu
             val secureHint by app.secureDownHint.collectAsState()
             if (health == ConnHealth.Status.Down && tab != Tab.Downloads) OfflineBanner(session.serverName, Modifier.align(androidx.compose.ui.Alignment.TopCenter), secureHint, retry)
         }

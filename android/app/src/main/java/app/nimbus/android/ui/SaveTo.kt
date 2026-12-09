@@ -12,3 +12,8 @@ import app.nimbus.android.data.Title
 object SaveTo {
     var title by mutableStateOf<Title?>(null)
 }
+
+/** Holding a card: the title's quick menu (same as the web's right-click ⋯ menu), drawn once by the main screen. */
+object CardMenu {
+    var title by mutableStateOf<Title?>(null)
+}

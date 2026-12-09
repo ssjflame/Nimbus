@@ -2503,6 +2503,20 @@ button, .btn, .round-btn, a.btn, [role="button"] { cursor: pointer; -webkit-tap-
 .md-tools button:hover, .md-tools button:focus-visible { background: rgba(255,255,255,.1); }
 .md-tools button svg { width: 18px; height: 18px; flex: none; opacity: .9; }
 .md-tools hr { border: 0; border-top: 1px solid rgba(255,255,255,.1); margin: 4px 6px; }
+/* right-click menu on cards: the ⋯ menu at the pointer */
+.card-ctx { position: fixed; z-index: 400; min-width: 240px; max-width: 320px; padding: 6px; display: flex; flex-direction: column;
+  background: rgba(24,24,24,.97); border: 1px solid rgba(255,255,255,.12); border-radius: var(--r-lg, 12px); box-shadow: 0 18px 48px rgba(0,0,0,.55);
+  backdrop-filter: blur(14px); animation: ctxIn .12s ease-out; }
+@keyframes ctxIn { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+.card-ctx button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: var(--r-md); color: #f0f0f0; font-size: 14.5px; font-weight: 600; text-align: left; background: none; border: 0; cursor: pointer; }
+.card-ctx button:hover, .card-ctx button:focus-visible { background: rgba(255,255,255,.1); }
+.card-ctx button svg { width: 18px; height: 18px; flex: none; opacity: .9; }
+.card-ctx hr { border: 0; border-top: 1px solid rgba(255,255,255,.1); margin: 4px 6px; }
+/* "Show in Continue Watching" switch inside the menus */
+.ts-knob { position: relative; width: 30px; height: 18px; flex: none; border-radius: 9px; background: rgba(255,255,255,.25); transition: background .15s; }
+.ts-knob::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.ts-knob.on { background: var(--accent, #46d369); }
+.ts-knob.on::after { transform: translateX(12px); }
 /* body: no folder chips (they moved into Technical details) */
 .md-body .md-src, .md-season-src { display: none !important; }
 .td-folder { display: flex; align-items: center; gap: 8px; margin: 2px 0 12px; color: var(--text-dim); font-size: 13px; }

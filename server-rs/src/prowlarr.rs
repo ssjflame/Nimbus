@@ -259,6 +259,27 @@ pub fn connection(body: &Value, current: &Value) -> Result<(String, String), PEr
     Ok((base, key))
 }
 
+/// Settings → Downloads → Minimum seeders (per server, default 1). Applies to every Prowlarr search.
+pub fn min_seeders(config: &Value) -> i64 {
+    match config.get("prowlarr_min_seeders") {
+        Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)).unwrap_or(1).clamp(0, 100_000),
+        Some(Value::String(s)) => s.trim().parse::<i64>().map(|n| n.clamp(0, 100_000)).unwrap_or(1),
+        _ => 1,
+    }
+}
+
+/// A torrent with fewer seeders than the minimum is dropped; usenet (no seeders) always passes, and so does a
+/// torrent whose indexer reports no seeder count at all (unknown is not zero).
+pub fn seeded(raw: &Value, min: i64) -> bool {
+    if min <= 0 || raw.get("protocol").and_then(|v| v.as_str()) == Some("usenet") {
+        return true;
+    }
+    match raw.get("seeders").and_then(|v| v.as_f64()) {
+        Some(n) => n >= min as f64,
+        None => true,
+    }
+}
+
 fn credentials(config: &Value) -> Result<(String, String), PErr> {
     let base = config.get("prowlarr_url").and_then(|v| v.as_str()).unwrap_or("");
     let key = config.get("prowlarr_api_key").and_then(|v| v.as_str()).unwrap_or("");
@@ -589,6 +610,7 @@ pub fn search(config: &Value, query: &str, kind: &str, year: &str, indexer: Opti
     // Some indexers miss exact TMDB titles with a subtitle separator or leading article.
     let variants = search_variants(query);
     let simpler = variants.last().cloned().unwrap_or_else(|| query.to_string());
+    let min = min_seeders(config);
     let mut terms = Vec::new();
     static Y: OnceLock<Regex> = OnceLock::new();
     if kind == "movie" && re(&Y, r"^(?:18|19|20|21)\d{2}$").is_match(year) {
@@ -600,14 +622,14 @@ pub fn search(config: &Value, query: &str, kind: &str, year: &str, indexer: Opti
     }
     terms.extend(variants);
     for term in dedupe(terms) {
-        let rows: Vec<Row> = search_releases(&base, &key, &term, Some(cat), &indexer_ids)?.iter().filter_map(result).collect();
+        let rows: Vec<Row> = search_releases(&base, &key, &term, Some(cat), &indexer_ids)?.iter().filter(|r| seeded(r, min)).filter_map(result).collect();
         if !rows.is_empty() {
             return Ok(json!({"query": term, "results": attach(rows, &base)}));
         }
     }
     // Indexers can handle a category-restricted query differently. Retry without sending the category, then keep
     // the requested video type using Prowlarr's returned metadata.
-    let rows: Vec<Row> = search_releases(&base, &key, &simpler, None, &indexer_ids)?.iter().filter(|r| has_category(r, cat)).filter_map(result).collect();
+    let rows: Vec<Row> = search_releases(&base, &key, &simpler, None, &indexer_ids)?.iter().filter(|r| has_category(r, cat) && seeded(r, min)).filter_map(result).collect();
     Ok(json!({"query": simpler, "results": attach(rows, &base)}))
 }
 
@@ -665,6 +687,7 @@ fn cached_search(base: &str, key: &str, term: &str, indexer_ids: &[Value]) -> Re
 fn gather(config: &Value, terms: Vec<String>, keep: &dyn Fn(&Map<String, Value>, &E::Info) -> Option<Vec<(&'static str, Value)>>) -> Result<(Vec<Value>, Vec<String>), PErr> {
     let (base, key) = credentials(config)?;
     let indexer_ids = config_indexers(config);
+    let min = min_seeders(config);
     let mut seen: HashSet<(String, String)> = HashSet::new();
     let mut out: Vec<Row> = Vec::new();
     let mut errors: Vec<PErr> = Vec::new();
@@ -679,7 +702,7 @@ fn gather(config: &Value, terms: Vec<String>, keep: &dyn Fn(&Map<String, Value>,
             Err(e) => return Err(e),
         };
         ran.push(term);
-        for raw in rows.iter() {
+        for raw in rows.iter().filter(|r| seeded(r, min)) {
             let mut row = match result(raw) {
                 Some(r) => r,
                 None => continue,
@@ -1045,7 +1068,8 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
                 let targets = if here { json!([{"id": "local", "name": crate::BRAND, "here": true}]) } else { json!([]) };
                 let url = if c.settings_ok() { cfg.get("prowlarr_url").and_then(|v| v.as_str()).unwrap_or("") } else { "" };
                 return Some(Resp::json(&json!({"url": url, "configured": truthy(cfg.get("prowlarr_api_key")), "canSearch": true,
-                                               "targets": targets, "canGrab": here, "canAdmin": c.settings_ok()}), 200));
+                                               "targets": targets, "canGrab": here, "canAdmin": c.settings_ok(),
+                                               "minSeeders": min_seeders(&cfg)}), 200));
             }
             if path.ends_with("/indexers") {
                 return Some(pj(indexers(&cfg)));
@@ -1095,7 +1119,7 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
         }
         return Some(pj(grab(&read_json(&app.config), id, &app.data.join("torrents"))));
     }
-    if path == "/api/prowlarr/config" || path == "/api/prowlarr/indexers" {
+    if path == "/api/prowlarr/config" || path == "/api/prowlarr/indexers" || path == "/api/prowlarr/minseeders" {
         // the connection + defaults are server settings
         if !allowed() || !c.settings_ok() {
             return refused();
@@ -1106,6 +1130,23 @@ pub fn endpoints(c: &crate::routes::Ctx) -> Option<Resp> {
         };
         if !body.is_object() {
             return Some(Resp::error(400, "Expected a JSON connection configuration."));
+        }
+        if path.ends_with("/minseeders") {
+            let n = match body.get("value") {
+                Some(Value::Number(n)) => n.as_f64(),
+                Some(Value::String(t)) => t.trim().parse::<f64>().ok(),
+                _ => None,
+            };
+            let n = match n {
+                Some(n) if n.is_finite() && n >= 0.0 && n <= 100_000.0 => n.floor() as i64,
+                _ => return Some(Resp::error(400, "Enter a whole number of seeders, 0 or more.")),
+            };
+            let mut cfg = read_json(&app.config);
+            if let Some(o) = cfg.as_object_mut() {
+                o.insert("prowlarr_min_seeders".into(), json!(n));
+            }
+            save(app, &cfg);
+            return Some(Resp::json(&json!({"minSeeders": n}), 200));
         }
         if path.ends_with("/indexers") {
             let cfg = read_json(&app.config);
@@ -1162,7 +1203,8 @@ pub fn series_rows(config: &Value, term: &str) -> Result<Vec<Rel>, PErr> {
     let (base, key) = credentials(config)?;
     let indexer_ids = config_indexers(config);
     let rows = cached_search(&base, &key, term, &indexer_ids)?;
-    Ok(rows.iter().filter_map(result).map(|r| {
+    let min = min_seeders(config);
+    Ok(rows.iter().filter(|r| seeded(r, min)).filter_map(result).map(|r| {
         let dl = r.dl.as_deref().and_then(|d| rebase(d, &base));
         Rel { v: r.v, dl }
     }).collect())
@@ -1266,6 +1308,15 @@ mod tests {
 
     #[test]
     fn rows() {
+        assert_eq!(min_seeders(&json!({})), 1);
+        assert_eq!(min_seeders(&json!({"prowlarr_min_seeders": 0})), 0);
+        assert_eq!(min_seeders(&json!({"prowlarr_min_seeders": "5"})), 5);
+        assert!(!seeded(&json!({"protocol": "torrent", "seeders": 0}), 1));
+        assert!(seeded(&json!({"protocol": "torrent", "seeders": 0}), 0));
+        assert!(seeded(&json!({"protocol": "torrent", "seeders": 5}), 5));
+        assert!(!seeded(&json!({"protocol": "torrent", "seeders": 4}), 5));
+        assert!(seeded(&json!({"protocol": "usenet"}), 5));
+        assert!(seeded(&json!({"protocol": "torrent"}), 5));
         let mut r = result(&json!({"title": "A.Film.2020", "indexer": "Idx", "protocol": "torrent", "size": 5, "seeders": -1, "leechers": true, "downloadUrl": "http://x/1/download", "infoUrl": "nope", "commentUrl": "https://c.example/1"})).unwrap();
         assert_eq!(r.v.remove("tags").map(|t| t["pack"].clone()), Some(json!("")));
         assert_eq!(Value::Object(r.v.clone()), json!({"title": "A.Film.2020", "indexer": "Idx", "protocol": "torrent", "size": 5, "seeders": null, "leechers": null, "date": null, "details": "https://c.example/1", "magnet": ""}));

@@ -335,7 +335,7 @@ private fun HomeBody(data: BrowseData, layout: Layout, open: (Title) -> Unit, on
         }.filter { it.items.isNotEmpty() }
     }
     val library = remember(data.library, filter) { data.library.filter(::keep) }
-    val continuing = remember(library, data.version) { library.filter { progressOf(app, it) != null } }
+    val continuing = remember(library, data.version) { library.filter { inContinueWatching(app, it) } }
     val recent = remember(library) { library.filter { it.available }.sortedByDescending { it.year ?: 0 } }
     val listRows = remember(data.version, data.library, rows, filter) { homeListRows(app, data).map { r -> r.copy(items = r.items.filter(::keep)) }.filter { it.items.isNotEmpty() } }
     val hero = remember(shown, library) { shown.firstOrNull { !it.top10 }?.items?.firstOrNull() ?: library.firstOrNull() }

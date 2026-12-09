@@ -870,6 +870,20 @@ fun DownloadSetupPage(onBack: () -> Unit) {
                 if (cfg?.get("configured").bool()) Pill("Disconnect", danger = true, enabled = !busy) { clearing = true }
             }
         }
+        // Minimum seeders: one number per server, applied by the server to every Prowlarr search (Rust core)
+        cfg?.get("minSeeders")?.int()?.let { cur ->
+            Group("Minimum seeders") {
+                var typed by remember(cur) { mutableStateOf(cur.toString()) }
+                Note("Every search (Find, Get, the season finder, Complete the series) leaves out torrents with fewer seeders. 0 shows everything. Usenet isn't affected.")
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    OutlinedTextField(value = typed, onValueChange = { v -> typed = v.filter { it.isDigit() }.take(6) }, singleLine = true, label = { Text("Minimum seeders") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                }
+                Pills { Pill("Save", enabled = !busy && typed.toIntOrNull() != null && typed.toIntOrNull() != cur) {
+                    act("Saved.") { app.api?.post("/api/prowlarr/minseeders", buildJsonObject { put("value", typed.toInt()) }) }
+                } }
+            }
+        }
         idx?.let { ix ->
             val all = ix.objs("indexers")
             if (all.isNotEmpty()) Group("Indexers to search") {

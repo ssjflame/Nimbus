@@ -8,6 +8,9 @@ window.NimbusSeries = (() => {
   const LABEL = { resolution: "Resolution", source: "Source", range: "HDR", audio: "Audio", codec: "Codec", channels: "Channels", language: "Language" };
   const QUICK = ["resolution", "source", "range", "audio"];
   const MORE = ["codec", "channels", "language"];
+  // Same sort choices and extra filters as the Search Prowlarr bar (prowlarr.js filterBar).
+  const SORT_TEXT = { "": "Best match", seeds: "Most seeders", newest: "Newest", smallest: "Smallest", largest: "Largest", indexer: "Indexer order" };
+  const EXTRA = ["remux", "indexer", "protocol", "minSize", "minSeeders", "maxSize", "include", "exclude", "maxTotal"];
   const PACK_TEXT = { "": "Best mix", "Complete series": "Complete series only", "Season pack": "Season packs only", "Single episodes": "Single episodes only" };
   const ic = (name, size = 16) => (window.NimbusIcons ? NimbusIcons.icon(name, { size }) : "");
   const DL = () => ic("download") || I.down;
@@ -72,12 +75,15 @@ window.NimbusSeries = (() => {
     function fail(msg) { body.innerHTML = `<p class="prow-status is-error">${I.info}<span>${esc(msg)}</span></p>`; }
 
     function paintFilters() {
-      const more = MORE.filter((k) => filter[k]).length + (filter.minSeeders ? 1 : 0) + (filter.maxSize ? 1 : 0) + (filter.include ? 1 : 0) + (filter.exclude ? 1 : 0) + (specials ? 1 : 0) + (filter.strict || []).length + (filter.maxTotal ? 1 : 0);
+      const more = MORE.filter((k) => filter[k]).length + EXTRA.filter((k) => filter[k] != null && filter[k] !== "").length + (specials ? 1 : 0) + (filter.strict || []).length;
+      const idxs = [...new Set([...body.querySelectorAll(".prow-idx")].map((x) => x.textContent.trim()).filter(Boolean))];
+      if (filter.indexer && !idxs.includes(filter.indexer)) idxs.push(filter.indexer);
       const presets = window.NimbusProwlarr?.PRESETS || [];
       const active = presets.find((p) => window.NimbusProwlarr.samePreset(filter, p.filter));
       form.innerHTML = `<div class="sc-presets" role="group" aria-label="Quick choices">${presets.map((p) => `<button type="button" class="sc-preset${active === p ? " on" : ""}" data-preset="${esc(p.id)}" aria-pressed="${active === p}"><b>${esc(p.label)}</b><small>${esc(p.hint)}</small></button>`).join("")}</div>
         <div class="prow-pills">${QUICK.map((k) => pill(k, LABEL[k], labels[k] || [], filter[k])).join("")}
         ${pill("pack", "Downloads", packs, filter.pack, PACK_TEXT)}
+        ${pill("sort", "Sort", Object.keys(SORT_TEXT).filter(Boolean), filter.sort, SORT_TEXT)}
         <button type="button" class="prow-pill prow-more-f" data-n="${more || ""}" aria-expanded="false">More filters ${I.down}</button>
         <button type="button" class="prow-reset" ${Object.keys(filter).length ? "" : "hidden"}>Reset</button></div>
         <div class="sc-search-title"><label class="field"><span>Search title</span><input name="searchTitle" maxlength="200" value="${esc(searchTitle)}" placeholder="${esc(t.title)}"></label>
@@ -85,6 +91,10 @@ window.NimbusSeries = (() => {
         <div class="sc-more" hidden>
           <div class="prow-pills">${MORE.map((k) => pill(k, LABEL[k], labels[k] || [], filter[k])).join("")}</div>
           <div class="sc-more-grid">
+            <label class="field"><span>Remux</span><select name="remux">${[["", "Include"], ["only", "Only remux"], ["no", "Exclude remux"]].map(([v, l]) => `<option value="${v}"${(filter.remux || "") === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+            <label class="field"><span>Result indexer</span><select name="indexer"><option value="">Any</option>${idxs.map((v) => `<option value="${esc(v)}"${filter.indexer === v ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+            <label class="field"><span>Protocol</span><select name="protocol">${[["", "Any"], ["torrent", "torrent"], ["usenet", "usenet"]].map(([v, l]) => `<option value="${v}"${(filter.protocol || "") === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+            <label class="field"><span>Min GB</span><input type="number" name="minSize" min="0" step="0.1" inputmode="decimal" value="${esc(filter.minSize ?? "")}"></label>
             <label class="field"><span>At least this many seeders</span><input type="number" name="minSeeders" min="0" step="1" inputmode="numeric" value="${esc(filter.minSeeders ?? "")}"></label>
             <label class="field"><span>Largest size per episode (GB)</span><input type="number" name="maxSize" min="0" step="0.5" inputmode="decimal" value="${esc(filter.maxSize ?? "")}"></label>
             <label class="field"><span>Largest total download (GB)</span><input type="number" name="maxTotal" min="0" step="5" inputmode="decimal" value="${esc(filter.maxTotal ?? "")}" placeholder="No limit"></label>
@@ -128,8 +138,8 @@ window.NimbusSeries = (() => {
         saveFilter(filter);
         if (el.tagName === "SELECT") {
           const p = el.closest(".prow-pill");
-          p.querySelector(".prow-pill-v").textContent = el.options[el.selectedIndex].textContent;
-          p.classList.toggle("is-set", !!el.value);
+          if (p) p.querySelector(".prow-pill-v").textContent = el.options[el.selectedIndex].textContent;
+          if (p) p.classList.toggle("is-set", !!el.value);
         }
         form.querySelector(".prow-reset").hidden = !Object.keys(filter).length;
         const act = presets.find((p) => window.NimbusProwlarr.samePreset(filter, p.filter));

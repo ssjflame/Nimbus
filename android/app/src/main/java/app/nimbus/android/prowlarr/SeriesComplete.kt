@@ -96,7 +96,7 @@ import kotlinx.serialization.json.put
 data class SeriesFilter(val values: Map<String, String> = emptyMap()) {
     operator fun get(k: String): String? = values[k]?.takeIf { it.isNotEmpty() }
     fun with(k: String, v: String?): SeriesFilter = SeriesFilter(if (v.isNullOrEmpty()) values - k else values + (k to v))
-    val moreCount: Int get() = listOf("codec", "channels", "language", "minSeeders", "maxSize", "maxTotal", "include", "exclude").count { get(it) != null } + (if (strict.isNotEmpty()) 1 else 0)
+    val moreCount: Int get() = listOf("codec", "channels", "language", "remux", "indexer", "protocol", "minSize", "minSeeders", "maxSize", "maxTotal", "include", "exclude").count { get(it) != null } + (if (strict.isNotEmpty()) 1 else 0)
     /** Filters are preferences (best available at or below); these keys must match exactly. Only keys with a pick count. */
     val strict: Set<String> get() = get("strict").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() && get(it) != null }.toSet()
     fun strict(k: String, on: Boolean): SeriesFilter = with("strict", (if (on) strict + k else strict - k).sorted().joinToString(","))
@@ -199,6 +199,9 @@ private fun Chip(label: String, value: String?, options: List<String>, anyLabel:
     }
 }
 
+// the same sort + extra filters as Search Prowlarr (web prowlarr.js filterBar)
+private val SortText = mapOf("seeds" to "Most seeders", "newest" to "Newest", "smallest" to "Smallest", "largest" to "Largest", "indexer" to "Indexer order")
+private val RemuxText = mapOf("only" to "Only remux", "no" to "Exclude remux")
 private val PackText = mapOf("Complete series" to "Complete series only", "Season pack" to "Season packs only", "Single episodes" to "Single episodes only")
 
 /** Full-screen "Complete this series" for one show. */
@@ -400,6 +403,7 @@ internal fun Filters(ui: SeriesUi, onChange: (SeriesFilter) -> Unit) {
             Chip(label, f[k], ui.labels[k] ?: emptyList(), anyLabel = "Best available") { onChange(f.with(k, it)) }
         }
         Chip("Downloads", f["pack"], ui.packs, anyLabel = "Best mix", texts = PackText) { onChange(f.with("pack", it)) }
+        Chip("Sort", f["sort"], SortText.keys.toList(), anyLabel = "Best match", texts = SortText) { onChange(f.with("sort", it)) }
         val n = f.moreCount + (if (ui.specials) 1 else 0)
         Text(if (n > 0) "More filters · $n" else "More filters", Modifier.clip(RoundedCornerShape(50)).border(1.dp, if (n > 0) Nimbus.Sky else Nimbus.Line, RoundedCornerShape(50)).clickable { ui.more = true }.padding(horizontal = 13.dp, vertical = 8.dp), color = Nimbus.Text, fontSize = 13.sp)
         if (f.values.isNotEmpty()) Text("Reset", Modifier.clip(RoundedCornerShape(50)).clickable { onChange(SeriesFilter()) }.padding(horizontal = 10.dp, vertical = 8.dp), color = Nimbus.Sky, fontSize = 13.sp)
@@ -418,6 +422,12 @@ private fun MoreFilters(ui: SeriesUi, onDone: (SeriesFilter, Boolean) -> Unit) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("codec" to "Codec", "channels" to "Channels", "language" to "Language").forEach { (k, label) -> Chip(label, f[k], ui.labels[k] ?: emptyList()) { f = f.with(k, it) } }
                 }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Remux", f["remux"], RemuxText.keys.toList(), anyLabel = "Include", texts = RemuxText) { f = f.with("remux", it) }
+                    Chip("Protocol", f["protocol"], listOf("torrent", "usenet")) { f = f.with("protocol", it) }
+                }
+                OutlinedTextField(f["indexer"] ?: "", { f = f.with("indexer", it.trim()) }, label = { Text("Result indexer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(f["minSize"] ?: "", { f = f.with("minSize", it.filter { c -> c.isDigit() || c == '.' }) }, label = { Text("Min GB") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(f["minSeeders"] ?: "", { f = f.with("minSeeders", it.filter(Char::isDigit)) }, label = { Text("At least this many seeders") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(f["maxSize"] ?: "", { f = f.with("maxSize", it.filter { c -> c.isDigit() || c == '.' }) }, label = { Text("Max size per episode (GB)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(f["maxTotal"] ?: "", { f = f.with("maxTotal", it.filter { c -> c.isDigit() || c == '.' }) }, label = { Text("Max total size (GB)") }, supportingText = { Text("Nimbus steps the quality down only as far as it has to.") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())

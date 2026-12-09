@@ -153,9 +153,11 @@ window.NimbusProwlarr = (() => {
     return `<label class="field"><span>${label}</span><input type="number" name="${name}" min="0" step="${step}" inputmode="decimal"></label>`;
   }
 
+  let serverMin = null;   // Settings → Downloads → Minimum seeders (the server drops anything below it)
   async function request(path, params, signal) {
     const response = await fetch(`/api/prowlarr/${path}${params ? "?" + new URLSearchParams(params) : ""}`, { cache: "no-store", signal });
     const body = await response.json();
+    if (response.ok && path === "config" && typeof body.minSeeders === "number") serverMin = body.minSeeders;
     if (!response.ok) throw new Error(body.error === "Unknown title" ? "Nimbus couldn't find this title. Refresh the page and try again." : (body.error || "Prowlarr request failed."));
     return body;
   }
@@ -205,6 +207,7 @@ window.NimbusProwlarr = (() => {
       if (el.tagName === "SELECT" && ![...el.options].some((o) => o.value === v)) continue;
       el.value = v;
     }
+    if (serverMin != null && form.elements.minSeeders) form.elements.minSeeders.placeholder = `Server minimum ${serverMin}`;
     const listeners = [];
     const strictBox = form.elements.strict;
     const syncStrict = () => { const set = strictOf({ strict: strictBox.value }); form.querySelectorAll("[data-strict]").forEach((c) => { c.checked = set.includes(c.dataset.strict); }); };
@@ -902,5 +905,28 @@ window.NimbusProwlarr = (() => {
     });
   }
 
-  return { open, onHost, mountSettings, missingBanner, openFinder, missingInfo, matches, quality, cmpQ, shortOf, matchOf, missOf, rankRows, PRESETS, samePreset };
+  // Settings → Downloads · minimum seeders: one number per server, applied by the server to every Prowlarr search.
+  async function mountSeeders(body) {
+    let cfg;
+    try { cfg = await request("config"); } catch { return; }
+    if (!cfg?.canAdmin || !body?.isConnected || body.querySelector(".prow-minseed")) return;
+    const card = h(`<section class="set-card prow-minseed"><h3>Downloads · minimum seeders</h3>
+      <p class="set-desc set-desc-p">Every Prowlarr search (title search, Get, the season finder and Complete the series) leaves out torrents with fewer seeders than this. 0 shows everything. Usenet results aren't affected.</p>
+      <label class="field"><span>Minimum seeders</span><input type="number" name="minSeeders" min="0" step="1" inputmode="numeric" value="${Number(cfg.minSeeders ?? 1)}"></label></section>`);
+    const input = card.querySelector("input");
+    input.onchange = async () => {
+      const v = input.value.trim() === "" ? NaN : Number(input.value);
+      if (!Number.isInteger(v) || v < 0) { input.value = String(serverMin ?? 1); return; }
+      try {
+        const r = await fetch("/api/prowlarr/minseeders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value: v }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(r.status === 404 ? "This needs the Rust core" : (j.error || "Couldn't save"));
+        serverMin = j.minSeeders;
+        if (typeof toast === "function") toast(`Searches now need at least ${j.minSeeders} seeder${j.minSeeders === 1 ? "" : "s"}`);
+      } catch (e) { input.value = String(serverMin ?? 1); if (typeof toast === "function") toast(e.message); }
+    };
+    body.append(card);
+  }
+
+  return { open, onHost, mountSettings, mountSeeders, missingBanner, openFinder, missingInfo, matches, quality, cmpQ, shortOf, matchOf, missOf, rankRows, PRESETS, samePreset };
 })();

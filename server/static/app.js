@@ -242,7 +242,20 @@ function reachedEnd(path, t, d, episode) {
   if (cs && cs < d && cs > d * 0.5 && t >= cs) return true;
   return episode ? (t >= d - 150 && t / d >= 0.94) : (t >= d - 480 && t / d >= 0.92);
 }
-const tinyProg = (p) => !p || p.done || !p.d || p.t < 120 || p.t / p.d < 0.03;
+const tinyProg = (p) => !p || p.done || !p.d || p.t < 120 || p.t / p.d < 0.03
+  || (typeof p.w === "number" && p.w < 0.5 * p.d);   // Continue Watching needs more than half really watched (skipping ahead doesn't count)
+/* real watching time between two saves: the position may only move as fast as the clock (plus slack); a jump = a seek */
+function watchedDelta(prev, t, now) {
+  if (!prev || prev.done || !isFinite(prev.t) || !prev.at) return 0;
+  const dt = t - prev.t, wall = (now - prev.at) / 1000;
+  return dt > 0 && dt <= wall * 2.2 + 3 ? dt : 0;
+}
+const cwOff = (t) => !!(t && STATE.prefs?.["cwoff." + t.id]);
+function setCwShown(t, on) {
+  const k = "cwoff." + t.id;
+  STATE.prefs = { ...(STATE.prefs || {}), [k]: on ? "" : "1" };
+  queueState({ prefs: { [k]: on ? "" : "1" } });
+}
 function lazyCredits(path, titleId) {   // near the end with no markers cached: ask once, then re-check
   if (MARK_CACHE.has(path) || markFetching.has(path) || MARKERS_OK === false || !ONLINE) return;
   markFetching.add(path);
@@ -260,13 +273,15 @@ function markDone(path, d, titleId, at) {
 function setProg(path, t, d, titleId) {
   if (!d || !isFinite(d)) return;
   const prev = getProg(path);
+  const now = Date.now();
+  const w = Math.min(d, (prev && !prev.done && typeof prev.w === "number" ? prev.w : 0) + watchedDelta(prev, t, now));
   if (reachedEnd(path, t, d, isEpisodePath(path, titleId))) {
-    if (prev && prev.done && Date.now() - (prev.completedAt || 0) < 60000) return;   // already counted (credits still rolling)
-    markDone(path, d, titleId);
-    return;
+    if (prev && prev.done && now - (prev.completedAt || 0) < 60000) return;   // already counted (credits still rolling)
+    if (w >= 0.5 * d || (prev && typeof prev.w !== "number")) { markDone(path, d, titleId); return; }
+    // skipped to the end without watching half: not finished, not on Continue Watching
   }
   // rewatching a finished title keeps its watched mark until it's finished again
-  const entry = { t, d, at: Date.now(), title: titleId };
+  const entry = { t, d, at: now, title: titleId, w };
   if (prev && (prev.watched || prev.done)) entry.watched = true;
   queueState({ progress: putProg(path, entry) });
   if (t / d >= 0.85) lazyCredits(path, titleId);
@@ -1683,7 +1698,7 @@ function fmtLeft(s) {
 }
 function continueItems() {
   return LIB.map((t) => ({ t, r: resumeInfo(t) }))
-    .filter((x) => x.r && !x.r.finished && !x.r.dismissed && (x.r.nextUp || (x.r.pct > 0 && !x.r.tiny)))
+    .filter((x) => x.r && !cwOff(x.t) && !x.r.finished && !x.r.dismissed && (x.r.nextUp || (x.r.pct > 0 && !x.r.tiny)))
     .sort((a, b) => b.r.at - a.r.at)
     .map(({ t, r }) => ({
       t, progress: r.pct || 0.001,
@@ -3103,10 +3118,77 @@ function watchedToolLabel(t) {
   const on = titleWatched(t);
   return `${on ? I.check : EYE}<span>${on ? "Mark as unwatched" : t.type === "show" ? "Mark all as watched" : "Mark as watched"}</span>`;
 }
+function cwToggleItem(t) {
+  const on = !cwOff(t);
+  return `<button type="button" class="tool-switch" data-a="cwtoggle" role="menuitemcheckbox" aria-checked="${on}"><span class="ts-knob${on ? " on" : ""}" aria-hidden="true"></span><span>Show in Continue Watching</span></button>`;
+}
+/* the actions behind ⋯ — shared by the title window and the right-click menu on cards */
+function toolAction(a, t, btn, anchor) {
+  if (a && window.NimbusLinked?.handle(a, t, btn)) return true;
+  if (a === "edit") openEditor(t);
+  else if (a === "prowlarr") window.NimbusProwlarr?.open(t, anchor);
+  else if (a === "prowcomplete") window.NimbusProwlarr?.openFinder(t, "episodes", anchor);
+  else if (a === "sercomp") window.NimbusSeries?.open(t, anchor);
+  else if (a === "artpick") openArtPicker(t);
+  else if (a === "seasonlayout") openSeasonLayout(t);
+  else if (a === "shrink") window.NimbusEncode?.openShrink(t);
+  else if (a === "storage") window.NimbusStorage?.openCopy({ title: t });
+  else if (a === "notint") { closeModal(); window.NimbusRecs?.notInterested(t); }
+  else if (a === "cwtoggle") {
+    const on = cwOff(t);
+    setCwShown(t, on);
+    if (btn) btn.outerHTML = cwToggleItem(t);
+    refreshContinueRow();
+    toast(on ? "Back on Continue Watching" : "Removed from Continue Watching");
+  } else if (a === "watched") {
+    const on = !titleWatched(t);
+    setWatched(titlePaths(t), t.id, on);
+    if (btn) btn.innerHTML = watchedToolLabel(t);
+    refreshContinueRow();
+    toast(on ? "Marked as watched" : "Marked as unwatched");
+  } else return false;
+  return true;
+}
+/* right-click (or long-press) a card: the same menu, without opening the title */
+let CTX = null;
+function closeCardMenu() { CTX?.remove(); CTX = null; }
+function openCardMenu(t, x, y) {
+  closeCardMenu();
+  const html = mdToolsMenu(t);
+  if (!html) return;
+  const box = h(`<div class="card-ctx" role="menu"></div>`);
+  box.innerHTML = h(html).querySelector(".md-tools").innerHTML;
+  document.body.appendChild(box);
+  const r = box.getBoundingClientRect();
+  box.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + "px";
+  box.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + "px";
+  CTX = box;
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-a]");
+    if (!b) { if (e.target.closest("[data-reveal]")) setTimeout(closeCardMenu); return; }
+    e.stopPropagation();
+    const a = b.dataset.a;
+    toolAction(a, t, b, box);
+    if (a !== "cwtoggle") closeCardMenu();
+  });
+}
+document.addEventListener("contextmenu", (e) => {
+  const card = e.target.closest?.(".card[data-tid]");
+  if (!card) return;
+  const t = getAny(card.dataset.tid);
+  if (!t) return;
+  e.preventDefault();
+  hidePreview?.(true);
+  openCardMenu(t, e.clientX, e.clientY);
+});
+document.addEventListener("click", (e) => { if (CTX && !e.target.closest(".card-ctx")) closeCardMenu(); }, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && CTX) closeCardMenu(); });
+addEventListener("scroll", () => CTX && closeCardMenu(), { passive: true });
 /** Netflix keeps the action row clean: secondary/host actions live behind one round ⋯ button */
 function mdToolsMenu(t) {
   const items = [];
   if (t.available) items.push(`<button type="button" data-a="watched">${watchedToolLabel(t)}</button>`);
+  if (t.available) items.push(cwToggleItem(t));
   if (window.NimbusRecs?.notIntItem(t)) items.push(NimbusRecs.notIntItem(t));
   if (window.NimbusLinked?.menuItem(t)) items.push(NimbusLinked.menuItem(t));   // Play from… / Hide from my library (linked.js)
   if (CAN_MANAGE) {
@@ -3210,29 +3292,17 @@ function openModal(t, keepScroll, scrollTo) {
     if (a === "tools") { e.stopPropagation(); moreWrap?.classList.toggle("open"); return; }
     if (moreWrap && !e.target.closest(".md-tools")) moreWrap.classList.remove("open");
     if (e.target.closest(".md-tools button")) moreWrap?.classList.remove("open");
-    if (a && window.NimbusLinked?.handle(a, t, btn)) return;
+    if (a && !["cwtoggle","watched"].includes(a) && window.NimbusLinked?.handle(a, t, btn)) return;
     if (a === "play") playTitle(t);
     if (a === "addfile") addFileFlow(t, btn);
     if (a === "remind") { const on = toggleList(t); btn.innerHTML = `${on ? I.check : BELL()}<span>${on ? "Reminder set" : "Remind me"}</span>`; refreshListRow(); }
-    if (a === "edit") openEditor(t);
-    if (a === "prowlarr") window.NimbusProwlarr?.open(t, moreWrap?.querySelector(".md-more-btn"));
-    if (a === "prowcomplete") window.NimbusProwlarr?.openFinder(t, "episodes", moreWrap?.querySelector(".md-more-btn"));
-    if (a === "sercomp") window.NimbusSeries?.open(t, moreWrap?.querySelector(".md-more-btn"));
-    if (a === "artpick") openArtPicker(t);
-    if (a === "seasonlayout") openSeasonLayout(t);
-    if (a === "shrink") window.NimbusEncode?.openShrink(t);
-    if (a === "storage") window.NimbusStorage?.openCopy({ title: t });
+    if (a && ["edit","prowlarr","prowcomplete","sercomp","artpick","seasonlayout","shrink","storage","notint","cwtoggle","watched"].includes(a)) {
+      if (a === "cwtoggle") moreWrap?.classList.add("open");
+      toolAction(a, t, btn, moreWrap?.querySelector(".md-more-btn"));
+    }
     if (a === "list") listBtn(t, btn, (on) => { btn.innerHTML = on ? I.check : I.plus; });
     if (a === "like") btn.innerHTML = toggleLike(t.id) ? I.thumbOn : I.thumb;
     if (a === "rate") window.NimbusRecs?.openRate(t, btn);   // 1-10 rating popup (recs.js)
-    if (a === "notint") { closeModal(); window.NimbusRecs?.notInterested(t); }
-    if (a === "watched") {
-      const on = !titleWatched(t);
-      setWatched(titlePaths(t), t.id, on);
-      btn.innerHTML = watchedToolLabel(t);
-      refreshContinueRow();
-      toast(on ? "Marked as watched" : "Marked as unwatched");
-    }
     if (e.target.closest(".md-close")) closeModal();
   };
   if (!wrap.classList.contains("open")) SFX.open();
@@ -5220,7 +5290,8 @@ function renderManage(app, tab) {
   if (CAN_ADMIN) window.NimbusEncode?.mountDefaults(body);   // Settings → Shrinking · languages & subtitles (encode.js)
   if (CAN_ADMIN) window.NimbusStorage?.mountSettings(body);   // Settings → Library → Storage (storage.js)
   if (CAN_MANAGE) window.NimbusVPN?.mountSettings(body, MANAGE_PARAMS.get("section") === "vpn");   // Settings → Downloads · VPN (vpnguard.js)
-  window.NimbusEpGet?.mountSettings(body);   // Settings → Downloads · getting episodes: 3 choices or straight to the confirmation (epget.js)
+  window.NimbusEpGet?.mountSettings(body);
+  if (CAN_MANAGE) window.NimbusProwlarr?.mountSeeders(body);   // Settings → Downloads · minimum seeders (prowlarr.js)   // Settings → Downloads · getting episodes: 3 choices or straight to the confirmation (epget.js)
   window.NimbusAccount?.mountSettings(body);   // first card: Settings → Account · Devices · People (account.js)
   const foot = h(`<p class="set-foot"><button type="button" class="link-btn">Keyboard shortcuts</button> · press <kbd>?</kbd> anywhere · <a class="link-btn" href="/about.html" target="_blank" rel="noopener">About, licences &amp; privacy</a></p>`);
   foot.querySelector("button").onclick = () => showShortcuts();
