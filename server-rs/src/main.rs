@@ -40,6 +40,7 @@ mod reltags;
 mod tmdb;
 mod p2p;
 mod parental;
+mod party;
 mod playinfo;
 mod portmap;
 mod presence;
