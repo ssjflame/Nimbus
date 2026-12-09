@@ -19,6 +19,7 @@ import app.nimbus.android.ui.theme.NimbusTheme
 import app.nimbus.android.ui.tv.*
 import android.widget.FrameLayout
 import android.widget.Toast
+import app.nimbus.android.data.Party
 import androidx.activity.ComponentActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -119,6 +120,7 @@ class PlayerActivity : ComponentActivity() {
     private var origLang: String? = null
     private var origAskedAt = 0L
     private var upscaler: UpscaleController? = null
+    private var partySync: PartySync? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -158,6 +160,10 @@ class PlayerActivity : ComponentActivity() {
         }
         (engine as? ExoEngine)?.onBeforeLoad = { upscaler?.beforeLoad() }
         engine.onPlayingChanged = { ui.playing = it; keepAwake(it) }
+        // a watch party showing this title: follow its clock (PartySync.kt)
+        current = java.lang.ref.WeakReference(this)
+        if (Party.active && Party.view?.play?.titleId == titleId)
+            partySync = PartySync(engine, lifecycleScope) { m -> runOnUiThread { Toast.makeText(this, m, Toast.LENGTH_SHORT).show() } }.also { it.start() }
         val prefs = app.session.current
         ui.seekStep = prefs.pref("seekStep", "10").toIntOrNull() ?: 10
         ui.gestures = prefs.flag("gestures", true)
@@ -167,9 +173,9 @@ class PlayerActivity : ComponentActivity() {
                 NimbusTheme { TvHost {
                     PlayerOverlay(ui, object : PlayerActions {
                         override fun back() { finish() }
-                        override fun toggle() { if (engine.isPlaying) engine.pause() else engine.play() }
-                        override fun seekBy(seconds: Int) { seekSeconds((engine.positionMs / 1000.0 + seconds).coerceAtLeast(0.0)) ; tick() }
-                        override fun seekTo(seconds: Double) { seekSeconds(seconds); tick() }
+                        override fun toggle() { if (partySync?.toggle() == true) return; if (engine.isPlaying) engine.pause() else engine.play() }
+                        override fun seekBy(seconds: Int) { if (partySync?.seek(engine.positionMs / 1000.0 + seconds) == true) return; seekSeconds((engine.positionMs / 1000.0 + seconds).coerceAtLeast(0.0)) ; tick() }
+                        override fun seekTo(seconds: Double) { if (partySync?.seek(seconds) == true) return; seekSeconds(seconds); tick() }
                         override fun skip() { ui.skipAction?.invoke() }
                         override fun next() { ended = true; saveProgress(); if (!playNext()) finish() }
                         override fun pickAudio(id: String) {
@@ -236,6 +242,7 @@ class PlayerActivity : ComponentActivity() {
                             return volumeLevel
                         }
                     })
+                    PartyOverlay(partySync)
                     val t = app.titles[titleId]
                     val ask = askDownload
                     if (t != null && ask != null) DownloadConfirmSheet(t.title, t.id, true, api.abs(t.wide), ask) { askDownload = null; ui.sheet = "" }
@@ -1021,6 +1028,7 @@ class PlayerActivity : ComponentActivity() {
         ConnHealth.mediaFlowing = false
         upscaler?.stop()
         hlsSession?.let { sid -> (application as NimbusApp).let { app -> app.scope.launch(kotlinx.coroutines.Dispatchers.IO) { app.api?.streamStop(sid) } } }
+        partySync?.stop()
         if (this::engine.isInitialized) engine.release()
         super.onDestroy()
     }
@@ -1029,6 +1037,8 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_VIDEO = "video"
         const val EXTRA_TITLE_ID = "titleId"
         const val EXTRA_QUEUE = "queue"
+        /** the player on screen, so a watch party moving to another title can close it */
+        var current: java.lang.ref.WeakReference<PlayerActivity>? = null
         /** `queue`: the episodes that follow, so "Next episode" and auto-play work. */
         fun intent(ctx: Context, videoPath: String, titleId: String, queue: List<String> = emptyList()): Intent =
             Intent(ctx, PlayerActivity::class.java).putExtra(EXTRA_VIDEO, videoPath).putExtra(EXTRA_TITLE_ID, titleId).putStringArrayListExtra(EXTRA_QUEUE, ArrayList(queue))

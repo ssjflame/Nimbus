@@ -2,6 +2,7 @@ package app.nimbus.android.ui.main
 
 import app.nimbus.android.data.Anywhere
 import app.nimbus.android.data.Failover
+import app.nimbus.android.data.Party
 import app.nimbus.android.ui.people.PeoplePage
 import app.nimbus.android.ui.admin.*
 import app.nimbus.android.ui.people.AllDevicesPage
@@ -184,7 +185,10 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                     Text("Switch profile", color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).tvFocusKey("Switch profile").clickable { app.session.update { it.copy(profileId = null, profileName = null, profileAvatar = null) } }.padding(horizontal = 16.dp, vertical = 8.dp))
                     Text("Edit profile", color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).tvFocusKey("Edit profile").clickable { page = "profile" }.padding(horizontal = 16.dp, vertical = 8.dp))
+                        modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).tvFocusKey("Edit profile").clickable { page = "profile" }.padding(horizontal = 16.dp, vertical = 8.dp))                    var party by remember { mutableStateOf(false) }
+                    Text(if (Party.active) "Watch party" else "Host watch party", color = Nimbus.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50)).tvFocusKey("Watch party").clickable { party = true }.padding(horizontal = 16.dp, vertical = 8.dp))
+                    if (party) PartyDialog(app) { party = false }
                 }
             }
             // the same groups, in the same order and with the same names, as Settings on the web and the Mac

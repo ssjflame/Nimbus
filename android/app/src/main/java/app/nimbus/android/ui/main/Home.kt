@@ -75,6 +75,7 @@ internal fun currentPart(app: NimbusApp, t: Title): String? {
 
 internal fun playTitle(ctx: android.content.Context, app: NimbusApp, t: Title, path: String? = playableOf(app, t)) {
     if (path == null) return
+    if (partyPick(app, t, path)) return      // in a watch party: picked for everyone (PartyDialog.kt)
     ctx.startActivity(PlayerActivity.intent(ctx, path, t.id, t.queueAfter(path)))
 }
 
