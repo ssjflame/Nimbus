@@ -6,7 +6,7 @@ Fails when the median drift is over 100 ms or any sample after settling is over 
 
     NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 party_drift.py
 """
-import asyncio, os, shutil, statistics, sys
+import asyncio, os, re, shutil, statistics, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -15,7 +15,7 @@ import bench as B   # noqa: E402
 import e2e as E     # noqa: E402
 
 WORK = B.WORK / "party-drift"
-SAMPLE = """() => { const v = window.P && P.video; return v ? { pos: v.currentTime, paused: v.paused, t: Date.now() + NimbusParty.offset,
+SAMPLE = """() => { const v = typeof P !== 'undefined' && P.video; return v ? { pos: v.currentTime, paused: v.paused, t: Date.now() + NimbusParty.offset,
   state: NimbusParty.state && NimbusParty.state.play.state } : null; }"""
 
 
@@ -25,6 +25,14 @@ async def wait(pg, code, timeout=30, arg=None):
             return True
         await asyncio.sleep(0.25)
     return False
+
+
+async def local_only(route):
+    u = route.request.url
+    if re.match(r"https?://(127\.0\.0\.1|localhost)[:/]", u) or u.startswith(("data:", "blob:")):
+        await route.continue_()
+    else:
+        await route.abort()
 
 
 async def run(port):
@@ -39,6 +47,7 @@ async def run(port):
         for name in "AB":
             ctx = await b.new_context(viewport={"width": 1280, "height": 800})
             await ctx.add_init_script(E.INIT % pid)
+            await ctx.route("**/*", local_only)   # nothing outside this machine (the trailer player throws when half-blocked)
             pg = await ctx.new_page()
             pg.on("pageerror", lambda e, n=name: errs.append("%s PAGEERROR %s" % (n, e)))
             await pg.goto(base)
@@ -64,7 +73,7 @@ async def run(port):
         # A plays the film → B must start on its own
         await A.evaluate("(id) => playTitle(LIB.find((t) => t.id === id), null, 0)", film)
         for n, pg in (("A", A), ("B", Bp)):
-            if not await wait(pg, "() => window.P && P.video && !P.video.paused && P.video.currentTime > 0.5", 45):
+            if not await wait(pg, "() => typeof P !== 'undefined' && P.video && !P.video.paused && P.video.currentTime > 0.5", 45):
                 fails.append("%s never started playing" % n)
         if fails: return fails, errs
         await asyncio.sleep(3)   # let the drift loop settle

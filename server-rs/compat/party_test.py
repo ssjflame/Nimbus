@@ -51,7 +51,8 @@ def main():
         st, j = req("POST", "/api/pair/claim", {"code": j["code"], "deviceName": "owner-phone", "platform": "android"})
         O = j["token"]
         toks, pids = {"own": O}, {}
-        st, j = req("GET", "/api/profiles", token=O); pids["own"] = (j.get("profiles") or [{}])[0].get("id", "")
+        st, j = req("POST", "/api/profiles", {"action": "create", "name": "Host", "color": 1, "face": 2}, token=O); assert st == 200, (st, j)
+        pids["own"] = j["profiles"][-1]["id"]
         def invite(key, name):
             st, j = local("POST", "/api/users", {"name": name, "role": "member"}); assert st == 200, (st, j)
             st, j = req("POST", "/api/auth/invite/accept", {"code": j["invite"]["code"], "name": name, "password": "password " + name, "deviceName": key + "-dev", "platform": "web"})
@@ -60,7 +61,7 @@ def main():
             st, j = req("POST", "/api/profiles", {"action": "create", "name": name[:8], "color": 2, "face": 3}, token=toks[key]); assert st == 200, (st, j)
             pids[key] = j["profiles"][-1]["id"]
         for k in "abcdefg": invite(k, "Guest" + k.upper())
-        P = lambda k: "?p=" + pids.get(k, "")
+        P = lambda k: ("?p=" + pids[k]) if pids.get(k) else ""
 
         print("== clock / sign-in")
         st, j = req("GET", "/api/party/clock")
