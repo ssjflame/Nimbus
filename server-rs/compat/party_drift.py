@@ -2,7 +2,7 @@
 
 Client A hosts from the profile menu, client B joins with the 6-digit code, A plays a film: it must start for B on its
 own, then the two playheads are sampled on the shared clock. Also checks that pause and seek reach B.
-Fails when the median drift is over 100 ms or any sample after settling is over 300 ms (CI machines are noisy).
+Fails when the median drift is over 100 ms or any sample after settling is over 600 ms (hard seeks only past 1 s; speed nudges do the rest) (CI machines are noisy).
 
     NIMBUS_SERVER_BIN=../target/release/nimbus-server python3 party_drift.py
 """
@@ -99,7 +99,7 @@ async def run(port):
             med, mx = statistics.median(d), max(d)
             print("  drift while playing: median %.0f ms, max %.0f ms over %d samples" % (med * 1000, mx * 1000, len(d)))
             if med > 0.1: fails.append("median drift %.0f ms > 100 ms" % (med * 1000))
-            if mx > 0.3: fails.append("max drift %.0f ms > 300 ms" % (mx * 1000))
+            if mx > 0.6: fails.append("max drift %.0f ms > 600 ms" % (mx * 1000))
         # pause on A → B pauses at the same position
         await A.evaluate("P.video.pause()")
         if not await wait(Bp, "() => P.video.paused && NimbusParty.state.play.state === 'paused'", 8): fails.append("pause didn't reach B")

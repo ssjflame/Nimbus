@@ -137,8 +137,8 @@
   };
   window.openPlayer = function (t, ep, from) {
     try {
-      // in a watch party everyone uses the web player, whose clock the party keeps in sync (party.js)
-      if (enabled() && !window.__nimbusSkipNative && !(window.NimbusParty && window.NimbusParty.active) && t && t.available) {
+      // watch parties use the mpv player too: party.js drives it through "partyCmd" (same look as always)
+      if (enabled() && !window.__nimbusSkipNative && t && t.available) {
         last = [t, ep, from];
         var req = build(t, ep, from);
         if (req && post(req)) {

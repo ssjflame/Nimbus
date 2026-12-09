@@ -87,6 +87,7 @@ struct Inner {
     also_serve: bool,
     player_stop: Arc<AtomicBool>,
     player_ctl: Option<std::sync::mpsc::Sender<player::Control>>,
+    party_watch: bool,
 }
 
 struct Shared {
@@ -548,6 +549,9 @@ fn play(app: &AppHandle, shared: &Shared, window: &WebviewWindow, page: &str, ms
         let mut inner = shared.inner.lock().unwrap();
         inner.player_stop.store(true, Ordering::SeqCst); // close a player that is still open
         inner.player_stop = Arc::new(AtomicBool::new(false));
+        if inner.party_watch {
+            let _ = ctl_tx.send(player::Control::Party("watch".into(), Value::Bool(true)));
+        }
         inner.player_ctl = Some(ctl_tx);
         let base = inner.active.as_ref().map(|a| a.base.clone()).or_else(|| inner.link.as_ref().map(|l| l.url.clone()));
         (trusted(&inner), base, inner.player_stop.clone())
@@ -576,6 +580,7 @@ fn play(app: &AppHandle, shared: &Shared, window: &WebviewWindow, page: &str, ms
     let win = window.clone();
     let win2 = window.clone();
     let win3 = window.clone();
+    let win4 = window.clone();
     let _ = app;
     std::thread::spawn(move || {
         let report = |p: player::Progress| {
@@ -594,7 +599,10 @@ fn play(app: &AppHandle, shared: &Shared, window: &WebviewWindow, page: &str, ms
             let key = format!("nimbus.{}", k); // web Settings (upscale.js) keeps these as nimbus.upscale.*
             let _ = win3.eval(&format!("try{{localStorage.setItem({},{})}}catch(e){{}}", rules::js_str(&key), rules::js_str(v)));
         };
-        player::run(&mpv, &conf, &data, req, stop, ctl_rx, &report, &failed, &setting);
+        let party = |v: Value| {
+            let _ = win4.eval(&format!("window.NimbusNativePlayer&&NimbusNativePlayer.onState({})", v));
+        };
+        player::run(&mpv, &conf, &data, req, stop, ctl_rx, &report, &failed, &setting, &party);
     });
     json!({"ok": true})
 }
@@ -651,6 +659,17 @@ fn bridge(app: AppHandle, window: WebviewWindow, msg: Value) -> Value {
             }
         }
         "play" if !bundled => play(&app, shared, &window, &page, &msg),
+        // watch party (party.js): the mpv player stays in use and is kept in sync from the page
+        "partyCmd" if !bundled => {
+            let cmd = text("cmd");
+            let v = msg.get("value").cloned().unwrap_or(Value::Null);
+            let mut inner = shared.inner.lock().unwrap();
+            if cmd == "watch" {
+                inner.party_watch = v.as_bool().unwrap_or(false);
+            }
+            let sent = inner.player_ctl.as_ref().map(|t| t.send(player::Control::Party(cmd, v)).is_ok()).unwrap_or(false);
+            json!({"ok": sent})
+        }
         // the upscaling settings changed in Settings while a film plays: apply them live
         "playerUpscale" if !bundled => {
             let u = msg.get("upscale").cloned().unwrap_or(Value::Null);
@@ -938,7 +957,7 @@ fn main() {
                 data,
                 resources,
                 tray: AtomicBool::new(false),
-                inner: Mutex::new(Inner { server: None, link, active: None, also_serve, player_stop: Arc::new(AtomicBool::new(false)), player_ctl: None }),
+                inner: Mutex::new(Inner { server: None, link, active: None, also_serve, player_stop: Arc::new(AtomicBool::new(false)), player_ctl: None, party_watch: false }),
             };
             let (script, target) = {
                 let mut inner = shared.inner.lock().unwrap();

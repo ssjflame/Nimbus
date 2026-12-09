@@ -9,6 +9,51 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const say = (m) => (typeof toast === "function" ? toast(m) : console.log(m));
   const sNow = () => Date.now() + S.off;   // server time, ms
+  // the player we keep in sync: the page's <video>, or the app's native player when one is open (see NATIVE below)
+  const V = () => (NATIVE.open ? NATIVE : P.video);
+  const curKey = () => (NATIVE.open ? NATIVE.key : P.video && P.t ? P.t.id + "|" + (P.ep?.id || "") : "");
+
+  /* The apps' own player (Mac: native mpv window, Windows/Linux: mpv) stays in use during a party, so it looks the
+     same as everyday playback. The bridge reports its state to NimbusNativePlayer.onState and takes "partyCmd"
+     messages; this object makes it look like a <video> so the sync code below drives both the same way. */
+  function nativeCmd(cmd, value) {
+    try { window.webkit.messageHandlers.nimbus.postMessage({ action: "partyCmd", v: 1, cmd, value: value == null ? null : value }); return true; } catch (e) { return false; }
+  }
+  const NATIVE = {
+    open: false, key: "", want: "", st: { pos: 0, dur: 0, paused: true, rate: 1, buffering: false, ahead: 0 }, at: 0, cmdT: 0, seekT: 0, rateT: 0,
+    now() { const s = this.st; return s.pos + (s.paused || s.buffering ? 0 : ((performance.now() - this.at) / 1000) * s.rate); },
+    get currentTime() { return this.now(); },
+    set currentTime(x) { this.st.pos = x; this.at = performance.now(); this.seekT = Date.now(); nativeCmd("seek", x); this.fire("seeking"); },
+    get paused() { return this.st.paused; },
+    get playbackRate() { return this.st.rate; },
+    set playbackRate(r) { if (Math.abs(r - this.st.rate) < 1e-4) return; this.st.pos = this.now(); this.at = performance.now(); this.st.rate = r; this.rateT = Date.now(); nativeCmd("rate", r); this.fire("ratechange"); },
+    get duration() { return this.st.dur || NaN; },
+    get ended() { return false; },
+    get seeking() { return Date.now() - this.seekT < 700; },
+    get readyState() { return this.st.buffering ? 2 : 4; },
+    get buffered() { const s = this.st, a = s.buffering ? 0 : Math.max(2, s.ahead || 0); return { length: 1, start: () => s.pos - 1, end: () => s.pos + a }; },
+    play() { if (this.st.paused) { this.st.paused = false; this.at = performance.now(); this.cmdT = Date.now(); nativeCmd("play"); this.fire("play"); } return Promise.resolve(); },
+    pause() { if (!this.st.paused) { this.st.pos = this.now(); this.st.paused = true; this.cmdT = Date.now(); nativeCmd("pause"); this.fire("pause"); } },
+    fire(type) { try { onMedia({ type, target: NATIVE }); } catch (e) {} },
+    // a report from the app: anything that changed without us asking was the user (its own controls)
+    state(r) {
+      if (!r) return;
+      if (r.closed) { const was = this.open && this.key; this.open = false; this.key = ""; if (was) nativeClosed(was); return; }
+      if (!this.open) { this.open = true; this.key = this.want || this.key; this.st.pos = +r.pos || 0; this.at = performance.now(); this.st.paused = !!r.paused; }
+      const s = this.st, n = Date.now(), pred = this.now();
+      s.dur = +r.dur || s.dur; s.buffering = !!r.buffering; s.ahead = +r.ahead || 0;
+      const userPause = n - this.cmdT > 1500 && !!r.paused !== s.paused;
+      const userSeek = n - this.seekT > 1500 && Math.abs((+r.pos || 0) - pred) > 1.5;
+      const userRate = n - this.rateT > 1500 && r.rate && Math.abs(r.rate - s.rate) > 0.01;
+      if (n - this.seekT > 400) { s.pos = +r.pos || 0; this.at = performance.now(); }
+      if (n - this.cmdT > 1500) s.paused = !!r.paused;
+      if (userRate) s.rate = +r.rate;
+      if (userSeek) this.fire("seeking");
+      if (userPause) this.fire(s.paused ? "pause" : "play");
+      if (userRate) this.fire("ratechange");
+    },
+  };
+  window.NimbusNativePlayer = { onState: (r) => NATIVE.state(r) };
 
   async function call(path, body) {
     const opt = body === undefined ? { cache: "no-store" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: S.token, ...body }) };
@@ -37,12 +82,13 @@
     S.token = j.token; S.version = 0;
     try { sessionStorage.setItem(TK, S.token); } catch (e) {}
     hook();
+    nativeCmd("watch", true);
     await syncClock();
     apply(j);
     poll();
     clearInterval(S.beatT); S.beatT = setInterval(beat, 2000);
     clearInterval(S.clockT); S.clockT = setInterval(sample, 10000);
-    clearInterval(S.loopT); S.loopT = setInterval(drift, 250);
+    clearInterval(S.loopT); S.loopT = setInterval(drift, 500);
   }
   function ended(reason) {
     if (!S.token) return;
@@ -52,6 +98,8 @@
     clearTimeout(S.startT);
     $("#partyStrip")?.remove(); $("#partyWait")?.remove(); $("#partyDlg")?.remove();
     const v = P.video; if (v) { v.playbackRate = 1; }
+    if (NATIVE.open && NATIVE.st.rate !== 1) NATIVE.playbackRate = 1;
+    nativeCmd("watch", false); S.optOut = ""; S.schedKey = "";
     say(reason || "You left the watch party.");
   }
   async function poll() {
@@ -81,14 +129,25 @@
     strip();
     if ($("#partyDlg")) render();
     const p = j.play;
-    if (!p.titleId) return;
+    if (!p.titleId) {
+      // the leader closed the player: close ours too
+      if (prev?.play.titleId && curKey().split("|")[0] === prev.play.titleId) {
+        waitBox(""); closeMine();
+        if (!j.host) say("The party leader stopped playback.");
+      }
+      S.optOut = ""; S.schedKey = "";
+      return;
+    }
+    const mkey = p.titleId + "|" + (p.epId || "");
+    if (S.optOut && S.optOut !== mkey) S.optOut = "";   // something new is on: join in again
+    if (S.optOut) return;                                 // we closed this one ourselves; the party carries on
     if (j.blocked) { waitBox("This title isn't available on your profile, so it won't play for you."); if (P.video) vPause(P.video); return; }
     // a new title / episode: open it here too
-    if (!P.video || !P.t || P.t.id !== p.titleId || (P.ep?.id || "") !== (p.epId || "")) {
+    if (curKey() !== mkey && !(S.opening === mkey && Date.now() - S.openingT < 8000)) {
       const t = findTitle(p.titleId);
       if (!t) { waitBox("Getting this title…"); return; }
       const ep = p.epId && t.episodes ? t.episodes.find((e) => e.id === p.epId) : null;
-      S.readySeq = 0;
+      S.readySeq = 0; S.schedKey = ""; S.opening = mkey; S.openingT = Date.now(); NATIVE.want = mkey;
       S.myOpen++;
       try { history.pushState({ player: true }, "", typeof watchHash === "function" ? watchHash(t, ep) : location.hash); P.pushed = true; } catch (e) {}
       window.openPlayer(t, ep, p.pos);
@@ -98,8 +157,12 @@
     }
     if (prev && JSON.stringify(prev.play.subs) !== JSON.stringify(p.subs)) applySubs(p.subs);
     if (prev && JSON.stringify(prev.play.audio) !== JSON.stringify(p.audio)) applyAudio(p.audio);
-    schedule();
+    // only act when the playback record changed: heartbeats and member updates must not touch the video
+    const key = [p.seq, p.state, p.ref, p.pos, p.rate, (p.waiting || []).length].join("|");
+    if (key !== S.schedKey) { S.schedKey = key; schedule(); }
   }
+  function closeMine() { if (NATIVE.open) { NATIVE.open = false; NATIVE.key = ""; nativeCmd("close"); } else if (typeof closePlayer === "function") closePlayer(); }
+  function nativeClosed(key) { const p = S.view?.play; if (S.token && p && p.titleId + "|" + (p.epId || "") === key && !S.optOut) playerClosed(); }
   // our own play / pause / seek: remember the media event each one will fire, so onMedia doesn't take it for the user's
   const E = S.expect;
   function expect(kind) { E[kind]++; S.expectT = Date.now(); }
@@ -108,7 +171,7 @@
   function vSeek(v, to) { expect("seeking"); v.currentTime = to; }
   function target(p, now) { return p.state === "playing" && now > p.ref ? p.pos + ((now - p.ref) / 1000) * p.rate : p.pos; }
   function schedule() {
-    const v = P.video, p = S.view?.play; if (!v || !p) return;
+    const v = V(), p = S.view?.play; if (!v || !p) return;
     clearTimeout(S.startT);
     if (p.state === "loading") {
       vPause(v); if (Math.abs(v.currentTime - p.pos) > 0.25) vSeek(v, p.pos);
@@ -118,7 +181,9 @@
       S.startT = setTimeout(() => { vPause(v); if (Math.abs(v.currentTime - p.pos) > 0.05) vSeek(v, p.pos); }, at);
     } else if (p.state === "playing") {
       const wait = p.ref - sNow();
-      if (wait > 0) {
+      // already playing about there (e.g. we pressed play or seeked ourselves): never stop it, the drift loop trims it
+      if (!v.paused && Math.abs(v.currentTime - p.pos - Math.max(0, -wait) / 1000 * p.rate) < 1) vPlay(v, p.rate);
+      else if (wait > 0) {
         vPause(v); if (Math.abs(v.currentTime - p.pos) > 0.1) vSeek(v, p.pos);
         S.startT = setTimeout(() => vPlay(v, p.rate), wait);
       } else vPlay(v, p.rate);
@@ -128,7 +193,7 @@
   function blockedAutoplay() { waitBox("Tap to join the party's playback", () => { waitBox(""); schedule(); }); }
   // ready = this seq's position is buffered a little ahead
   function checkReady() {
-    const v = P.video, p = S.view?.play; if (!v || !p || S.readySeq >= p.seq) return;
+    const v = V(), p = S.view?.play; if (!v || !p || S.readySeq >= p.seq) return;
     if (p.state !== "loading") return;
     let ahead = 0;
     for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= p.pos + 0.3 && v.buffered.end(i) > p.pos) ahead = v.buffered.end(i) - p.pos;
@@ -137,27 +202,33 @@
       call("beat", { ready: p.seq }).then(apply).catch(() => {});
     }
   }
-  // drift correction, every 250 ms
+  // drift correction, every 500 ms. Gentle: small speed nudges, a hard seek only when more than a second off, and
+  // nothing at all while the video is seeking or buffering (correcting then just makes it stutter more).
+  // The leader is the reference people follow, so it gets a wider dead band and only seeks when really lost.
   function drift() {
-    const v = P.video, p = S.view?.play; if (!v || !p || S.view.blocked) return;
-    if (p.state === "loading" || (p.state === "playing" && sNow() < p.ref - 50)) {   // the player's own autoplay must wait
-      vPause(v);
-      return checkReady();
-    }
-    if (p.state !== "playing" || v.paused) return;
+    const v = V(), p = S.view?.play; if (!v || !p || !p.titleId || S.view.blocked || S.optOut) return;
+    if (p.state === "loading") { vPause(v); return checkReady(); }   // only a new title waits for everyone
+    if (p.state === "playing" && sNow() < p.ref - 50 && v.paused) return;
+    if (p.state !== "playing" || v.paused) { if (S.nudge) { S.nudge = 0; v.playbackRate = p.rate; } return; }
+    if (v.seeking || v.readyState < 3) return;
+    const lead = !!S.view.host;
     const d = v.currentTime - target(p, sNow());
-    if (Math.abs(d) > 0.3) { vSeek(v, target(p, sNow() + 150)); S.nudge = 0; v.playbackRate = p.rate; S.lastDrift = d; return; }
-    // nudge in a few fixed steps with hysteresis: every playbackRate change can cost the decoder a hiccup, so change rarely
-    const a = Math.abs(d);
-    const step = a > 0.12 ? 0.05 : a > (S.nudge ? 0.015 : 0.04) ? 0.025 : 0;
+    S.lastDrift = d;
+    if (Math.abs(d) > (lead ? 1.5 : 1.0)) {
+      if (Date.now() - (S.seekedAt || 0) < 4000) return;    // give the last hard seek time to land
+      S.seekedAt = Date.now();
+      vSeek(v, target(p, sNow() + 400)); S.nudge = 0; v.playbackRate = p.rate; return;
+    }
+    // a few fixed speed steps with hysteresis: every playbackRate change can cost the decoder a hiccup
+    const a = Math.abs(d), dead = lead ? 0.25 : 0.04;
+    const step = a > 0.35 ? 0.06 : a > 0.12 ? 0.04 : a > (S.nudge ? 0.015 : dead) ? 0.02 : 0;
     const want = step ? -Math.sign(d) * step : 0;
     if (want !== S.nudge) { S.nudge = want; v.playbackRate = p.rate * (1 + want); }
-    else if (!want && v.playbackRate !== p.rate) v.playbackRate = p.rate;
-    S.lastDrift = d;
+    else if (!want && Math.abs(v.playbackRate - p.rate) > 1e-3) v.playbackRate = p.rate;
   }
 
   function applySubs(val) {
-    const v = P.video; if (!v || typeof setSubTrack !== "function") return;
+    const v = P.video; if (!v || NATIVE.open || typeof setSubTrack !== "function") return;
     S.applying++;
     try {
       if (!val || val.i == null || val.i < 0) ORIG.setSubTrack(null);
@@ -179,7 +250,14 @@
   function act(body) { return call("act", body).then(apply).catch((e) => { say(e.message); schedule(); }); }
   function hook() {
     if (ORIG.done) return; ORIG.done = true;
-    ["openPlayer", "setSubTrack", "setSubOffset", "switchAudio"].forEach((k) => (ORIG[k] = window[k]));
+    ["openPlayer", "setSubTrack", "setSubOffset", "switchAudio", "teardownPlayer"].forEach((k) => (ORIG[k] = window[k]));
+    // closing the player: the leader stops it for everyone, anyone else just steps out (the party carries on)
+    if (ORIG.teardownPlayer) window.teardownPlayer = function () {
+      const p = S.view?.play, mine = S.token && p && p.titleId && !NATIVE.open && P.t?.id === p.titleId && !S.optOut;
+      const r = ORIG.teardownPlayer.apply(this, arguments);
+      if (mine) playerClosed();
+      return r;
+    };
     window.openPlayer = function (t, ep, from) {
       S.openedAt = Date.now();
       if (!S.token || S.myOpen) return ORIG.openPlayer.apply(this, arguments);
@@ -208,9 +286,16 @@
     document.addEventListener("seeking", onMedia, true);
     document.addEventListener("ratechange", onMedia, true);
   }
+  function playerClosed() {
+    const p = S.view?.play; if (!S.token || !p || !p.titleId) return;
+    clearTimeout(S.startT); waitBox("");
+    if (S.view.host || canCtl()) { call("act", { action: "stop" }).then(apply).catch(() => {}); return; }
+    S.optOut = p.titleId + "|" + (p.epId || "");
+    say("You stepped out — the party keeps watching. Open the party to rejoin.");
+  }
   function onMedia(e) {
     const v = e.target, p = S.view?.play;
-    if (!S.token || v !== P.video || !p || !p.titleId || S.view.blocked) return;
+    if (!S.token || v !== V() || !p || !p.titleId || S.view.blocked || S.optOut) return;
     if (Date.now() - S.expectT > 3000) E.play = E.pause = E.seeking = 0;   // a promised event that never came
     if (E[e.type] > 0) { E[e.type]--; return; }
     if (S.applying) return;
@@ -273,12 +358,14 @@
         ${j.host && m.id !== me ? `<button class="pd-mini" data-lead="${esc(m.id)}">Make leader</button><button class="pd-mini" data-kick="${esc(m.id)}">Remove</button>` : ""}</li>`).join("")}</ul>
       ${j.host ? `<label class="pd-row"><input type="checkbox" data-s="anyoneControl" ${j.settings.anyoneControl ? "checked" : ""}> Anyone can control playback</label>
         <label class="pd-row"><input type="checkbox" data-s="guestsPick" ${j.settings.guestsPick ? "checked" : ""}> Guests can pick what to watch</label>
-        <button class="btn pd-end">End party</button>` : `<button class="btn pd-leave">Leave party</button>`}`;
+        <button class="btn pd-end">End party</button>` : `<button class="btn pd-leave">Leave party</button>`}
+      ${S.optOut ? `<button class="btn btn-white pd-rejoin">Rejoin playback</button>` : ""}`;
     const manage = (body) => call("manage", body).then((r) => (r.ended ? ended("You ended the watch party.") : apply(r))).catch((e) => say(e.message));
     c.querySelectorAll("[data-s]").forEach((x) => (x.onchange = () => manage({ action: "settings", [x.dataset.s]: x.checked })));
     c.querySelectorAll("[data-lead]").forEach((x) => (x.onclick = () => manage({ action: "transfer", who: x.dataset.lead })));
     c.querySelectorAll("[data-kick]").forEach((x) => (x.onclick = () => manage({ action: "kick", who: x.dataset.kick })));
     const end = $(".pd-end", c); if (end) end.onclick = () => manage({ action: "end" });
+    const rj = $(".pd-rejoin", c); if (rj) rj.onclick = () => { S.optOut = ""; S.schedKey = ""; $("#partyDlg")?.remove(); const v = S.view; S.view = null; S.version = 0; apply(v); };
     const leave = $(".pd-leave", c); if (leave) leave.onclick = () => call("leave", {}).finally(() => ended("You left the watch party."));
   }
 

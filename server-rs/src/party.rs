@@ -4,8 +4,9 @@
 //!
 //! Sync model: the server owns one playback record {title, ep, seq, state, pos at ref, ref (server time), rate}.
 //! Every play / pause / rate change takes effect at `ref = now + LEAD`, so every client acts at the same instant
-//! on the shared clock (GET /api/party/clock). A seek or a new title bumps `seq` and enters "loading": playback
-//! resumes for everyone once each member has reported that seq buffered (or a deadline passes).
+//! on the shared clock (GET /api/party/clock). A new title bumps `seq` and enters "loading": playback starts for
+//! everyone once each member has reported it buffered (or a deadline passes). A seek never waits: the others catch
+//! up on their own. "stop" (the leader closed the player) clears the title for everyone.
 use crate::http::Resp;
 use crate::routes::Ctx;
 use crate::util::now;
@@ -18,7 +19,6 @@ pub const MAX_MEMBERS: usize = 6;
 const MAX_PARTIES: usize = 64;
 /// every scheduled action happens this far in the future, so all clients receive it before it is due
 pub const LEAD: f64 = 0.5;
-const SEEK_WAIT: f64 = 8.0;
 const MEDIA_WAIT: f64 = 20.0;
 const STALE_S: f64 = 20.0;
 const DROP_S: f64 = 90.0;
@@ -97,6 +97,8 @@ pub enum Act {
     Rate(f64),
     Subs(Value),
     Audio(Value),
+    /// the leader closed the player: nothing plays for anyone until the next pick
+    Stop,
 }
 
 impl Party {
@@ -124,6 +126,9 @@ impl Party {
         }
         if !picking && !self.can_control(who) {
             return Err("Only the party leader controls playback.");
+        }
+        if matches!(a, Act::Stop) && self.play.title.is_empty() {
+            return Ok(());
         }
         if !picking && self.play.title.is_empty() {
             return Err("Nothing is playing yet.");
@@ -161,14 +166,14 @@ impl Party {
                 }
             }
             Act::Seek(pos) => {
-                if p.state != "loading" {
-                    p.resume = if p.state == "paused" { "paused" } else { "playing" };
+                // no waiting on the others: the seeker's own playback carries on, the rest catch up (party.js
+                // hard-seeks once they're more than a second off). Only a new title waits for everyone.
+                if p.state == "loading" {
+                    p.state = p.resume;
                 }
                 p.pos = pos.max(0.0);
-                p.at = t;
+                p.at = t + LEAD;
                 p.seq += 1;
-                p.state = "loading";
-                p.deadline = t + SEEK_WAIT;
             }
             Act::Rate(r) => {
                 if !(0.25..=3.0).contains(&r) {
@@ -182,6 +187,15 @@ impl Party {
             }
             Act::Subs(v) => p.subs = v,
             Act::Audio(v) => p.audio = v,
+            Act::Stop => {
+                p.title.clear();
+                p.ep.clear();
+                p.seq += 1;
+                p.state = "idle";
+                p.resume = "playing";
+                p.pos = 0.0;
+                p.at = t;
+            }
         }
         self.bump();
         Ok(())
@@ -555,6 +569,7 @@ fn act(c: &Ctx, s: &mut St, pid: &str, mid: &str, b: &Value, t: f64) -> Resp {
         "rate" => Act::Rate(num(b, "rate").unwrap_or(1.0)),
         "subs" => Act::Subs(small(b.get("value"))),
         "audio" => Act::Audio(small(b.get("value"))),
+        "stop" => Act::Stop,
         _ => return Resp::error(400, "Unknown action."),
     };
     let is_media = matches!(a, Act::Media { .. });
@@ -702,7 +717,7 @@ mod tests {
     }
 
     #[test]
-    fn seek_waits_for_buffering_with_deadline_and_keeps_paused_state() {
+    fn seek_never_waits_and_keeps_paused_state_and_stop_clears() {
         let mut p = party(0.0);
         p.act("a", Act::Media { title: "t".into(), ep: "e1".into(), at: 0.0 }, 0.0).unwrap();
         p.act("a", Act::Pause(Some(5.0)), 0.1).unwrap(); // during loading: remember to come back paused
@@ -711,16 +726,15 @@ mod tests {
         p.tick(1.0);
         assert_eq!(p.play.state, "paused");
         p.act("a", Act::Seek(60.0), 2.0).unwrap();
-        assert_eq!((p.play.state, p.play.seq), ("loading", 2));
-        p.beat("a", Some(2), 3.0);
-        p.beat("b", None, 3.0);
-        p.tick(9.9);
-        assert_eq!(p.play.state, "loading");
-        p.beat("a", None, 10.0);
-        p.beat("b", None, 10.0);
-        p.tick(10.1); // past the 8 s deadline: go without b
-        assert_eq!(p.play.state, "paused");
-        assert_eq!(p.play.pos, 60.0);
+        // a seek never waits on the others: same state, new position, a new seq
+        assert_eq!((p.play.state, p.play.seq, p.play.pos), ("paused", 2, 60.0));
+        p.act("a", Act::Play(None), 3.0).unwrap();
+        p.act("a", Act::Seek(90.0), 4.0).unwrap();
+        assert_eq!(p.play.state, "playing");
+        p.act("a", Act::Stop, 5.0).unwrap();
+        assert_eq!((p.play.state, p.play.title.as_str()), ("idle", ""));
+        assert!(p.act("a", Act::Stop, 6.0).is_ok()); // stopping twice is harmless
+        assert!(p.act("a", Act::Play(None), 6.0).is_err());
     }
 
     #[test]
