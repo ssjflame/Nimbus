@@ -401,6 +401,7 @@ final class PlayerModel: ObservableObject {
         case "time-pos":
             if let v = value as? Double {
                 position = v
+                partyPush()
                 checkMarkers()
                 // Late refetch: credits markers are often only worked out while the episode plays.
                 if !markersRefetchedLate, duration > 0, v / duration >= 0.8 {
@@ -415,9 +416,11 @@ final class PlayerModel: ObservableObject {
             if p != paused {
                 paused = p
                 if p { reportProgress("pause"); showControls() }
+                partyPush(force: true)
             }
         case "paused-for-cache":
             pausedForCache = (value as? Bool) ?? false
+            partyPush(force: true)
             buffering = pausedForCache || isSeeking
             if !pausedForCache { cachePercent = nil }
         case "seeking":
@@ -526,6 +529,37 @@ final class PlayerModel: ObservableObject {
         BarDetector.cancelAll()
         mpv.command(["stop"])
         loadCurrent(start: position > 1 ? position : request.start)
+    }
+
+    // MARK: watch party (party.js drives this player through the bridge, so a party looks like normal playback)
+
+    private var partyRate = 1.0
+    private var lastPartyPush = Date.distantPast
+
+    func partyCommand(_ cmd: String, value: Any?) {
+        guard !closed else { return }
+        let num = (value as? NSNumber)?.doubleValue
+        switch cmd {
+        case "play": mpv?.set("pause", flag: false)
+        case "pause": mpv?.set("pause", flag: true)
+        case "seek":
+            if let n = num { mpv?.command(["seek", String(format: "%.3f", max(0, n)), "absolute+exact"]) }
+        case "rate":
+            if let n = num, (0.2...3.5).contains(n) { partyRate = n; mpv?.set("speed", double: n) }
+        case "close": close()
+        default: break
+        }
+        poke()
+    }
+
+    /// At most 4 a second while playing, at once on pause / buffering changes. Only while a party is on.
+    func partyPush(force: Bool = false) {
+        guard let bridge, bridge.partyWatch, !closed else { return }
+        let now = Date()
+        guard force || now.timeIntervalSince(lastPartyPush) >= 0.25 else { return }
+        lastPartyPush = now
+        bridge.sendPartyState(["pos": position, "dur": duration, "paused": paused, "rate": partyRate,
+                               "buffering": pausedForCache, "ahead": pausedForCache ? 0 : 5])
     }
 
     // MARK: controls
@@ -1910,6 +1944,7 @@ final class PlayerModel: ObservableObject {
         upscaler.detach()
         mpv?.shutdown()
         mpv = nil
+        if bridge?.partyWatch == true { bridge?.sendPartyState(["closed": true]) }
         bridge?.sendClosed(titleId: request.titleId, lastItem: item)
         let cb = onClose
         onClose = nil

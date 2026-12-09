@@ -8,6 +8,8 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     weak var webView: WKWebView?
     let baseURL: URL
+    /// A watch party is on in this page (party.js): the native player reports its state and takes commands.
+    var partyWatch = false
 
     init(baseURL: URL) {
         self.baseURL = baseURL
@@ -41,6 +43,15 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             guard !RemoteAuth.isClient, let p = msg["path"] as? String, p.hasPrefix("/"),
                   FileManager.default.fileExists(atPath: p) else { return }
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)])
+        case "partyCmd":
+            // party.js keeps the native player in sync during a watch party (play / pause / seek / rate / close)
+            let cmd = msg["cmd"] as? String ?? ""
+            if cmd == "watch" {
+                partyWatch = (msg["value"] as? Bool) ?? false
+                PlayerWindowManager.shared.partyPush()
+            } else {
+                PlayerWindowManager.shared.partyCommand(cmd, value: msg["value"])
+            }
         case "playback":
             // The page's own player (#player <video>) started/stopped — trailers and previews never send this.
             PlaybackSleepGuard.shared.set(.web, playing: (msg["playing"] as? Bool) ?? false)
@@ -109,6 +120,11 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView?.evaluateJavaScript(js) { _, error in
             if let error { NSLog("Nimbus JS error: %@", error.localizedDescription) }
         }
+    }
+
+    /// Native player state for party.js: {pos, dur, paused, rate, buffering, ahead} or {closed: true}.
+    func sendPartyState(_ s: [String: Any]) {
+        evaluate("window.NimbusNativePlayer && NimbusNativePlayer.onState(\(BridgeScripts.jsJSON(s)))")
     }
 
     /// event: "tick" | "pause" | "ended" | "closed"

@@ -163,8 +163,8 @@ enum BridgeScripts {
       window.openPlayer = async function (t, ep, from) {
         var serial = ++openSerial;
         try {
-          // in a watch party everyone uses the web player, whose clock the party keeps in sync (party.js)
-          if (enabled() && t && t.available && !(window.NimbusParty && window.NimbusParty.active)) {
+          // watch parties use the native player too: party.js drives it through "partyCmd" (same look as always)
+          if (enabled() && t && t.available) {
             await window.NimbusLang?.loadOrigin(t);
             if (serial !== openSerial) return;
             var req = build(t, ep, from);

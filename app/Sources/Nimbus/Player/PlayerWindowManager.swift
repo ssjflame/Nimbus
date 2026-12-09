@@ -43,6 +43,14 @@ final class PlayerWindowManager: NSObject {
         model?.close()
     }
 
+    func partyCommand(_ cmd: String, value: Any?) {
+        model?.partyCommand(cmd, value: value)
+    }
+
+    func partyPush() {
+        model?.partyPush(force: true)
+    }
+
     func applyAudioSettings() {
         model?.applyAudioSettings()
     }

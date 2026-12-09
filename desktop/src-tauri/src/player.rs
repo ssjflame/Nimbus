@@ -67,6 +67,8 @@ pub struct Progress<'a> {
 pub enum Control {
     Upscale(Value),
     Shaders(Vec<String>),
+    /// watch party (party.js): "watch" true/false, "play", "pause", "seek" secs, "rate" x, "close"
+    Party(String, Value),
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -665,7 +667,7 @@ impl<'a> Player<'a> {
 /// Plays the request until the user closes the player, reporting progress about every 5 seconds.
 /// `stop` lets the app close it (a new play request, quitting); `controls` carries bridge actions while it plays.
 #[allow(clippy::too_many_arguments)]
-pub fn run(mpv: &Path, conf: &Conf, data: &Path, req: Request, stop: Arc<AtomicBool>, controls: Receiver<Control>, report: &dyn Fn(Progress), failed: &dyn Fn(&str), setting: &dyn Fn(&str, &str)) {
+pub fn run(mpv: &Path, conf: &Conf, data: &Path, req: Request, stop: Arc<AtomicBool>, controls: Receiver<Control>, report: &dyn Fn(Progress), failed: &dyn Fn(&str), setting: &dyn Fn(&str, &str), party: &dyn Fn(Value)) {
     let pipe = ipc_path(data);
     #[cfg(unix)]
     let _ = std::fs::remove_file(&pipe);
@@ -759,6 +761,7 @@ pub fn run(mpv: &Path, conf: &Conf, data: &Path, req: Request, stop: Arc<AtomicB
 
     let mut last_report = Instant::now();
     let mut last_poll = Instant::now() - Duration::from_secs(5);
+    let mut party_on = false;
     let mut last_power = Instant::now();
     let mut power = charging();
     let mut loaded_index: Option<usize> = None;
@@ -846,6 +849,37 @@ pub fn run(mpv: &Path, conf: &Conf, data: &Path, req: Request, stop: Arc<AtomicB
             match c {
                 Control::Upscale(u) => p.cmd.script("upscale", &u),
                 Control::Shaders(list) => p.cmd.script("set-shaders", &json!(list)),
+                Control::Party(c, v) => match c.as_str() {
+                    "watch" => party_on = v.as_bool().unwrap_or(false),
+                    "play" | "pause" => {
+                        let _ = p.cmd.command(json!(["set_property", "pause", c == "pause"]));
+                    }
+                    "seek" => {
+                        if let Some(x) = v.as_f64() {
+                            let _ = p.cmd.command(json!(["seek", format!("{:.3}", x.max(0.0)), "absolute+exact"]));
+                        }
+                    }
+                    "rate" => {
+                        if let Some(x) = v.as_f64().filter(|x| (0.2..=3.5).contains(x)) {
+                            let _ = p.cmd.command(json!(["set_property", "speed", x]));
+                        }
+                    }
+                    "close" => {
+                        let _ = p.cmd.command(json!(["quit"]));
+                    }
+                    _ => {}
+                },
+            }
+        }
+        // a watch party is on: report the playhead about 4 times a second so party.js keeps it in sync
+        if party_on {
+            let pos = p.cmd.number("time-pos");
+            let flag = |cmd: &mut Ipc, k: &str| cmd.command(json!(["get_property", k])).and_then(|v| v.get("data").and_then(|d| d.as_bool())).unwrap_or(false);
+            let paused = flag(&mut p.cmd, "pause");
+            let buffering = flag(&mut p.cmd, "paused-for-cache");
+            let rate = p.cmd.number("speed").unwrap_or(1.0);
+            if let Some(pos) = pos {
+                party(json!({"pos": pos, "dur": p.dur, "paused": paused, "rate": rate, "buffering": buffering, "ahead": if buffering { 0 } else { 5 }}));
             }
         }
         // position, duration, file changes
@@ -902,6 +936,9 @@ pub fn run(mpv: &Path, conf: &Conf, data: &Path, req: Request, stop: Arc<AtomicB
     #[cfg(unix)]
     let _ = std::fs::remove_file(&pipe);
     p.stop_session();
+    if party_on {
+        party(json!({"closed": true}));
+    }
     let it = p.item();
     if p.dur > 0.0 {
         let pos = if ended_last { p.dur } else { p.pos };
