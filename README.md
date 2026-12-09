@@ -7,6 +7,8 @@ with family and friends. Free and open source (GPL-3.0). No account with us, no 
 phones, tablets, TVs and laptops watch from it, at home or from anywhere, with nothing to set up. Link several servers
 and their libraries appear as one.
 
+Maintained by [Albert Barbu (@ssjflame)](https://github.com/ssjflame).
+
 ## Features
 
 - **A real streaming app.** Home rows, trending, recommendations, collections, My List, Continue Watching across
