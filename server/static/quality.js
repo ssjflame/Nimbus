@@ -238,7 +238,7 @@
     if (p && p.video) watchVideo(p.video);
     const subs = root && root.querySelector('.pl-controls .pl-btn[data-a="subs"]');
     if (!subs || subs.parentNode.querySelector(".pl-quality-btn")) return;
-    // right group: next · Episodes · Quality · subtitles … full screen
+    // right group: Quality · subtitles · Episodes · next · full screen (always far right)
     const b = badge("pl-btn pl-quality-btn");
     b.addEventListener("click", (e) => { e.stopPropagation(); openMenu("bottom"); });
     subs.parentNode.insertBefore(b, subs);

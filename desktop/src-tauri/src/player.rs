@@ -214,12 +214,14 @@ fn ipc_path(data: &Path) -> String {
     }
 }
 
-/// uosc's control bar for this playback: Quality, subtitles/audio, and for shows Episodes then Next episode (last).
+/// uosc's control bar for this playback: Quality, subtitles/audio, for shows Episodes and Next episode, then full
+/// screen — always at the far right, like the other players.
 pub fn uosc_controls(series: bool) -> String {
-    let mut c = String::from("menu,gap,fullscreen,space,command:high_quality:script-message-to nimbus quality-menu?Quality,gap,subtitles,<has_many_audio>audio");
+    let mut c = String::from("menu,space,command:high_quality:script-message-to nimbus quality-menu?Quality,gap,subtitles,<has_many_audio>audio");
     if series {
         c.push_str(",gap,command:video_library:script-message-to nimbus episodes-menu?Episodes,command:skip_next:script-message nimbus-next?Next episode");
     }
+    c.push_str(",gap,fullscreen");
     c
 }
 
@@ -1003,7 +1005,8 @@ mod tests {
         let show = Request { items: vec![Item::default(), Item::default()], ..Default::default() };
         let a = mpv_args("/tmp/x.sock", &show, &conf);
         let c = a.iter().find(|x| x.starts_with("--script-opts-append=uosc-controls=")).unwrap();
-        assert!(c.ends_with("script-message nimbus-next?Next episode"), "Next episode is the last button: {}", c);
+        assert!(c.ends_with(",gap,fullscreen"), "full screen is the last button: {}", c);
+        assert!(c.find("nimbus-next").unwrap() < c.find("fullscreen").unwrap(), "Next episode just before it");
         assert!(c.find("episodes-menu").unwrap() < c.find("nimbus-next").unwrap(), "Episodes just before it");
         assert!(!a.iter().any(|x| x.contains("secret-token") || x.contains("/media/")), "neither the token nor the address may be on the command line");
         let a = mpv_args("/tmp/x.sock", &req, &Conf { dir: Some(PathBuf::from("/x")), uosc: false });

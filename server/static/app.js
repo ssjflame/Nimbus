@@ -3650,10 +3650,10 @@ function openPlayer(t, ep, from) {
         <div class="pl-name">${ep ? `<b>${esc(t.title)}</b><span>S${ep.season}:E${ep.episode} “${esc(ep.title)}”</span>` : `<b>${esc(t.title)}</b>`}</div>
         ${CAN_MANAGE && MARKERS_OK !== false ? `<button class="pl-btn pl-marks-btn" data-a="marks" title="Intro &amp; credits markers">${FLAG_ICON}</button>` : ""}
         <button class="pl-btn" data-a="speed" title="Playback speed">${I.speed}</button>
-        <button class="pl-btn" data-a="fs" title="Full screen (f)">${document.fullscreenElement ? I.fsExit : I.fs}</button>
         <button class="pl-btn" data-a="subs" title="Subtitles">${I.subs}</button>
         ${ep ? `<button class="pl-btn" data-a="eps" title="Episodes (E)">${I.eps}</button>` : ""}
         ${nxt ? `<button class="pl-btn" data-a="next" title="Next episode">${I.next}</button>` : ""}
+        <button class="pl-btn" data-a="fs" title="Full screen (f)">${document.fullscreenElement ? I.fsExit : I.fs}</button>
       </div>
     </div>`;
   P.mse?.destroy(); P.mse = null; P.plan = null;

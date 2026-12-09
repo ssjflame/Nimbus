@@ -300,14 +300,8 @@ private struct BottomArea: View {
 
                 Spacer(minLength: 12)
 
-                // Right group: full screen, Quality, audio/subtitles, then for series Episodes and — always last —
-                // Next episode.
-                Button { model.toggleFullScreen() } label: {
-                    Image(systemName: model.isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.nimbus(21, weight: .semibold))
-                }
-                .buttonStyle(IconButtonStyle()).help("Full screen (F)")
-
+                // Right group: Quality, audio/subtitles, for series Episodes and Next episode, then — always at the
+                // far right — full screen.
                 QualityBadge(model: model, fromTop: false)
 
                 Button {
@@ -334,6 +328,12 @@ private struct BottomArea: View {
                     }
                     .buttonStyle(IconButtonStyle()).help("Next episode")
                 }
+
+                Button { model.toggleFullScreen() } label: {
+                    Image(systemName: model.isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .font(.nimbus(21, weight: .semibold))
+                }
+                .buttonStyle(IconButtonStyle()).help("Full screen (F)")
             }
             .foregroundStyle(.white)
         }
