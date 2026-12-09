@@ -114,15 +114,23 @@ def main():
         ok("guest can't control playback by default", st == 403, (st, j))
         v0 = j.get("version", 0)
         st, j = req("GET", "/api/party/mine?token=" + AT, token=toks["a"]); v0 = j["version"]
-        got = {}
-        def poll():
-            t = time.time(); got["r"] = req("GET", "/api/party/events?token=%s&since=%d" % (AT, v0), token=toks["a"]); got["dt"] = time.time() - t
-        th = threading.Thread(target=poll); th.start(); time.sleep(0.6)
         for tk, who in ((HT, "own"), (AT, "a"), (BT, "b")) + tuple((gt[k], k) for k in "cde"):
             req("POST", "/api/party/beat", {"token": tk, "ready": 1}, token=toks[who])
+        t0, j, st = time.time(), {}, 0
+        while time.time() - t0 < 5:   # each long-poll answers at the next change; the last ready one starts playback
+            st, j = req("GET", "/api/party/events?token=%s&since=%d" % (AT, v0), token=toks["a"])
+            if st != 200 or j["play"]["state"] == "playing": break
+            v0 = j["version"]
+        ok("playback starts as soon as everyone is ready", st == 200 and j["play"]["state"] == "playing" and time.time() - t0 < 3, (st, j.get("play")))
+        st, j2 = req("GET", "/api/party/mine?token=" + AT, token=toks["a"]); v1 = j2["version"]
+        got = {}
+        def poll():
+            t = time.time(); got["r"] = req("GET", "/api/party/events?token=%s&since=%d" % (AT, v1), token=toks["a"]); got["dt"] = time.time() - t
+        th = threading.Thread(target=poll); th.start(); time.sleep(0.6)
+        req("POST", "/api/party/act", {"token": HT, "action": "pause"}, token=O)
         th.join(25)
-        st, j = got.get("r", (0, {}))
-        ok("long-poll wakes as soon as everyone is ready", st == 200 and j["play"]["state"] == "playing" and got["dt"] < 3, (st, got.get("dt"), j.get("play")))
+        ok("long-poll wakes at once on a leader's action", got.get("r", (0,))[0] == 200 and got["r"][1]["play"]["state"] == "paused" and got["dt"] < 1.5, (got.get("dt"), (got.get("r") or (0, {}))[1].get("play")))
+        req("POST", "/api/party/act", {"token": HT, "action": "play"}, token=O)
         ok("start is scheduled ~0.5 s after the server's now", 300 <= j["play"]["ref"] - j["now"] <= 600 or j["play"]["ref"] <= j["now"], j["play"])
         req("POST", "/api/party/manage", {"token": HT, "action": "settings", "anyoneControl": True}, token=O)
         st, j = req("POST", "/api/party/act", {"token": AT, "action": "seek", "pos": 120}, token=toks["a"])

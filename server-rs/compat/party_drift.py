@@ -21,8 +21,11 @@ SAMPLE = """() => { const v = typeof P !== 'undefined' && P.video; return v ? { 
 
 async def wait(pg, code, timeout=30, arg=None):
     for _ in range(int(timeout * 4)):
-        if await pg.evaluate(code, arg) if arg is not None else await pg.evaluate(code):
-            return True
+        try:
+            if await pg.evaluate(code, arg) if arg is not None else await pg.evaluate(code):
+                return True
+        except Exception:
+            pass
         await asyncio.sleep(0.25)
     return False
 
@@ -65,7 +68,7 @@ async def run(port):
         await Bp.click(".avatar")
         await Bp.click("#profileMenu button:has-text('Host watch party')")
         await Bp.fill(".pd-code", code)
-        if not await wait(Bp, "() => NimbusParty.active && NimbusParty.state.members.length === 2"):
+        if not await wait(Bp, "() => NimbusParty.active && NimbusParty.state && NimbusParty.state.members.length === 2"):
             fails.append("join by code failed"); return fails, errs
         await Bp.evaluate("document.getElementById('partyDlg')?.remove()")
         if not await A.evaluate("document.querySelectorAll('#partyStrip .pt-av').length") == 2:
