@@ -41,7 +41,7 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Nimbus looks for Nimbus servers on your network so you can connect to them.</string>
+	<string>Nimbus looks for Nimbus servers on your network so you can connect to them, and lets friends on your network join your watch parties.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_nimbus._tcp</string>

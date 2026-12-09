@@ -4,6 +4,7 @@
 
 mod anywhere;
 mod glass;
+mod netperm;
 mod pinproxy;
 mod awake;
 mod player;
@@ -924,6 +925,7 @@ fn main() {
         .plugin(tauri_plugin_deep_link::init())
         .invoke_handler(tauri::generate_handler![bridge])
         .setup(move |app| {
+            netperm::request();   // watch parties: the network prompt now, not mid-party
             let handle = app.handle().clone();
             let data = server::data_dir();
             let _ = std::fs::create_dir_all(&data);
