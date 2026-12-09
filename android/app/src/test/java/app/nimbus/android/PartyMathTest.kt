@@ -21,9 +21,9 @@ class PartyMathTest {
 
     @Test fun smallDriftNudgesBigDriftSeeks() {
         assertEquals(PartyMath.Fix.Rate(1.0), PartyMath.correct(0.01, 1.0, 5.0))
-        val behind = PartyMath.correct(-0.2, 1.0, 5.0) as PartyMath.Fix.Rate
+        val behind = PartyMath.correct(-0.1, 1.0, 5.0) as PartyMath.Fix.Rate
         assertTrue(behind.rate > 1.0 && behind.rate <= 1.04)
-        val ahead = PartyMath.correct(0.4, 2.0, 5.0) as PartyMath.Fix.Rate
+        val ahead = PartyMath.correct(0.25, 2.0, 5.0) as PartyMath.Fix.Rate
         assertEquals(2.0 * 0.96, ahead.rate, 1e-9)
         assertEquals(PartyMath.Fix.Seek(5.0), PartyMath.correct(0.8, 1.0, 5.0))
     }

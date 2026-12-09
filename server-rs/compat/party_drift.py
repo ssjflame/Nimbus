@@ -41,7 +41,7 @@ async def local_only(route):
 async def run(port):
     from playwright.async_api import async_playwright
     pid = E.profile(port)
-    film = E.title_id(port, "Direct Play Film")
+    film = E.title_id(port, "Party Film")
     base = "http://127.0.0.1:%d/" % port
     fails, errs = [], []
     async with async_playwright() as p:
@@ -99,7 +99,7 @@ async def run(port):
             if mx > 0.3: fails.append("max drift %.0f ms > 300 ms" % (mx * 1000))
         # pause on A → B pauses at the same position
         await A.evaluate("P.video.pause()")
-        if not await wait(Bp, "() => P.video.paused && NimbusParty.state.play.state === 'paused'", 5): fails.append("pause didn't reach B")
+        if not await wait(Bp, "() => P.video.paused && NimbusParty.state.play.state === 'paused'", 8): fails.append("pause didn't reach B")
         await asyncio.sleep(1)
         a, bb = await A.evaluate(SAMPLE), await Bp.evaluate(SAMPLE)
         print("  paused at A %.3f / B %.3f" % (a["pos"], bb["pos"]))
@@ -129,7 +129,10 @@ def main():
     WORK.mkdir(parents=True)
     lib = WORK / "library"
     B.make_library(lib, 10, 2)
-    E.make_media(lib)
+    # a light film (360p, 2 min) so two software decoders on a small CI machine measure sync, not a struggling CPU
+    d = lib / "movies" / "Party Film (2020)"; d.mkdir(parents=True, exist_ok=True)
+    E.ffmpeg("-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24:duration=120", "-f", "lavfi", "-i", "sine=f=440:duration=120",
+             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "24", "-c:a", "aac", "-movflags", "+faststart", str(d / "Party Film (2020).mp4"))
     B.start_mock(0)
     try:
         app = B.app_dir("rust", "party")

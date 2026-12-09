@@ -53,7 +53,7 @@ data class PartyView(
 
 /** The sync maths, shared with the unit tests (and the same rules as party.js). */
 object PartyMath {
-    const val HARD_SEEK = 0.5
+    const val HARD_SEEK = 0.3
     const val DEAD_BAND = 0.03
     const val MAX_NUDGE = 0.04
 

@@ -30,7 +30,7 @@ import kotlin.math.abs
 
 /**
  * Keeps this player on the watch party's clock (same rules as the web's party.js): wait while anyone buffers, start
- * at the shared instant, nudge the speed by up to 4 % for small drift, seek beyond half a second. The user's own
+ * at the shared instant, nudge the speed by up to 4 % for small drift, seek beyond 0.3 s. The user's own
  * play / pause / seek go to the party instead of acting locally (or are undone when only the leader may control).
  */
 class PartySync(private val engine: PlayerEngine, private val scope: CoroutineScope, private val say: (String) -> Unit) {

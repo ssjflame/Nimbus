@@ -1,9 +1,9 @@
 /* Watch parties (server: party.rs). Host from the profile menu → 6-digit code → friends join and watch in sync.
    Sync: a shared clock (min-RTT offset to the server), every action scheduled at a common future instant, buffer-aware
-   starts (wait for everyone), and a 250 ms drift loop (rate nudges under 0.5 s, hard seek beyond). Target < 100 ms. */
+   starts (wait for everyone), and a 250 ms drift loop (rate nudges under 0.3 s, hard seek beyond). Target < 100 ms. */
 (() => {
   const TK = "nimbus.party";
-  const S = { token: "", view: null, version: 0, off: 0, rtt: 1e9, samples: [], applying: 0, readySeq: 0, openedAt: 0, timers: [], loopT: 0, startT: 0, myOpen: 0 };
+  const S = { token: "", view: null, version: 0, off: 0, rtt: 1e9, samples: [], applying: 0, readySeq: 0, openedAt: 0, expect: { play: 0, pause: 0, seeking: 0 }, expectT: 0, timers: [], loopT: 0, startT: 0, myOpen: 0 };
   const $ = (s, r = document) => r.querySelector(s);
   const h = (html) => { const d = document.createElement("div"); d.innerHTML = html.trim(); return d.firstElementChild; };
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -82,7 +82,7 @@
     if ($("#partyDlg")) render();
     const p = j.play;
     if (!p.titleId) return;
-    if (j.blocked) { waitBox("This title isn't available on your profile, so it won't play for you."); if (P.video && !P.video.paused) silently(() => P.video.pause()); return; }
+    if (j.blocked) { waitBox("This title isn't available on your profile, so it won't play for you."); if (P.video) vPause(P.video); return; }
     // a new title / episode: open it here too
     if (!P.video || !P.t || P.t.id !== p.titleId || (P.ep?.id || "") !== (p.epId || "")) {
       const t = findTitle(p.titleId);
@@ -100,23 +100,28 @@
     if (prev && JSON.stringify(prev.play.audio) !== JSON.stringify(p.audio)) applyAudio(p.audio);
     schedule();
   }
-  function silently(fn) { S.applying++; try { fn(); } finally { setTimeout(() => S.applying--, 400); } }
+  // our own play / pause / seek: remember the media event each one will fire, so onMedia doesn't take it for the user's
+  const E = S.expect;
+  function expect(kind) { E[kind]++; S.expectT = Date.now(); }
+  function vPause(v) { if (!v.paused) { expect("pause"); v.pause(); } }
+  function vPlay(v, rate) { v.playbackRate = rate; if (v.paused) { expect("play"); v.play().catch(blockedAutoplay); } }
+  function vSeek(v, to) { expect("seeking"); v.currentTime = to; }
   function target(p, now) { return p.state === "playing" && now > p.ref ? p.pos + ((now - p.ref) / 1000) * p.rate : p.pos; }
   function schedule() {
     const v = P.video, p = S.view?.play; if (!v || !p) return;
     clearTimeout(S.startT);
     if (p.state === "loading") {
-      silently(() => { if (!v.paused) v.pause(); if (Math.abs(v.currentTime - p.pos) > 0.25) v.currentTime = p.pos; });
+      vPause(v); if (Math.abs(v.currentTime - p.pos) > 0.25) vSeek(v, p.pos);
       checkReady();
     } else if (p.state === "paused") {
       const at = Math.max(0, p.ref - sNow());
-      S.startT = setTimeout(() => silently(() => { v.pause(); if (Math.abs(v.currentTime - p.pos) > 0.05) v.currentTime = p.pos; }), at);
+      S.startT = setTimeout(() => { vPause(v); if (Math.abs(v.currentTime - p.pos) > 0.05) vSeek(v, p.pos); }, at);
     } else if (p.state === "playing") {
       const wait = p.ref - sNow();
       if (wait > 0) {
-        silently(() => { if (!v.paused) v.pause(); if (Math.abs(v.currentTime - p.pos) > 0.1) v.currentTime = p.pos; });
-        S.startT = setTimeout(() => silently(() => { v.playbackRate = p.rate; v.play().catch(blockedAutoplay); }), wait);
-      } else silently(() => { v.playbackRate = p.rate; if (v.paused) v.play().catch(blockedAutoplay); });
+        vPause(v); if (Math.abs(v.currentTime - p.pos) > 0.1) vSeek(v, p.pos);
+        S.startT = setTimeout(() => vPlay(v, p.rate), wait);
+      } else vPlay(v, p.rate);
     }
     waitBox(p.state === "loading" ? (p.waiting.length ? `Waiting for ${p.waiting.slice(0, 3).join(", ")}${p.waiting.length > 3 ? "…" : ""}…` : "Starting…") : "");
   }
@@ -136,12 +141,12 @@
   function drift() {
     const v = P.video, p = S.view?.play; if (!v || !p || S.view.blocked) return;
     if (p.state === "loading" || (p.state === "playing" && sNow() < p.ref - 50)) {   // the player's own autoplay must wait
-      if (!v.paused) silently(() => v.pause());
+      vPause(v);
       return checkReady();
     }
     if (p.state !== "playing" || v.paused) return;
     const d = v.currentTime - target(p, sNow());
-    if (Math.abs(d) > 0.5) silently(() => { v.currentTime = target(p, sNow() + 150) ; v.playbackRate = p.rate; });
+    if (Math.abs(d) > 0.3) { vSeek(v, target(p, sNow() + 150)); v.playbackRate = p.rate; }
     else if (Math.abs(d) > 0.03) v.playbackRate = p.rate * (1 + Math.max(-0.04, Math.min(0.04, -d / 2)));   // nudges are told apart by size in onMedia
     else if (v.playbackRate !== p.rate) v.playbackRate = p.rate;
     S.lastDrift = d;
@@ -201,7 +206,10 @@
   }
   function onMedia(e) {
     const v = e.target, p = S.view?.play;
-    if (!S.token || v !== P.video || S.applying || !p || !p.titleId || S.view.blocked) return;
+    if (!S.token || v !== P.video || !p || !p.titleId || S.view.blocked) return;
+    if (Date.now() - S.expectT > 3000) E.play = E.pause = E.seeking = 0;   // a promised event that never came
+    if (E[e.type] > 0) { E[e.type]--; return; }
+    if (S.applying) return;
     if (!canCtl()) { schedule(); if (e.type !== "ratechange") say("Only the party leader controls playback."); return; }
     if (e.type === "play" && (p.state === "paused" || (p.state === "loading" && p.resume === "paused"))) act({ action: "play", pos: v.currentTime });
     else if (e.type === "pause" && !v.ended && (p.state === "playing" || (p.state === "loading" && p.resume === "playing"))) act({ action: "pause", pos: v.currentTime });
