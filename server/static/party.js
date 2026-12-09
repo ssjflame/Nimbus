@@ -310,11 +310,15 @@
     if (Date.now() - S.expectT > 3000) E.play = E.pause = E.seeking = 0;   // a promised event that never came
     if (E[e.type] > 0) { E[e.type]--; return; }
     if (S.applying) return;
+    // our own speed nudges (up to 10 %) also fire ratechange: never take those for the user
+    if (e.type === "ratechange" && Math.abs(v.playbackRate / p.rate - 1) <= 0.11) return;
     if (!canCtl()) { schedule(); if (e.type !== "ratechange") say("Only the party leader controls playback."); return; }
-    if (e.type === "play" && (p.state === "paused" || (p.state === "loading" && p.resume === "paused"))) act({ action: "play", pos: v.currentTime });
+    // already playing here: the server starts everyone 0.5 s from now, so say where we'll be by then
+    const ahead = v.paused ? 0 : 0.5 * (v.playbackRate || 1);
+    if (e.type === "play" && (p.state === "paused" || (p.state === "loading" && p.resume === "paused"))) act({ action: "play", pos: v.currentTime + 0.5 * (v.playbackRate || 1) });
     else if (e.type === "pause" && !v.ended && (p.state === "playing" || (p.state === "loading" && p.resume === "playing"))) act({ action: "pause", pos: v.currentTime });
-    else if (e.type === "seeking" && Math.abs(v.currentTime - target(p, sNow())) > 1) act({ action: "seek", pos: v.currentTime });
-    else if (e.type === "ratechange" && Math.abs(v.playbackRate / p.rate - 1) > 0.055) act({ action: "rate", rate: v.playbackRate });
+    else if (e.type === "seeking" && Math.abs(v.currentTime - target(p, sNow())) > 1) act({ action: "seek", pos: v.currentTime + ahead });
+    else if (e.type === "ratechange") act({ action: "rate", rate: v.playbackRate });
   }
 
   /* ------------------------------------------------------------- UI */
