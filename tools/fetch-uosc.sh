@@ -6,7 +6,8 @@ VER="${UOSC_VERSION:-5.2.0}"
 DEST="$(cd "$(dirname "$0")/.." && pwd)/desktop/src-tauri/mpv"
 TMP="$(mktemp -d)"
 curl -fsSL --retry 3 -o "$TMP/uosc.zip" "https://github.com/tomasklaen/uosc/releases/download/${VER}/uosc.zip"
-(cd "$TMP" && unzip -q uosc.zip)
+# unzip is not on every runner (Windows images dropped it): Python always is
+(cd "$TMP" && { command -v unzip >/dev/null && unzip -q uosc.zip || python3 -m zipfile -e uosc.zip .; })
 rm -rf "$DEST/scripts/uosc" "$DEST/fonts"
 cp -R "$TMP/scripts/uosc" "$DEST/scripts/uosc"
 cp -R "$TMP/fonts" "$DEST/fonts"

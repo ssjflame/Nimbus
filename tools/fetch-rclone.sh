@@ -22,7 +22,7 @@ get() {   # get <arch-name> <expected sha> -> unpacked folder path on stdout
     || { echo "::error::couldn't download $name.zip" >&2; exit 4; }
   local got; got="$(sha "$TMP/$name.zip")"
   [ "$got" = "$want" ] || { echo "::error::$name.zip checksum is $got, tools/rclone.lock says $want" >&2; exit 4; }
-  (cd "$TMP" && unzip -q -o "$name.zip")
+  (cd "$TMP" && { command -v unzip >/dev/null && unzip -q -o "$name.zip" || python3 -m zipfile -e "$name.zip" .; })
   echo "$TMP/$name"
 }
 mkdir -p "$TMP/out"
