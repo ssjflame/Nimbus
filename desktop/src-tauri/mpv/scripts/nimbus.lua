@@ -373,11 +373,6 @@ end
 
 local function hasNext() return S.index + 1 < #S.items end
 
--- With another episode queued, mpv stops on the last frame at the end (keep-open) instead of ending the file, so the
--- Next episode button stays up until it is pressed: the next episode never starts by itself. Without one the file
--- ends as before and the player closes.
-local function syncKeepOpen() mp.set_property("keep-open", hasNext() and "yes" or "no") end
-
 -- The control bar's Quality / Episodes / Next episode buttons are uosc `command:` controls (the app passes the
 -- `controls` list per film or show, see player.rs). What changes while playing is shown here: a short note when
 -- the quality on screen changes.
@@ -492,7 +487,6 @@ mp.register_script_message("init", function(text)
   if v.charging ~= nil then S.charging = v.charging and true or false end
   S.uosc = v.uosc == true or S.uosc
   if type(v.shaderDir) == "string" and v.shaderDir ~= "" then S.shaderDir = v.shaderDir; S.presets = loadPresets() end
-  syncKeepOpen()
   refreshButtons()
 end)
 
@@ -500,7 +494,6 @@ end)
 mp.register_script_message("item", function(text)
   local v = parse(text) or {}
   S.index = num(v.index, S.index)
-  syncKeepOpen()
   S.mode = v.mode == "ladder" and "ladder" or "direct"
   S.renditions = {}
   for _, r in ipairs(type(v.renditions) == "table" and v.renditions or {}) do
@@ -570,11 +563,27 @@ mp.register_event("end-file", function(e)
   send("ended", { index = S.index })
 end)
 
--- keep-open (another episode queued): the end is reached without end-file. Save it as watched and stay put.
-mp.observe_property("eof-reached", "bool", function(_, v)
-  if not v or not S.loaded then return end
-  if switchEnded() then return end
-  send("finished", { index = S.index })
+-- With another episode queued the next one never starts by itself: playback pauses on the last moments instead of
+-- reaching the end (which would end the file), the episode is saved as watched ("finished") and the Next episode
+-- button stays up until it is pressed. Without one the file ends as before and the player closes.
+S.heldAtEnd = false
+mp.observe_property("time-pos", "number", function(_, pos)
+  if not pos or not S.loaded then return end
+  local dur = mp.get_property_number("duration") or 0
+  if dur <= 0 then return end
+  if S.heldAtEnd then
+    if pos < dur - 2 then S.heldAtEnd = false end      -- seeked back: hold again at the end next time
+    return
+  end
+  if hasNext() and pos >= dur - 0.6 and not mp.get_property_bool("pause") then
+    S.heldAtEnd = true
+    mp.set_property_bool("pause", true)
+    send("finished", { index = S.index })
+  end
+end)
+-- the next file (Next episode, Episodes menu) plays rather than starting paused
+mp.register_event("start-file", function()
+  if S.heldAtEnd then S.heldAtEnd = false; mp.set_property_bool("pause", false) end
 end)
 
 -- a variant change that froze the picture (time doesn't move for 4 s, not paused, not buffering): same remedy

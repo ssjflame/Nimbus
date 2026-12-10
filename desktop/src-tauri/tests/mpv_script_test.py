@@ -6,7 +6,8 @@ Run on Linux with mpv, ffmpeg and an X display (CI: Xvfb):  python3 mpv_script_t
 - an adaptive ladder (2 HLS variants): a Quality pick inside the ladder is an mpv `vid` switch — no reload request
 - "Original file" from the ladder asks the app for a reload (nimbus-load)
 - Skip intro: ENTER while the button shows seeks to the end of the intro
-- the end of a file sends nimbus-ended
+- the end of an episode with another one queued holds there and sends nimbus-finished (never moves on by itself);
+  the end of the last one sends nimbus-ended
 - a screenshot with the controls (shots/desktop_player_linux.png)
 """
 import http.server, json, os, shutil, socket, socketserver, subprocess, sys, tempfile, threading, time
@@ -215,8 +216,20 @@ def main():
         cmd.cmd("seek", 35, "absolute")
         time.sleep(0.8)
         shot("desktop_player_next_linux.png")
+        # another episode is queued: the next one never starts by itself — playback holds on the last moments, the
+        # episode is reported as finished and Next episode stays up
+        m = ev.wait("finished", 12)
+        check(m is not None, "the end of the episode is reported (nimbus-finished)")
+        time.sleep(1.0)
+        check(cmd.get("pause") is True and not cmd.get("idle-active"), "…and it holds there instead of moving on")
+        check(ev.wait("next", 1) is None and ev.wait("ended", 1) is None, "…without asking for the next episode")
+        # the last episode: the file ends as before
+        cmd.cmd("script-message-to", "nimbus", "item", json.dumps({"index": 1, "mode": "direct", "quality": "auto"}))
+        cmd.cmd("loadfile", base + "/film.mkv", "replace")
+        check(wait_until(lambda: (cmd.get("time-pos") or 0) > 0.5, 10) and cmd.get("pause") is False, "the next file plays (not left paused)")
+        cmd.cmd("seek", 35, "absolute")
         m = ev.wait("ended", 12)
-        check(m is not None, "the end of the file is reported (nimbus-ended)")
+        check(m is not None, "the end of the last episode is reported (nimbus-ended)")
         # the Quality menu, for the screenshot (last: an open menu takes the keys)
         cmd.cmd("loadfile", base + "/film.mkv", "replace")
         wait_until(lambda: (cmd.get("time-pos") or 0) > 0.5, 10)
