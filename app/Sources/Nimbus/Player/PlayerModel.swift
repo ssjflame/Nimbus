@@ -149,7 +149,7 @@ final class PlayerModel: ObservableObject {
     @Published var subFinder: SubFinderState = .closed
     @Published var isFullScreen = false
     @Published var markers = Markers()
-    @Published var nextCountdown: Double?        // seconds left before auto-playing the next episode
+    @Published var showNextCard = false          // the "Next Episode" card is up (it never plays on by itself)
     /// The Episodes side panel (shows only): open state, the season it lists, and the keyboard highlight
     /// (an index into `request.items`).
     @Published var showEpisodes = false { didSet { if showEpisodes { showTrackMenu = false; showQualityMenu = false } else { episodeSelection = nil } } }
@@ -172,7 +172,6 @@ final class PlayerModel: ObservableObject {
     private var hideTimer: Timer?
     private var progressTimer: Timer?
     private var markerTask: Task<Void, Never>?
-    private var countdownTimer: Timer?
     private var mediaInfoAudio: [Int: String] = [:]      // ffprobe stream index → "Dolby TrueHD 7.1 + Atmos"
     private var externalSubOffsets: [String: Double] = [:]
     private var closed = false
@@ -259,9 +258,8 @@ final class PlayerModel: ObservableObject {
             loadStage = "Finding the file…"
             startWatchdog()
             markers = Markers()
-            nextCountdown = nil
+            showNextCard = false
             creditsDismissed = false
-            countdownTimer?.invalidate()
         }
         errorText = nil
         canRetry = false
@@ -938,14 +936,20 @@ final class PlayerModel: ObservableObject {
         return nil
     }
 
+    /// Detected markers tend to land a second or two after the intro / credits really start (the fingerprint only
+    /// matches once the music is loud enough), so the buttons show a little early. Same values as the web player
+    /// and Android (API_NOTES.md "Skip Intro / Next Episode timing").
+    static let introLead = 2.5
+    static let creditsLead = 4.0
+
     var skipLabel: String? {
-        if let s = markers.recapStart, let e = markers.recapEnd, position >= s - 0.5, position < e - 1 { return "Skip Recap" }
-        if let r = introRange, position >= r.0 - 0.5, position < r.1 - 1 { return "Skip Intro" }
+        if let s = markers.recapStart, let e = markers.recapEnd, position >= s - Self.introLead, position < e - 1 { return "Skip Recap" }
+        if let r = introRange, position >= r.0 - Self.introLead, position < r.1 - 1 { return "Skip Intro" }
         return nil
     }
 
     func skip() {
-        if let s = markers.recapStart, let e = markers.recapEnd, position >= s - 0.5, position < e { seek(to: e); return }
+        if let s = markers.recapStart, let e = markers.recapEnd, position >= s - Self.introLead, position < e { seek(to: e); return }
         if let r = introRange { seek(to: r.1) }
     }
 
@@ -953,13 +957,13 @@ final class PlayerModel: ObservableObject {
     /// "last 60 s" and "92 % through" — never as late as the old last-30-s fallback.
     var creditsCue: Double? {
         guard duration > 60 else { return nil }
-        if let c = markers.creditsStart, c > duration * 0.5, c < duration - 1 { return c }
+        if let c = markers.creditsStart, c > duration * 0.5, c < duration - 1 { return max(duration * 0.5, c - Self.creditsLead) }
         return max(duration - 60, duration * 0.92)
     }
 
     var inCredits: Bool {
         guard let start = creditsCue else { return false }
-        return position >= start - 0.5 && position < duration - 0.5
+        return position >= start && position < duration - 0.5
     }
 
     /// One HUD line saying why Skip Intro / Next Episode is or isn't on screen right now.
@@ -975,37 +979,22 @@ final class PlayerModel: ObservableObject {
         return "skip: no intro marker\(markers.pending ? " yet (server still detecting)" : "") · \(next)"
     }
 
+    /// Shows / hides the Next Episode card. Nothing here ever starts the next episode: only the card's button,
+    /// the Episodes panel or the next-episode key do. Seeking back before the credits brings the card back.
     private func checkMarkers() {
-        guard hasNext, !creditsDismissed else { return }
-        if inCredits && nextCountdown == nil && !paused {
-            startCountdown()
-        } else if !inCredits && nextCountdown != nil {
-            cancelCountdown()
-        }
-    }
-
-    private func startCountdown() {
-        nextCountdown = 10
-        countdownTimer?.invalidate()
-        countdownTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let left = self.nextCountdown else { return }
-                if self.paused { return }
-                let next = left - 0.1
-                if next <= 0 { self.playNext() } else { self.nextCountdown = next }
-            }
-        }
+        if !inCredits && !atEnd { creditsDismissed = false }
+        let want = hasNext && !creditsDismissed && (inCredits || atEnd)
+        if want != showNextCard { showNextCard = want }
     }
 
     private func cancelCountdown() {
-        countdownTimer?.invalidate()
-        countdownTimer = nil
-        nextCountdown = nil
+        showNextCard = false
     }
 
+    /// "Watch Credits": just hides the card.
     func watchCredits() {
         creditsDismissed = true
-        cancelCountdown()
+        showNextCard = false
     }
 
     // MARK: episodes panel
@@ -1102,9 +1091,11 @@ final class PlayerModel: ObservableObject {
         guard finishedItemId != item.id else { return }
         finishedItemId = item.id
         reportProgress("ended", forcePosition: duration)
-        if hasNext && !creditsDismissed {
-            playNext()
-        } else if !hasNext {
+        // never moves on by itself: with another episode queued the Next Episode card stays up until it is pressed
+        if hasNext {
+            creditsDismissed = false
+            showNextCard = true
+        } else {
             close()
         }
     }
@@ -1933,7 +1924,6 @@ final class PlayerModel: ObservableObject {
         progressTimer?.invalidate()
         hideTimer?.invalidate()
         subMarginTimer?.invalidate(); debugTimer?.invalidate()
-        countdownTimer?.invalidate()
         osdTimer?.invalidate(); styleOverrideTimer?.invalidate()
         watchdog?.cancel()
         markerTask?.cancel()

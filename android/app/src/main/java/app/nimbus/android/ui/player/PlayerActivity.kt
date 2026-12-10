@@ -144,7 +144,8 @@ class PlayerActivity : ComponentActivity() {
         setContentView(root)
         root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, orr, ob -> if (r - l != orr - ol || b - t != ob - ot) root.post { layoutVideo(r - l, b - t) } }
 
-        engine.onEnded = { ended = true; saveProgress(); if (!(app.session.current.flag("autoNext", true) && playNext())) finish() }
+        // never moves on by itself: with another episode queued the Next episode button stays up until it is pressed
+        engine.onEnded = { ended = true; saveProgress(); if (queue.isEmpty()) finish() else ui.shown = true }
         engine.onError = { msg ->
             // a converted stream stops on the server after a long pause (or a server restart): ask for it again, once or twice
             if (hlsSession != null && streamRetries < 2) { streamRetries++; changeQuality(ui.qualityId, announce = false, reload = true) }

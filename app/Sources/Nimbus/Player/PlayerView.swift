@@ -153,8 +153,8 @@ struct PlayerView: View {
                     if let label = model.skipLabel {
                         SkipButton(label: label) { model.skip() }
                             .transition(.opacity)
-                    } else if let left = model.nextCountdown, let next = model.nextItem {
-                        NextEpisodeCard(next: next, secondsLeft: left,
+                    } else if model.showNextCard, let next = model.nextItem {
+                        NextEpisodeCard(next: next,
                                         play: { model.playNext() },
                                         watchCredits: { model.watchCredits() })
                             .transition(.opacity.combined(with: .move(edge: .trailing)))
@@ -165,7 +165,7 @@ struct PlayerView: View {
             }
             .animation(.easeOut(duration: 0.25), value: model.skipLabel)
             .animation(.easeOut(duration: 0.2), value: model.osdText)
-            .animation(.easeOut(duration: 0.25), value: model.nextCountdown == nil)
+            .animation(.easeOut(duration: 0.25), value: model.showNextCard)
         }
         .overlay(alignment: .topLeading) {
             if model.showDebugHUD {
@@ -978,7 +978,6 @@ private struct SkipButton: View {
 
 private struct NextEpisodeCard: View {
     let next: PlayItem
-    let secondsLeft: Double
     let play: () -> Void
     let watchCredits: () -> Void
     @ObservedObject private var theme = ThemeStore.shared
@@ -1007,17 +1006,11 @@ private struct NextEpisodeCard: View {
                     .help(next.episodeTitle ?? next.subtitle)
                 HStack(spacing: 10) {
                     Button(action: play) {
-                        ZStack(alignment: .leading) {
-                            GeometryReader { g in
-                                Rectangle().fill(Color.white.opacity(0.35))
-                                    .frame(width: g.size.width * (1 - secondsLeft / 10))
-                            }
-                            HStack(spacing: 6) {
-                                Image(systemName: "play.fill").font(.nimbus(12))
-                                Text("Next Episode").font(.nimbus(13, weight: .bold))
-                            }
-                            .padding(.horizontal, 14)
+                        HStack(spacing: 6) {
+                            Image(systemName: "play.fill").font(.nimbus(12))
+                            Text("Next Episode").font(.nimbus(13, weight: .bold))
                         }
+                        .padding(.horizontal, 14)
                         .frame(width: 150, height: 32)
                         .foregroundStyle(.black)
                         .background(Color.white)

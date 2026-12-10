@@ -312,7 +312,7 @@ class TvRemoteTest {
         at("rail:Settings"); at("My ratings", tv.right())
         at("Requests", tv.down()); at("Account & server Home network", tv.down())
         at("Sign-in security Two-factor sign-in, recent sign-ins", tv.down())
-        at("Playback & subtitles Quality, upscaling, autoplay and subtitle style on this device", tv.down())
+        at("Playback & subtitles Quality, upscaling and subtitle style on this device", tv.down())
         at("Audio language Which language plays first, for your profile", tv.down())
         at("Recommendations Allowed rows per movie/show, wild cards, genres to skip", tv.down())
         at("Hidden from my library Titles from linked devices you hid", tv.down())
@@ -331,12 +331,12 @@ class TvRemoteTest {
         at("Navy", tv.down()); at("Graphite", tv.right()); tv.ok()
         assertEquals("graphite", tv.app.session.current.pref("bg", "navy"))
         at("Appearance", tv.back())                             // Back: the row that was opened, not the top of the page
-        tv.up(4); at("Playback & subtitles Quality, upscaling, autoplay and subtitle style on this device", tv.up()); tv.ok()
-        at("Play the next episode automatically"); tv.ok()      // one press flips the switch
-        assertFalse(tv.app.session.current.flag("autoNext", true))
+        tv.up(4); at("Playback & subtitles Quality, upscaling and subtitle style on this device", tv.up()); tv.ok()
+        at("Skip intros automatically Otherwise a Skip intro button appears."); tv.ok()      // one press flips the switch
+        assertTrue(tv.app.session.current.flag("autoSkipIntro", false))
         repeat(24) { tv.down() }
         at("Reset this device's settings Appearance, playback and subtitles go back to how they started")   // the D-pad reaches the very bottom of a long page
-        at("Playback & subtitles Quality, upscaling, autoplay and subtitle style on this device", tv.back())
+        at("Playback & subtitles Quality, upscaling and subtitle style on this device", tv.back())
         tv.down(6); at("Devices"); tv.ok()
         assertTrue(tv.focused() in setOf("Remove", "Add another device"))
         at("Devices", tv.back())

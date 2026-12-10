@@ -293,10 +293,14 @@ result's `hashMatch`) to skip it.
 
 ### Skip Intro / Next Episode timing (every client: web, Mac, Android, TV — same rule)
 - Evaluate on a clock of **≤ 250 ms** (player position callback or a 250 ms timer), never only on 1 s UI ticks.
-- **Skip Intro**: show while `position >= intro.start - 0.5` and `position < intro.end - 1`; tap → seek to `intro.end`.
-  Same for `recap` ("Skip Recap", takes precedence).
-- **Next Episode card**: show from `credits.start - 0.5` (if `credits.start` is past 50 % of the runtime). No credits
+- **Skip Intro**: show while `position >= intro.start - 2.5` and `position < intro.end - 1`; tap → seek to `intro.end`.
+  Same for `recap` ("Skip Recap", takes precedence). The 2.5 s lead is there because on real shows the fingerprint
+  only matches once the theme is loud enough, so detected starts land a second or two late.
+- **Next Episode card**: show from `credits.start - 4` (if `credits.start` is past 50 % of the runtime). No credits
   marker → `max(duration - 60, duration * 0.92)` for episodes. Never use the old "last 30 s" fallback.
+- **Never auto-play the next episode** — no countdown, and not at the end of the file either: the card stays up
+  (on the last frame) until Next Episode is pressed. "Watch Credits" only hides the card; seeking back before the
+  credits brings it back.
 - Fetch markers as soon as the episode id is known (before the first frame), poll as above, refetch once at 80 % if
   `credits` is still null, and call `/api/markers/prefetch` when a show's details page opens.
 - Detection error on the synthetic test season (`intros.py` v3): intro start within −1.1…+0.1 s, intro end within

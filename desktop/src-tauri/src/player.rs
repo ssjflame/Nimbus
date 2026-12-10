@@ -55,6 +55,8 @@ pub struct Request {
 }
 
 /// What the page is told: `event` is "progress" | "ended" | "closed".
+/// nimbus.lua says "finished" when an episode reaches its end with another one queued: it is saved as watched and
+/// the player stays on the last frame with Next episode up (the next episode never starts by itself).
 pub struct Progress<'a> {
     pub item: &'a Item,
     pub title_id: &'a str,
@@ -811,6 +813,12 @@ pub fn run(mpv: &Path, conf: &Conf, data: &Path, req: Request, stop: Arc<AtomicB
                     let i = p.index;
                     crate::server::log(p.data, &format!("player: Auto moved to the server's ladder at {:.0} s (stalls)", at));
                     p.load(i, at, "auto", true);
+                }
+                "finished" => {
+                    if p.dur > 0.0 {
+                        let cur = p.item();
+                        report(Progress { item: &cur, title_id: &p.req.title_id, position: p.dur, duration: p.dur, event: "ended" });
+                    }
                 }
                 "next" | "episode" | "ended" => {
                     let cur = p.item();

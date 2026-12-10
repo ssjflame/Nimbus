@@ -2,8 +2,10 @@ package app.nimbus.android.ui.player
 
 /**
  * What the player's corner button offers at a moment of playback: Skip recap, Skip intro or Next episode.
- * Same rules as the web player: a skip shows from one second before the marker's start until just before its end;
- * Next episode shows from the credits marker, or for the last 30 seconds when the file has none (and runs over 3 minutes).
+ * Same rules as the web player and the Mac app (API_NOTES.md "Skip Intro / Next Episode timing"): detected markers
+ * tend to land a second or two late, so a skip shows from 2.5 s before the marker's start until just before its end,
+ * and Next episode from 4 s before the credits marker — or, when the file has none (and runs over 3 minutes), from the
+ * later of "last 60 s" and "92 % through". It never plays the next episode by itself.
  * All times in seconds.
  */
 data class SkipOffer(val kind: Int, val to: Double) {
@@ -11,7 +13,8 @@ data class SkipOffer(val kind: Int, val to: Double) {
         const val INTRO = 1
         const val RECAP = 2
         const val NEXT = 3
-        private const val LEAD = 1.0
+        private const val LEAD = 2.5
+        private const val CREDITS_LEAD = 4.0
         private const val TAIL = 0.8
 
         fun at(pos: Double, duration: Double, intro: Pair<Double, Double>?, recap: Pair<Double, Double>?, credits: Double?, hasNext: Boolean): SkipOffer? {
@@ -20,11 +23,11 @@ data class SkipOffer(val kind: Int, val to: Double) {
             if (intro != null && inside(intro)) return SkipOffer(INTRO, intro.second)
             if (!hasNext) return null
             val from = when {
-                credits != null && credits > 0 -> if (duration > 0) minOf(credits, duration - 1) else credits
-                duration > 180 -> duration - 30
+                credits != null && credits > 0 -> (if (duration > 0) minOf(credits, duration - 1) else credits) - CREDITS_LEAD
+                duration > 180 -> maxOf(duration - 60, duration * 0.92)
                 else -> return null
             }
-            return if (pos >= from - 0.5) SkipOffer(NEXT, duration) else null
+            return if (pos >= from) SkipOffer(NEXT, duration) else null
         }
     }
 }

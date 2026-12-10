@@ -219,7 +219,7 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                 }
             }
             Group("Playback") {
-                Item(Icons.Outlined.Tune, "Playback & subtitles", "Quality, upscaling, autoplay and subtitle style on this device") { page = "playback" }
+                Item(Icons.Outlined.Tune, "Playback & subtitles", "Quality, upscaling and subtitle style on this device") { page = "playback" }
                 Hairline()
                 Item(Icons.Outlined.Language, "Audio language", "Which language plays first, for your profile") { page = "audiolang" }
             }
@@ -448,7 +448,6 @@ private fun PlaybackPage(onBack: () -> Unit) {
     fun flag(k: String, v: Boolean) = app.session.setPref(k, if (v) "1" else "0")
     SubPage("Playback & subtitles", onBack) {
         Group("Playback") {
-            Toggle("Play the next episode automatically", null, s.flag("autoNext", true)) { flag("autoNext", it) }
             Hairline()
             Toggle("Skip intros automatically", "Otherwise a Skip intro button appears.", s.flag("autoSkipIntro", false)) { flag("autoSkipIntro", it) }
             Hairline()
@@ -656,7 +655,6 @@ internal fun settingsIndex(standalone: Boolean, admin: Boolean): List<SettingEnt
     val list = mutableListOf(
         SettingEntry("Streaming quality", pb, "playback", Icons.Outlined.Tune, "quality resolution 4k 1080p 720p 480p hd buffering data saver mobile data auto original"),
         SettingEntry("Upscaling", pb, "playback", Icons.Outlined.Tune, "upscale ai sharpen sharper anime4k low resolution battery charging style natural animation"),
-        SettingEntry("Play the next episode automatically", pb, "playback", Icons.Outlined.Tune, "autoplay auto next episode binge"),
         SettingEntry("Skip intros automatically", pb, "playback", Icons.Outlined.Tune, "skip intro opening credits"),
         SettingEntry("Double-tap skips", pb, "playback", Icons.Outlined.Tune, "seek skip forward back 10 seconds"),
         SettingEntry("Swipe for brightness and volume", pb, "playback", Icons.Outlined.Tune, "gestures swipe brightness volume"),

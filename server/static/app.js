@@ -3672,8 +3672,8 @@ function openPlayer(t, ep, from) {
   on("waiting", () => el.classList.add("loading"));
   on("playing", () => el.classList.remove("loading"));
   on("canplay", () => el.classList.remove("loading"));
-  on("play", () => { setPlayIcon(); wake(); creditsResume(); });
-  on("pause", () => { setPlayIcon(); saveProgress(); wake(); creditsPause(); });
+  on("play", () => { setPlayIcon(); wake(); });
+  on("pause", () => { setPlayIcon(); saveProgress(); wake(); });
   on("timeupdate", onTime);
   // timeupdate can be as slow as 250 ms+ (and much slower in background tabs): tick the skip / credits rule on our own
   // 250 ms clock too, so the buttons land on the marker rather than up to a second after it
@@ -4052,7 +4052,8 @@ function onEnded() {
   setProg(P.path, v.duration, v.duration, P.t.id);
   const ps = !P.ep && filmParts(P.t), pi = P.t._part || 0;
   if (ps && pi + 1 < ps.length) { openPlayer(filmPart(P.t, pi + 1), null, 0); return; }   // straight on to the next part
-  if (nextEp()) { P.countingDown = true; P.creditsDismissed = false; showCredits(true, 6); }
+  // never moves on by itself: the card stays until Next Episode is pressed (or the player is closed)
+  if (nextEp()) { P.countingDown = true; P.creditsDismissed = false; showCredits(true); }
   else if (P.ep || !P.creditsState) setTimeout(closePlayer, 1200);
   else showCredits(true);
 }
@@ -4604,7 +4605,11 @@ function curMarks() {
   const credits = m.credits && isFinite(+m.credits.start) ? m.credits : null;
   return { intro, recap, credits };
 }
-const MARKER_LEAD = 0.5;
+/* Detected markers tend to land a second or two after the intro / credits really start (the fingerprint only
+   matches once the music is loud enough), so the buttons show a little early. Same values as the Mac app,
+   Android and API_NOTES.md "Skip Intro / Next Episode timing". */
+const MARKER_LEAD = 2.5;
+const CREDITS_LEAD = 4;
 function updateSkip(v, el) {
   const mk = curMarks(), ct = v.currentTime, btn = el.querySelector(".pl-skip");
   if (!mk.credits && !P.markRefetched && v.duration > 0 && ct / v.duration > 0.8 && P.path) { P.markRefetched = true; loadMarkers(P.path); }
@@ -4631,12 +4636,13 @@ function doSkip() {
 }
 function creditsStart(v) {
   const mk = curMarks();
-  if (mk.credits) return Math.min(+mk.credits.start, v.duration - 1);
-  return v.duration > 180 ? v.duration - 30 : Infinity;
+  if (mk.credits) return Math.min(+mk.credits.start - CREDITS_LEAD, v.duration - 1);
+  // no marker: the later of "last 60 s" and "92 % through" (as the Mac app)
+  return v.duration > 180 ? Math.max(v.duration - 60, v.duration * 0.92) : Infinity;
 }
 function updateCredits(v, el) {
   const cs = creditsStart(v);
-  if (v.currentTime < cs - MARKER_LEAD) {
+  if (v.currentTime < cs) {
     if (P.creditsState && !P.countingDown) hideCredits();
     P.creditsDismissed = false;
     return;
@@ -4649,8 +4655,9 @@ function hideCredits() {
   if (box) { box.classList.remove("show"); box.innerHTML = ""; }
   P.creditsState = null;
 }
-/** credits reached: episodes get the up-next card + a counting-down "Next Episode" button; films get ways back to browsing */
-function showCredits(ended, secs = 10) {
+/** credits reached: episodes get the up-next card + a "Next Episode" button (no countdown: it only moves on when
+    pressed; Watch Credits just hides the card); films get ways back to browsing */
+function showCredits(ended) {
   const box = $("#player .pl-credits"); if (!box) return;
   const nxt = nextEp();
   clearTimeout(P.nextTimer);
@@ -4664,9 +4671,9 @@ function showCredits(ended, secs = 10) {
       </div>
       <div class="cr-actions">
         ${ended ? "" : `<button class="cr-credits" type="button" data-cr="watch">Watch Credits</button>`}
-        <button class="cr-next" type="button" data-cr="next" style="--secs:${secs}s"><span class="cr-fill"></span><span class="cr-label">${I.next}Next Episode</span></button>
+        <button class="cr-next" type="button" data-cr="next"><span class="cr-label">${I.next}Next Episode</span></button>
       </div>`;
-    P.creditsState = { kind: "next", secs, left: secs * 1000 };
+    P.creditsState = { kind: "next" };
   } else {
     box.innerHTML = `
       <div class="cr-actions">
@@ -4685,28 +4692,6 @@ function showCredits(ended, secs = 10) {
     if (a === "more") { const t = P.t; closePlayer(); setTimeout(() => { openModal(t); setTimeout(() => $("#modal .more-section")?.scrollIntoView({ block: "start" }), 700); }, 350); }
   };
   box.classList.add("show");
-  if (nxt) creditsResume(true);
-}
-function creditsResume(fresh) {
-  const st = P.creditsState; if (!st || st.kind !== "next") return;
-  const btn = $("#player .cr-next"); if (!btn) return;
-  if (P.video?.paused && !P.countingDown) { creditsPause(); return; }
-  clearTimeout(P.nextTimer);
-  const fill = btn.querySelector(".cr-fill");
-  const done = 1 - st.left / (st.secs * 1000);
-  fill.style.transition = "none"; fill.style.width = (done * 100) + "%";
-  void fill.offsetWidth;
-  fill.style.transition = `width ${st.left}ms linear`; fill.style.width = "100%";
-  st.startedAt = performance.now();
-  P.nextTimer = setTimeout(goNext, st.left);
-}
-function creditsPause() {
-  const st = P.creditsState; if (!st || st.kind !== "next" || st.startedAt == null) return;
-  clearTimeout(P.nextTimer);
-  st.left = Math.max(300, st.left - (performance.now() - st.startedAt));
-  st.startedAt = null;
-  const fill = $("#player .cr-next .cr-fill");
-  if (fill) { const w = getComputedStyle(fill).width; fill.style.transition = "none"; fill.style.width = w; }
 }
 function renderMarksMenu(menu) {
   const v = P.video, mk = curMarks();

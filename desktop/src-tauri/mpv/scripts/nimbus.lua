@@ -373,6 +373,11 @@ end
 
 local function hasNext() return S.index + 1 < #S.items end
 
+-- With another episode queued, mpv stops on the last frame at the end (keep-open) instead of ending the file, so the
+-- Next episode button stays up until it is pressed: the next episode never starts by itself. Without one the file
+-- ends as before and the player closes.
+local function syncKeepOpen() mp.set_property("keep-open", hasNext() and "yes" or "no") end
+
 -- The control bar's Quality / Episodes / Next episode buttons are uosc `command:` controls (the app passes the
 -- `controls` list per film or show, see player.rs). What changes while playing is shown here: a short note when
 -- the quality on screen changes.
@@ -487,6 +492,7 @@ mp.register_script_message("init", function(text)
   if v.charging ~= nil then S.charging = v.charging and true or false end
   S.uosc = v.uosc == true or S.uosc
   if type(v.shaderDir) == "string" and v.shaderDir ~= "" then S.shaderDir = v.shaderDir; S.presets = loadPresets() end
+  syncKeepOpen()
   refreshButtons()
 end)
 
@@ -494,6 +500,7 @@ end)
 mp.register_script_message("item", function(text)
   local v = parse(text) or {}
   S.index = num(v.index, S.index)
+  syncKeepOpen()
   S.mode = v.mode == "ladder" and "ladder" or "direct"
   S.renditions = {}
   for _, r in ipairs(type(v.renditions) == "table" and v.renditions or {}) do
@@ -541,21 +548,33 @@ mp.register_event("file-loaded", function()
   refreshButtons()
 end)
 
-mp.register_event("end-file", function(e)
-  S.loaded = false
-  if not (e and e.reason == "eof") then return end
+-- the stream ended right after a variant change: this mpv can't switch live. Reload there instead.
+local function switchEnded()
   local w = S.switchWatch
   local dur = S.lastDuration or 0
   if w and now() - w.t < 6 and (dur == 0 or w.pos < dur - 10) then
-    -- the stream ended right after a variant change: this mpv can't switch live. Reload there instead.
     msg.warn("variant switch ended the stream; switching by reload from now on")
     S.liveSwitchBroken = true
     S.switchWatch = nil
     S.startStep = w.step
     send("load", { quality = S.quality, start = w.pos, step = S.renditions[w.step] and S.renditions[w.step].id or nil })
-    return
+    return true
   end
+  return false
+end
+
+mp.register_event("end-file", function(e)
+  S.loaded = false
+  if not (e and e.reason == "eof") then return end
+  if switchEnded() then return end
   send("ended", { index = S.index })
+end)
+
+-- keep-open (another episode queued): the end is reached without end-file. Save it as watched and stay put.
+mp.observe_property("eof-reached", "bool", function(_, v)
+  if not v or not S.loaded then return end
+  if switchEnded() then return end
+  send("finished", { index = S.index })
 end)
 
 -- a variant change that froze the picture (time doesn't move for 4 s, not paused, not buffering): same remedy
@@ -618,6 +637,10 @@ local function showButton(kind, text, action)
   mp.add_forced_key_binding("ENTER", "nimbus-enter", function() if shown then local a = shown.action; hideButton(); a() end end)
 end
 
+-- Detected markers tend to land a second or two late (the fingerprint only matches once the music is loud enough),
+-- so the buttons show a little early: same values as the web player, the Mac app and Android.
+local INTRO_LEAD, CREDITS_LEAD = 2.5, 4
+
 local skipped = {}
 local function markerTick()
   local pos = mp.get_property_number("time-pos")
@@ -627,7 +650,7 @@ local function markerTick()
   for _, k in ipairs({ "recap", "intro" }) do
     local r = m[k]
     if type(r) == "table" and r.start and r["end"] and not skipped[k .. S.index] then
-      if pos >= num(r.start, 0) - 0.5 and pos < num(r["end"], 0) - 1 then
+      if pos >= num(r.start, 0) - INTRO_LEAD and pos < num(r["end"], 0) - 1 then
         showButton(k, k == "recap" and "Skip recap" or "Skip intro", function()
           skipped[k .. S.index] = true
           mp.commandv("seek", tostring(r["end"]), "absolute+exact")
@@ -639,7 +662,7 @@ local function markerTick()
   if hasNext() and dur > 0 then
     local from
     local c = m.credits
-    if type(c) == "table" and c.start and num(c.start, 0) > dur * 0.5 then from = num(c.start, 0) - 0.5
+    if type(c) == "table" and c.start and num(c.start, 0) > dur * 0.5 then from = math.max(dur * 0.5, num(c.start, 0) - CREDITS_LEAD)
     elseif S.kind == "show" then from = math.max(dur - 60, dur * 0.92) end
     if from and pos >= from then
       showButton("next", "Next episode  ▸", function() send("next", { index = S.index }) end)
