@@ -721,11 +721,11 @@ mod tests {
         p.beat("b", Some(1), 3.0);
         p.tick(3.0);
         assert_eq!(p.play.state, "playing");
-        assert!((p.play.at - 3.5).abs() < 1e-9, "starts LEAD after everyone is ready");
+        assert!((p.play.at - (3.0 + LEAD)).abs() < 1e-9, "starts LEAD after everyone is ready");
         p.act("a", Act::Pause(None), 13.5).unwrap();
         assert_eq!(p.play.state, "paused");
         assert!((p.play.pos - 10.5).abs() < 1e-9, "pause lands at the position at the scheduled instant");
-        assert!((p.play.at - 14.0).abs() < 1e-9);
+        assert!((p.play.at - (13.5 + LEAD)).abs() < 1e-9);
     }
 
     #[test]
@@ -777,10 +777,10 @@ mod tests {
         p.act("a", Act::Media { title: "t".into(), ep: "".into(), at: 0.0 }, 0.0).unwrap();
         p.beat("a", Some(1), 0.0);
         p.beat("b", Some(1), 0.0);
-        p.tick(0.0); // playing from 0 at t=0.5
+        p.tick(0.0); // playing from 0 at t=LEAD
         p.act("a", Act::Rate(2.0), 10.0).unwrap();
         assert!((p.play.pos - 10.0).abs() < 1e-9);
-        assert!((p.play.pos_at(12.5) - 14.0).abs() < 1e-9);
+        assert!((p.play.pos_at(12.5) - (10.0 + (2.5 - LEAD) * 2.0)).abs() < 1e-9); // 2x from 10 + LEAD
         assert!(p.act("a", Act::Rate(9.0), 11.0).is_err());
     }
 
