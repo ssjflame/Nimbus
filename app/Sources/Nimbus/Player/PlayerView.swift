@@ -330,6 +330,10 @@ private struct BottomArea: View {
                     .buttonStyle(IconButtonStyle()).help("Next episode")
                 }
 
+                AirPlayButton(controller: model.airplay)
+                    .frame(width: 30, height: 26)
+                    .help("AirPlay")
+
                 Button { model.toggleFullScreen() } label: {
                     Image(systemName: model.isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                         .font(.nimbus(21, weight: .semibold))

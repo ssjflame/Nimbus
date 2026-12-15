@@ -199,6 +199,10 @@ final class PlayerModel: ObservableObject {
     var nextItem: PlayItem? { hasNext ? request.items[request.current + 1] : nil }
     var baseURL: URL? { AppModel.shared.baseURL }
 
+    /// AirPlay to an Apple TV (AirPlay.swift): the controls drive the TV while it plays there
+    lazy var airplay: AirPlayController = { let a = AirPlayController(); a.model = self; return a }()
+    private var airplayTick: Timer?
+
     init(request: PlayRequest, bridge: WebBridge?) {
         self.request = request
         self.bridge = bridge
@@ -249,6 +253,7 @@ final class PlayerModel: ObservableObject {
     /// quiet: a quality / sound-track change of the film that's playing. The picture keeps going until the new
     /// stream is ready (`prepared`), no loading screen is shown, and the position, markers and countdown are kept.
     private func loadCurrent(start: Double, prepared: StreamStart? = nil, quiet: Bool = false) {
+        if !quiet { airplay.reset() }     // another video: AirPlay starts again from the button
         if !quiet {
             switchTask?.cancel(); switchTask = nil
             switching = false; awaitingSwapFrame = false
@@ -567,23 +572,50 @@ final class PlayerModel: ObservableObject {
     // MARK: controls
 
     func togglePause() {
+        if airplay.active { airplay.toggle(); poke(); return }
         mpv?.set("pause", flag: !paused)
         poke()
     }
 
     func seek(by seconds: Double) {
+        if airplay.active { airplay.seek(to: airplay.position + seconds); poke(); return }
         mpv?.command(["seek", String(format: "%.2f", seconds), "relative"])
         poke()
     }
 
     func seek(to seconds: Double) {
+        if airplay.active { airplay.seek(to: seconds); poke(); return }
         mpv?.command(["seek", String(format: "%.2f", max(0, seconds)), "absolute"])
         poke()
     }
 
+    /// AirPlay took over: the picture here waits, the bar follows the TV.
+    func pauseForCast() {
+        mpv?.set("pause", flag: true)
+        showOSD("Playing on your Apple TV · this screen is the remote")
+        airplayTick?.invalidate()
+        airplayTick = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.airplay.active else { return }
+                self.position = self.airplay.position
+                self.paused = !self.airplay.playing
+            }
+        }
+    }
+
+    /// AirPlay ended: carry on here from where the TV was.
+    func resumeAfterCast(at t: Double) {
+        airplayTick?.invalidate(); airplayTick = nil
+        mpv?.command(["seek", String(format: "%.2f", max(0, t)), "absolute"])
+        mpv?.set("pause", flag: false)
+    }
+
+    func showNotice(_ text: String) { showOSD(text) }
+
     /// While dragging the scrubber: cheap keyframe seeks (at most ~8 a second) so the picture follows the
     /// finger without making mpv decode exact frames it'll throw away. The exact seek happens on release.
     func scrub(to seconds: Double) {
+        if airplay.active { return }      // the TV jumps on release
         let now = Date()
         guard now.timeIntervalSince(lastScrubSeek) > 0.12 else { return }
         lastScrubSeek = now
@@ -1992,6 +2024,7 @@ final class PlayerModel: ObservableObject {
     func close() {
         guard !closed else { return }
         closed = true
+        airplay.reset(); airplayTick?.invalidate()
         PlaybackSleepGuard.shared.set(.native, playing: false)
         reportProgress("closed")
         progressTimer?.invalidate()
