@@ -53,7 +53,10 @@ data class PartyView(
 
 /** The sync maths, shared with the unit tests (and the same rules as party.js). */
 object PartyMath {
-    const val HARD_SEEK = 0.3
+    /** past this the player jumps (pausing to buffer first, see PartySync); below it only the speed is nudged.
+     *  It was 0.3 s with a jump to "now + 150 ms": a phone can't buffer that fast, so it landed behind, jumped
+     *  again, and kept stuttering. Same as party.js for guests. */
+    const val HARD_SEEK = 1.0
 
     /** media position (s) the party is at, at server time [nowMs] */
     fun target(p: PartyPlay, nowMs: Double): Double =
@@ -72,7 +75,8 @@ object PartyMath {
     fun correct(drift: Double, target: Double, nudging: Double = 0.0): Fix {
         val a = kotlin.math.abs(drift)
         if (a > HARD_SEEK) return Fix.Seek(target)
-        val step = if (a > 0.12) 0.05 else if (a > (if (nudging != 0.0) 0.015 else 0.04)) 0.025 else 0.0
+        // guests catch up briskly (a few seconds at up to 10 %, pitch kept), as party.js
+        val step = if (a > 0.25) 0.1 else if (a > 0.12) 0.05 else if (a > (if (nudging != 0.0) 0.015 else 0.04)) 0.025 else 0.0
         return Fix.Rate(if (step == 0.0) 0.0 else -kotlin.math.sign(drift) * step)
     }
 
@@ -87,7 +91,14 @@ object Party {
     var lastError by mutableStateOf<String?>(null)
     var token = ""
         private set
-    private var api: NimbusApi? = null
+    private var joinedApi: NimbusApi? = null
+    /** The app's connection as it is now. The party must follow it: off home Wi-Fi the phone moves to the tunnel
+     *  (a new local address every time it starts), so the connection captured when joining goes dead. */
+    var currentApi: (() -> NimbusApi?)? = null
+    /** asked to find the server again (another network, the tunnel) after a few failed party calls in a row */
+    var onTrouble: (() -> Unit)? = null
+    private var failures = 0
+    private val api: NimbusApi? get() = currentApi?.invoke() ?: joinedApi
     private var profile: String? = null
     private var offsetMs = 0.0
     private val samples = ArrayDeque<Triple<Long, Double, Long>>()
@@ -108,7 +119,7 @@ object Party {
         begin(api, profileId, scope, api.post("/api/party/join" + (profileId?.let { "?p=" + enc(it) } ?: ""), buildJsonObject { put("code", code.filter { it.isDigit() }) }))
 
     private suspend fun begin(api: NimbusApi, profileId: String?, scope: CoroutineScope, o: JsonObject) {
-        this.api = api; profile = profileId; token = o.s("token") ?: return
+        joinedApi = api; profile = profileId; token = o.s("token") ?: return; failures = 0
         samples.clear()
         repeat(5) { sample() }
         apply(o)
@@ -119,10 +130,13 @@ object Party {
             while (isActive && active) {
                 val tok = token
                 try {
-                    val r = api.get("/api/party/events?token=" + enc(tok) + "&since=" + (view?.version ?: 0) + q().replace('?', '&'))
+                    val a = this@Party.api ?: run { delay(1500); null } ?: continue
+                    val r = a.get("/api/party/events?token=" + enc(tok) + "&since=" + (view?.version ?: 0) + q().replace('?', '&'))
+                    ok()
                     if (tok == token) apply(r)
                 } catch (e: ApiException) {
                     if (e.code == 410 || e.code == 403) { ended(e.message ?: "The party has ended."); return@launch }
+                    failed()
                     delay(1500)
                 }
             }
@@ -136,6 +150,13 @@ object Party {
         samples.addLast(Triple(t0, t, System.currentTimeMillis()))
         while (samples.size > 10) samples.removeFirst()
         offsetMs = PartyMath.offset(samples.toList())
+    }
+
+    private fun ok() { failures = 0 }
+
+    private fun failed() {
+        failures++
+        if (failures == 2 || failures % 10 == 0) onTrouble?.invoke()
     }
 
     private fun apply(o: JsonObject) {
@@ -155,8 +176,8 @@ object Party {
     suspend fun beat(readySeq: Long?) {
         val a = api ?: return
         if (!active) return
-        try { apply(a.post("/api/party/beat" + q(), buildJsonObject { put("token", token); readySeq?.let { put("ready", it) } })) }
-        catch (e: ApiException) { if (e.code == 410) ended(e.message ?: "The party has ended.") }
+        try { apply(a.post("/api/party/beat" + q(), buildJsonObject { put("token", token); readySeq?.let { put("ready", it) } })); ok() }
+        catch (e: ApiException) { if (e.code == 410) ended(e.message ?: "The party has ended.") else failed() }
     }
 
     suspend fun act(action: String, pos: Double? = null, rate: Double? = null, titleId: String? = null, epId: String? = null): Boolean {

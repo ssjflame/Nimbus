@@ -889,7 +889,9 @@ pub fn run(mpv: &Path, conf: &Conf, data: &Path, req: Request, stop: Arc<AtomicB
             let buffering = flag(&mut p.cmd, "paused-for-cache");
             let rate = p.cmd.number("speed").unwrap_or(1.0);
             if let Some(pos) = pos {
-                party(json!({"pos": pos, "dur": p.dur, "paused": paused, "rate": rate, "buffering": buffering, "ahead": if buffering { 0 } else { 5 }}));
+                // what mpv really has buffered (a made-up figure said "ready" before there was any picture)
+                let ahead = if buffering || p.dur <= 0.0 { 0.0 } else { p.cmd.number("demuxer-cache-duration").unwrap_or(0.0) };
+                party(json!({"pos": pos, "dur": p.dur, "paused": paused, "rate": rate, "buffering": buffering, "ahead": ahead}));
             }
         }
         // position, duration, file changes

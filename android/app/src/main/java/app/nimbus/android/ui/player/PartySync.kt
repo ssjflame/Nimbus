@@ -29,8 +29,10 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Keeps this player on the watch party's clock (same rules as the web's party.js): wait while anyone buffers, start
- * at the shared instant, nudge the speed by 2.5–5 % for small drift, seek beyond 0.3 s. The user's own
+ * Keeps this player on the watch party's clock (same rules as the web's party.js): wait while anyone buffers (a new
+ * title or a seek), start at the shared instant, nudge the speed by 2.5–10 % for drift under a second, and when
+ * further off pause, jump to where the party will be 2 s from now and start exactly then. Nothing is corrected
+ * while the player is buffering (that only made it stutter more). The user's own
  * play / pause / seek go to the party instead of acting locally (or are undone when only the leader may control).
  */
 class PartySync(private val engine: PlayerEngine, private val scope: CoroutineScope, private val say: (String) -> Unit) {
@@ -43,6 +45,10 @@ class PartySync(private val engine: PlayerEngine, private val scope: CoroutineSc
     private var startFor = -1.0
     private var nudge = 0.0
     private var lastRate = 1.0
+    /** server time (ms) a catch-up jump starts playing at; 0 = none pending */
+    private var joinAt = 0.0
+    private var joinSeq = -1L
+    private var seekedAt = 0L
 
     fun start() {
         job?.cancel()
@@ -62,7 +68,7 @@ class PartySync(private val engine: PlayerEngine, private val scope: CoroutineSc
         if (p.state == "loading" || early) {
             if (engine.isPlaying) quiet { engine.pause() }
             if (seekedSeq != p.seq && abs(cur - p.pos) > 0.3) { seekedSeq = p.seq; quiet { engine.seekTo((p.pos * 1000).toLong()) } }
-            if (p.state == "loading" && readySeq < p.seq) {
+            if (p.state == "loading" && readySeq < p.seq && !engine.isBuffering && abs(cur - p.pos) < 0.5) {
                 val ahead = engine.bufferedMs - (p.pos * 1000).toLong()
                 val dur = engine.durationMs
                 if (ahead >= 2000 || (dur > 0 && engine.bufferedMs >= dur - 500)) { readySeq = p.seq; scope.launch { Party.beat(p.seq) } }
@@ -82,14 +88,35 @@ class PartySync(private val engine: PlayerEngine, private val scope: CoroutineSc
                 if (abs(cur - p.pos) > 0.1) quiet { engine.seekTo((p.pos * 1000).toLong()) }
             }
             "playing" -> {
-                if (!engine.isPlaying) { quiet { engine.setSpeed(p.rate.toFloat()); engine.play() }; return }
+                // a catch-up jump is waiting for its instant: hold there, start exactly on time
+                if (joinAt > 0 && joinSeq == p.seq) {
+                    if (now < joinAt - 30) { if (engine.isPlaying) quiet { engine.pause() }; return }
+                    joinAt = 0.0
+                    quiet { engine.setSpeed(p.rate.toFloat()); engine.play() }
+                    return
+                }
+                joinAt = 0.0
                 val target = PartyMath.target(p, now)
+                // far off (joined late, opened slowly, fell behind): jump to where the party will be in 2 s, start then
+                if (abs(cur - target) > PartyMath.HARD_SEEK && System.currentTimeMillis() - seekedAt > 4000) {
+                    catchUp(p, now); return
+                }
+                if (!engine.isPlaying) { if (!engine.isBuffering) quiet { engine.setSpeed(p.rate.toFloat()); engine.play() }; return }
+                if (engine.isBuffering) return
                 when (val fix = PartyMath.correct(cur - target, target, nudge)) {
-                    is PartyMath.Fix.Seek -> { nudge = 0.0; engine.setSpeed(p.rate.toFloat()); quiet { engine.seekTo(((PartyMath.target(p, now + 150)) * 1000).toLong()) } }
+                    is PartyMath.Fix.Seek -> catchUp(p, now)
                     is PartyMath.Fix.Rate -> if (fix.nudge != nudge || lastRate != p.rate) { nudge = fix.nudge; lastRate = p.rate; engine.setSpeed((p.rate * (1 + nudge)).toFloat()) }
                 }
             }
         }
+    }
+
+    private fun catchUp(p: app.nimbus.android.data.PartyPlay, now: Double) {
+        if (System.currentTimeMillis() - seekedAt < 4000) return      // give the last jump time to land
+        seekedAt = System.currentTimeMillis()
+        nudge = 0.0
+        joinAt = now + 2000; joinSeq = p.seq
+        quiet { engine.pause(); engine.setSpeed(p.rate.toFloat()); engine.seekTo((PartyMath.target(p, joinAt) * 1000).toLong()) }
     }
 
     private fun mayControl(): Boolean {

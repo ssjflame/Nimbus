@@ -70,8 +70,8 @@ fun PartyDialog(app: NimbusApp, onClose: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (v == null) {
                     Text("Watch together, in sync, with up to 6 people.", color = Nimbus.Dim)
-                    Button(onClick = { go { Party.host(app.api!!, profile, app.scope) } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Host watch party") }
-                    Text("or join with a code", color = Nimbus.Faint, fontSize = 13.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    Button(onClick = { go { Party.host(app.api!!, profile, app.scope) } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Start a party") }
+                    Text("or join a friend's party with their code", color = Nimbus.Faint, fontSize = 13.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                     OutlinedTextField(code, { s ->
                         code = s.filter { it.isDigit() }.take(6)
                         if (code.length == 6) go { Party.join(app.api!!, profile, code, app.scope) }

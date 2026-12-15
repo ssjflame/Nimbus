@@ -5,8 +5,11 @@
 //! Sync model: the server owns one playback record {title, ep, seq, state, pos at ref, ref (server time), rate}.
 //! Every play / pause / rate change takes effect at `ref = now + LEAD`, so every client acts at the same instant
 //! on the shared clock (GET /api/party/clock). A new title bumps `seq` and enters "loading": playback starts for
-//! everyone once each member has reported it buffered (or a deadline passes). A seek never waits: the others catch
-//! up on their own. "stop" (the leader closed the player) clears the title for everyone.
+//! everyone once each member has reported it buffered (or a deadline passes). A seek while playing does the same
+//! (everyone jumps, holds until all have buffered there, then starts together): letting the seeker play on while
+//! the others caught up made them hard-seek over and over while still buffering, which is what broke parties after
+//! a skip. A seek while paused just moves everyone. "stop" (the leader closed the player) clears the title for
+//! everyone.
 use crate::http::Resp;
 use crate::routes::Ctx;
 use crate::util::now;
@@ -17,9 +20,13 @@ use std::time::Duration;
 
 pub const MAX_MEMBERS: usize = 6;
 const MAX_PARTIES: usize = 64;
-/// every scheduled action happens this far in the future, so all clients receive it before it is due
-pub const LEAD: f64 = 0.5;
-const MEDIA_WAIT: f64 = 20.0;
+/// every scheduled action happens this far in the future, so all clients receive it before it is due (1 s: guests
+/// on the anywhere tunnel, through a relay, can take a few hundred ms to hear of it)
+pub const LEAD: f64 = 1.0;
+/// how long a new title waits for slow members (a phone opening it through the tunnel) before starting anyway
+const MEDIA_WAIT: f64 = 30.0;
+/// how long a seek waits for everyone to buffer at the new place
+const SEEK_WAIT: f64 = 10.0;
 const STALE_S: f64 = 20.0;
 const DROP_S: f64 = 90.0;
 const MAX_AGE: f64 = 12.0 * 3600.0;
@@ -166,14 +173,19 @@ impl Party {
                 }
             }
             Act::Seek(pos) => {
-                // no waiting on the others: the seeker's own playback carries on, the rest catch up (party.js
-                // hard-seeks once they're more than a second off). Only a new title waits for everyone.
-                if p.state == "loading" {
-                    p.state = p.resume;
-                }
+                // a sync point: everyone jumps there and holds until all have it buffered (tick starts them
+                // together). While paused there is nothing to start, so everyone just moves.
+                let resume = if p.state == "loading" { p.resume } else { p.state };
                 p.pos = pos.max(0.0);
                 p.at = t + LEAD;
                 p.seq += 1;
+                if resume == "playing" {
+                    p.state = "loading";
+                    p.resume = "playing";
+                    p.deadline = t + SEEK_WAIT;
+                } else {
+                    p.state = "paused";
+                }
             }
             Act::Rate(r) => {
                 if !(0.25..=3.0).contains(&r) {
@@ -275,7 +287,7 @@ impl Party {
             "blocked": self.member(me).map(|m| m.blocked).unwrap_or(false),
             "play": {"titleId": p.title, "epId": p.ep, "seq": p.seq, "state": p.state, "resume": p.resume, "pos": p.pos,
                      "ref": p.at * 1000.0, "rate": p.rate, "subs": p.subs, "audio": p.audio, "waiting": waiting},
-            "now": t * 1000.0, "version": self.version,
+            "now": t * 1000.0, "lead": LEAD, "version": self.version,
         })
     }
 }
@@ -717,7 +729,7 @@ mod tests {
     }
 
     #[test]
-    fn seek_never_waits_and_keeps_paused_state_and_stop_clears() {
+    fn seek_while_paused_moves_seek_while_playing_waits_and_stop_clears() {
         let mut p = party(0.0);
         p.act("a", Act::Media { title: "t".into(), ep: "e1".into(), at: 0.0 }, 0.0).unwrap();
         p.act("a", Act::Pause(Some(5.0)), 0.1).unwrap(); // during loading: remember to come back paused
@@ -726,10 +738,22 @@ mod tests {
         p.tick(1.0);
         assert_eq!(p.play.state, "paused");
         p.act("a", Act::Seek(60.0), 2.0).unwrap();
-        // a seek never waits on the others: same state, new position, a new seq
+        // paused: everyone just moves (nothing to start), a new seq
         assert_eq!((p.play.state, p.play.seq, p.play.pos), ("paused", 2, 60.0));
         p.act("a", Act::Play(None), 3.0).unwrap();
         p.act("a", Act::Seek(90.0), 4.0).unwrap();
+        // while playing a seek is a sync point: everyone holds at 90 until all have buffered, then starts together
+        assert_eq!((p.play.state, p.play.resume, p.play.seq, p.play.pos), ("loading", "playing", 3, 90.0));
+        p.beat("a", Some(3), 4.5);
+        p.tick(4.5);
+        assert_eq!(p.play.state, "loading", "still waiting for b");
+        p.beat("b", Some(3), 5.0);
+        p.tick(5.0);
+        assert_eq!(p.play.state, "playing");
+        assert!((p.play.at - (5.0 + LEAD)).abs() < 1e-9 && p.play.pos == 90.0);
+        // nobody answers: it starts anyway after SEEK_WAIT
+        p.act("a", Act::Seek(10.0), 6.0).unwrap();
+        p.tick(6.0 + SEEK_WAIT);
         assert_eq!(p.play.state, "playing");
         p.act("a", Act::Stop, 5.0).unwrap();
         assert_eq!((p.play.state, p.play.title.as_str()), ("idle", ""));

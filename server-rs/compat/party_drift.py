@@ -59,14 +59,14 @@ async def run(port):
         A, Bp = pages
         # host from the profile menu
         await A.click(".avatar")
-        await A.click("#profileMenu button:has-text('Host watch party')")
+        await A.click("#profileMenu button:has-text('Watch party')")
         await A.click(".pd-host")
         ok = await wait(A, "() => NimbusParty.active && NimbusParty.state && NimbusParty.state.code.length === 6")
         if not ok: fails.append("host: no code"); return fails, errs
         code = await A.evaluate("NimbusParty.state.code")
         await A.keyboard.press("Escape"); await A.evaluate("document.getElementById('partyDlg')?.remove()")
         await Bp.click(".avatar")
-        await Bp.click("#profileMenu button:has-text('Host watch party')")
+        await Bp.click("#profileMenu button:has-text('Watch party')")
         await Bp.fill(".pd-code", code)
         if not await wait(Bp, "() => NimbusParty.active && NimbusParty.state && NimbusParty.state.members.length === 2"):
             fails.append("join by code failed"); return fails, errs
@@ -117,6 +117,16 @@ async def run(port):
         if d:
             print("  drift after seek: median %.0f ms, max %.0f ms" % (statistics.median(d) * 1000, max(d) * 1000))
             if statistics.median(d) > 0.1: fails.append("median drift after seek %.0f ms" % (statistics.median(d) * 1000))
+        # seek on A while playing: a sync point — both hold at 60 until buffered, then start together, in step
+        await A.evaluate("P.video.currentTime = 60")
+        if not await wait(Bp, "() => !P.video.paused && P.video.currentTime > 60.2 && P.video.currentTime < 64", 15): fails.append("seek while playing didn't reach B")
+        if not await wait(A, "() => !P.video.paused && P.video.currentTime > 60.2", 15): fails.append("A didn't play on after its seek")
+        await asyncio.sleep(2)
+        d = await drift_samples(20)
+        if d:
+            print("  drift after a seek while playing: median %.0f ms, max %.0f ms" % (statistics.median(d) * 1000, max(d) * 1000))
+            if statistics.median(d) > 0.1: fails.append("median drift after a seek while playing %.0f ms" % (statistics.median(d) * 1000))
+        else: fails.append("no samples after a seek while playing")
         # leader ends the party → B is told
         await A.evaluate("NimbusParty.open()")
         await A.click(".pd-end")

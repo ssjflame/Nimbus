@@ -557,7 +557,9 @@ final class PlayerModel: ObservableObject {
         guard force || now.timeIntervalSince(lastPartyPush) >= 0.25 else { return }
         lastPartyPush = now
         bridge.sendPartyState(["pos": position, "dur": duration, "paused": paused, "rate": partyRate,
-                               "buffering": pausedForCache, "ahead": pausedForCache ? 0 : 5])
+                               // what mpv really has buffered: a made-up figure told the party we were ready before
+                               // there was any picture, so the others started without us
+                               "buffering": pausedForCache, "ahead": (pausedForCache || duration <= 0) ? 0 : cacheSeconds])
     }
 
     // MARK: controls

@@ -31,7 +31,9 @@
     get ended() { return false; },
     get seeking() { return Date.now() - this.seekT < 700; },
     get readyState() { return this.st.buffering ? 2 : 4; },
-    get buffered() { const s = this.st, a = s.buffering ? 0 : Math.max(2, s.ahead || 0); return { length: 1, start: () => s.pos - 1, end: () => s.pos + a }; },
+    // what the app says it really has buffered (not a made-up 2 s: that told the party a player was ready before it
+    // had any picture, so the others started without it)
+    get buffered() { const s = this.st, a = s.buffering ? 0 : (s.ahead || 0); return { length: 1, start: () => s.pos - 1, end: () => s.pos + a }; },
     play() { if (this.st.paused) { this.st.paused = false; this.at = performance.now(); this.cmdT = Date.now(); nativeCmd("play"); this.fire("play"); } return Promise.resolve(); },
     pause() { if (!this.st.paused) { this.st.pos = this.now(); this.st.paused = true; this.cmdT = Date.now(); nativeCmd("pause"); this.fire("pause"); } },
     fire(type) { try { onMedia({ type, target: NATIVE }); } catch (e) {} },
@@ -216,7 +218,7 @@
   // The leader is the reference people follow, so it gets a wider dead band and only seeks when really lost.
   function drift() {
     const v = V(), p = S.view?.play; if (!v || !p || !p.titleId || S.view.blocked || S.optOut) return;
-    if (p.state === "loading") { vPause(v); return checkReady(); }   // only a new title waits for everyone
+    if (p.state === "loading") { vPause(v); return checkReady(); }   // a new title or a seek: everyone waits
     if (p.state === "playing" && v.paused && (sNow() < p.ref - 50 || Date.now() - (S.seekedAt || 0) < 3000)) return;   // a start is scheduled
     if (p.state !== "playing" || v.paused) { if (S.nudge) { S.nudge = 0; v.playbackRate = p.rate; } return; }
     if (v.seeking || v.readyState < 3) return;
@@ -313,11 +315,12 @@
     // our own speed nudges (up to 10 %) also fire ratechange: never take those for the user
     if (e.type === "ratechange" && Math.abs(v.playbackRate / p.rate - 1) <= 0.11) return;
     if (!canCtl()) { schedule(); if (e.type !== "ratechange") say("Only the party leader controls playback."); return; }
-    // already playing here: the server starts everyone 0.5 s from now, so say where we'll be by then
-    const ahead = v.paused ? 0 : 0.5 * (v.playbackRate || 1);
-    if (e.type === "play" && (p.state === "paused" || (p.state === "loading" && p.resume === "paused"))) act({ action: "play", pos: v.currentTime + 0.5 * (v.playbackRate || 1) });
+    // already playing here: the server starts everyone LEAD s from now, so say where we'll be by then
+    const lead = S.view.lead ?? 0.5;
+    if (e.type === "play" && (p.state === "paused" || (p.state === "loading" && p.resume === "paused"))) act({ action: "play", pos: v.currentTime + lead * (v.playbackRate || 1) });
     else if (e.type === "pause" && !v.ended && (p.state === "playing" || (p.state === "loading" && p.resume === "playing"))) act({ action: "pause", pos: v.currentTime });
-    else if (e.type === "seeking" && Math.abs(v.currentTime - target(p, sNow())) > 1) act({ action: "seek", pos: v.currentTime + ahead });
+    // a seek is a sync point: everyone (us too) holds right here until all have buffered, then starts together
+    else if (e.type === "seeking" && Math.abs(v.currentTime - target(p, sNow())) > 1) act({ action: "seek", pos: v.currentTime });
     else if (e.type === "ratechange") act({ action: "rate", rate: v.playbackRate });
   }
 
@@ -349,8 +352,8 @@
     const j = S.view;
     if (!S.token || !j) {
       c.innerHTML = `<h2>Watch party</h2><p class="pd-sub">Watch together, in sync, with up to 6 people.</p>
-        <button class="btn btn-white pd-host">Host watch party</button>
-        <div class="pd-or">or join with a code</div>
+        <button class="btn btn-white pd-host">Start a party</button>
+        <div class="pd-or">or join a friend's party with their code</div>
         <input class="pd-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000" aria-label="6-digit party code">
         <p class="pd-err"></p>`;
       const err = (m) => ($(".pd-err", c).textContent = m);
@@ -368,7 +371,7 @@
     }
     const me = j.me;
     c.innerHTML = `<h2>${j.host ? "Party settings" : "Watch party"}</h2>
-      ${j.host ? `<div class="pd-codebig" title="Share this code">${esc(j.code.slice(0, 3))} ${esc(j.code.slice(3))}</div><p class="pd-sub">Friends enter this code from their profile menu → Host watch party.</p>` : ""}
+      ${j.host ? `<div class="pd-codebig" title="Share this code">${esc(j.code.slice(0, 3))} ${esc(j.code.slice(3))}</div><p class="pd-sub">Friends enter this code from their profile menu → Watch party.</p>` : ""}
       <ul class="pd-members">${j.members.map((m) => `<li>${avatar(m)}<span class="pd-name">${esc(m.name)}${m.id === me ? " (you)" : ""}${m.host ? " · leader" : ""}${m.blocked ? " · can't watch this" : ""}</span>
         ${j.host && m.id !== me ? `<button class="pd-mini" data-lead="${esc(m.id)}">Make leader</button><button class="pd-mini" data-kick="${esc(m.id)}">Remove</button>` : ""}</li>`).join("")}</ul>
       ${j.host ? `<label class="pd-row"><input type="checkbox" data-s="anyoneControl" ${j.settings.anyoneControl ? "checked" : ""}> Anyone can control playback</label>

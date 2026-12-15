@@ -25,7 +25,8 @@ class PartyMathTest {
         assertEquals(PartyMath.Fix.Rate(-0.05), PartyMath.correct(0.2, 5.0))            // well ahead: slower
         assertEquals(PartyMath.Fix.Rate(0.0), PartyMath.correct(0.03, 5.0))             // not nudging yet: leave it
         assertEquals(PartyMath.Fix.Rate(-0.025), PartyMath.correct(0.03, 5.0, -0.025))  // already nudging: finish the job
-        assertEquals(PartyMath.Fix.Seek(5.0), PartyMath.correct(0.4, 5.0))
+        assertEquals(PartyMath.Fix.Rate(-0.1), PartyMath.correct(0.4, 5.0))             // under a second: catch up by speed
+        assertEquals(PartyMath.Fix.Seek(5.0), PartyMath.correct(1.2, 5.0))
     }
 
     @Test fun clockUsesTheFastestSample() {

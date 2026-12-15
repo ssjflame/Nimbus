@@ -26,6 +26,7 @@ import app.nimbus.android.sync.SyncEngine
 import app.nimbus.android.sync.SyncPersistence
 import app.nimbus.android.sync.SyncTransport
 import coil.ImageLoader
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import coil.ImageLoaderFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -189,6 +190,8 @@ class NimbusApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         session = SessionStore(this, scope, ephemeral = isTour)
+        app.nimbus.android.data.Party.currentApi = { api }
+        app.nimbus.android.data.Party.onTrouble = { networkChanged() }
         if (!isTour) {
             watchNetwork()
             syncSharedKeys()
@@ -428,8 +431,20 @@ class NimbusApp : Application(), ImageLoaderFactory {
         syncRetryJob = scope.launch { kotlinx.coroutines.delay(wait); syncRetryJob = null; syncNow() }
     }
 
+    /** For pictures from anywhere but the server (TMDB covers, avatars): the ordinary certificate checks. */
+    private val publicImageClient by lazy { OkHttpClient() }
+
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
-        .okHttpClient { httpClient }      // adds the token for the server's own images, pins its certificate
+        // The server's own images go through its client (adds the token, pins its certificate). Everything else
+        // (image.tmdb.org covers and backdrops) must NOT: that client trusts only the paired server's certificate,
+        // so every TMDB picture failed on phones while names and descriptions (from the server) loaded fine.
+        .callFactory {
+            okhttp3.Call.Factory { req ->
+                val a = api
+                val serverHost = a?.baseUrl?.toHttpUrlOrNull()?.host
+                if (a != null && req.url.host == serverHost) a.client.newCall(req) else publicImageClient.newCall(req)
+            }
+        }
         .components { add(coil.decode.SvgDecoder.Factory()) }      // the built-in avatar library is SVG
         .crossfade(true)
         .build()
