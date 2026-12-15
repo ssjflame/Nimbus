@@ -1,6 +1,8 @@
 # Contributing to Nimbus
 
-Thanks for helping. Nimbus is GPL-3.0: by contributing you agree your work is released under the same licence.
+Thanks for helping. Nimbus is source-available under the PolyForm Noncommercial License 1.0.0 (see [`LICENSE`](LICENSE)).
+By contributing you agree that Albert-Stefan Barbu may use, relicense and sell your contribution as part of Nimbus,
+including under commercial terms.
 
 ## Layout
 
