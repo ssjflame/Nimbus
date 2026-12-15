@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import QuartzCore
+import ImageIO
 import Combine
 
 struct MediaTrack: Identifiable, Hashable {
@@ -369,6 +370,7 @@ final class PlayerModel: ObservableObject {
         if !quiet {
             fetchMarkers()
             fetchMediaInfo()
+            fetchPreviews()
         }
     }
 
@@ -1105,6 +1107,75 @@ final class PlayerModel: ObservableObject {
     /// Markers come from `GET /api/markers?id=<video id>` — the same id the web player uses (the library-relative
     /// path). Polls every 5 s while the server is still detecting them (`pending`), retries on network errors,
     /// and gives up after ~20 minutes.
+    // MARK: progress-bar previews
+
+    /// The server's preview pictures for this video (/api/previews): one every `interval` s, tiled into sheets.
+    struct Previews: Equatable {
+        let interval: Double, cols: Int, rows: Int, w: Int, h: Int, count: Int
+        let sheets: [URL]
+    }
+    @Published private(set) var previews: Previews?
+    /// sheets loaded so far (index → picture); published so the bar redraws when one arrives
+    @Published private(set) var previewSheets: [Int: CGImage] = [:]
+    private var previewTask: Task<Void, Never>?
+    private var sheetLoads = Set<Int>()
+
+    private func fetchPreviews() {
+        previewTask?.cancel()
+        previews = nil; previewSheets = [:]; sheetLoads = []
+        guard let baseURL else { return }
+        let id = item.id
+        let next = nextItem?.id
+        previewTask = Task { [weak self] in
+            for _ in 0..<40 {
+                var q = "api/previews?v=\(HTTP.queryEscape(id))"
+                if let next { q += "&next=\(HTTP.queryEscape(next))" }
+                guard let url = URL(string: q, relativeTo: baseURL) else { return }
+                let json = await HTTP.getJSON(url)
+                guard let self, !Task.isCancelled, self.item.id == id else { return }
+                guard let json else { return }
+                if (json["ready"] as? Bool) == true,
+                   let iv = (json["interval"] as? NSNumber)?.doubleValue, iv > 0,
+                   let cols = (json["cols"] as? NSNumber)?.intValue, let rows = (json["rows"] as? NSNumber)?.intValue,
+                   let w = (json["w"] as? NSNumber)?.intValue, let h = (json["h"] as? NSNumber)?.intValue,
+                   let count = (json["count"] as? NSNumber)?.intValue, count > 0,
+                   let sheets = json["sheets"] as? [String], !sheets.isEmpty {
+                    self.previews = Previews(interval: iv, cols: cols, rows: rows, w: w, h: h, count: count,
+                                             sheets: sheets.compactMap { URL(string: $0, relativeTo: baseURL) })
+                    self.loadSheet(0)
+                    return
+                }
+                if (json["pending"] as? Bool) != true { return }
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+            }
+        }
+    }
+
+    private func loadSheet(_ n: Int) {
+        guard let p = previews, n >= 0, n < p.sheets.count, !sheetLoads.contains(n) else { return }
+        sheetLoads.insert(n)
+        let id = item.id
+        Task { [weak self] in
+            guard let data = await HTTP.getData(p.sheets[n]),
+                  let src = CGImageSourceCreateWithData(data as CFData, nil),
+                  let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { self?.sheetLoads.remove(n); return }
+            guard let self, self.item.id == id else { return }
+            self.previewSheets[n] = img
+            // the neighbours too, so dragging across a sheet boundary doesn't flash empty
+            self.loadSheet(n + 1); self.loadSheet(n - 1)
+        }
+    }
+
+    /// The preview picture for second `t`, or nil while it (or its sheet) isn't here yet.
+    func previewImage(at t: Double) -> CGImage? {
+        guard let p = previews else { return nil }
+        let i = min(max(Int(t / p.interval), 0), p.count - 1)
+        let per = p.cols * p.rows
+        let sheet = i / per, k = i % per
+        guard let img = previewSheets[sheet] else { loadSheet(sheet); return nil }
+        return img.cropping(to: CGRect(x: (k % p.cols) * p.w, y: (k / p.cols) * p.h, width: p.w, height: p.h))
+    }
+
     private func fetchMarkers() {
         markerTask?.cancel()
         guard let baseURL else { markersFetchLog = "no server"; return }

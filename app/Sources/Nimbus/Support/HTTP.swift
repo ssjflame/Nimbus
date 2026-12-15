@@ -45,6 +45,20 @@ enum HTTP {
         }
     }
 
+    /// GET returning the raw bytes (progress-bar preview sheets); nil on any error or non-200.
+    static func getData(_ url: URL) async -> Data? {
+        do {
+            var request = URLRequest(url: url.absoluteURL)
+            request.timeoutInterval = 20
+            RemoteAuth.authorize(&request)
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            return data
+        } catch {
+            return nil
+        }
+    }
+
     /// GET returning any JSON value (object or array); nil on any error or non-200.
     static func getJSONAny(_ url: URL) async -> Any? {
         do {

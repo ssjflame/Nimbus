@@ -258,6 +258,7 @@ private struct BottomArea: View {
             HStack(spacing: 14) {
                 Scrubber(position: model.position, duration: model.duration, cached: model.cachedUntil,
                          shown: model.controlsVisible,
+                         preview: model.previews == nil ? nil : { t in model.previewImage(at: t) },
                          onScrub: { t in model.scrub(to: t) }) { t in
                     model.seek(to: t)
                 }
@@ -352,6 +353,8 @@ private struct Scrubber: View {
     /// false while the controls are faded out: a hover that never got its "ended" (the bar stopped taking the
     /// mouse when it faded) must not leave the time bubble / big knob stuck on screen.
     var shown: Bool = true
+    /// the progress-bar preview picture for a second (nil: none / not loaded yet)
+    var preview: ((Double) -> CGImage?)? = nil
     var onScrub: ((Double) -> Void)? = nil
     let onSeek: (Double) -> Void
     @ObservedObject private var theme = ThemeStore.shared
@@ -373,6 +376,19 @@ private struct Scrubber: View {
                     .fill(Theme.accent)
                     .frame(width: active ? 16 : 12, height: active ? 16 : 12)
                     .offset(x: w * min(max(played, 0), 1) - (active ? 8 : 6))
+                if let f = dragFraction ?? hoverFraction, duration > 0, let img = preview?(f * duration) {
+                    // a soft rounded picture of that moment, above the time bubble
+                    Image(decorative: img, scale: 1)
+                        .resizable()
+                        .aspectRatio(16 / 9, contentMode: .fill)
+                        .frame(width: 208, height: 117)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 2))
+                        .shadow(color: .black.opacity(0.45), radius: 14, y: 8)
+                        .offset(x: min(max(w * f - 104, 0), w - 208), y: -102)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
                 if let f = dragFraction ?? hoverFraction, duration > 0 {
                     Text(formatTime(f * duration))
                         .font(.nimbus(12, weight: .semibold).monospacedDigit())

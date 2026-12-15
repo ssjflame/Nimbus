@@ -3639,7 +3639,7 @@ function openPlayer(t, ep, from) {
     <div class="pl-menu"></div>
     <div class="pl-bottom">
       <div style="display:flex;align-items:center">
-        <div class="pl-scrub"><div class="pl-scrub-track"><div class="pl-buffer"></div><div class="pl-played"></div><div class="pl-knob"></div></div><div class="pl-tip"></div></div>
+        <div class="pl-scrub"><div class="pl-scrub-track"><div class="pl-buffer"></div><div class="pl-played"></div><div class="pl-knob"></div></div><div class="pl-thumb"></div><div class="pl-tip"></div></div>
         <div class="pl-time">0:00</div>
       </div>
       <div class="pl-controls">
@@ -3709,6 +3709,7 @@ function openPlayer(t, ep, from) {
   el.onmousemove = wake;
   el.ontouchstart = wake;
   bindScrub();
+  loadScrubPreviews(path);
   P.saveTimer = setInterval(() => { if (P.video && !P.video.paused) saveProgress(); }, 1000);
   on("seeked", saveProgress);
   wake();
@@ -4035,16 +4036,48 @@ function drawBuffer() {
   for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 1) end = v.buffered.end(i);
   $("#player .pl-buffer").style.width = (end / v.duration) * 100 + "%";
 }
+/* Progress-bar previews: a small rounded picture of the moment under the pointer (server: /api/previews, one
+   picture every 10 s tiled into sheets). Asked for when the player opens; while they're still being made the bar
+   just shows the time, and we look again a little later. */
+function loadScrubPreviews(path) {
+  P.previews = null; clearTimeout(P.prevPoll);
+  const nxt = nextEp();
+  let tries = 0;
+  const ask = () => fetch(`/api/previews?v=${encodeURIComponent(path)}${nxt && nxt.videoPath ? "&next=" + encodeURIComponent(nxt.videoPath) : ""}`)
+    .then((r) => (r.ok ? r.json() : null)).then((j) => {
+      if (P.path !== path || !j) return;
+      if (j.ready) { P.previews = j; j.sheets.forEach((u) => { const im = new Image(); im.src = u; }); }
+      else if (j.pending && ++tries < 40) P.prevPoll = setTimeout(ask, 8000);
+    }).catch(() => {});
+  ask();
+}
+function showScrubPreview(p, on) {
+  const s = $("#player .pl-scrub"); if (!s) return;
+  const th = s.querySelector(".pl-thumb"), pv = P.previews, d = P.video && P.video.duration;
+  if (!on || !pv || !d) { th.classList.remove("on"); return; }
+  const i = Math.min(pv.count - 1, Math.max(0, Math.floor((p * d) / pv.interval)));
+  const per = pv.cols * pv.rows, k = i % per, W = th.offsetWidth || 192, H = th.offsetHeight || 108;
+  th.style.backgroundImage = `url("${pv.sheets[Math.floor(i / per)]}")`;
+  th.style.backgroundSize = `${pv.cols * W}px ${pv.rows * H}px`;
+  th.style.backgroundPosition = `${-(k % pv.cols) * W}px ${-Math.floor(k / pv.cols) * H}px`;
+  // keep it on screen at the ends of the bar
+  const tw = s.getBoundingClientRect().width, x = Math.max(W / 2, Math.min(tw - W / 2, p * tw));
+  th.style.left = x + "px";
+  th.classList.add("on");
+}
 function bindScrub() {
   const s = $("#player .pl-scrub"), tip = s.querySelector(".pl-tip"), track = s.querySelector(".pl-scrub-track");
   const at = (e) => { const r = track.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
-  s.onmousemove = (e) => { const p = at(e); tip.style.left = p * 100 + "%"; tip.textContent = fmtTime(p * (P.video.duration || 0)); };
+  const hover = (p) => { tip.style.left = p * 100 + "%"; tip.textContent = fmtTime(p * (P.video.duration || 0)); showScrubPreview(p, true); };
+  s.onmousemove = (e) => hover(at(e));
+  s.onmouseleave = () => { if (!s.onpointermove) showScrubPreview(0, false); };
   s.onpointerdown = (e) => {
     s.setPointerCapture(e.pointerId);
-    const move = (ev) => { const p = at(ev); P.video.currentTime = p * (P.video.duration || 0); onTime(); };
+    s.classList.add("dragging");
+    const move = (ev) => { const p = at(ev); hover(p); P.video.currentTime = p * (P.video.duration || 0); onTime(); };
     move(e);
     s.onpointermove = move;
-    s.onpointerup = () => { s.onpointermove = null; };
+    s.onpointerup = s.onpointercancel = () => { s.onpointermove = null; s.classList.remove("dragging"); showScrubPreview(0, false); };
   };
 }
 function onEnded() {
@@ -4539,7 +4572,7 @@ function applySubPref() {
   const tr = [...P.video.textTracks].find((t) => want && t.label === want) || null;
   setSubTrack(tr);
 }
-function clearTimers() { clearInterval(P.saveTimer); clearTimeout(P.idleTimer); clearTimeout(P.nextTimer); clearTimeout(P.markPoll); clearInterval(P.markTick); }
+function clearTimers() { clearInterval(P.saveTimer); clearTimeout(P.idleTimer); clearTimeout(P.nextTimer); clearTimeout(P.markPoll); clearInterval(P.markTick); clearTimeout(P.prevPoll); }
 function closePlayer() {
   if (P.pushed) { P.pushed = false; history.back(); return; }
   history.replaceState(null, "", "#/");

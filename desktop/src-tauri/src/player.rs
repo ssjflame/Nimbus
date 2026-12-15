@@ -485,6 +485,28 @@ fn get_json(req: &Request, path: &str) -> Option<Value> {
     r.call().ok()?.into_string().ok().and_then(|t| serde_json::from_str(&t).ok())
 }
 
+/// Preview pictures saved for the player are a cache: folders not touched for 3 days go.
+fn prune_previews(data: &Path) {
+    let Ok(rd) = std::fs::read_dir(data.join("previews")) else { return };
+    for e in rd.flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map(|d| d > Duration::from_secs(3 * 86400)).unwrap_or(false);
+        if old {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+fn get_bytes(req: &Request, path: &str) -> Option<Vec<u8>> {
+    let url = with_profile(format!("{}{}", req.origin, path), &req.profile);
+    let mut r = agent().get(&url).set("User-Agent", "Nimbus-desktop");
+    if let Some(t) = &req.token {
+        r = r.set("Authorization", &format!("Bearer {}", t));
+    }
+    let mut buf = vec![];
+    std::io::Read::read_to_end(&mut std::io::Read::take(r.call().ok()?.into_reader(), 4 << 20), &mut buf).ok()?;
+    Some(buf)
+}
+
 fn enc_query(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -587,6 +609,13 @@ struct Player<'a> {
     markers_next: Instant,
     markers_late_done: bool,
     next_step: Option<String>, // a ladder step nimbus.lua wants on screen after this load
+    // progress-bar previews (server /api/previews; drawn by mpv/scripts/thumbfast.lua where uosc asks)
+    prev_tx: Sender<(usize, Value)>,
+    prev_rx: Receiver<(usize, Value)>,
+    prev_pending: bool,
+    prev_next: Instant,
+    prev_tries: u32,
+    prev_dir: Option<PathBuf>,
 }
 
 impl<'a> Player<'a> {
@@ -633,7 +662,52 @@ impl<'a> Player<'a> {
             self.markers_pending = true;
             self.markers_next = Instant::now();
             self.markers_late_done = false;
+            self.prev_pending = true;
+            self.prev_next = Instant::now() + Duration::from_secs(1);
+            self.prev_tries = 0;
+            self.prev_dir = None;
+            let _ = self.cmd.command(json!(["script-message-to", "thumbfast", "nimbus-previews", "null"]));
         }
+    }
+
+    /// Ask the server for this video's progress-bar previews (and the next episode's, so they're ready in time).
+    fn fetch_previews(&mut self) {
+        self.prev_pending = false;
+        let item = self.item();
+        if item.path.is_empty() || self.req.origin.is_empty() || self.prev_tries >= 40 {
+            return;
+        }
+        self.prev_tries += 1;
+        let req = self.req.clone();
+        let tx = self.prev_tx.clone();
+        let index = self.index;
+        let next = self.req.items.get(self.index + 1).map(|i| i.path.clone()).unwrap_or_default();
+        std::thread::spawn(move || {
+            let mut q = format!("/api/previews?v={}", enc_query(&item.path));
+            if !next.is_empty() {
+                q.push_str(&format!("&next={}", enc_query(&next)));
+            }
+            let _ = tx.send((index, get_json(&req, &q).unwrap_or(json!({"ready": false}))));
+        });
+    }
+
+    /// One preview picture (raw BGRA, corners rounded by the server) saved where thumbfast.lua will draw it from.
+    fn fetch_tile(&self, i: u64) {
+        let (Some(dir), item) = (self.prev_dir.clone(), self.item()) else { return };
+        let req = self.req.clone();
+        let tx = self.prev_tx.clone();
+        let index = self.index;
+        std::thread::spawn(move || {
+            let file = dir.join(format!("{}.bgra", i));
+            if !file.exists() {
+                let Some(bytes) = get_bytes(&req, &format!("/api/previews/tile?v={}&i={}", enc_query(&item.path), i)) else { return };
+                let tmp = dir.join(format!("{}.part", i));
+                if std::fs::write(&tmp, &bytes).is_err() || std::fs::rename(&tmp, &file).is_err() {
+                    return;
+                }
+            }
+            let _ = tx.send((index, json!({"tile": i})));
+        });
     }
 
     fn after_file_loaded(&mut self) {
@@ -742,6 +816,11 @@ pub fn run(mpv: &Path, conf: &Conf, data: &Path, req: Request, stop: Arc<AtomicB
     });
     cmd_ipc.script("init", &init);
     let (mtx, mrx) = channel();
+    let (ptx, prx) = channel();
+    {
+        let d = data.to_path_buf();
+        std::thread::spawn(move || prune_previews(&d));
+    }
     let mut p = Player {
         index: req.current,
         quality: req.quality.clone(),
@@ -758,6 +837,12 @@ pub fn run(mpv: &Path, conf: &Conf, data: &Path, req: Request, stop: Arc<AtomicB
         markers_next: Instant::now(),
         markers_late_done: false,
         next_step: None,
+        prev_tx: ptx,
+        prev_rx: prx,
+        prev_pending: true,
+        prev_next: Instant::now() + Duration::from_secs(1),
+        prev_tries: 0,
+        prev_dir: None,
     };
     let q = p.quality.clone();
     let start = p.req.start;
@@ -813,6 +898,11 @@ pub fn run(mpv: &Path, conf: &Conf, data: &Path, req: Request, stop: Arc<AtomicB
                     let i = p.index;
                     crate::server::log(p.data, &format!("player: Auto moved to the server's ladder at {:.0} s (stalls)", at));
                     p.load(i, at, "auto", true);
+                }
+                "preview-tile" => {
+                    if let Some(i) = v.get("i").and_then(|i| i.as_u64()) {
+                        p.fetch_tile(i);
+                    }
                 }
                 "finished" => {
                     if p.dur > 0.0 {
@@ -921,6 +1011,29 @@ pub fn run(mpv: &Path, conf: &Conf, data: &Path, req: Request, stop: Arc<AtomicB
             } else if !p.markers_late_done && p.dur > 0.0 && p.pos > p.dur * 0.8 {
                 p.markers_late_done = true;
                 p.fetch_markers();
+            }
+        }
+        if p.prev_pending && Instant::now() >= p.prev_next {
+            p.fetch_previews();
+        }
+        while let Ok((i, v)) = p.prev_rx.try_recv() {
+            if i != p.index {
+                continue;
+            }
+            if let Some(t) = v.get("tile").and_then(|t| t.as_u64()) {
+                let _ = p.cmd.command(json!(["script-message-to", "thumbfast", "nimbus-tile", t.to_string()]));
+            } else if v.get("ready").and_then(|r| r.as_bool()) == Some(true) {
+                // a folder per video for its pictures (they're small: 320×180)
+                let key: String = p.item().path.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)).to_string();
+                let dir = p.data.join("previews").join(key);
+                if std::fs::create_dir_all(&dir).is_ok() {
+                    p.prev_dir = Some(dir.clone());
+                    let info = json!({"interval": v["interval"], "count": v["count"], "w": v["w"], "h": v["h"], "dir": dir.to_string_lossy()});
+                    let _ = p.cmd.command(json!(["script-message-to", "thumbfast", "nimbus-previews", info.to_string()]));
+                }
+            } else if v.get("pending").and_then(|x| x.as_bool()) == Some(true) {
+                p.prev_pending = true;
+                p.prev_next = Instant::now() + Duration::from_secs(8);
             }
         }
         while let Ok((i, v)) = p.markers_rx.try_recv() {

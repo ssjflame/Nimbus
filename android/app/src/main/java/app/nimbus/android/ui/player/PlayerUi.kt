@@ -90,6 +90,7 @@ class PlayerUiState {
     var position by mutableStateOf(0.0)
     var duration by mutableStateOf(0.0)
     var buffered by mutableStateOf(0.0)       // seconds loaded ahead (the lighter part of the seek bar)
+    var previews by mutableStateOf<Previews?>(null)   // progress-bar preview pictures, once the server has made them
     var videoTop by mutableStateOf(0)         // px: phone held upright, the picture sits in the top third between these
     var videoBottom by mutableStateOf(0)
     var playing by mutableStateOf(false)
@@ -254,10 +255,12 @@ private fun SubResultRow(title: String, detail: String, onClick: () -> Unit) {
 /**
  * The seek bar, drawn like the web player's: a rounded track (white 25%), the buffered part lighter (white 35%),
  * the played part in the accent gradient, and a small white thumb with an accent ring that grows while you drag.
- * While dragging, a bubble above the thumb shows the time you would jump to. The track is 6dp thick and the touch area finger-sized (44dp).
+ * While dragging, a bubble above the thumb shows the time you would jump to, with a rounded preview picture of that
+ * moment above it once the server has made them. The track is 6dp thick and the touch area finger-sized (44dp).
  */
 @Composable
-private fun SeekBar(fraction: Float, buffered: Float, modifier: Modifier = Modifier, label: (Float) -> String, onScrub: (Float) -> Unit, onDone: () -> Unit) {
+private fun SeekBar(fraction: Float, buffered: Float, modifier: Modifier = Modifier, label: (Float) -> String, onScrub: (Float) -> Unit, onDone: () -> Unit,
+                    previews: Previews? = null, duration: Double = 0.0) {
     var w by remember { mutableStateOf(1f) }
     var dragging by remember { mutableStateOf(false) }
     val scrubNow by androidx.compose.runtime.rememberUpdatedState(onScrub)
@@ -295,6 +298,13 @@ private fun SeekBar(fraction: Float, buffered: Float, modifier: Modifier = Modif
             }.background(Nimbus.Bg.copy(alpha = 0.9f), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
             color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
         )
+        if (dragging && previews != null && duration > 0) {
+            val lift = with(LocalDensity.current) { 34.dp.roundToPx() }
+            ScrubPreview(previews, f * duration, Modifier.layout { m, c ->
+                val p = m.measure(Constraints())
+                layout(0, 0) { p.place((f * w - p.width / 2f).toInt().coerceIn(0, (w - p.width).toInt().coerceAtLeast(0)), -p.height - gapPx - lift) }
+            })
+        }
     }
 }
 
@@ -452,6 +462,7 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                                 .focusRequester(seekFocus)
                                 .tvSeek(ui.seekStep) { act.seekBy(it); poke++ }.testTag("seek"), label = { v -> clock(v * ui.duration) },
                             onScrub = { v -> scrub = v * ui.duration; poke++ }, onDone = { scrub?.let { act.seekTo(it) }; scrub = null },
+                            previews = ui.previews, duration = ui.duration,
                         )
                         if (!wideBar) Text(clock((ui.duration - pos).coerceAtLeast(0.0)), color = Color.White, fontSize = z.time.sp, textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.widthIn(min = 44.dp))
                     }

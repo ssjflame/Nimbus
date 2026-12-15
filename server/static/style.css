@@ -366,6 +366,16 @@ body.no-scroll { position: fixed; left: 0; right: 0; width: 100%; overflow: hidd
   font-size: 13px; pointer-events: none; opacity: 0; transition: opacity .15s; white-space: nowrap;
 }
 .pl-scrub:hover .pl-tip { opacity: 1; }
+.pl-scrub.dragging .pl-tip { opacity: 1; }
+/* progress-bar preview: a soft rounded picture of the moment under the pointer */
+.pl-thumb {
+  position: absolute; bottom: 58px; left: 0; width: 192px; height: 108px; transform: translate(-50%, 6px) scale(.96);
+  border-radius: 18px; background-color: #000; background-repeat: no-repeat; pointer-events: none;
+  box-shadow: 0 10px 30px rgba(0,0,0,.45), 0 0 0 2px rgba(255,255,255,.14); opacity: 0;
+  transition: opacity .14s, transform .18s cubic-bezier(.2,.8,.2,1);
+}
+.pl-thumb.on { opacity: 1; transform: translate(-50%, 0) scale(1); }
+@media (max-width: 700px) { .pl-thumb { width: 160px; height: 90px; border-radius: 16px; } }
 .pl-time { font-size: 15px; margin-left: 14px; min-width: 60px; text-align: right; font-variant-numeric: tabular-nums; }
 .pl-controls { display: flex; align-items: center; gap: 22px; margin-top: 10px; }
 .pl-btn { width: 40px; height: 40px; padding: 4px; position: relative; transition: transform .15s; }

@@ -435,6 +435,26 @@ class PlayerActivity : ComponentActivity() {
             } catch (e: Exception) { if (videoPath == path) markersPending = true }
         }
     }
+    /** Progress-bar previews: asked for when a video starts (with the next episode, so its are ready in time);
+     *  while the server is still making them, asked again every 8 s for a few minutes. */
+    private fun loadPreviews(path: String) {
+        val app = application as NimbusApp
+        val api = app.api ?: return
+        ui.previews = null
+        val next = queue.firstOrNull()
+        lifecycleScope.launch {
+            repeat(40) {
+                if (videoPath != path) return@launch
+                try {
+                    val o = api.get("/api/previews?v=" + enc(path) + (if (next != null) "&next=" + enc(next) else ""))
+                    if (videoPath != path) return@launch
+                    Previews.from(o) { api.abs(it) }?.let { ui.previews = it; return@launch }
+                    if (!o["pending"].bool()) return@launch
+                } catch (e: ApiException) { if (e.code == 404 || e.code == 403) return@launch }
+                delay(8000)
+            }
+        }
+    }
     private var skippedIntro = false
 
     private fun refreshTracks() = refreshTracksOnly()
@@ -918,6 +938,7 @@ class PlayerActivity : ComponentActivity() {
         loadJob?.cancel()
         ui.markerIntro = null; ui.markerCredits = null; ui.markerDraftStart = null; ui.markerNote = null
         if (!app.session.current.standalone) lifecycleScope.launch { ui.canEditMarkers = try { app.api?.libPerms()?.editLibrary ?: false } catch (_: Exception) { false } }
+        loadPreviews(path)
         loadMarkers(path)       // asked for straight away, alongside the stream itself, so Skip intro is ready at second 0
         ui.qualityId = "original"; ui.qualities = emptyList(); ui.sourceHeight = 0; ui.playingHeight = 0; ui.local = localOf(path) != null
         app.titles[titleId]?.let { t -> ui.versions = if (t.isShow) emptyList() else t.versions; ui.isShow = t.isShow
