@@ -989,6 +989,11 @@ impl Library {
     }
 
     /// A still picture for a video (made with ffmpeg once per file version, kept in data/thumbs).
+    /// (ffmpeg, ffprobe, data folder) for work on the video files (progress-bar previews); None without ffmpeg
+    pub fn ffmpeg_tools(&self) -> Option<(PathBuf, Option<PathBuf>, PathBuf)> {
+        Some((self.inner.ffmpeg_bin.clone()?, self.inner.ffprobe_bin.clone(), self.inner.data.clone()))
+    }
+
     pub fn make_thumb(&self, rel: &str, width: i64) -> Option<PathBuf> {
         let ffmpeg = self.inner.ffmpeg_bin.as_ref()?;
         let f = self.video(rel)?;

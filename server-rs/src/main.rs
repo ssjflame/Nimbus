@@ -4,6 +4,7 @@
 //!   NIMBUS_DATA_DIR (default ./data), NIMBUS_CONFIG (default ./config.json, or <data>/config.json when the data dir
 //!   is set), NIMBUS_LIBRARY or --library (default ./library), NIMBUS_STATIC (default ./static), PORT (default 8080).
 mod accounts;
+mod previews;
 mod activity;
 mod admin;
 mod avatars;

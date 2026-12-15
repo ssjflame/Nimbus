@@ -1097,7 +1097,8 @@ fn gate_for(path: &str) -> Option<GateKind> {
     Some(match path {
         "/api/catalog/details" => GateKind::Tmdb("type", "id"),
         "/api/catalog/season" => GateKind::Tmdb("=show", "id"),
-        "/api/play" | "/api/stream" | "/api/thumb" | "/api/subtrack" => GateKind::Lib("v"),
+        "/api/play" | "/api/stream" | "/api/thumb" | "/api/subtrack" | "/api/previews" | "/api/previews/sheet"
+        | "/api/previews/tile" => GateKind::Lib("v"),
         "/api/mediainfo" | "/api/markers" | "/api/encode/tracks" => GateKind::Lib("id"),
         "/api/bars" | "/api/subs/list" | "/api/subs/search" => GateKind::Lib("video"),
         "/api/subs/syncstatus" => GateKind::Lib("path"),

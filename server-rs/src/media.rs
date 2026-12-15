@@ -53,6 +53,11 @@ pub fn file_key(f: &Path, extra: &str) -> Option<String> {
     Some(hex(Sha1::digest(format!("{}|{}|{}|{}", real.to_string_lossy(), st.len(), mt, extra).as_bytes()).as_slice()))
 }
 
+/// [`run`] for the other modules (previews)
+pub fn run_cmd(cmd: Command, limit: Duration) -> Option<(bool, Vec<u8>)> {
+    run(cmd, limit)
+}
+
 /// Run a command, giving up (and killing it) after `limit`.
 fn run(mut cmd: Command, limit: Duration) -> Option<(bool, Vec<u8>)> {
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
