@@ -84,6 +84,25 @@ class DownloadStore(private val ctx: Context) {
     fun get(videoPath: String): Download? = items.value.firstOrNull { it.videoPath == videoPath }
     fun localFile(videoPath: String): File? = get(videoPath)?.takeIf { it.done }?.let { File(it.file) }?.takeIf { it.exists() }
 
+    /**
+     * The finished download of this film / episode, even when the server's file has moved since it was downloaded
+     * (Tidy, keep-best-copy, moving the library to Drive all change the path): then it is matched by title and, for
+     * episodes, season + episode ("S1 E2 · …" as saved). Playing the copy on the phone means no buffering, which in
+     * a watch party is what keeps skipping around smooth.
+     */
+    fun findLocal(videoPath: String, titleId: String?, season: Int?, episode: Int?): Download? {
+        fun ok(d: Download) = d.done && File(d.file).exists()
+        get(videoPath)?.takeIf(::ok)?.let { return it }
+        if (titleId.isNullOrBlank()) return null
+        val ep = Regex("""^S(\d+) E(\d+)\b""")
+        return items.value.firstOrNull { d ->
+            if (d.titleId != titleId || !ok(d)) return@firstOrNull false
+            val m = ep.find(d.subtitle)
+            if (season == null || episode == null) m == null
+            else m != null && m.groupValues[1].toInt() == season && m.groupValues[2].toInt() == episode
+        }
+    }
+
     @Synchronized fun update(videoPath: String, f: (Download) -> Download) = save(items.value.map { if (it.videoPath == videoPath) f(it) else it })
 
     /** Subtitles saved with a download: (file, label, language). Lets an offline film keep its subtitles. */

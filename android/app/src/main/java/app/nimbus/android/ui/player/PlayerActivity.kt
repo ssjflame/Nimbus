@@ -68,6 +68,13 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var videoView: View
     private var videoPath = ""
     private var titleId = ""
+
+    /** this phone's download of [p], even if the server's file has moved since (see DownloadStore.findLocal) */
+    private fun localDownload(p: String): app.nimbus.android.downloads.Download? {
+        val e = app().titles[titleId]?.episodes?.firstOrNull { it.videoPath == p }
+        return app().downloads.findLocal(p, titleId, e?.season, e?.episode)
+    }
+    private fun localOf(p: String): java.io.File? = localDownload(p)?.let { java.io.File(it.file) }
     private var ended = false
     private val ui = PlayerUiState()
     private var queue = arrayListOf<String>()
@@ -377,7 +384,7 @@ class PlayerActivity : ComponentActivity() {
         if (credits == null && !markersLate && dur > 0 && pos / dur > 0.8) { markersLate = true; loadMarkers(videoPath) }
         // nearly at the end with another episode queued: get its subtitles, quality steps and markers ready now
         if (dur > 0 && pos / dur > 0.85 && engine.isPlaying) queue.firstOrNull()?.let { next ->
-            if (next != warmedNext) { warmedNext = next; if (!app.session.current.standalone && app.downloads.localFile(next) == null) app.api?.warmPlay(next) }
+            if (next != warmedNext) { warmedNext = next; if (!app.session.current.standalone && localOf(next) == null) app.api?.warmPlay(next) }
         }
         val offer = SkipOffer.at(pos, dur, intro, recap, credits, queue.isNotEmpty())
         when (offer?.kind) {
@@ -866,7 +873,7 @@ class PlayerActivity : ComponentActivity() {
                 Toast.makeText(this, "Converting is slow: trying a lower quality", Toast.LENGTH_SHORT).show()
             } else if (waited > 35_000 && !convWarned) {
                 convWarned = true
-                if (!convertedForFormat && app().downloads.localFile(videoPath) == null) {
+                if (!convertedForFormat && localOf(videoPath) == null) {
                     Toast.makeText(this, "The server couldn't convert this in time: playing the original file", Toast.LENGTH_LONG).show()
                     changeQuality("original", announce = false)
                 } else Toast.makeText(this, "The server is still converting. Is it busy, or asleep?", Toast.LENGTH_LONG).show()
@@ -912,17 +919,18 @@ class PlayerActivity : ComponentActivity() {
         ui.markerIntro = null; ui.markerCredits = null; ui.markerDraftStart = null; ui.markerNote = null
         if (!app.session.current.standalone) lifecycleScope.launch { ui.canEditMarkers = try { app.api?.libPerms()?.editLibrary ?: false } catch (_: Exception) { false } }
         loadMarkers(path)       // asked for straight away, alongside the stream itself, so Skip intro is ready at second 0
-        ui.qualityId = "original"; ui.qualities = emptyList(); ui.sourceHeight = 0; ui.playingHeight = 0; ui.local = app.downloads.localFile(path) != null
+        ui.qualityId = "original"; ui.qualities = emptyList(); ui.sourceHeight = 0; ui.playingHeight = 0; ui.local = localOf(path) != null
         app.titles[titleId]?.let { t -> ui.versions = if (t.isShow) emptyList() else t.versions; ui.isShow = t.isShow
             ui.animated = t.genres.any { g -> g.equals("Animation", true) || g.equals("Anime", true) } }
         ui.currentPath = path; ui.episodes = app.titles[titleId]?.episodes?.filter { it.videoPath != null } ?: emptyList()
-        ui.art = { api.abs(it) }; ui.downloaded = { p -> p != null && app.downloads.localFile(p) != null }
+        ui.art = { api.abs(it) }; ui.downloaded = { p -> p != null && localOf(p) != null }
         app.titles[titleId]?.let { t -> ui.title = t.title; ui.subtitle = t.episodes.firstOrNull { it.videoPath == path }?.let { e -> "S${e.season} E${e.episode}  ${e.title}" } ?: "" }
         val saved = app.sync?.get("progress/$path").obj()
         val t = saved?.get("t").dbl() ?: 0.0
         val d = saved?.get("d").dbl() ?: 0.0
         val startMs = resumeMs ?: if (t > 30 && (d <= 0 || t < d * 0.95)) (t * 1000).toLong() else 0L
-        val local = app.downloads.localFile(path)
+        val localDl = localDownload(path)
+        val local = localDl?.let { java.io.File(it.file) }
         // Settings → Streaming quality: Auto (default: no buffering), Highest available, a fixed step, or the Original file
         val wanted = streamingDefault(app)
         sideSubs = emptyList(); subsChosen = false; ui.switching = false
@@ -932,7 +940,7 @@ class PlayerActivity : ComponentActivity() {
         val onPhone = if (app.session.current.standalone) app.local.uris[path] else null      // "Nimbus on this phone": play the file where it is
         if (onPhone != null) { ui.local = true; engine.load(onPhone.toString(), startMs) }
         else if (local != null) {
-            sideSubs = app.downloads.localSubs(path).map { (f, label, lang) -> SideSub(android.net.Uri.fromFile(f).toString(), label, lang) }
+            sideSubs = app.downloads.localSubs(localDl.videoPath).map { (f, label, lang) -> SideSub(android.net.Uri.fromFile(f).toString(), label, lang) }
             subFiles = sideSubs.map { SubFile(it.url, it.url, it.label, it.lang, null, 0.0) }
             ui.canFindSubs = false
             engine.load(android.net.Uri.fromFile(local).toString(), startMs, sideSubs)
@@ -974,7 +982,7 @@ class PlayerActivity : ComponentActivity() {
     /** Phones often can't decode TrueHD/DTS audio (or some video): ask the server to convert on the fly, from where we were. */
     private fun convertOnServer(): Boolean {
         val app = application as NimbusApp
-        if (hlsSession != null || app.downloads.localFile(videoPath) != null || app.session.current.standalone) return false      // already converted, or an offline file
+        if (hlsSession != null || localOf(videoPath) != null || app.session.current.standalone) return false      // already converted, or an offline file
         // the server's Auto ladder: steps this device can decode, switching by itself to avoid buffering
         convertedForFormat = true
         changeQuality("auto", announce = false, reload = autoDirect)      // Auto that was playing the file untouched: onto the ladder now
