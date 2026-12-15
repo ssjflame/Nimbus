@@ -271,7 +271,7 @@ jobs:
   # Signed with the repo's public debug key for now (see android/app/build.gradle.kts).
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75   # it waits for the macOS job to create the release (can take 40+ min)
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
