@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bundle uosc (https://github.com/tomasklaen/uosc, LGPL-2.1-or-later — compatible with Nimbus's GPL-3.0-or-later)
+# Bundle uosc (https://github.com/tomasklaen/uosc, LGPL-2.1-or-later; it stays under that licence)
 # into desktop/src-tauri/mpv: scripts/uosc + fonts. Our own script-opts/uosc.conf is kept.
 set -euo pipefail
 VER="${UOSC_VERSION:-5.2.0}"

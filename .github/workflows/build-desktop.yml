@@ -290,7 +290,7 @@ jobs:
         shell: bash
         run: echo "::warning::server-rs did not build on Windows — this build has no local library (client mode only)"
 
-      # mpv is GPL (Nimbus is GPL-3.0-or-later). Not pinned to a checksum yet: see desktop/README.md.
+      # mpv is GPL: shipped as a separate program next to Nimbus. Not pinned to a checksum yet: see desktop/README.md.
       - name: Bundle mpv (best effort)
         continue-on-error: true
         shell: pwsh
