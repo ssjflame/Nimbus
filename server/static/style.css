@@ -2702,3 +2702,12 @@ html.in-mac-app { --pad: max(16px, 2.2vw); }
 .sl-opt{text-align:left;padding:11px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:transparent;color:inherit;cursor:pointer}
 .sl-opt.on{border-color:var(--accent,#5b9dff);background:rgba(91,157,255,.12)}
 .sl-foot{display:flex;justify-content:flex-end;margin-top:14px}
+
+/* casting: the player becomes the TV's remote */
+.pl-casting { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(var(--bg-rgb), .82); z-index: 3; pointer-events: none; }
+.pl-casting-card { pointer-events: auto; display: flex; align-items: center; gap: 18px; padding: 22px 26px; border-radius: 22px;
+  background: rgba(255,255,255,.08); box-shadow: 0 20px 50px rgba(0,0,0,.4); }
+.pl-casting-card svg { width: 44px; height: 44px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .9; }
+.pl-casting-card b { display: block; font-size: 18px; }
+.pl-casting-card span { opacity: .7; font-size: 14px; }
+.player.casting .pl-bottom { z-index: 4; }

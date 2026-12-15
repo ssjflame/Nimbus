@@ -3653,11 +3653,13 @@ function openPlayer(t, ep, from) {
         <button class="pl-btn" data-a="subs" title="Subtitles">${I.subs}</button>
         ${ep ? `<button class="pl-btn" data-a="eps" title="Episodes (E)">${I.eps}</button>` : ""}
         ${nxt ? `<button class="pl-btn" data-a="next" title="Next episode">${I.next}</button>` : ""}
+        ${window.NimbusCast ? NimbusCast.buttonsHtml() : ""}
         <button class="pl-btn" data-a="fs" title="Full screen (f)">${document.fullscreenElement ? I.fsExit : I.fs}</button>
       </div>
     </div>`;
   P.mse?.destroy(); P.mse = null; P.plan = null;
   const v = (P.video = el.querySelector("video"));
+  window.NimbusCast?.attach(el, v, { path, title: t.title, subtitle: ep ? `S${ep.season} E${ep.episode} · ${ep.title || ""}` : "", poster: (ep && ep.still) || t.backdrop || t.poster || "" });
   SUBS.track = null; SUBS.el = null; SUBS.offset = 0; SUBS.preview = false;
   applySubStyle();
   v.volume = store.get("volume", 1);
@@ -3698,6 +3700,7 @@ function openPlayer(t, ep, from) {
     if (a === "fwd") seekBy(10);
     if (a === "mute") v.muted = !v.muted;
     if (a === "fs") toggleFs();
+    if (a === "cast") window.NimbusCast?.click();
     if (a === "next") goNext();
     if (a === "eps" && window.NimbusPlayerEps) return NimbusPlayerEps.toggle();   // compact side panel (playereps.js)
     if (a === "eps" || a === "subs" || a === "speed" || a === "marks") openMenu(a);
@@ -3993,11 +3996,13 @@ function saveProgress() { const v = P.video; if (v && v.duration && v.currentTim
 function setPlayIcon() { const b = $('#player [data-a="toggle"]'); if (b) b.innerHTML = P.video.paused ? I.play : I.pause; }
 function togglePlay(flash) {
   const v = P.video;
+  if (window.NimbusCast?.active) { NimbusCast.toggle(); return; }   // casting: this screen is the remote
   v.paused ? v.play() : v.pause();
   if (flash) { const c = $("#player .pl-center"); c.innerHTML = v.paused ? I.pause : I.play; c.classList.remove("flash"); void c.offsetWidth; c.classList.add("flash"); }
 }
 function seekBy(s) {
   const v = P.video;
+  if (window.NimbusCast?.active) NimbusCast.seekBy(s);
   v.currentTime = Math.max(0, Math.min((v.duration || 0) - 0.5, v.currentTime + s));
   const c = $("#player .pl-center");
   c.innerHTML = s < 0 ? I.rew : I.fwd; c.classList.remove("flash"); void c.offsetWidth; c.classList.add("flash");
@@ -4077,7 +4082,10 @@ function bindScrub() {
     const move = (ev) => { const p = at(ev); hover(p); P.video.currentTime = p * (P.video.duration || 0); onTime(); };
     move(e);
     s.onpointermove = move;
-    s.onpointerup = s.onpointercancel = () => { s.onpointermove = null; s.classList.remove("dragging"); showScrubPreview(0, false); };
+    s.onpointerup = s.onpointercancel = () => {
+      s.onpointermove = null; s.classList.remove("dragging"); showScrubPreview(0, false);
+      if (window.NimbusCast?.active) NimbusCast.seek(P.video.currentTime || 0);    // casting: the TV jumps there
+    };
   };
 }
 function onEnded() {
@@ -4585,6 +4593,7 @@ function teardownPlayer() {
   clearTimers();
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   P.mse?.destroy(); P.mse = null; P.plan = null;
+  window.NimbusCast?.detach();
   if (P.video) { P.video.pause(); P.video.removeAttribute("src"); P.video.load(); }
   P.video = null;
   const el = $("#player");

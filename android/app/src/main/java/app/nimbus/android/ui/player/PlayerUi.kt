@@ -37,7 +37,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Cast
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -91,6 +93,8 @@ class PlayerUiState {
     var duration by mutableStateOf(0.0)
     var buffered by mutableStateOf(0.0)       // seconds loaded ahead (the lighter part of the seek bar)
     var previews by mutableStateOf<Previews?>(null)   // progress-bar preview pictures, once the server has made them
+    var castAvailable by mutableStateOf(false)        // a Chromecast / Google TV is on the network (shows the Cast button)
+    var castingTo by mutableStateOf<String?>(null)    // the TV's name while casting (this screen is the remote)
     var videoTop by mutableStateOf(0)         // px: phone held upright, the picture sits in the top third between these
     var videoBottom by mutableStateOf(0)
     var playing by mutableStateOf(false)
@@ -157,6 +161,8 @@ interface PlayerActions {
     fun seekTo(seconds: Double)
     fun skip()
     fun next()
+    /** the Cast button: pick a TV, or stop casting */
+    fun cast() {}
     fun pickAudio(id: String)
     fun pickSubtitle(id: String?)
     fun setSubSize(v: String)
@@ -364,6 +370,7 @@ private fun Segments(options: List<Pair<String, String>>, value: String, onPick:
 
 /**
  * Nimbus player controls, drawn over whichever engine is playing.
+ * Casting: a "Playing on <TV>" card sits over the (paused) picture; the controls drive the TV.
  * Touch: tap shows/hides, double-tap a side skips, drag sideways scrubs, drag up/down on the left = brightness, right = volume.
  * Remote / keyboard: every control is focusable (white when focused).
  */
@@ -483,6 +490,7 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                         BarButton(Icons.Outlined.GraphicEq, "Audio", icons) { sheet = "audio" }
                         if (ui.episodes.size > 1) BarButton(Icons.Outlined.VideoLibrary, "Episodes", icons) { sheet = "eps" }
                         if (ui.hasNext) BarButton(Icons.Filled.SkipNext, "Next episode", icons) { act.next() }
+                        if (ui.castAvailable || ui.castingTo != null) BarButton(if (ui.castingTo != null) Icons.Filled.CastConnected else Icons.Outlined.Cast, if (ui.castingTo != null) "Stop casting" else "Cast", icons) { act.cast() }
                     } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                         BarButton(Icons.Outlined.AspectRatio, if (ui.fill) "Fill" else "Fit", true) { act.setFill(!ui.fill); poke++ }
                         QualityButton(quality) { sheet = "more" }
@@ -490,7 +498,22 @@ fun PlayerOverlay(ui: PlayerUiState, act: PlayerActions) {
                         BarButton(Icons.Outlined.GraphicEq, "Audio", true) { sheet = "audio" }
                         if (ui.episodes.size > 1) BarButton(Icons.Outlined.VideoLibrary, "Episodes", true) { sheet = "eps" }
                         if (ui.hasNext) BarButton(Icons.Filled.SkipNext, "Next episode", true) { act.next() }
+                        if (ui.castAvailable || ui.castingTo != null) BarButton(if (ui.castingTo != null) Icons.Filled.CastConnected else Icons.Outlined.Cast, if (ui.castingTo != null) "Stop casting" else "Cast", true) { act.cast() }
                     }
+                }
+            }
+        }
+
+        // casting: this screen is the TV's remote
+        ui.castingTo?.let { tv ->
+            Row(
+                Modifier.align(Alignment.Center).clip(RoundedCornerShape(22.dp)).background(Nimbus.Bg.copy(alpha = 0.85f)).padding(horizontal = 22.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.Icon(Icons.Filled.CastConnected, null, tint = Color.White, modifier = Modifier.size(34.dp))
+                Column(Modifier.padding(start = 14.dp)) {
+                    Text("Playing on $tv", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text("This screen is the remote", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
                 }
             }
         }

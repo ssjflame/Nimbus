@@ -128,6 +128,7 @@ class PlayerActivity : ComponentActivity() {
     private var origAskedAt = 0L
     private var upscaler: UpscaleController? = null
     private var partySync: PartySync? = null
+    private var caster: Caster? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -172,6 +173,18 @@ class PlayerActivity : ComponentActivity() {
         current = java.lang.ref.WeakReference(this)
         if (Party.active && Party.view?.play?.titleId == titleId)
             partySync = PartySync(engine, lifecycleScope) { m -> runOnUiThread { Toast.makeText(this, m, Toast.LENGTH_SHORT).show() } }.also { it.start() }
+        caster = Caster(this, ui, object : Caster.Hooks {
+            override fun now(): Caster.Media? {
+                if (videoPath.isEmpty()) return null
+                val t = app.titles[titleId]
+                return Caster.Media(videoPath, ui.title, ui.subtitle, t?.backdrop?.let { app.api?.abs(it) }, engine.positionMs / 1000.0)
+            }
+            override fun api() = app.api
+            override fun launch(block: suspend () -> Unit) { lifecycleScope.launch { block() } }
+            override fun started() { engine.pause() }
+            override fun ended(at: Double) { seekSeconds(at); engine.play() }
+            override fun note(message: String) { runOnUiThread { Toast.makeText(this@PlayerActivity, message, Toast.LENGTH_LONG).show() } }
+        }).also { it.start() }
         val prefs = app.session.current
         ui.seekStep = prefs.pref("seekStep", "10").toIntOrNull() ?: 10
         ui.gestures = prefs.flag("gestures", true)
@@ -181,9 +194,10 @@ class PlayerActivity : ComponentActivity() {
                 NimbusTheme { TvHost {
                     PlayerOverlay(ui, object : PlayerActions {
                         override fun back() { finish() }
-                        override fun toggle() { if (partySync?.toggle() == true) return; if (engine.isPlaying) engine.pause() else engine.play() }
-                        override fun seekBy(seconds: Int) { if (partySync?.seek(engine.positionMs / 1000.0 + seconds) == true) return; seekSeconds((engine.positionMs / 1000.0 + seconds).coerceAtLeast(0.0)) ; tick() }
-                        override fun seekTo(seconds: Double) { if (partySync?.seek(seconds) == true) return; seekSeconds(seconds); tick() }
+                        override fun toggle() { caster?.takeIf { it.casting }?.let { it.toggle(); return }; if (partySync?.toggle() == true) return; if (engine.isPlaying) engine.pause() else engine.play() }
+                        override fun seekBy(seconds: Int) { caster?.takeIf { it.casting }?.let { it.seekTo((it.position() ?: 0.0) + seconds); return }; if (partySync?.seek(engine.positionMs / 1000.0 + seconds) == true) return; seekSeconds((engine.positionMs / 1000.0 + seconds).coerceAtLeast(0.0)) ; tick() }
+                        override fun seekTo(seconds: Double) { caster?.takeIf { it.casting }?.let { it.seekTo(seconds); return }; if (partySync?.seek(seconds) == true) return; seekSeconds(seconds); tick() }
+                        override fun cast() { caster?.pick(this@PlayerActivity) }
                         override fun skip() { ui.skipAction?.invoke() }
                         override fun next() { ended = true; saveProgress(); if (!playNext()) finish() }
                         override fun pickAudio(id: String) {
@@ -365,6 +379,13 @@ class PlayerActivity : ComponentActivity() {
 
     private fun tick() {
         val app = application as NimbusApp
+        caster?.takeIf { it.casting }?.let { c ->
+            // casting: the seek bar and play button follow the TV
+            c.position()?.let { ui.position = it }
+            c.duration()?.let { ui.duration = it }
+            ui.playing = c.playing(); ui.buffering = false
+            return
+        }
         val pos = engine.positionMs / 1000.0
         ui.position = pos
         engine.videoHeight.takeIf { it > 0 }?.let { if (it != ui.playingHeight) ui.playingHeight = it }
@@ -1059,6 +1080,7 @@ class PlayerActivity : ComponentActivity() {
         upscaler?.stop()
         hlsSession?.let { sid -> (application as NimbusApp).let { app -> app.scope.launch(kotlinx.coroutines.Dispatchers.IO) { app.api?.streamStop(sid) } } }
         partySync?.stop()
+        caster?.stop()
         if (this::engine.isInitialized) engine.release()
         super.onDestroy()
     }

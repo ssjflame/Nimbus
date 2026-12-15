@@ -98,6 +98,9 @@ dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("org.nanohttpd:nanohttpd:2.3.1")                // the loopback server behind "Nimbus on this phone"
     implementation("com.google.zxing:core:3.4.1")
+    implementation("com.google.android.gms:play-services-cast-framework:21.5.0")   // Chromecast (ui/player/Caster.kt)
+    implementation("androidx.mediarouter:mediarouter:1.7.0")
+    implementation("androidx.appcompat:appcompat:1.7.0")                            // the TV picker dialog needs an AppCompat theme
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
