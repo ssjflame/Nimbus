@@ -1159,7 +1159,7 @@ final class PlayerModel: ObservableObject {
         let id = item.id
         let next = nextItem?.id
         previewTask = Task { [weak self] in
-            for _ in 0..<40 {
+            for _ in 0..<90 {
                 var q = "api/previews?v=\(HTTP.queryEscape(id))"
                 if let next { q += "&next=\(HTTP.queryEscape(next))" }
                 guard let url = URL(string: q, relativeTo: baseURL) else { return }

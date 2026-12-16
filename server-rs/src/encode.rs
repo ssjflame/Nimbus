@@ -2861,7 +2861,7 @@ fn expand_user(p: &str) -> PathBuf {
 }
 
 /// Map a file under the rclone mount to 'gdrive:path' (config drive_mount / drive_remote).
-fn drive_remote_path(f: &Path) -> Option<String> {
+pub(crate) fn drive_remote_path(f: &Path) -> Option<String> {
     let c = cfg();
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let mount_s = if truthy(c.get("drive_mount")) { py_str(c.get("drive_mount")) } else { env("NIMBUS_DRIVE_MOUNT").unwrap_or_else(|| "~/NimbusDrive".into()) };

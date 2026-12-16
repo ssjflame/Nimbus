@@ -674,7 +674,7 @@ impl<'a> Player<'a> {
     fn fetch_previews(&mut self) {
         self.prev_pending = false;
         let item = self.item();
-        if item.path.is_empty() || self.req.origin.is_empty() || self.prev_tries >= 40 {
+        if item.path.is_empty() || self.req.origin.is_empty() || self.prev_tries >= 90 {
             return;
         }
         self.prev_tries += 1;

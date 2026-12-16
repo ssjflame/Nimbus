@@ -4053,7 +4053,7 @@ function loadScrubPreviews(path) {
     .then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (P.path !== path || !j) return;
       if (j.ready) { P.previews = j; j.sheets.forEach((u) => { const im = new Image(); im.src = u; }); }
-      else if (j.pending && ++tries < 40) P.prevPoll = setTimeout(ask, 8000);
+      else if (j.pending && ++tries < 90) P.prevPoll = setTimeout(ask, 8000);
     }).catch(() => {});
   ask();
 }

@@ -2,10 +2,12 @@
 //! small rounded picture of that moment, so skimming through a film no longer means loading the video to see where
 //! you are.
 //!
-//! One picture every [`INTERVAL`] seconds, [`TW`]×[`TH`], tiled [`COLS`]×[`ROWS`] into JPEG sheets kept in
-//! data/previews/<file key>/ (the key changes when the file does). Made by one background worker, keyframes only
-//! (`-skip_frame nokey`), so a 45-minute episode takes seconds, not minutes; asked for the first time a video is
-//! opened, plus the next episode, so it is usually ready before anyone reaches for the bar.
+//! One picture every [`INTERVAL`] seconds (fewer for long films: at most [`MAX_LOCAL`], or [`MAX_DRIVE`] on Google
+//! Drive), [`TW`]×[`TH`], tiled [`COLS`]×[`ROWS`] into JPEG sheets kept in data/previews/<file key>/ (the key changes
+//! when the file does). Each picture is grabbed by jumping straight to the nearest keyframe (`-noaccurate_seek`), a
+//! few at a time, so only a little of the file is read: a film on Google Drive no longer has to be downloaded whole
+//! (the old way read every byte, which never finished for big Drive files). One background worker; the video someone
+//! just opened goes to the front of the queue, its next episode to the back.
 //!
 //!   GET /api/previews?v=<video>        → {ready:true, interval, cols, rows, w, h, count, sheets:[url…]}
 //!                                          or {ready:false, pending} (and it gets queued)
@@ -26,6 +28,9 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 pub const INTERVAL: f64 = 10.0;
+pub const MAX_LOCAL: usize = 400;
+pub const MAX_DRIVE: usize = 150;
+const PARALLEL: usize = 4;
 pub const COLS: u32 = 10;
 pub const ROWS: u32 = 10;
 pub const TW: u32 = 320;
@@ -92,17 +97,29 @@ fn failed(data: &Path, f: &Path) -> bool {
     dir_for(data, f).map(|d| d.join("failed").exists()).unwrap_or(true)
 }
 
-fn enqueue(job: Job) -> bool {
+fn enqueue(job: Job, first: bool) -> bool {
     let (m, cv) = queue();
     let mut q = m.lock().unwrap_or_else(|e| e.into_inner());
     if q.queued.contains(&job.file) {
+        // someone is watching it now: move it to the front
+        if first {
+            if let Some(i) = q.jobs.iter().position(|j| j.file == job.file) {
+                if let Some(j) = q.jobs.remove(i) {
+                    q.jobs.push_front(j);
+                }
+            }
+        }
         return true;
     }
     if q.jobs.len() >= 200 {
         return false;
     }
     q.queued.insert(job.file.clone());
-    q.jobs.push_back(job);
+    if first {
+        q.jobs.push_front(job);
+    } else {
+        q.jobs.push_back(job);
+    }
     cv.notify_one();
     true
 }
@@ -121,18 +138,56 @@ fn make(job: &Job) -> Option<()> {
     let tmp = d.with_extension("tmp");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).ok()?;
-    let filter = format!(
-        "fps=1/{iv},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,tile={c}x{r}",
-        iv = INTERVAL, w = TW, h = TH, c = COLS, r = ROWS
-    );
+    let max = if crate::encode::drive_remote_path(&job.file).is_some() { MAX_DRIVE } else { MAX_LOCAL };
+    let interval = INTERVAL.max((dur / max as f64).ceil());
+    let count = ((dur / interval).ceil() as usize).clamp(1, max);
+    let scale = format!("scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuvj420p", w = TW, h = TH);
+    // the picture for slot i shows the middle of it; a few ffmpegs at once, each reading only around its moment
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|sc| {
+        for _ in 0..PARALLEL {
+            sc.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if i >= count {
+                    break;
+                }
+                let at = ((i as f64 + 0.5) * interval).min((dur - 1.0).max(0.0));
+                let mut cmd = Command::new(&job.ffmpeg);
+                cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-noaccurate_seek", "-ss", &format!("{:.2}", at), "-i"])
+                    .arg(&job.file)
+                    .args(["-map", "0:V:0", "-frames:v", "1", "-an", "-sn", "-dn", "-vf", &scale, "-q:v", "5", "-threads", "1", "-y"])
+                    .arg(tmp.join(format!("f_{:04}.jpg", i)));
+                let _ = crate::media::run_cmd(cmd, Duration::from_secs(90));
+            });
+        }
+    });
+    // a moment that couldn't be read borrows its neighbour's picture (the sheets need every slot)
+    let have = |i: usize| tmp.join(format!("f_{:04}.jpg", i)).metadata().map(|m| m.len() > 0).unwrap_or(false);
+    let got = (0..count).filter(|&i| have(i)).count();
+    if got * 2 < count {
+        let _ = std::fs::remove_dir_all(&tmp);
+        let _ = std::fs::create_dir_all(&d);
+        let _ = std::fs::write(d.join("failed"), b"couldn't read pictures");
+        return None;
+    }
+    let first_ok = (0..count).find(|&i| have(i))?;
+    let mut last = first_ok;
+    for i in 0..count {
+        if have(i) {
+            last = i;
+        } else {
+            let _ = std::fs::copy(tmp.join(format!("f_{:04}.jpg", if i < first_ok { first_ok } else { last })), tmp.join(format!("f_{:04}.jpg", i)));
+        }
+    }
     let mut cmd = Command::new(&job.ffmpeg);
-    // keyframes only: a whole film in seconds (the picture for 10:00 is the keyframe nearest it, close enough for a
-    // preview). Two threads so it never gets in the way of anyone watching.
-    cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "2", "-skip_frame", "nokey", "-i"])
-        .arg(&job.file)
-        .args(["-an", "-sn", "-dn", "-vf", &filter, "-fps_mode", "vfr", "-q:v", "6", "-threads", "2", "-y"])
+    cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-framerate", "1", "-start_number", "0", "-i"])
+        .arg(tmp.join("f_%04d.jpg"))
+        .args(["-vf", &format!("tile={}x{}", COLS, ROWS), "-q:v", "6", "-y"])
         .arg(tmp.join("sheet_%03d.jpg"));
-    let ok = crate::media::run_cmd(cmd, Duration::from_secs(45 * 60)).map(|r| r.0).unwrap_or(false);
+    let ok = crate::media::run_cmd(cmd, Duration::from_secs(120)).map(|r| r.0).unwrap_or(false);
+    for i in 0..count {
+        let _ = std::fs::remove_file(tmp.join(format!("f_{:04}.jpg", i)));
+    }
     let mut sheets: Vec<String> = std::fs::read_dir(&tmp)
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().to_string()))
@@ -145,9 +200,7 @@ fn make(job: &Job) -> Option<()> {
         let _ = std::fs::write(d.join("failed"), b"ffmpeg");
         return None;
     }
-    let per = (COLS * ROWS) as usize;
-    let count = ((dur / INTERVAL).ceil() as usize).clamp(1, sheets.len() * per);
-    let meta = json!({"interval": INTERVAL, "cols": COLS, "rows": ROWS, "w": TW, "h": TH, "radius": RADIUS,
+    let meta = json!({"interval": interval, "cols": COLS, "rows": ROWS, "w": TW, "h": TH, "radius": RADIUS,
                       "count": count, "sheets": sheets.len(), "duration": dur});
     std::fs::write(tmp.join("info.json"), serde_json::to_vec(&meta).ok()?).ok()?;
     let _ = std::fs::remove_dir_all(&d);
@@ -160,7 +213,7 @@ pub fn want(c: &Ctx, rel: &str) {
     let Some((ffmpeg, ffprobe, data)) = c.app.lib.ffmpeg_tools() else { return };
     let Some(f) = c.app.lib.video(rel) else { return };
     if info(&data, &f).is_none() && !failed(&data, &f) {
-        enqueue(Job { ffmpeg, ffprobe, data, file: f });
+        enqueue(Job { ffmpeg, ffprobe, data, file: f }, false);
     }
 }
 
@@ -177,7 +230,7 @@ fn answer(c: &Ctx, rel: &str) -> Value {
     if failed(&data, &f) {
         return json!({"ready": false, "reason": "couldn't make previews for this file"});
     }
-    let queued = enqueue(Job { ffmpeg, ffprobe, data, file: f });
+    let queued = enqueue(Job { ffmpeg, ffprobe, data, file: f }, true);
     json!({"ready": false, "pending": queued})
 }
 
