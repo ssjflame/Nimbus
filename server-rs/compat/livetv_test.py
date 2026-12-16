@@ -115,7 +115,7 @@ def main():
         ok("channels from a list have a picture address", (two.get("still") or "").startswith("/api/live/still?ch="), two.get("still"))
         t0 = time.time(); st, b, hd = req("GET", two["still"])
         ok("…the first ask never waits for ffmpeg (grabbed in the background)", st == 404 and time.time() - t0 < 3, (st, time.time() - t0))
-        for _ in range(40):
+        for _ in range(120):
             time.sleep(0.5); st, b, hd = req("GET", two["still"])
             if st == 200: break
         ok("…then answers a JPEG from the channel", st == 200 and b[:3] == b"\xff\xd8\xff", (st, b[:8]))

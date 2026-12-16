@@ -464,7 +464,7 @@ class PlayerActivity : ComponentActivity() {
         ui.previews = null
         val next = queue.firstOrNull()
         lifecycleScope.launch {
-            repeat(90) {
+            repeat(180) {
                 if (videoPath != path) return@launch
                 try {
                     val o = api.get("/api/previews?v=" + enc(path) + (if (next != null) "&next=" + enc(next) else ""))

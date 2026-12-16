@@ -57,7 +57,7 @@
     // what's on moves on: refresh now / next every minute while the page is open
     L.timer = setInterval(async () => {
       if (!document.body.contains(body)) return clearInterval(L.timer);
-      try { L.data = await get("/api/live"); if (L.view === "channels") draw(body); } catch (e) {}
+      try { L.data = await get("/api/live"); if (L.view === "channels") refreshCards(body); } catch (e) {}
     }, 60000);
   }
 
@@ -81,9 +81,40 @@
     const groups = {};
     for (const c of chans) (groups[c.group || ""] = groups[c.group || ""] || []).push(c);
     const keys = Object.keys(groups);
-    body.innerHTML = (L.data.errors || []).map((e) => `<div class="live-warn">${esc(e)}</div>`).join("")
-      + keys.map((g) => `${keys.length > 1 && g ? `<h2 class="live-group">${esc(g)}</h2>` : ""}<div class="live-grid">${groups[g].map(card).join("")}</div>`).join("");
+    // a big playlist has hundreds of channels: draw them a screenful at a time as you scroll, so the page stays quick
+    const order = keys.flatMap((g) => groups[g].map((c, i) => ({ c, head: i === 0 && keys.length > 1 && g ? g : "" })));
+    body.innerHTML = (L.data.errors || []).map((e) => `<div class="live-warn">${esc(e)}</div>`).join("") + `<div class="live-list"></div><div class="live-more"></div>`;
+    const list = body.querySelector(".live-list"), more = body.querySelector(".live-more");
+    let shown = 0, grid = null;
+    const step = () => {
+      const html = [];
+      for (const { c, head } of order.slice(shown, shown + 36)) {
+        if (head || !grid) { if (html.length) { grid.insertAdjacentHTML("beforeend", html.join("")); html.length = 0; }
+          if (head) list.insertAdjacentHTML("beforeend", `<h2 class="live-group">${esc(head)}</h2>`);
+          list.insertAdjacentHTML("beforeend", `<div class="live-grid"></div>`); grid = list.lastElementChild; }
+        html.push(card(c));
+      }
+      if (html.length) grid.insertAdjacentHTML("beforeend", html.join(""));
+      shown = Math.min(order.length, shown + 36);
+      if (shown >= order.length) { L.more?.disconnect(); more.remove(); }
+    };
+    L.more?.disconnect();
+    L.more = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) step(); }, { rootMargin: "600px" });
+    step();
+    if (shown < order.length) L.more.observe(more);
     body.onclick = (e) => { const c = e.target.closest("[data-ch]"); if (c) play(c.dataset.ch); };
+  }
+
+  /* the minute refresh: only what's on changes, so update that text in place (no redraw, no pictures reloaded) */
+  function refreshCards(body) {
+    const by = new Map((L.data.channels || []).map((c) => [c.id, c]));
+    body.querySelectorAll(".live-card[data-ch]").forEach((el) => {
+      const c = by.get(el.dataset.ch); if (!c) return;
+      const tmp = document.createElement("div"); tmp.innerHTML = card(c);
+      const fresh = tmp.firstElementChild;
+      el.querySelectorAll(".lc-now,.lc-bar,.lc-times,.lc-next").forEach((x) => x.remove());
+      fresh.querySelectorAll(".lc-now,.lc-bar,.lc-times,.lc-next").forEach((x) => el.append(x));
+    });
   }
 
   /* a card: a recent picture from the channel (server grabs one every 15 min; tuners have none), the channel's logo

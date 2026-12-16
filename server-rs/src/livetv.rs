@@ -524,7 +524,7 @@ fn watch(c: &Ctx, ch: &Channel) -> Resp {
 
 // ------------------------------------------------------------------------------------------------ pictures
 
-const STILL_FRESH: f64 = 15.0 * 60.0;
+const STILL_FRESH: f64 = 30.0 * 60.0;
 static STILLS_BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn still_file(data: &Path, ch: &Channel) -> PathBuf {
@@ -535,7 +535,7 @@ fn still_file(data: &Path, ch: &Channel) -> PathBuf {
 fn grab_still(ffmpeg: &Path, ch: &Channel, out: &Path) -> bool {
     use std::sync::atomic::Ordering::SeqCst;
     let t0 = now();
-    while STILLS_BUSY.load(SeqCst) >= 3 {
+    while STILLS_BUSY.load(SeqCst) >= 1 {
         if now() - t0 > 120.0 {
             return false;
         }
@@ -546,7 +546,7 @@ fn grab_still(ffmpeg: &Path, ch: &Channel, out: &Path) -> bool {
     let tmp = out.with_extension("part.jpg");
     let mut cmd = Command::new(ffmpeg);
     cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-analyzeduration", "2000000", "-probesize", "2000000", "-i", &ch.url,
-              "-map", "0:V:0", "-frames:v", "1", "-vf", "yadif=deint=interlaced,scale=480:-2", "-q:v", "5", "-y"]).arg(&tmp);
+              "-map", "0:V:0", "-frames:v", "1", "-vf", "yadif=deint=interlaced,scale=480:-2", "-q:v", "5", "-threads", "1", "-y"]).arg(&tmp);
     let ok = crate::media::run_cmd(cmd, Duration::from_secs(20)).map(|r| r.0).unwrap_or(false)
         && tmp.metadata().map(|m| m.len() > 0).unwrap_or(false)
         && std::fs::rename(&tmp, out).is_ok();
@@ -555,13 +555,13 @@ fn grab_still(ffmpeg: &Path, ch: &Channel, out: &Path) -> bool {
     ok
 }
 
-/// Queue a picture grab (each channel once; at most 12 waiting, 3 running) — never blocks the caller.
+/// Queue a picture grab (each channel once; at most 6 waiting, 1 running) — never blocks the caller.
 fn grab_later(ffmpeg: PathBuf, ch: Channel, file: PathBuf) {
     static WAITING: OnceLock<Mutex<std::collections::HashSet<PathBuf>>> = OnceLock::new();
     let w = WAITING.get_or_init(|| Mutex::new(Default::default()));
     {
         let mut g = w.lock().unwrap_or_else(|e| e.into_inner());
-        if g.len() >= 12 || !g.insert(file.clone()) {
+        if g.len() >= 6 || !g.insert(file.clone()) {
             return;
         }
     }
