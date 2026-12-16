@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -50,7 +53,7 @@ import kotlinx.serialization.json.JsonObject
 
 /** Live TV (server: livetv.rs): channels from an HDHomeRun tuner or an M3U list, with what's on now / next. */
 data class LiveChannel(val id: String, val name: String, val number: String, val logo: String?, val group: String,
-                       val now: LiveProg?, val next: LiveProg?)
+                       val now: LiveProg?, val next: LiveProg?, val still: String? = null)
 data class LiveProg(val title: String, val sub: String, val start: Double, val stop: Double)
 
 object LiveState {
@@ -59,12 +62,12 @@ object LiveState {
     var canManage by mutableStateOf(false)
     var channels by mutableStateOf(listOf<LiveChannel>())
 
-    fun parse(o: JsonObject) {
+    fun parse(o: JsonObject, abs: (String) -> String? = { it }) {
         fun prog(x: JsonObject?) = x?.let { LiveProg(it.s("title") ?: "", it.s("sub") ?: "", it["start"].dbl() ?: 0.0, it["stop"].dbl() ?: 0.0) }
         channels = o["channels"].arr().mapNotNull { e ->
             val c = e.obj() ?: return@mapNotNull null
             LiveChannel(c.s("id") ?: return@mapNotNull null, c.s("name") ?: "", c.s("number") ?: "", c.s("logo"), c.s("group") ?: "",
-                prog(c["now"].obj()), prog(c["next"].obj()))
+                prog(c["now"].obj()), prog(c["next"].obj()), c.s("still")?.let(abs))
         }
         canManage = o["canManage"].bool()
         available = channels.isNotEmpty()
@@ -73,7 +76,7 @@ object LiveState {
     /** asked once the app is connected (and again when the Live tab opens) */
     suspend fun refresh(api: NimbusApi?) {
         val a = api ?: return
-        try { parse(a.get("/api/live")) } catch (e: ApiException) { if (e.code == 404 || e.code == 403) { available = false; channels = emptyList() } } catch (e: Exception) { }
+        try { parse(a.get("/api/live")) { a.abs(it) } } catch (e: ApiException) { if (e.code == 404 || e.code == 403) { available = false; channels = emptyList() } } catch (e: Exception) { }
     }
 }
 
@@ -107,12 +110,24 @@ fun LiveScreen(layout: Layout) {
 @Composable
 private fun ChannelCard(c: LiveChannel, onClick: () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Nimbus.SurfaceHigh).clickable(onClick = onClick).padding(16.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Nimbus.SurfaceHigh).clickable(onClick = onClick).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (!c.logo.isNullOrBlank()) AsyncImage(c.logo, null, Modifier.size(40.dp, 28.dp).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Fit)
-            if (!c.logo.isNullOrBlank()) Spacer(Modifier.width(10.dp))
+        // a recent picture from the channel (tuners have none), its logo on it; else the logo big on a soft gradient
+        val hue = (c.name.fold(0) { h, ch -> (h * 31 + ch.code) % 360 }).toFloat()
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp))
+                .background(Brush.linearGradient(listOf(Color.hsl(hue, 0.45f, 0.26f), Color.hsl((hue + 40f) % 360f, 0.5f, 0.14f)))),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (!c.logo.isNullOrBlank()) AsyncImage(c.logo, null, Modifier.fillMaxWidth(0.55f).fillMaxHeight(0.5f), contentScale = ContentScale.Fit)
+            else Text(c.name.replace(Regex("\\(.*?\\)"), "").trim().split(Regex("\\s+")).take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString(""),
+                color = Color.White.copy(alpha = 0.85f), fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
+            if (c.still != null) AsyncImage(c.still, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Text("LIVE", Modifier.align(Alignment.TopEnd).padding(8.dp).clip(RoundedCornerShape(50)).background(Color(0xE6E6283C)).padding(horizontal = 7.dp, vertical = 2.dp),
+                color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
             Text(c.number, Modifier.clip(RoundedCornerShape(50)).background(Color(0x1FFFFFFF)).padding(horizontal = 7.dp, vertical = 2.dp),
                 color = Nimbus.Text, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(10.dp))
@@ -127,7 +142,7 @@ private fun ChannelCard(c: LiveChannel, onClick: () -> Unit) {
                 Box(Modifier.fillMaxWidth(f).height(4.dp).background(Nimbus.Accent))
             }
             Text("${hm(n.start)} – ${hm(n.stop)}", color = Nimbus.Dim, fontSize = 13.sp)
-        } else Text("Live", color = Nimbus.Dim)
+        }
         c.next?.let { Text("Next  ${hm(it.start)} ${it.title}", color = Nimbus.Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }
 }

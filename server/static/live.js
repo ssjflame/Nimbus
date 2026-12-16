@@ -13,6 +13,7 @@
   const day = (t) => { const d = new Date(t * 1000), n = new Date(); return d.toDateString() === n.toDateString() ? "Today" : d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }); };
   const pct = (p) => { const n = Date.now() / 1000; return Math.max(0, Math.min(100, ((n - p.start) / (p.stop - p.start)) * 100)); };
   const say = (m) => (window.toast ? window.toast(m) : alert(m));
+  const hue = (s) => { let h = 0; for (const ch of String(s || "")) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
 
   async function get(path) {
     const r = await fetch(path);
@@ -85,11 +86,20 @@
     body.onclick = (e) => { const c = e.target.closest("[data-ch]"); if (c) play(c.dataset.ch); };
   }
 
+  /* a card: a recent picture from the channel (server grabs one every 15 min; tuners have none), the channel's logo
+     on it, then what's on. With no picture: the logo big on a soft gradient, or the channel's initials. */
   function card(c) {
     const n = c.now, nx = c.next;
+    const initials = esc((c.name || "?").replace(/\(.*?\)/g, "").trim().split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase().replace(/[^A-Z0-9]/g, ""));
     return `<button type="button" class="live-card" data-ch="${esc(c.id)}">
-      <div class="lc-top">${c.logo ? `<img src="${esc(c.logo)}" alt="" loading="lazy" onerror="this.remove()">` : ""}<span class="lc-num">${esc(c.number)}</span><span class="lc-name">${esc(c.name)}</span></div>
-      ${n ? `<div class="lc-now">${esc(n.title)}</div><div class="lc-bar"><i style="width:${pct(n)}%"></i></div><div class="lc-times">${hm(n.start)} – ${hm(n.stop)}</div>` : `<div class="lc-now dim">Live</div>`}
+      <div class="lc-pic" style="--hue:${hue(c.name)}">
+        <div class="lc-ph">${c.logo ? `<img class="lc-biglogo" src="${esc(c.logo)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'lc-init',textContent:'${initials}'}))">` : `<span class="lc-init">${initials}</span>`}</div>
+        ${c.still ? `<img class="lc-still" src="${esc(c.still)}" alt="" loading="lazy" onload="this.classList.add('on')" onerror="this.remove()">` : ""}
+        ${c.logo ? `<img class="lc-logo" src="${esc(c.logo)}" alt="" loading="lazy" onerror="this.remove()">` : ""}
+        <span class="lc-live">LIVE</span>
+      </div>
+      <div class="lc-top"><span class="lc-num">${esc(c.number)}</span><span class="lc-name">${esc(c.name)}</span></div>
+      ${n ? `<div class="lc-now">${esc(n.title)}</div><div class="lc-bar"><i style="width:${pct(n)}%"></i></div><div class="lc-times">${hm(n.start)} – ${hm(n.stop)}</div>` : ""}
       ${nx ? `<div class="lc-next"><span>Next</span> ${hm(nx.start)} ${esc(nx.title)}</div>` : ""}
     </button>`;
   }
@@ -238,7 +248,7 @@
     stream(v, "/api/live/watch?ch=" + encodeURIComponent(id), ctrl.signal, el).catch((e) => {
       if (ctrl.signal.aborted) return;
       el.classList.add("failed");
-      el.querySelector(".lp-msg").textContent = "This channel isn't playing. It may be off air, or every tuner may be busy.";
+      el.querySelector(".lp-msg").textContent = e.told ? e.message : "This channel isn't playing. It may be off air, or every tuner may be busy.";
     });
   }
 
@@ -260,7 +270,7 @@
     v.src = URL.createObjectURL(ms);
     await new Promise((r) => ms.addEventListener("sourceopen", r, { once: true }));
     const res = await fetch(url, { signal });
-    if (!res.ok || !res.body) throw new Error("stream failed");
+    if (!res.ok || !res.body) { const j = await res.json().catch(() => ({})); throw Object.assign(new Error(j.error || "stream failed"), { told: !!j.error }); }
     const mime = res.headers.get("X-Live-Mime") || 'video/mp4; codecs="avc1.640028,mp4a.40.2"';
     const sb = ms.addSourceBuffer(mime);
     sb.mode = "segments";

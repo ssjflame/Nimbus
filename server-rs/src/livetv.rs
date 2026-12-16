@@ -19,6 +19,8 @@
 //!   GET  /api/live                       sources, guide address, channels with what's on now / next
 //!   GET  /api/live/guide?hours=          programmes per channel from now
 //!   GET  /api/live/watch?ch=             the stream (video/mp4, fragmented)
+//!   GET  /api/live/still?ch=             a recent picture from the channel (JPEG, kept 15 min; not for tuners,
+//!                                        which have only a few slots to watch with)
 //!   POST /api/live/discover              HDHomeRun tuners found on the network (owner / admin)
 //!   POST /api/live/sources               {action: add|remove|refresh, kind: hdhomerun|m3u, url, name} (owner / admin)
 //!   POST /api/live/guide                 {url} ("" = no guide) (owner / admin)
@@ -419,9 +421,10 @@ fn prog_json(p: &Programme) -> Value {
     json!({"start": p.start, "stop": p.stop, "title": p.title, "sub": p.sub, "desc": p.desc})
 }
 
-fn chan_json(c: &Channel, g: &State, t: f64) -> Value {
+fn chan_json(c: &Channel, g: &State, t: f64, picture: bool) -> Value {
     let ps = programmes(g, c, t, t + 6.0 * 3600.0);
-    json!({"id": c.id, "name": c.name, "number": c.number, "logo": c.logo, "group": c.group,
+    let still = if picture { json!(format!("/api/live/still?ch={}", crate::util::quote(&c.id))) } else { Value::Null };
+    json!({"id": c.id, "name": c.name, "number": c.number, "logo": c.logo, "group": c.group, "still": still,
            "now": ps.first().map(prog_json), "next": ps.get(1).map(prog_json)})
 }
 
@@ -464,8 +467,26 @@ fn probe(ffprobe: Option<&Path>, url: &str) -> (String, bool) {
     (codec, interlaced)
 }
 
+/// whether this ffmpeg can open https addresses (the Mac's bundled one couldn't before toolchain r2)
+fn has_https(ffmpeg: &Path) -> bool {
+    static H: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
+    let m = H.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(v) = m.lock().unwrap_or_else(|e| e.into_inner()).get(ffmpeg) {
+        return *v;
+    }
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-protocols"]);
+    let out = crate::media::run_cmd(cmd, Duration::from_secs(10)).map(|r| r.1).unwrap_or_default();
+    let ok = String::from_utf8_lossy(&out).lines().any(|l| l.trim() == "https");
+    m.lock().unwrap_or_else(|e| e.into_inner()).insert(ffmpeg.to_path_buf(), ok);
+    ok
+}
+
 fn watch(c: &Ctx, ch: &Channel) -> Resp {
     let Some((ffmpeg, ffprobe, _)) = c.app.lib.ffmpeg_tools() else { return Resp::error(503, "Live TV needs ffmpeg on the computer running Nimbus.") };
+    if ch.url.starts_with("https://") && !has_https(&ffmpeg) {
+        return Resp::error(503, "This version of Nimbus can't open https channels yet. Update Nimbus on the computer running it.");
+    }
     let (codec, interlaced) = probe(ffprobe.as_deref(), &ch.url);
     let tc = crate::transcode::get(&c.app.data, &c.app.config);
     let mut cmd = Command::new(&ffmpeg);
@@ -496,6 +517,63 @@ fn watch(c: &Ctx, ch: &Channel) -> Resp {
     Resp::stream(Box::new(ChildOut { child, out }), "video/mp4")
         .with_header("X-Live-Mime", "video/mp4; codecs=\"avc1.640028,mp4a.40.2\"")
         .with_header("X-Live-Copy", if codec == "h264" && !interlaced { "1" } else { "0" })
+}
+
+// ------------------------------------------------------------------------------------------------ pictures
+
+const STILL_FRESH: f64 = 15.0 * 60.0;
+static STILLS_BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn still_file(data: &Path, ch: &Channel) -> PathBuf {
+    data.join("livestills").join(format!("{:016x}.jpg", fnv(&ch.url)))
+}
+
+/// grab one picture from the channel (at most 3 at once, 20 s each)
+fn grab_still(ffmpeg: &Path, ch: &Channel, out: &Path) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    let t0 = now();
+    while STILLS_BUSY.load(SeqCst) >= 3 {
+        if now() - t0 > 25.0 {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    STILLS_BUSY.fetch_add(1, SeqCst);
+    let _ = std::fs::create_dir_all(out.parent().unwrap_or(Path::new(".")));
+    let tmp = out.with_extension("part.jpg");
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-analyzeduration", "2000000", "-probesize", "2000000", "-i", &ch.url,
+              "-map", "0:V:0", "-frames:v", "1", "-vf", "yadif=deint=interlaced,scale=480:-2", "-q:v", "5", "-y"]).arg(&tmp);
+    let ok = crate::media::run_cmd(cmd, Duration::from_secs(20)).map(|r| r.0).unwrap_or(false)
+        && tmp.metadata().map(|m| m.len() > 0).unwrap_or(false)
+        && std::fs::rename(&tmp, out).is_ok();
+    let _ = std::fs::remove_file(&tmp);
+    STILLS_BUSY.fetch_sub(1, SeqCst);
+    ok
+}
+
+fn still(c: &Ctx, store: &Value, ch: &Channel) -> Resp {
+    let tuner = arr(store, "sources").iter().any(|src| s(src, "id") == ch.source && s(src, "kind") == "hdhomerun");
+    let Some((ffmpeg, _, _)) = c.app.lib.ffmpeg_tools() else { return Resp::error(404, "No picture") };
+    if tuner {
+        return Resp::error(404, "No picture"); // a tuner only has a few slots: keep them for watching
+    }
+    let file = still_file(&c.app.data, ch);
+    let age = file.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map(|d| d.as_secs_f64());
+    match age {
+        Some(a) if a < STILL_FRESH => {}
+        Some(_) => {
+            // an older picture now, a fresh one for next time
+            let (ch, f) = (ch.clone(), file.clone());
+            std::thread::spawn(move || { grab_still(&ffmpeg, &ch, &f); });
+        }
+        None => {
+            if !grab_still(&ffmpeg, ch, &file) {
+                return Resp::error(404, "No picture");
+            }
+        }
+    }
+    Resp::file(file, true).with_header("Cache-Control", "private, max-age=600")
 }
 
 // ------------------------------------------------------------------------------------------------ recording
@@ -670,7 +748,8 @@ pub fn endpoints(c: &Ctx) -> Option<Resp> {
             refresh_guide(&data, false);
             let t = now();
             let g = lock();
-            let chans: Vec<Value> = g.channels.iter().map(|ch| chan_json(ch, &g, t)).collect();
+            let tuners: Vec<String> = arr(&store, "sources").iter().filter(|x| s(x, "kind") == "hdhomerun").map(|x| s(x, "id")).collect();
+            let chans: Vec<Value> = g.channels.iter().map(|ch| chan_json(ch, &g, t, !tuners.contains(&ch.source))).collect();
             Resp::json(&json!({"sources": store["sources"], "guideUrl": store["guideUrl"], "canManage": manage,
                                "channels": chans, "errors": g.errors, "guide": {"loaded": !g.guide.progs.is_empty(), "loading": g.guide_busy,
                                "error": g.guide.error, "programmes": g.guide.progs.len()},
@@ -687,6 +766,13 @@ pub fn endpoints(c: &Ctx) -> Option<Resp> {
             refresh_channels(&data, false);
             match channel(&c.q("ch")) {
                 Some(ch) => watch(c, &ch),
+                None => Resp::error(404, "That channel isn't there any more"),
+            }
+        }
+        ("GET", "/api/live/still") => {
+            refresh_channels(&data, false);
+            match channel(&c.q("ch")) {
+                Some(ch) => still(c, &store, &ch),
                 None => Resp::error(404, "That channel isn't there any more"),
             }
         }

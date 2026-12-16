@@ -2726,8 +2726,19 @@ html.in-mac-app { --pad: max(16px, 2.2vw); }
 .live-card { text-align: left; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 16px; border-radius: 20px;
   background: rgba(255,255,255,.06); transition: transform .18s cubic-bezier(.2,.8,.2,1), background .18s; display: flex; flex-direction: column; gap: 6px; min-height: 140px; }
 .live-card:hover, .live-card:focus-visible { background: rgba(255,255,255,.11); transform: translateY(-2px); }
-.lc-top { display: flex; align-items: center; gap: 10px; }
-.lc-top img { width: 40px; height: 28px; object-fit: contain; border-radius: 6px; }
+.live-card { padding: 10px 10px 14px; }
+.lc-pic { position: relative; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; margin-bottom: 6px;
+  background: linear-gradient(135deg, hsl(var(--hue) 45% 26%), hsl(calc(var(--hue) + 40) 50% 14%)); }
+.lc-ph { position: absolute; inset: 0; display: grid; place-items: center; }
+.lc-biglogo { max-width: 55%; max-height: 50%; object-fit: contain; filter: drop-shadow(0 4px 14px rgba(0,0,0,.35)); }
+.lc-init { font-size: 34px; font-weight: 800; letter-spacing: .04em; opacity: .85; }
+.lc-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .35s; }
+.lc-still.on { opacity: 1; }
+.lc-logo { position: absolute; left: 10px; bottom: 9px; max-width: 30%; max-height: 26%; object-fit: contain; filter: drop-shadow(0 2px 6px rgba(0,0,0,.7)); }
+.lc-still:not(.on) ~ .lc-logo { display: none; }
+.lc-live { position: absolute; right: 9px; top: 9px; font-size: 10px; font-weight: 800; letter-spacing: .08em; padding: 3px 7px; border-radius: 999px; background: rgba(230,40,60,.9); }
+.lc-top { display: flex; align-items: center; gap: 10px; padding: 0 4px; }
+.live-card .lc-now, .live-card .lc-bar, .live-card .lc-times, .live-card .lc-next { margin-left: 4px; margin-right: 4px; }
 .lc-num { font-size: 12px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: rgba(255,255,255,.12); }
 .lc-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lc-now { font-size: 17px; font-weight: 600; margin-top: 6px; }

@@ -111,6 +111,12 @@ def main():
         time.sleep(1)
         out = subprocess.run(["pgrep", "-f", f"127.0.0.1:{TP}/"], capture_output=True, text=True).stdout.split()
         ok("closing the player ends ffmpeg (the tuner is free again)", not out, out)
+        two = chans["Test Two"]
+        ok("channels from a list have a picture address", (two.get("still") or "").startswith("/api/live/still?ch="), two.get("still"))
+        st, b, hd = req("GET", two["still"])
+        ok("…which answers a JPEG from the channel", st == 200 and b[:3] == b"\xff\xd8\xff", (st, b[:8]))
+        st, b, hd = req("GET", two["still"])
+        ok("…kept for a while (the second ask is the same picture)", st == 200 and b[:3] == b"\xff\xd8\xff")
         st, j = js("GET", "/api/live/watch?ch=nope")
         ok("an unknown channel: 404", st == 404, st)
 
