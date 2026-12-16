@@ -38,7 +38,7 @@ def main():
     put(ro / "Spirited Away (2001).mkv")
     app, env = H.make_app("identify", MP, extra_cfg={"library_folders": [{"id": "ro", "path": str(ro), "name": "RO", "kind": "auto", "rename": False}]})
     (app / "data").mkdir(parents=True, exist_ok=True)
-    (app / "data/match_memory.json").write_text(json.dumps({"matches": {"movie|the office|2005": {"tmdb_id": 27205, "kind": "movie", "title": "Inception", "at": 1}}}))
+    (app / "data/match_memory.json").write_text(json.dumps({"matches": {"movie|office|2005": {"tmdb_id": 27205, "kind": "movie", "title": "Inception", "at": 1}}}))
     H.start_server(app, env, SP, library=lib, extra_env={"NIMBUS_NO_WARM": "1"})
     try:
         print("== same kind: relink only")
@@ -58,7 +58,7 @@ def main():
         ok("film folder gone", not (lib / "movies/The Office (2005)/The Office (2005).mkv").exists())
         ok("library shows it as a series", find(lambda t: t["type"] == "show" and t.get("tmdbId") == 2316) is not None)
         mem = json.loads((app / "data/match_memory.json").read_text())["matches"]
-        ok("old wrong answer forgotten, new one remembered", "movie|the office|2005" not in mem and any(v.get("tmdb_id") == 2316 for v in mem.values()), mem)
+        ok("old wrong answer forgotten, new one remembered", "movie|office|2005" not in mem and any(v.get("tmdb_id") == 2316 for v in mem.values()), mem)
 
         print("== a season folder whose names don't say the season")
         bb = find(lambda t: t["id"].startswith("shows/BB"))
