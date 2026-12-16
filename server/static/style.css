@@ -375,6 +375,12 @@ body.no-scroll { position: fixed; left: 0; right: 0; width: 100%; overflow: hidd
   transition: opacity .14s, transform .18s cubic-bezier(.2,.8,.2,1);
 }
 .pl-thumb.on { opacity: 1; transform: translate(-50%, 0) scale(1); }
+/* a small pointer under the picture, aimed at the exact spot on the bar (even when the picture is held in at the ends) */
+.pl-thumb::after {
+  content: ""; position: absolute; top: calc(100% + 5px); left: calc(50% + var(--dx, 0px)); width: 14px; height: 7px;
+  transform: translateX(-50%); background: rgba(255,255,255,.92); clip-path: polygon(0 0, 100% 0, 50% 100%);
+  border-radius: 2px; filter: drop-shadow(0 2px 4px rgba(0,0,0,.4));
+}
 @media (max-width: 700px) { .pl-thumb { width: 160px; height: 90px; border-radius: 16px; } }
 .pl-time { font-size: 15px; margin-left: 14px; min-width: 60px; text-align: right; font-variant-numeric: tabular-nums; }
 .pl-controls { display: flex; align-items: center; gap: 22px; margin-top: 10px; }

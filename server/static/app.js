@@ -4071,6 +4071,7 @@ function showScrubPreview(p, on) {
   // keep it on screen at the ends of the bar
   const tw = s.getBoundingClientRect().width, x = Math.max(W / 2, Math.min(tw - W / 2, p * tw));
   th.style.left = x + "px";
+  th.style.setProperty("--dx", `${Math.max(-W / 2 + 14, Math.min(W / 2 - 14, p * tw - x))}px`);
   th.classList.add("on");
 }
 function bindScrub() {

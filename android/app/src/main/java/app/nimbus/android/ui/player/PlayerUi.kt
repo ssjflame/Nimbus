@@ -310,6 +310,17 @@ private fun SeekBar(fraction: Float, buffered: Float, modifier: Modifier = Modif
                 val p = m.measure(Constraints())
                 layout(0, 0) { p.place((f * w - p.width / 2f).toInt().coerceIn(0, (w - p.width).toInt().coerceAtLeast(0)), -p.height - gapPx - lift) }
             })
+            // the small pointer under the picture, aimed at the exact spot on the bar
+            val cw = with(LocalDensity.current) { 14.dp.toPx() }
+            val ch = with(LocalDensity.current) { 7.dp.toPx() }
+            val cgap = with(LocalDensity.current) { 5.dp.roundToPx() }
+            androidx.compose.foundation.Canvas(Modifier.layout { m, _ ->
+                val p = m.measure(Constraints.fixed(cw.toInt(), ch.toInt()))
+                layout(0, 0) { p.place((f * w - cw / 2f).toInt().coerceIn(0, (w - cw).toInt().coerceAtLeast(0)), -gapPx - lift + cgap) }
+            }) {
+                val tri = androidx.compose.ui.graphics.Path().apply { moveTo(0f, 0f); lineTo(size.width, 0f); lineTo(size.width / 2f, size.height); close() }
+                drawPath(tri, Color.White.copy(alpha = 0.92f))
+            }
         }
     }
 }

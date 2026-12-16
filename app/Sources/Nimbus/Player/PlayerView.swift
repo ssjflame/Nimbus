@@ -401,9 +401,19 @@ private struct Scrubber: View {
                         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 2))
                         .shadow(color: .black.opacity(0.45), radius: 14, y: 8)
                         .fixedSize()
-                        .offset(x: min(max(w * f - 104, 0), w - 208), y: -102)
+                        .offset(x: min(max(w * f - 104, 0), w - 208), y: -108)
                         .allowsHitTesting(false)
                         .transition(.opacity)
+                }
+                if let f = dragFraction ?? hoverFraction, duration > 0, preview?(f * duration) != nil {
+                    // a small pointer under the picture, aimed at the exact spot on the bar
+                    PreviewCaret()
+                        .fill(Color.white.opacity(0.92))
+                        .frame(width: 14, height: 7)
+                        .shadow(color: .black.opacity(0.4), radius: 3, y: 2)
+                        .fixedSize()
+                        .offset(x: min(max(w * f - 7, 0), w - 14), y: -45)
+                        .allowsHitTesting(false)
                 }
             }
             .frame(maxHeight: .infinity)
@@ -1625,5 +1635,18 @@ extension EnvironmentValues {
     var playerPanelMaxHeight: CGFloat {
         get { self[PlayerPanelMaxHeightKey.self] }
         set { self[PlayerPanelMaxHeightKey.self] = newValue }
+    }
+}
+
+
+/// The little downward pointer under the progress-bar preview.
+struct PreviewCaret: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.midX, y: r.maxY))
+        p.closeSubpath()
+        return p
     }
 }
