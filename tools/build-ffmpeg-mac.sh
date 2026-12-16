@@ -174,7 +174,7 @@ EOF
       --cc="clang -arch $arch" --cxx="clang++ -arch $arch" --pkg-config-flags=--static \
       --extra-cflags="$CF -I$P/include" --extra-ldflags="$LDFLAGS -L$P/lib" --extra-libs="-lc++" \
       --enable-gpl --enable-static --disable-shared --disable-doc --disable-ffplay --disable-debug \
-      --disable-autodetect --enable-videotoolbox --enable-audiotoolbox --enable-zlib --enable-bzlib --enable-iconv \
+      --disable-autodetect --enable-securetransport --enable-videotoolbox --enable-audiotoolbox --enable-zlib --enable-bzlib --enable-iconv \
       --enable-libx264 --enable-libx265 --enable-libopus --enable-libdav1d --enable-libzimg \
       --enable-libass --enable-libfreetype --enable-libfribidi --enable-libharfbuzz \
       > "$B/ffmpeg-configure.log" 2>&1 || { tail -40 "$B/ffmpeg-configure.log"; tail -60 ffbuild/config.log; exit 1; }

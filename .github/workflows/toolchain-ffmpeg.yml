@@ -44,6 +44,8 @@ jobs:
           ./ffmpeg -hide_banner -encoders | grep -E ' (libx264|libx265|libopus|h264_videotoolbox|aac) '
           ./ffmpeg -hide_banner -filters | grep -E ' (zscale|tonemap|subtitles|cropdetect|blackdetect|silencedetect) '
           ./ffmpeg -hide_banner -decoders | grep -E ' libdav1d '
+          # https (Live TV channels, online subtitles): macOS's own TLS. --disable-autodetect had left it out.
+          ./ffmpeg -hide_banner -protocols 2>/dev/null | grep -Eq '^ +https$' || { echo "::error::ffmpeg has no https"; exit 1; }
           T=$(mktemp -d)
           ./ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=24 -f lavfi -i sine=frequency=440 \
             -t 6 -c:v libx264 -pix_fmt yuv420p -c:a aac "$T/in.mkv"
