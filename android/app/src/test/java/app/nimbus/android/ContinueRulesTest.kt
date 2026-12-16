@@ -29,7 +29,8 @@ class ContinueRulesTest {
     }
 
     @Test fun halfRule() {
-        assertFalse(ContinueRules.halfWatched(e(2500.0, 0, w = 200.0)))
+        assertFalse(ContinueRules.halfWatched(e(2500.0, 0, w = 60.0)))      // a minute: not yet
+        assertTrue(ContinueRules.halfWatched(e(2500.0, 0, w = 200.0)))      // over two minutes really watched
         assertTrue(ContinueRules.halfWatched(e(1600.0, 0, w = 1501.0)))
         assertTrue(ContinueRules.halfWatched(e(1600.0, 0)))      // legacy entry without w
         assertFalse(ContinueRules.halfWatched(null))

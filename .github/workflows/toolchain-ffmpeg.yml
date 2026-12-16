@@ -122,6 +122,9 @@ jobs:
 
   publish:
     needs: [mac, win-linux]
+    # the Mac build is what changes most; when BtbN can't be reached, the Windows/Linux bundles of the current
+    # toolchain release are carried over unchanged (and checked against tools/ffmpeg.lock)
+    if: always() && needs.mac.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -139,6 +142,13 @@ jobs:
           . tools/ffmpeg.lock
           TAG="${{ inputs.tag }}"; TAG="${TAG:-$TOOLCHAIN_TAG}"
           cd dl
+          for plat in win64 linux64; do
+            [ -f "ffmpeg-$plat.tar.gz" ] && continue
+            echo "::warning::no new ffmpeg-$plat.tar.gz: carrying over the one from $TOOLCHAIN_TAG"
+            gh release download "$TOOLCHAIN_TAG" -p "ffmpeg-$plat.tar.gz" -R "$GITHUB_REPOSITORY"
+            want=$([ "$plat" = win64 ] && echo "$SHA256_WIN64" || echo "$SHA256_LINUX64")
+            echo "$want  ffmpeg-$plat.tar.gz" | sha256sum -c -
+          done
           sha256sum ffmpeg-*.tar.gz | tee SHA256SUMS
           notes="Build tools, not an app release: the ffmpeg + ffprobe that ship inside the Nimbus apps. Each archive has SOURCES.txt (exact sources) and the licence. Built by .github/workflows/toolchain-ffmpeg.yml at ${GITHUB_SHA}."
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

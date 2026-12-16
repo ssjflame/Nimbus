@@ -243,7 +243,9 @@ function reachedEnd(path, t, d, episode) {
   return episode ? (t >= d - 150 && t / d >= 0.94) : (t >= d - 480 && t / d >= 0.92);
 }
 const tinyProg = (p) => !p || p.done || !p.d || p.t < 120 || p.t / p.d < 0.03
-  || (typeof p.w === "number" && p.w < 0.5 * p.d);   // Continue Watching needs more than half really watched (skipping ahead doesn't count)
+  // Continue Watching needs 2 minutes really watched (half of a short clip; skipping ahead doesn't count). It used to
+  // need half the film, which kept almost everything off the row.
+  || (typeof p.w === "number" && p.w < Math.min(120, 0.5 * p.d));
 /* real watching time between two saves: the position may only move as fast as the clock (plus slack); a jump = a seek */
 function watchedDelta(prev, t, now) {
   if (!prev || prev.done || !isFinite(prev.t) || !prev.at) return 0;
