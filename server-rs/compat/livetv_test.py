@@ -44,7 +44,7 @@ def xt(t):
     return time.strftime("%Y%m%d%H%M%S +0000", time.gmtime(t))
 
 def main():
-    work = H.ENV / "livetv"
+    work = (H.ENV / "livetv").resolve()   # absolute: the server runs in another folder
     if work.exists(): shutil.rmtree(work)
     (work / "www").mkdir(parents=True)
     lib = work / "library"; lib.mkdir()
