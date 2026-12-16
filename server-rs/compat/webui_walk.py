@@ -27,7 +27,9 @@ OK_4XX = [r"/api/catalog/.*", r" /img", r"/api/thumb.*", r"/api/trailer.*", r"/a
           r"POST /api/limits/open",    # 404 = "no profile PINs here" (no accounts yet): pinlock.js reads it that way
           r"GET /api/mediainfo",       # the synthetic library's files are random bytes
           r"GET /api/comments",        # Rust-only (comments.rs): the Python fallback answers 404 and the app hides comments
-          r"GET /api/storage"]         # Rust core only: the Python fallback answers 404 and the card says "needs the Rust core"
+          r"GET /api/storage",         # Rust core only: the Python fallback answers 404 and the card says "needs the Rust core"
+          r"GET /api/previews",        # Rust core only (previews.rs): the Python fallback answers 404, the bar shows just the time
+          r"POST /api/cast/"]          # Rust core only (cast.rs)
 
 
 def norm(url):
