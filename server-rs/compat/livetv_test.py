@@ -55,12 +55,12 @@ def main():
     subprocess.run(ff + ["-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25", "-f", "lavfi", "-i", "sine=frequency=500", "-t", "60",
                          "-c:v", "libx264", "-preset", "ultrafast", "-g", "50", "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "mpegts",
                          str(work / "www" / "web.ts")], check=True)
-    os.chdir(work / "www")
+    www = str(work / "www")
     class Q(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **k): super().__init__(*a, directory=www, **k)
         def log_message(self, *a): pass
     srv = socketserver.ThreadingTCPServer(("127.0.0.1", TP), Q); srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    os.chdir(os.path.dirname(os.path.abspath(__file__)))
     m3u = work / "channels.m3u"
     m3u.write_text("#EXTM3U\n"
                    f'#EXTINF:-1 tvg-id="one.test" group-title="Test",Test One\nhttp://127.0.0.1:{TP}/bcast.ts\n'

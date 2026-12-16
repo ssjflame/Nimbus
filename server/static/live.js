@@ -290,6 +290,7 @@
       // keep about a minute behind the playhead
       if (v.currentTime - b.start(0) > 90) { await idle(); try { sb.remove(b.start(0), v.currentTime - 60); } catch (e) {} await idle(); }
     }
+    if (!started) throw new Error("no picture");   // the channel sent nothing (off air, tuners busy)
   }
 
   window.NimbusLive = { renderPage, navLink, stop };
