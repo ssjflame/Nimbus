@@ -32,11 +32,13 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.foundation.border
@@ -91,6 +93,8 @@ enum class Tab(val label: String, val icon: ImageVector, val outline: ImageVecto
     /** Phones and tablets only (the TV rail leaves it out): grids of recommendations, yours first. */
     Recommended("For You", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome), Search("Search", Icons.Filled.Search, Icons.Outlined.Search),
     Lists("My List", Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder),
+    /** only once the server has live channels (LiveState.available) */
+    Live("Live", Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
     Downloads("Downloads", Icons.Filled.Download, Icons.Outlined.FileDownload), Settings("You", Icons.Filled.Person, Icons.Outlined.Person),
 }
 
@@ -142,6 +146,7 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
 
     // reloads when the app moves to another address of the server (home Wi-Fi ↔ mobile data ↔ the tunnel) too, so a
     // screen that couldn't load a moment ago fills in by itself
+    LaunchedEffect(session.baseUrl) { LiveState.refresh(app.api) }      // shows the Live tab when the server has channels
     LaunchedEffect(data, app.libraryVersion.value, data.reload, session.baseUrl) {
         app.sync?.onChange = { data.version++ }
         val api = app.api ?: return@LaunchedEffect
@@ -214,6 +219,7 @@ fun MainShell(size: WindowSizeClass, startTab: Tab = Tab.Home) {
                     Tab.Recommended -> RecommendedScreen(data, layout, open)
                     Tab.Search -> SearchScreen(layout, open, data.search) { data.library }
                     Tab.Lists -> ListScreen(data, layout, open)
+                    Tab.Live -> LiveScreen(layout)
                     Tab.Downloads -> DownloadsScreen(data, layout, open)
                     else -> SettingsScreen(data, layout, open)
                 }
@@ -270,7 +276,7 @@ fun NimbusBottomBar(tab: Tab, onTab: (Tab) -> Unit) {
             .border(1.dp, Nimbus.Line, androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
     ) {
-        Tab.entries.forEach { t ->
+        Tab.entries.filter { it != Tab.Live || LiveState.available }.forEach { t ->
             val sel = tab == t
             val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
             val bg by androidx.compose.animation.animateColorAsState(if (sel) Color(0x1FFFFFFF) else Color.Transparent, androidx.compose.animation.core.tween(Motion.Fast), label = "tabBg")
@@ -287,7 +293,7 @@ fun NimbusBottomBar(tab: Tab, onTab: (Tab) -> Unit) {
 fun NimbusRail(tab: Tab, onTab: (Tab) -> Unit) {
     Column(Modifier.width(84.dp).fillMaxHeight().background(Nimbus.Bg).statusBarsPadding().padding(vertical = 14.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
         Wordmark(15); KidsBubble(Modifier.padding(top = 4.dp)); Spacer(Modifier.height(22.dp))
-        Tab.entries.filter { it != Tab.Recommended }.forEach { t ->
+        Tab.entries.filter { it != Tab.Recommended && (it != Tab.Live || LiveState.available) }.forEach { t ->
             val sel = tab == t
             val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
             val focused = src.collectIsFocusedAsState().value

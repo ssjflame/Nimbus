@@ -76,6 +76,13 @@
             android:resizeableActivity="true"
             android:windowSoftInputMode="adjustResize" />
         <activity
+            android:name=".ui.player.LiveActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.Nimbus.Player" />
+
+        <activity
             android:name=".ui.trailer.TrailerActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
             android:exported="false"
