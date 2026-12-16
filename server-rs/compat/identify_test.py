@@ -37,8 +37,6 @@ def main():
     put(lib / "shows/BB Season 2/bb 202.mkv")
     put(ro / "Spirited Away (2001).mkv")
     app, env = H.make_app("identify", MP, extra_cfg={"library_folders": [{"id": "ro", "path": str(ro), "name": "RO", "kind": "auto", "rename": False}]})
-    (app / "data").mkdir(parents=True, exist_ok=True)
-    (app / "data/match_memory.json").write_text(json.dumps({"matches": {"movie|office|2005": {"tmdb_id": 27205, "kind": "movie", "title": "Inception", "at": 1}}}))
     H.start_server(app, env, SP, library=lib, extra_env={"NIMBUS_NO_WARM": "1"})
     try:
         print("== same kind: relink only")
@@ -50,6 +48,11 @@ def main():
         ok("info.json now The Matrix", info.get("tmdb_id") == 603, info)
 
         print("== a 'film' that is really a series")
+        # an earlier wrong answer Nimbus learnt for files named like this (planted now, so no tidy acts on it first)
+        mf = app / "data/match_memory.json"
+        mem0 = json.loads(mf.read_text())["matches"] if mf.exists() else {}
+        mem0["movie|office|2005"] = {"tmdb_id": 27205, "kind": "movie", "title": "Inception", "at": 1}
+        mf.parent.mkdir(parents=True, exist_ok=True); mf.write_text(json.dumps({"matches": mem0}))
         off = find(lambda t: t["id"].startswith("movies/The Office"))
         st, j = req("POST", "/api/identify", {"id": off["id"], "tmdb_id": 2316, "kind": "show", "title": "The Office", "season": 1})
         ok("refiled", st == 200 and j.get("ok") and j.get("moved") == 1 and j.get("canUndo"), (st, j))
