@@ -3043,6 +3043,7 @@ async function renderPage(hash) {
     case "movies": renderBrowse(app, "movie"); break;
     case "new": renderNew(app); break;
     case "mylist": renderMyList(app); break;
+    case "live": if (window.NimbusLive) window.NimbusLive.renderPage(app); else renderBrowse(app, null); break;
     case "requests": if (window.NimbusRequests) window.NimbusRequests.renderPage(app); else renderBrowse(app, null); break;
     case "ratings": if (window.NimbusRatings) window.NimbusRatings.renderPage(app); else renderBrowse(app, null); break;
     case "search": renderSearch(app, params.get("q") || ""); break;
@@ -5125,7 +5126,7 @@ let searchFrom = "#/";
 (() => {
   const dd = $("#browseDd"); if (!dd) return;
   const menu = dd.querySelector(".bd-menu");
-  menu.innerHTML = $$(".links a").map((a) => `<a href="${a.getAttribute("href")}" data-route="${a.dataset.route}">${a.innerHTML}</a>`).join("");
+  menu.innerHTML = $$(".links a").map((a) => `<a href="${a.getAttribute("href")}" data-route="${a.dataset.route}"${a.hidden ? " hidden" : ""}>${a.innerHTML}</a>`).join("");
   dd.querySelector(".bd-btn").onclick = (e) => { e.stopPropagation(); dd.classList.toggle("open"); };
   menu.onclick = (e) => {
     const a = e.target.closest("a"); if (!a) return;

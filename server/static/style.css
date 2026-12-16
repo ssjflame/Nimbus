@@ -2711,3 +2711,69 @@ html.in-mac-app { --pad: max(16px, 2.2vw); }
 .pl-casting-card b { display: block; font-size: 18px; }
 .pl-casting-card span { opacity: .7; font-size: 14px; }
 .player.casting .pl-bottom { z-index: 4; }
+
+/* ---- Live TV (live.js) ---- */
+.live-page { padding: 96px 4% 60px; }
+.live-head { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; margin-bottom: 18px; }
+.live-head h1 { margin: 0; font-size: 34px; }
+.live-tabs { display: flex; gap: 6px; background: rgba(255,255,255,.06); padding: 4px; border-radius: 999px; }
+.live-tabs button { border: 0; background: none; color: inherit; padding: 8px 16px; border-radius: 999px; font: inherit; font-size: 14px; cursor: pointer; opacity: .75; }
+.live-tabs button.on { background: rgba(255,255,255,.14); opacity: 1; }
+.live-empty { padding: 60px 0; text-align: center; opacity: .8; line-height: 1.6; }
+.live-warn { background: rgba(255,170,60,.12); border-radius: 14px; padding: 10px 14px; margin-bottom: 12px; font-size: 14px; }
+.live-group { font-size: 18px; margin: 26px 0 12px; opacity: .9; }
+.live-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+.live-card { text-align: left; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 16px; border-radius: 20px;
+  background: rgba(255,255,255,.06); transition: transform .18s cubic-bezier(.2,.8,.2,1), background .18s; display: flex; flex-direction: column; gap: 6px; min-height: 140px; }
+.live-card:hover, .live-card:focus-visible { background: rgba(255,255,255,.11); transform: translateY(-2px); }
+.lc-top { display: flex; align-items: center; gap: 10px; }
+.lc-top img { width: 40px; height: 28px; object-fit: contain; border-radius: 6px; }
+.lc-num { font-size: 12px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: rgba(255,255,255,.12); }
+.lc-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lc-now { font-size: 17px; font-weight: 600; margin-top: 6px; }
+.lc-now.dim { opacity: .6; font-weight: 500; }
+.lc-bar { height: 4px; border-radius: 999px; background: rgba(255,255,255,.15); overflow: hidden; }
+.lc-bar i { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+.lc-times, .lc-next { font-size: 13px; opacity: .7; }
+.lc-next span { font-weight: 700; margin-right: 4px; }
+.live-guide { display: flex; flex-direction: column; gap: 8px; }
+.lg-row { display: grid; grid-template-columns: 170px 1fr; gap: 10px; align-items: stretch; }
+.lg-ch { border: 0; color: inherit; font: inherit; text-align: left; padding: 12px; border-radius: 16px; background: rgba(255,255,255,.06); cursor: pointer; display: flex; gap: 8px; align-items: center; }
+.lg-progs { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: thin; padding-bottom: 4px; }
+.lg-prog { flex: 0 0 210px; padding: 10px 12px; border-radius: 16px; background: rgba(255,255,255,.05); }
+.lg-prog.on { background: rgba(255,255,255,.12); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); }
+.lg-prog.dim { opacity: .6; }
+.lg-t { font-size: 12px; opacity: .7; }
+.lg-title { font-weight: 600; margin-top: 2px; }
+.lg-sub { font-size: 13px; opacity: .75; }
+.lg-rec { display: flex; gap: 6px; margin-top: 8px; }
+.lg-rec button { border: 0; font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 999px; background: rgba(255,255,255,.1); color: inherit; cursor: pointer; }
+.lg-rec button:disabled { opacity: .6; }
+.live-list { display: flex; flex-direction: column; gap: 8px; }
+.ll-row, .ls-src { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: 16px; background: rgba(255,255,255,.06); }
+.ll-row span, .ls-src span { display: block; font-size: 13px; opacity: .7; margin-top: 2px; }
+.ll-row.recording b::before { content: "● "; color: #ff5a5a; }
+.live-setup { max-width: 720px; display: flex; flex-direction: column; gap: 14px; }
+.live-setup section { padding: 18px 20px; border-radius: 20px; background: rgba(255,255,255,.05); }
+.live-setup h3 { margin: 0 0 4px; }
+.live-setup p { margin: 0 0 12px; opacity: .75; font-size: 14px; }
+.ls-lede { font-size: 16px !important; opacity: .9 !important; }
+.ls-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.ls-row input { flex: 1 1 240px; min-width: 0; padding: 10px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,.14); background: rgba(0,0,0,.25); color: inherit; font: inherit; }
+.ls-found { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.ls-note { font-size: 13px; opacity: .75; margin-top: 8px; }
+.live-player { position: fixed; inset: 0; z-index: 9000; background: #000; outline: none; }
+.live-player video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+.lp-spin { position: absolute; top: 50%; left: 50%; width: 44px; height: 44px; margin: -22px; border-radius: 50%; border: 3px solid rgba(255,255,255,.2); border-top-color: #fff; animation: spin 1s linear infinite; }
+.live-player.playing .lp-spin, .live-player.failed .lp-spin { display: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.lp-top { position: absolute; inset: 0 0 auto 0; display: flex; align-items: center; gap: 14px; padding: 18px 22px 40px;
+  background: linear-gradient(rgba(0,0,0,.75), transparent); opacity: 0; transition: opacity .25s; }
+.live-player.show .lp-top, .live-player:not(.playing) .lp-top { opacity: 1; }
+.lp-title { flex: 1; min-width: 0; }
+.lp-title span:not(.lc-num) { display: block; font-size: 14px; opacity: .8; }
+.lp-btns { display: flex; gap: 8px; }
+.lp-top button { border: 0; color: #fff; font: inherit; font-size: 14px; padding: 8px 14px; border-radius: 999px; background: rgba(255,255,255,.14); cursor: pointer; }
+.lp-close { font-size: 18px !important; width: 40px; height: 40px; padding: 0 !important; }
+.lp-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; max-width: 420px; opacity: .9; }
+@media (max-width: 700px) { .lg-row { grid-template-columns: 1fr; } .lp-btns button[data-a="series"] { display: none; } .live-page { padding-top: 80px; } }
