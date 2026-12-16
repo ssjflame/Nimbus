@@ -211,7 +211,7 @@ jobs:
           SH
           for kind in deb appimage; do
             docker run --rm -v "$PWD/out:/out:ro" -v "$PWD/tools:/tools:ro" -v "$RUNNER_TEMP/nopy.sh:/nopy.sh:ro" \
-              ubuntu:22.04 bash /nopy.sh "$kind"
+              public.ecr.aws/docker/library/ubuntu:22.04 bash /nopy.sh "$kind"
           done
 
       - name: Publish the screenshots to the ci/desktop-screenshots branch
