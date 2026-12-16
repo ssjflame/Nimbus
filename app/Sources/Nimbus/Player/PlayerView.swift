@@ -380,19 +380,6 @@ private struct Scrubber: View {
                     .fill(Theme.accent)
                     .frame(width: active ? 16 : 12, height: active ? 16 : 12)
                     .offset(x: w * min(max(played, 0), 1) - (active ? 8 : 6))
-                if let f = dragFraction ?? hoverFraction, duration > 0, let img = preview?(f * duration) {
-                    // a soft rounded picture of that moment, above the time bubble
-                    Image(decorative: img, scale: 1)
-                        .resizable()
-                        .aspectRatio(16 / 9, contentMode: .fill)
-                        .frame(width: 208, height: 117)
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 2))
-                        .shadow(color: .black.opacity(0.45), radius: 14, y: 8)
-                        .offset(x: min(max(w * f - 104, 0), w - 208), y: -102)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
                 if let f = dragFraction ?? hoverFraction, duration > 0 {
                     Text(formatTime(f * duration))
                         .font(.nimbus(12, weight: .semibold).monospacedDigit())
@@ -403,6 +390,22 @@ private struct Scrubber: View {
                 }
             }
             .frame(height: active ? 6 : 4)
+            // the preview picture floats above the bar as an overlay, so it never changes the bar's own size
+            .overlay(alignment: .leading) {
+                if let f = dragFraction ?? hoverFraction, duration > 0, let img = preview?(f * duration) {
+                    Image(decorative: img, scale: 1)
+                        .resizable()
+                        .aspectRatio(16 / 9, contentMode: .fill)
+                        .frame(width: 208, height: 117)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 2))
+                        .shadow(color: .black.opacity(0.45), radius: 14, y: 8)
+                        .fixedSize()
+                        .offset(x: min(max(w * f - 104, 0), w - 208), y: -102)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
             .onContinuousHover { phase in
