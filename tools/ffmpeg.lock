@@ -29,7 +29,7 @@ LIBASS_COMMIT=e46aedea0a0d17da4c4ef49d84b94a7994664ab5
 BTBN_BRANCH=8.1
 
 # --- the published bundles the app builds download (GitHub release on this repo, prerelease, never an app release)
-TOOLCHAIN_TAG=toolchain-ffmpeg-r1
-SHA256_MAC=7e6bfec57dc90581a8ad1960bb59e5d964756ba8549f7d547fe2e3c6a2484832
+TOOLCHAIN_TAG=toolchain-ffmpeg-r2
+SHA256_MAC=19a3e85a44ca8524ce18bc9227bcb2da7f3b511d8f6a192b186c9c71e81242e7
 SHA256_WIN64=8064ba189ba1bdc82599d8c9d01618d0c487b37c824c298cee6fe7fe7a0db03a
 SHA256_LINUX64=50e0a97dea45a1f8e5b45d44f783cd5f288acbefc885d4a1e47e474babc74a4d
