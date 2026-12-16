@@ -2794,3 +2794,11 @@ html.in-mac-app { --pad: max(16px, 2.2vw); }
 .lp-close { font-size: 18px !important; width: 40px; height: 40px; padding: 0 !important; }
 .lp-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; max-width: 420px; opacity: .9; }
 @media (max-width: 700px) { .lg-row { grid-template-columns: 1fr; } .lp-btns button[data-a="series"] { display: none; } .live-page { padding-top: 80px; } }
+
+/* Fix match */
+.fm .rv-search { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.fm .rv-card.fm-now .rv-meta::after { content: "now"; margin-left: auto; font-size: 10px; font-weight: 800; color: var(--text-faint); }
+.fm-season { display: grid; gap: 8px; margin: 4px 0 14px; color: var(--text-soft); font-weight: 600; }
+.fm-opt { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.fm-num { width: 64px; height: 34px; border-radius: 10px; padding: 0 10px; background: rgba(255,255,255,.08); color: #fff; border: 1px solid rgba(255,255,255,.14); font-weight: 800; }
+.fm-msg { color: #ffb4a8; font-weight: 600; font-size: 14px; }

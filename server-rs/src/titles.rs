@@ -145,7 +145,7 @@ pub fn follow_moves(c: &Ctx, tid: &str) -> Option<String> {
 }
 
 /// live_title_id in server.py.
-fn live_title_id(c: &Ctx, tid: &str) -> Result<String, String> {
+pub(crate) fn live_title_id(c: &Ctx, tid: &str) -> Result<String, String> {
     let rel = if is_virtual(tid) { base_of(tid) } else { tid };
     if node_of(c, rel).is_some() {
         return Ok(tid.to_string());
@@ -308,7 +308,7 @@ fn details(c: &Ctx, kind: &str, tid: i64) -> Result<Value, String> {
 }
 
 /// tmdb_fetch in server.py: fill a library title's info.json from TMDB (search by name unless an id is known).
-fn tmdb_fetch(c: &Ctx, title_id: &str, tmdb_id: Option<&Value>) -> Result<Value, String> {
+pub(crate) fn tmdb_fetch(c: &Ctx, title_id: &str, tmdb_id: Option<&Value>) -> Result<Value, String> {
     let mut title_id = live_title_id(c, title_id)?;
     let ts = titles(c);
     let t = find_title(&ts, &title_id);

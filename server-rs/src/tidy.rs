@@ -1295,6 +1295,17 @@ pub fn endpoints(c: &Ctx) -> Option<Resp> {
         }
         return Some(Resp::json(&tidy_status(&T::of(c)), 200));
     }
+    if c.post() && c.path == "/api/identify" {
+        if !c.can_manage {
+            return Some(Resp::error(403, NOT_HERE));
+        }
+        let body = match c.body(100_000) {
+            Ok(b) => b,
+            Err(e) => return Some(Resp::error(400, &e)),
+        };
+        let t = T::of(c);
+        return Some(crate::routes::ok_json(identify(c, &t, &body)));
+    }
     if !(c.post() && matches!(c.path, "/api/tidy" | "/api/tidy/apply" | "/api/tidy/undo")) {
         return None;
     }
@@ -1323,9 +1334,164 @@ pub fn endpoints(c: &Ctx) -> Option<Resp> {
     }))
 }
 
+// ------------------------------------------------------------ "Fix match": the person says what a title really is
+
+/// Episode number for a file that is being filed into a chosen season: S01E05 / 1x05 / E05 / "Ep 5", a 3-4 digit
+/// "1205" that starts with the season, else the last small number in the name.
+fn guess_episode(name: &str, season: i64) -> Option<i64> {
+    static R: OnceLock<[regex::Regex; 3]> = OnceLock::new();
+    let r = R.get_or_init(|| {
+        [
+            regex::Regex::new(r"(?i)(?:s\d{1,2}\s*e|\b\d{1,2}x|\bep?(?:isode)?[\s._-]*)(\d{1,3})\b").expect("re"),
+            regex::Regex::new(r"\b(\d{3,4})\b").expect("re"),
+            regex::Regex::new(r"\b(\d{1,3})\b").expect("re"),
+        ]
+    });
+    let stem = Path::new(name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    // leave out resolutions and years so "1080p" or "2008" isn't taken for an episode
+    let clean = regex::Regex::new(r"(?i)\b(?:\d{3,4}p|[12]\d{3}|x26[45]|h26[45]|\d+bit)\b").map(|x| x.replace_all(&stem, " ").into_owned()).unwrap_or(stem);
+    if let Some(m) = r[0].captures(&clean) {
+        return m[1].parse().ok();
+    }
+    for m in r[1].captures_iter(&clean) {
+        let n = &m[1];
+        let ss = season.to_string();
+        if n.len() == ss.len() + 2 && n.starts_with(&ss) {
+            return n[ss.len()..].parse().ok();
+        }
+    }
+    r[2].captures_iter(&clean).filter_map(|m| m[1].parse::<i64>().ok()).filter(|n| (1..=300).contains(n)).last()
+}
+
+/// Forget what Nimbus learnt from an earlier (wrong) answer for files named like this, film or series.
+fn forget_match(t: &T, parsed: &Value) {
+    let mut p = parsed.clone();
+    let mut mem = load_memory(t);
+    let mut keys = vec![];
+    for kind in ["movie", "episode"] {
+        p["kind"] = json!(kind);
+        keys.extend(mem_keys(&p));
+        if kind == "movie" {
+            p["year"] = Value::Null;
+            keys.extend(mem_keys(&p));
+            p["year"] = parsed.get("year").cloned().unwrap_or(Value::Null);
+        }
+    }
+    let before = mem.len();
+    for k in keys {
+        mem.remove(&k);
+    }
+    if mem.len() != before {
+        let _ = write_json(&memory_file(t), &json!({ "matches": mem }));
+    }
+}
+
+/// POST /api/identify {id, tmdb_id, kind: "movie"|"show", title?, season?}: this title (folder or file) is really that
+/// film / series. Same kind and no season → just relink it to the right TMDB entry (files stay put). A different kind
+/// or a season → every file of it is refiled like a confirmed review answer (undoable with the tidy's Undo).
+fn identify(c: &Ctx, t: &T, body: &Value) -> Result<Value, String> {
+    let tid = crate::titles::live_title_id(c, &py_str(body.get("id")))?;
+    let tm = body.get("tmdb_id").filter(|v| truthy(Some(v))).ok_or("Pick a film or series first")?;
+    let kind = if body.get("kind").and_then(|v| v.as_str()) == Some("show") { "show" } else { "movie" };
+    let season = if truthy(body.get("season")) { Some(py_int(body.get("season"))?) } else { None };
+    if season.map(|s| !(0..=200).contains(&s)).unwrap_or(false) {
+        return Err("That season number doesn't look right".into());
+    }
+    let all = titles(t);
+    let ti = all.iter().find(|x| x["id"] == json!(tid)).cloned().ok_or("Unknown title")?;
+    let was_show = ti["type"] == "show";
+    let mut vids: Vec<String> = vec![];
+    for v in std::iter::once(ti.get("videoPath").cloned().unwrap_or(Value::Null))
+        .chain(arr(&ti["episodes"]).iter().map(|e| e.get("videoPath").cloned().unwrap_or(Value::Null)))
+        .chain(arr(&ti["parts"]).iter().map(|e| e.get("videoPath").cloned().unwrap_or(Value::Null)))
+        .chain(arr(&ti["versions"]).iter().map(|e| e.get("videoPath").cloned().unwrap_or(Value::Null)))
+    {
+        let v = py_str(Some(&v).filter(|v| !v.is_null()));
+        if !v.is_empty() && !vids.contains(&v) {
+            vids.push(v);
+        }
+    }
+    for v in &vids {
+        forget_match(t, &parse_media_full(v));
+    }
+    let cand = json!({"tmdb_id": py_int(Some(tm))?, "kind": kind, "title": body.get("title").cloned().unwrap_or(json!(""))});
+    if (kind == "show") == was_show && season.is_none() {
+        let r = crate::titles::tmdb_fetch(c, &tid, Some(tm))?;
+        for v in &vids {
+            let mut p = parse_media_full(v);
+            if kind == "show" {
+                p["kind"] = json!("episode");
+            }
+            remember_match(t, &p, &cand);
+        }
+        return Ok(json!({"ok": true, "id": r.get("id").cloned().unwrap_or(json!(tid)), "moved": 0}));
+    }
+    if vids.is_empty() {
+        return Err("Nimbus couldn't find the video files of this title".into());
+    }
+    let root = t.lib.root_of_rel(&tid).ok_or("That library folder isn't connected")?;
+    if read_only(&root) {
+        return Err(format!(
+            "“{}” is set to never move files, so Nimbus can't refile this as a {}. Turn on “Tidy & rename files here” for that folder in Manage → Folders, then try again.",
+            root.name, if kind == "show" { "series" } else { "film" }));
+    }
+    // films: one file is the film, any others are extra copies of it. Series: each file is an episode.
+    let mut items = vec![];
+    let mut next_ep: i64 = 1;
+    let mut used: HashSet<(i64, i64)> = HashSet::new();
+    let mut sorted = vids.clone();
+    sorted.sort_by_key(|v| v.to_lowercase());
+    for v in &sorted {
+        let mut parsed = obj(parse_media_full(v));
+        if kind == "show" {
+            let s = season.unwrap_or_else(|| int_or(parsed.get("season"), 1));
+            let name = Path::new(v).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let known = if parsed.get("kind").and_then(|k| k.as_str()) == Some("episode") && season.is_none() { parsed.get("episode").and_then(|e| e.as_i64()) } else { None };
+            let mut e = known.or_else(|| guess_episode(&name, s)).unwrap_or(next_ep);
+            while used.contains(&(s, e)) {
+                e += 1;
+            }
+            used.insert((s, e));
+            next_ep = e + 1;
+            parsed.insert("kind".into(), json!("episode"));
+            items.push(json!({"video": v, "tmdb_id": cand["tmdb_id"], "kind": "show", "title": cand["title"], "season": s, "episode": e, "parsed": Value::Object(parsed)}));
+        } else {
+            parsed.insert("kind".into(), json!("movie"));
+            parsed.insert("season".into(), Value::Null);
+            parsed.insert("episode".into(), Value::Null);
+            items.push(json!({"video": v, "tmdb_id": cand["tmdb_id"], "kind": "movie", "title": cand["title"], "parsed": Value::Object(parsed)}));
+        }
+    }
+    // the person's answer wins over "keep as is"
+    let mut k = kept_set(t);
+    if vids.iter().any(|v| k.remove(v)) {
+        write_list(t, "tidy_kept.json", "kept", &k);
+    }
+    let r = apply_choices(t, &items);
+    let res = arr(&r["results"]);
+    let ok = res.iter().filter(|x| x["ok"] == json!(true)).count();
+    if ok == 0 {
+        return Err(res.iter().find_map(|x| x.get("error").map(|e| py_str(Some(e)))).unwrap_or_else(|| "Couldn't refile that".into()));
+    }
+    t.lib.invalidate();
+    let first = res.iter().find(|x| x["ok"] == json!(true)).map(|x| py_str(x.get("to"))).unwrap_or_default();
+    let new_id = if first.is_empty() { tid.clone() } else { title_key_for(t, &first) };
+    Ok(json!({"ok": true, "id": new_id, "moved": ok, "failed": res.len() - ok, "canUndo": true}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn episode_guesses() {
+        assert_eq!(guess_episode("South.Park.S12E05.720p.mkv", 12), Some(5));
+        assert_eq!(guess_episode("South Park 1207 - Super Fun Time.avi", 12), Some(7));
+        assert_eq!(guess_episode("12x03 Britney's New Look.mkv", 12), Some(3));
+        assert_eq!(guess_episode("Episode 9 1080p.mkv", 1), Some(9));
+        assert_eq!(guess_episode("JoJo - 14 [1080p].mkv", 1), Some(14));
+        assert_eq!(guess_episode("Pilot (2008).mkv", 1), None);
+    }
 
     #[test]
     fn names() {

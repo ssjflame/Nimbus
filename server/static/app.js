@@ -3132,6 +3132,7 @@ function toolAction(a, t, btn, anchor) {
   else if (a === "prowlarr") window.NimbusProwlarr?.open(t, anchor);
   else if (a === "prowcomplete") window.NimbusProwlarr?.openFinder(t, "episodes", anchor);
   else if (a === "sercomp") window.NimbusSeries?.open(t, anchor);
+  else if (a === "fixmatch") openFixMatch(t);
   else if (a === "artpick") openArtPicker(t);
   else if (a === "seasonlayout") openSeasonLayout(t);
   else if (a === "shrink") window.NimbusEncode?.openShrink(t);
@@ -3204,6 +3205,7 @@ function mdToolsMenu(t) {
         items.push(`<button type="button" data-a="prowcomplete">${I.search}<span>Search releases manually…</span></button>`);
       }
     }
+    items.push(`<button type="button" data-a="fixmatch">${I.search}<span>Fix match…</span></button>`);
     if (t.tmdbId) items.push(`<button type="button" data-a="artpick">${I.artpick}<span>Change artwork</span></button>`);
     if (t.type === "show" && t.tmdbId) items.push(`<button type="button" data-a="seasonlayout">${I.edit}<span>Season layout…</span></button>`);
     if (t.available && window.NimbusEncode && CAN_ADMIN) items.push(`<button type="button" data-a="shrink">${I.shrink}<span>Shrink file size</span></button>`);
@@ -3213,6 +3215,84 @@ function mdToolsMenu(t) {
   }
   if (!items.length) return "";
   return `<span class="md-more-wrap"><button class="round-btn md-more-btn" data-a="tools" title="More" aria-haspopup="menu">${DOTS}</button><div class="md-tools" role="menu">${items.join("")}</div></span>`;
+}
+/* Fix match: say what a title really is — any film or series, and for a series optionally which season these files
+   are. Works whatever Nimbus (or an earlier answer) had decided; refiling can be undone (POST /api/identify). */
+async function openFixMatch(t) {
+  closeModal?.(true);
+  $("#fixWrap")?.remove();
+  const n = t.type === "show" ? (t.episodes || []).length : 1 + (t.versions || []).length;
+  const wrap = h(`<div id="fixWrap" class="review-wrap"><div class="review fm">
+    <button class="md-close" data-x aria-label="Close">${I.x}</button>
+    <h2>What is this really?</h2>
+    <p class="rv-sub">Right now it's <b>${esc(t.title || "?")}</b>${t.year ? ` (${t.year})` : ""} · ${t.type === "show" ? "Series" : "Film"}${n > 1 ? ` · ${n} ${t.type === "show" ? "episodes" : "files"}` : ""}. Pick what it should be — Nimbus will remember.</p>
+    <div class="rv-search">
+      <div class="rv-pill"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
+        <input placeholder="Search by title (add a year to narrow it)" value="${esc(t.title || "")}"></div>
+      <div class="seg fm-kind"><button data-k="movie" class="${t.type !== "show" ? "on" : ""}">Film</button><button data-k="show" class="${t.type === "show" ? "on" : ""}">Series</button></div>
+    </div>
+    <div class="rv-row fm-row"></div>
+    <div class="fm-season" ${t.type === "show" ? "" : "hidden"}>
+      <label class="fm-opt"><input type="radio" name="fmS" value="keep" checked> Keep the season and episode numbers from the file names</label>
+      <label class="fm-opt"><input type="radio" name="fmS" value="set"> These are all season <input type="number" class="fm-num" min="0" max="200" value="1"></label>
+    </div>
+    <div class="rv-foot"><span class="fm-msg"></span><span style="flex:1"></span>
+      <button class="rv-quiet" data-x>Cancel</button>
+      <button class="btn btn-white" data-use disabled>Use this</button></div>
+  </div></div>`);
+  document.body.append(wrap);
+  requestAnimationFrame(() => wrap.classList.add("show"));
+  const row = wrap.querySelector(".fm-row"), use = wrap.querySelector("[data-use]"), inp = wrap.querySelector(".rv-pill input");
+  const kindNow = () => wrap.querySelector(".fm-kind .on")?.dataset.k || "movie";
+  const close = () => { removeEventListener("keydown", onKey, true); wrap.classList.remove("show"); setTimeout(() => wrap.remove(), 300); };
+  const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+  addEventListener("keydown", onKey, true);
+  wrap.addEventListener("click", (e) => { if (e.target === wrap || e.target.closest("[data-x]")) close(); });
+  const card = (c) => `<button class="rv-card${String(c.tmdb_id) === String(t.tmdbId) && c.kind === t.type ? " fm-now" : ""}" data-id="${c.tmdb_id}" data-kind="${c.kind}" data-title="${esc(c.title)}">
+      <div class="rv-art">${c.poster ? `<img src="${esc(c.poster)}" alt="" loading="lazy">` : `<span>${esc((c.title || "?")[0])}</span>`}<i class="rv-tick">${I.check}</i></div>
+      <b>${esc(c.title)}</b><span class="rv-meta">${c.year || "—"} <i class="rv-chip">${c.kind === "show" ? "Series" : "Film"}</i></span></button>`;
+  let seq = 0;
+  const search = async () => {
+    const q = inp.value.trim(); if (!q) return;
+    const my = ++seq;
+    row.innerHTML = `<div class="rv-none"><span class="dot-spin"></span> Searching…</div>`; use.disabled = true;
+    let j = {}; try { j = await (await fetch(`/api/tidy/search?q=${encodeURIComponent(q)}&kind=${kindNow()}`)).json(); } catch {}
+    if (my !== seq) return;
+    row.innerHTML = j.results?.length ? j.results.map(card).join("") : `<p class="rv-none">Nothing found for “${esc(q)}”. Try another spelling or add the year.</p>`;
+  };
+  inp.onkeydown = (e) => { if (e.key === "Enter") search(); };
+  wrap.querySelectorAll(".fm-kind button").forEach((b) => (b.onclick = () => {
+    wrap.querySelectorAll(".fm-kind button").forEach((x) => x.classList.toggle("on", x === b));
+    wrap.querySelector(".fm-season").hidden = b.dataset.k !== "show";
+    search();
+  }));
+  wrap.querySelector(".fm-num").onfocus = () => { wrap.querySelector('input[name="fmS"][value="set"]').checked = true; };
+  row.addEventListener("click", (e) => {
+    const c = e.target.closest(".rv-card"); if (!c) return;
+    row.querySelectorAll(".rv-card.sel").forEach((x) => x.classList.remove("sel"));
+    c.classList.add("sel"); use.disabled = false;
+  });
+  use.onclick = async () => {
+    const c = row.querySelector(".rv-card.sel"); if (!c) return;
+    const body = { id: t.id, tmdb_id: +c.dataset.id, kind: c.dataset.kind, title: c.dataset.title };
+    if (c.dataset.kind === "show" && wrap.querySelector('input[name="fmS"]:checked')?.value === "set") body.season = +wrap.querySelector(".fm-num").value || 0;
+    use.disabled = true; use.textContent = "Fixing…"; c.classList.add("picked");
+    try {
+      const r = await api("/api/identify", body);
+      close();
+      await loadLibrary(); await redrawInPlace();
+      const fresh = BYID.get(r.id) || LIB.find((x) => x.type === c.dataset.kind && String(x.tmdbId) === c.dataset.id);
+      const msg = r.moved ? `Filed as “${c.dataset.title}”${r.failed ? ` (${r.failed} file${r.failed === 1 ? "" : "s"} couldn't be moved)` : ""}` : `Now matched to “${c.dataset.title}”`;
+      if (r.canUndo) reviewToast(msg, async () => { try { await api("/api/tidy/undo", {}); await loadLibrary(); await redrawInPlace(); toast("Undone"); } catch (err) { toast(err.message); } });
+      else toast(msg);
+      if (fresh) openModal(fresh);
+    } catch (err) {
+      use.disabled = false; use.textContent = "Use this"; c.classList.remove("picked");
+      const m = /not in the Rust server|404/.test(err.message) ? "Fix match needs the Rust core — update Nimbus on the server." : err.message;
+      wrap.querySelector(".fm-msg").textContent = m;
+    }
+  };
+  search();
 }
 /* Season layout (Rust core): TMDB files some anime as one long season; pick its real seasons (seasonmap.rs) */
 async function openSeasonLayout(t) {
@@ -6133,7 +6213,7 @@ function titleEditor(t, startTab) {
         <div class="field"><label>Backdrop</label><div class="drop" data-role="backdrop"><input type="file"><div>${t.backdrop ? `<img class="prev" src="${esc(t.backdrop)}">` : "<b>Drop image</b>"}</div></div></div>
         <div class="field"><label>Logo — transparent PNG (optional)</label><div class="drop" data-role="logo"><input type="file"><div>${t.logo ? `<img class="prev" src="${esc(t.logo)}">` : "<b>Drop PNG</b>"}</div></div></div>
         <div class="field ed-check"><label class="check"><input type="checkbox" name="featured" ${t.featured ? "checked" : ""}> Feature on the home banner</label>
-          ${TMDB ? `<button type="button" class="small-btn" data-tmdbtitle>Fetch details from TMDB</button>` : ""}</div>
+          ${TMDB ? `<button type="button" class="small-btn" data-tmdbtitle>Fetch details from TMDB</button>` : ""}${TMDB ? `<button type="button" class="small-btn" data-fixmatch>Wrong title? Fix match</button>` : ""}</div>
       </div>
     </div>
     ${isShow ? `<div class="ed-pane" data-pane="episodes" hidden>
@@ -6183,6 +6263,7 @@ function titleEditor(t, startTab) {
     if (modalTitle && (modalTitle.id === t.id || modalTitle.id === id)) openModal(fresh, true);
     if (again) titleEditor(fresh, again);
   };
+  wrap.querySelector("[data-fixmatch]")?.addEventListener("click", () => { close(true); openFixMatch(t); });
   wrap.querySelector("[data-tmdbtitle]")?.addEventListener("click", async (e) => {
     e.target.disabled = true; e.target.textContent = "Fetching…";
     try { const r = await api("/api/tmdb", { id: t.id }); close("saved"); await refreshAfter(r.id || t.id, "details"); toast("Updated from TMDB"); }
