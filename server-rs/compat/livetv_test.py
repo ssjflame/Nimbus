@@ -113,8 +113,12 @@ def main():
         ok("closing the player ends ffmpeg (the tuner is free again)", not out, out)
         two = chans["Test Two"]
         ok("channels from a list have a picture address", (two.get("still") or "").startswith("/api/live/still?ch="), two.get("still"))
-        st, b, hd = req("GET", two["still"])
-        ok("…which answers a JPEG from the channel", st == 200 and b[:3] == b"\xff\xd8\xff", (st, b[:8]))
+        t0 = time.time(); st, b, hd = req("GET", two["still"])
+        ok("…the first ask never waits for ffmpeg (grabbed in the background)", st == 404 and time.time() - t0 < 3, (st, time.time() - t0))
+        for _ in range(40):
+            time.sleep(0.5); st, b, hd = req("GET", two["still"])
+            if st == 200: break
+        ok("…then answers a JPEG from the channel", st == 200 and b[:3] == b"\xff\xd8\xff", (st, b[:8]))
         st, b, hd = req("GET", two["still"])
         ok("…kept for a while (the second ask is the same picture)", st == 200 and b[:3] == b"\xff\xd8\xff")
         st, j = js("GET", "/api/live/watch?ch=nope")

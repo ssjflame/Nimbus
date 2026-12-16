@@ -29,8 +29,11 @@ use std::time::Duration;
 
 pub const INTERVAL: f64 = 10.0;
 pub const MAX_LOCAL: usize = 400;
-pub const MAX_DRIVE: usize = 150;
-const PARALLEL: usize = 4;
+pub const MAX_DRIVE: usize = 80;
+/// ffmpegs at once for a file on this computer / on the Google Drive mount (gentle: the Drive mount and the rest of the
+/// app must stay quick while this runs)
+const PARALLEL: usize = 2;
+const PARALLEL_DRIVE: usize = 1;
 pub const COLS: u32 = 10;
 pub const ROWS: u32 = 10;
 pub const TW: u32 = 320;
@@ -129,6 +132,10 @@ fn make(job: &Job) -> Option<()> {
     if info(&job.data, &job.file).is_some() {
         return Some(());
     }
+    let drive = crate::encode::drive_remote_path(&job.file).is_some();
+    if crate::encode::drive_offline(&job.file) {
+        return None; // the Drive isn't connected: try again when someone plays it with the Drive back
+    }
     let dur = crate::media::duration(job.ffprobe.as_deref(), &job.data, &job.file);
     if dur <= 1.0 {
         let _ = std::fs::create_dir_all(&d);
@@ -138,17 +145,25 @@ fn make(job: &Job) -> Option<()> {
     let tmp = d.with_extension("tmp");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).ok()?;
-    let max = if crate::encode::drive_remote_path(&job.file).is_some() { MAX_DRIVE } else { MAX_LOCAL };
+    let max = if drive { MAX_DRIVE } else { MAX_LOCAL };
     let interval = INTERVAL.max((dur / max as f64).ceil());
     let count = ((dur / interval).ceil() as usize).clamp(1, max);
     let scale = format!("scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuvj420p", w = TW, h = TH);
     // the picture for slot i shows the middle of it; a few ffmpegs at once, each reading only around its moment
     let next = std::sync::atomic::AtomicUsize::new(0);
+    let misses = std::sync::atomic::AtomicUsize::new(0);
+    let stop = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|sc| {
-        for _ in 0..PARALLEL {
+        for _ in 0..(if drive { PARALLEL_DRIVE } else { PARALLEL }) {
             sc.spawn(|| loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if i >= count {
+                use std::sync::atomic::Ordering::Relaxed;
+                let i = next.fetch_add(1, Relaxed);
+                if i >= count || stop.load(Relaxed) {
+                    break;
+                }
+                // a few misses in a row on the Drive: stop if it has gone away, rather than knocking on it 80 times
+                if drive && misses.load(Relaxed) >= 3 && crate::encode::drive_offline(&job.file) {
+                    stop.store(true, Relaxed);
                     break;
                 }
                 let at = ((i as f64 + 0.5) * interval).min((dur - 1.0).max(0.0));
@@ -157,10 +172,20 @@ fn make(job: &Job) -> Option<()> {
                     .arg(&job.file)
                     .args(["-map", "0:V:0", "-frames:v", "1", "-an", "-sn", "-dn", "-vf", &scale, "-q:v", "5", "-threads", "1", "-y"])
                     .arg(tmp.join(format!("f_{:04}.jpg", i)));
-                let _ = crate::media::run_cmd(cmd, Duration::from_secs(90));
+                let out = tmp.join(format!("f_{:04}.jpg", i));
+                let _ = crate::media::run_cmd(cmd, Duration::from_secs(if drive { 30 } else { 60 }));
+                if out.metadata().map(|m| m.len() > 0).unwrap_or(false) {
+                    misses.store(0, Relaxed);
+                } else {
+                    misses.fetch_add(1, Relaxed);
+                }
             });
         }
     });
+    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+        let _ = std::fs::remove_dir_all(&tmp); // not "failed": it was the Drive, not the file
+        return None;
+    }
     // a moment that couldn't be read borrows its neighbour's picture (the sheets need every slot)
     let have = |i: usize| tmp.join(format!("f_{:04}.jpg", i)).metadata().map(|m| m.len() > 0).unwrap_or(false);
     let got = (0..count).filter(|&i| have(i)).count();
@@ -211,6 +236,10 @@ fn make(job: &Job) -> Option<()> {
 /// Ask for the previews of `rel` (and of what plays after it) to be made, if they aren't yet.
 pub fn want(c: &Ctx, rel: &str) {
     let Some((ffmpeg, ffprobe, data)) = c.app.lib.ffmpeg_tools() else { return };
+    // only the next episode of files on this computer: the Drive gets read only for what is actually being watched
+    if c.app.lib.path_of(rel).map(|p| p.starts_with(crate::encode::drive_mount_dir())).unwrap_or(true) {
+        return;
+    }
     let Some(f) = c.app.lib.video(rel) else { return };
     if info(&data, &f).is_none() && !failed(&data, &f) {
         enqueue(Job { ffmpeg, ffprobe, data, file: f }, false);
@@ -219,6 +248,9 @@ pub fn want(c: &Ctx, rel: &str) {
 
 fn answer(c: &Ctx, rel: &str) -> Value {
     let Some((ffmpeg, ffprobe, data)) = c.app.lib.ffmpeg_tools() else { return json!({"ready": false, "reason": "no ffmpeg"}) };
+    if c.app.lib.path_of(rel).map(|p| crate::encode::drive_offline(&p)).unwrap_or(false) {
+        return json!({"ready": false, "reason": "Google Drive isn't connected"});
+    }
     let Some(f) = c.app.lib.video(rel) else { return json!({"ready": false, "reason": "unknown video"}) };
     if let Some(mut v) = info(&data, &f) {
         let n = v.get("sheets").and_then(|s| s.as_u64()).unwrap_or(0);
@@ -278,6 +310,9 @@ pub fn endpoints(c: &Ctx) -> Option<Resp> {
     let rel = c.q("v");
     if rel.is_empty() {
         return Some(Resp::error(400, "Which video?"));
+    }
+    if c.path != "/api/previews" && c.app.lib.path_of(&rel).map(|p| crate::encode::drive_offline(&p)).unwrap_or(false) {
+        return Some(Resp::error(404, "Google Drive isn't connected"));
     }
     match c.path {
         "/api/previews" => {

@@ -94,7 +94,7 @@
     return `<button type="button" class="live-card" data-ch="${esc(c.id)}">
       <div class="lc-pic" style="--hue:${hue(c.name)}">
         <div class="lc-ph">${c.logo ? `<img class="lc-biglogo" src="${esc(c.logo)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'lc-init',textContent:'${initials}'}))">` : `<span class="lc-init">${initials}</span>`}</div>
-        ${c.still ? `<img class="lc-still" src="${esc(c.still)}" alt="" loading="lazy" onload="this.classList.add('on')" onerror="this.remove()">` : ""}
+        ${c.still ? `<img class="lc-still" src="${esc(c.still)}" alt="" loading="lazy" onload="this.classList.add('on')" onerror="NimbusLive.stillRetry(this)">` : ""}
         ${c.logo ? `<img class="lc-logo" src="${esc(c.logo)}" alt="" loading="lazy" onerror="this.remove()">` : ""}
         <span class="lc-live">LIVE</span>
       </div>
@@ -245,11 +245,27 @@
       if (e.key === "ArrowDown") play(chans[(i + 1) % chans.length].id);
     };
     el.focus();
-    stream(v, "/api/live/watch?ch=" + encodeURIComponent(id), ctrl.signal, el).catch((e) => {
+    const fail = (e) => {
       if (ctrl.signal.aborted) return;
       el.classList.add("failed");
-      el.querySelector(".lp-msg").textContent = e.told ? e.message : "This channel isn't playing. It may be off air, or every tuner may be busy.";
-    });
+      el.querySelector(".lp-msg").textContent = e && e.told ? e.message : "This channel isn't playing. It may be off air, or every tuner may be busy.";
+    };
+    const viaServer = () => stream(v, "/api/live/watch?ch=" + encodeURIComponent(id), ctrl.signal, el).catch(fail);
+    // an HLS channel on Safari / the Mac app: play it natively (no ffmpeg in between); fall back to the server if it won't
+    if (c.hls && v.canPlayType("application/vnd.apple.mpegurl")) {
+      let done = false, t = 0;
+      const giveUp = () => {
+        if (done || ctrl.signal.aborted) return; done = true; clearTimeout(t);
+        try { v.removeAttribute("src"); v.load(); } catch (x) {}
+        viaServer();
+      };
+      
+      t = setTimeout(giveUp, 15000);
+      v.addEventListener("playing", () => { if (!done) { done = true; clearTimeout(t); el.classList.add("playing"); } }, { once: true });
+      v.addEventListener("error", giveUp, { once: true });
+      v.src = c.hls;
+      v.play().catch(() => {});
+    } else viaServer();
   }
 
   function stop() {
@@ -303,7 +319,15 @@
     if (!started) throw new Error("no picture");   // the channel sent nothing (off air, tuners busy)
   }
 
-  window.NimbusLive = { renderPage, navLink, stop };
+  /* the server grabs channel pictures in the background: ask again a couple of times before giving up */
+  function stillRetry(img) {
+    const n = +(img.dataset.tries || 0);
+    if (n >= 3 || !img.isConnected) return img.remove();
+    img.dataset.tries = n + 1;
+    setTimeout(() => { if (img.isConnected) img.src = img.src.replace(/([?&])r=\d+/, "").replace(/$/, (img.src.includes("?") ? "&" : "?") + "r=" + (n + 1)); }, 20000 + n * 25000);
+  }
+
+  window.NimbusLive = { renderPage, navLink, stop, stillRetry };
   window.addEventListener("hashchange", () => { if (!/^#\/live/.test(location.hash)) clearInterval(L.timer); });
   document.addEventListener("DOMContentLoaded", () => setTimeout(navLink, 1500));
 })();

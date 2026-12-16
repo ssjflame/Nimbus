@@ -424,7 +424,10 @@ fn prog_json(p: &Programme) -> Value {
 fn chan_json(c: &Channel, g: &State, t: f64, picture: bool) -> Value {
     let ps = programmes(g, c, t, t + 6.0 * 3600.0);
     let still = if picture { json!(format!("/api/live/still?ch={}", crate::util::quote(&c.id))) } else { Value::Null };
-    json!({"id": c.id, "name": c.name, "number": c.number, "logo": c.logo, "group": c.group, "still": still,
+    // a playlist channel that is already an HLS stream: Safari and the Mac app play it straight, with no ffmpeg between
+    let path = c.url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    let hls = if picture && (c.url.starts_with("https://") || c.url.starts_with("http://")) && path.ends_with(".m3u8") { json!(c.url) } else { Value::Null };
+    json!({"id": c.id, "name": c.name, "number": c.number, "logo": c.logo, "group": c.group, "still": still, "hls": hls,
            "now": ps.first().map(prog_json), "next": ps.get(1).map(prog_json)})
 }
 
@@ -533,7 +536,7 @@ fn grab_still(ffmpeg: &Path, ch: &Channel, out: &Path) -> bool {
     use std::sync::atomic::Ordering::SeqCst;
     let t0 = now();
     while STILLS_BUSY.load(SeqCst) >= 3 {
-        if now() - t0 > 25.0 {
+        if now() - t0 > 120.0 {
             return false;
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -552,6 +555,22 @@ fn grab_still(ffmpeg: &Path, ch: &Channel, out: &Path) -> bool {
     ok
 }
 
+/// Queue a picture grab (each channel once; at most 12 waiting, 3 running) — never blocks the caller.
+fn grab_later(ffmpeg: PathBuf, ch: Channel, file: PathBuf) {
+    static WAITING: OnceLock<Mutex<std::collections::HashSet<PathBuf>>> = OnceLock::new();
+    let w = WAITING.get_or_init(|| Mutex::new(Default::default()));
+    {
+        let mut g = w.lock().unwrap_or_else(|e| e.into_inner());
+        if g.len() >= 12 || !g.insert(file.clone()) {
+            return;
+        }
+    }
+    std::thread::spawn(move || {
+        grab_still(&ffmpeg, &ch, &file);
+        w.lock().unwrap_or_else(|e| e.into_inner()).remove(&file);
+    });
+}
+
 fn still(c: &Ctx, store: &Value, ch: &Channel) -> Resp {
     let tuner = arr(store, "sources").iter().any(|src| s(src, "id") == ch.source && s(src, "kind") == "hdhomerun");
     let Some((ffmpeg, _, _)) = c.app.lib.ffmpeg_tools() else { return Resp::error(404, "No picture") };
@@ -560,18 +579,13 @@ fn still(c: &Ctx, store: &Value, ch: &Channel) -> Resp {
     }
     let file = still_file(&c.app.data, ch);
     let age = file.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map(|d| d.as_secs_f64());
-    match age {
-        Some(a) if a < STILL_FRESH => {}
-        Some(_) => {
-            // an older picture now, a fresh one for next time
-            let (ch, f) = (ch.clone(), file.clone());
-            std::thread::spawn(move || { grab_still(&ffmpeg, &ch, &f); });
-        }
-        None => {
-            if !grab_still(&ffmpeg, ch, &file) {
-                return Resp::error(404, "No picture");
-            }
-        }
+    // never keep a request waiting on ffmpeg (a playlist can have hundreds of channels, each card asks): pictures are
+    // grabbed in the background, a few at a time, and the page asks again a little later
+    if age.map(|a| a >= STILL_FRESH).unwrap_or(true) {
+        grab_later(ffmpeg, ch.clone(), file.clone());
+    }
+    if age.is_none() {
+        return Resp::error(404, "No picture yet").with_header("Cache-Control", "no-store");
     }
     Resp::file(file, true).with_header("Cache-Control", "private, max-age=600")
 }

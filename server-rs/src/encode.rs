@@ -2861,6 +2861,41 @@ fn expand_user(p: &str) -> PathBuf {
 }
 
 /// Map a file under the rclone mount to 'gdrive:path' (config drive_mount / drive_remote).
+/// The Google Drive mount folder (as configured; nothing on disk is touched).
+pub(crate) fn drive_mount_dir() -> PathBuf {
+    let c = cfg();
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let mount_s = if truthy(c.get("drive_mount")) { py_str(c.get("drive_mount")) } else { env("NIMBUS_DRIVE_MOUNT").unwrap_or_else(|| "~/NimbusDrive".into()) };
+    expand_user(&mount_s)
+}
+
+/// True when `f` is on the Google Drive mount and that mount isn't being served right now (rclone not running).
+/// Touching a dead mount makes macOS show "The server's connection was interrupted", so callers check this first.
+/// Checked without touching the mount; the answer is kept for 15 s.
+pub(crate) fn drive_offline(f: &Path) -> bool {
+    if !f.starts_with(drive_mount_dir()) {
+        return false;
+    }
+    static UP: OnceLock<Mutex<(f64, bool)>> = OnceLock::new();
+    let m = UP.get_or_init(|| Mutex::new((0.0, true)));
+    let t = crate::util::now();
+    {
+        let g = m.lock().unwrap_or_else(|e| e.into_inner());
+        if t - g.0 < 15.0 {
+            return !g.1;
+        }
+    }
+    let up = if cfg!(unix) {
+        let mut cmd = Command::new("pgrep");
+        cmd.args(["-f", "rclone (nfs)?mount"]);
+        crate::media::run_cmd(cmd, Duration::from_secs(3)).map(|r| r.0).unwrap_or(true)
+    } else {
+        true
+    };
+    *m.lock().unwrap_or_else(|e| e.into_inner()) = (t, up);
+    !up
+}
+
 pub(crate) fn drive_remote_path(f: &Path) -> Option<String> {
     let c = cfg();
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());

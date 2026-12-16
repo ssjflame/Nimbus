@@ -914,6 +914,11 @@ impl Library {
     }
 
     /// The path for a video id, when it is a playable video inside a library folder.
+    /// Where an id points, without touching the disk (safe even when a network drive has gone away).
+    pub fn path_of(&self, rel: &str) -> Option<PathBuf> {
+        self.inner.lib_path(&self.inner.roots(), rel)
+    }
+
     pub fn video(&self, rel: &str) -> Option<PathBuf> {
         let p = self.inner.lib_path(&self.inner.roots(), rel)?;
         if self.resolve(rel).is_some() && is_video(&p) {
