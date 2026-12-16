@@ -1349,7 +1349,7 @@ fn guess_episode(name: &str, season: i64) -> Option<i64> {
     });
     let stem = Path::new(name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     // leave out resolutions and years so "1080p" or "2008" isn't taken for an episode
-    let clean = regex::Regex::new(r"(?i)\b(?:\d{3,4}p|[12]\d{3}|x26[45]|h26[45]|\d+bit)\b").map(|x| x.replace_all(&stem, " ").into_owned()).unwrap_or(stem);
+    let clean = regex::Regex::new(r"(?i)\b(?:\d{3,4}p|(?:19|20)\d{2}|x26[45]|h26[45]|\d+bit)\b").map(|x| x.replace_all(&stem, " ").into_owned()).unwrap_or(stem);
     if let Some(m) = r[0].captures(&clean) {
         return m[1].parse().ok();
     }
