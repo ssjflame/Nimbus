@@ -1,3 +1,5 @@
+// Subtitle helpers: list, search, download, offset and auto-sync via /api/subs/*, and a small WebVTT parser.
+
 package app.nimbus.android.data
 
 import kotlinx.coroutines.Dispatchers

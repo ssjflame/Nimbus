@@ -1,3 +1,5 @@
+// Settings -> Storage page: places, copy jobs and adding a destination. Data comes from StorageApi.kt.
+
 package app.nimbus.android.ui.storage
 
 import android.content.Intent
@@ -289,6 +291,8 @@ private fun AddPlaceSheet(api: NimbusApi?, standalone: Boolean, onDismiss: () ->
         if (app.storage.drive.accept(r.data)) scope.launch { try { addDrive() } catch (e: Exception) { note = e.message } finally { busy = false } }
         else { busy = false; note = "Google sign-in didn't finish." }
     }
+    // Tries a silent Google authorization first. If Google needs the person (NeedsSignIn), the sign-in sheet is launched and
+    // the place is added from its result; NotSetUp means the app isn't registered in Google Cloud yet (see DriveSetupHelp).
     fun connectDrive() {
         busy = true; note = null
         scope.launch {

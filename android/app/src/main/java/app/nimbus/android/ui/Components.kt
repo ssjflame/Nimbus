@@ -1,3 +1,5 @@
+// Shared Compose pieces used across screens: buttons, TitleCard, rows, skeletons and the app() accessor.
+
 package app.nimbus.android.ui
 
 import androidx.compose.foundation.BorderStroke

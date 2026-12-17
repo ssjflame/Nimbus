@@ -1,3 +1,5 @@
+// Shared animation timings and modifiers (press scale, appear, shimmer), switched off by the reduce-motion setting.
+
 package app.nimbus.android.ui
 
 import androidx.compose.animation.core.FastOutSlowInEasing

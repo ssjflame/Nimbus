@@ -1,3 +1,5 @@
+// Per-episode "Get" flow: picks releases via Prowlarr, sends the grab and polls progress (/api/epget/*).
+
 package app.nimbus.android.ui.main
 
 import android.content.Context

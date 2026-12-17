@@ -1,3 +1,5 @@
+// "Complete the series" screen and its /api/sercomp/* calls (Rust server only; the Python fallback has none).
+
 package app.nimbus.android.prowlarr
 
 import androidx.compose.foundation.background
@@ -155,6 +157,7 @@ class SeriesUi(val title: Title) {
 }
 
 private fun showRef(t: Title): String = "id=${app.nimbus.android.data.enc(t.id)}" + (t.tmdbId?.let { "&tmdb=$it" } ?: "")
+// Thrown by rust() so the screen can say the server needs the Rust core instead of showing a bare 404.
 private class NeedsRust : Exception("rust")
 
 /** The Python fallback has no /api/sercomp: its 404 (or a server that says it runs Python) means "needs the Rust core". */

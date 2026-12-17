@@ -1,3 +1,5 @@
+// Colors, accents, shapes and typography for the Nimbus look; NimbusTheme wraps every screen.
+
 package app.nimbus.android.ui.theme
 
 import androidx.compose.material3.MaterialTheme

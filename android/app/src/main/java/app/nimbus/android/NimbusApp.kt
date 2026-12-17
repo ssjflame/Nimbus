@@ -1,3 +1,6 @@
+// Application class: holds the app-wide singletons (session, API client, sync, saved servers, the on-phone
+// library/server, image loader) that screens reach through app().
+
 package app.nimbus.android
 
 import android.app.Application

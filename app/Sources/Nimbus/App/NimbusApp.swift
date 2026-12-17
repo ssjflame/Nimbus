@@ -1,3 +1,6 @@
+// Mac app entry point: the main window, the menu commands and the menu bar item.
+// The window content is MainWindowView; server start/stop lives in AppModel.
+
 import SwiftUI
 import AppKit
 

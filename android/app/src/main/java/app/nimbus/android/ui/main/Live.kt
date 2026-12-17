@@ -1,3 +1,5 @@
+// The Live TV tab: LiveState (channels from /api/live) and the channel grid. Playback is in LiveActivity.kt.
+
 package app.nimbus.android.ui.main
 
 import androidx.compose.foundation.background

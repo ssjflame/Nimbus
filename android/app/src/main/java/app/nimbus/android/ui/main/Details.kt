@@ -1,3 +1,5 @@
+// A title's detail page: artwork, play/resume, episodes, versions and recommendations feedback.
+
 package app.nimbus.android.ui.main
 
 import app.nimbus.android.data.ContinueRules

@@ -1,3 +1,5 @@
+// The Lists screens (My List and named lists), their dialogs and the helpers that turn lists into Home rows.
+
 package app.nimbus.android.ui.main
 
 import androidx.activity.compose.BackHandler

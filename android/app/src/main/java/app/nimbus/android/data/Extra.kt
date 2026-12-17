@@ -1,3 +1,6 @@
+// More NimbusApi calls and models: errors, limits, devices, members/permissions, profile cards and
+// attach (handoff) requests. Used by the People, Devices and Bring-a-profile screens.
+
 package app.nimbus.android.data
 
 import kotlinx.coroutines.Dispatchers

@@ -1,3 +1,5 @@
+// The You tab (settings): shared row widgets and the grouped list that opens every settings sub-page.
+
 package app.nimbus.android.ui.main
 
 import app.nimbus.android.data.Anywhere
@@ -641,6 +643,8 @@ private fun LocalLibraryPage(onBack: () -> Unit) {
 
 /* ------------------------------------------------------------------ Settings search
    One line per setting people look for, with the words they use for it. The same names and groups as the web. */
+// Every typed word must appear in the title, group or keyword list. norm() drops accents, case and punctuation,
+// so "data saver" still finds an entry that only lists those words as keywords.
 internal class SettingEntry(val title: String, val where: String, val page: String, val icon: ImageVector, words: String) {
     private val hay = norm("$title $where $words")
     fun matches(q: String): Boolean { val ws = norm(q).split(' ').filter { it.isNotEmpty() }; return ws.isNotEmpty() && ws.all { hay.contains(it) } }

@@ -1,3 +1,6 @@
+// Moving a profile between devices: the "Bring my profile" flow and the approval dialog/notification on the
+// device that already has it.
+
 package app.nimbus.android.ui.handoff
 
 import android.app.NotificationChannel

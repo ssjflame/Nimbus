@@ -1,3 +1,5 @@
+// Full-screen trailer playback using YouTube's IFrame player in a WebView.
+
 package app.nimbus.android.ui.trailer
 
 import android.annotation.SuppressLint

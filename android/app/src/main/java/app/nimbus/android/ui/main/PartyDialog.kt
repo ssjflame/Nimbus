@@ -1,3 +1,5 @@
+// Dialog to start, join or leave a watch party, and the rule for picking what plays while in one.
+
 package app.nimbus.android.ui.main
 
 import android.content.Intent

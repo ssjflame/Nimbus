@@ -1,3 +1,6 @@
+// Storage (copy/move to cloud or picked folders) for standalone mode. Answers the /api/storage shapes
+// a computer server does, backed by WorkManager jobs on the phone.
+
 package app.nimbus.android.local
 
 import android.app.NotificationChannel
@@ -453,6 +456,7 @@ class LocalStorage(private val ctx: Context, private val lib: LocalLibrary) {
         return out.toString()
     }
 
+    // Thrown mid-copy when the job is no longer live (paused or cancelled). The worker catches it and just moves on.
     class Stopped : Exception("stopped")
 
     /** After every file of a move is checked: remove the originals, and keep the title in the library if asked. */
@@ -511,6 +515,7 @@ class LocalStorage(private val ctx: Context, private val lib: LocalLibrary) {
     fun remoteFor(libraryPath: String): Remote? = remote(libraryPath) ?: remote(SHOWN + libraryPath)
 
     // ---------------------------------------------------------------- the API (same shapes as a computer server)
+    // Answers the /api/storage/* paths locally, so the Storage screens work the same on the phone as on a computer server.
     fun handle(path: String, post: Boolean, q: (String) -> String?, b: JsonObject): JsonElement = when (path) {
         "/api/storage" -> buildJsonObject {
             put("available", true)

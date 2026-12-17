@@ -1,3 +1,5 @@
+// Comments entry points on Details: the title section, the per-episode link, and the profile/device opt-out check.
+
 package app.nimbus.android.ui.comments
 
 import androidx.compose.foundation.layout.*

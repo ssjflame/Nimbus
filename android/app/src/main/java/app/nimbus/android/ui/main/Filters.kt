@@ -1,3 +1,5 @@
+// Filter pill and sheet for browse screens, and the query that applies filters via /api/library/filter and /api/catalog/filter.
+
 package app.nimbus.android.ui.main
 
 import androidx.compose.foundation.LocalIndication

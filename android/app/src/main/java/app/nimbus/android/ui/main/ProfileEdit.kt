@@ -1,3 +1,5 @@
+// Profile editing: avatar picker and crop, and the PIN number pad and dialog.
+
 package app.nimbus.android.ui.main
 
 import app.nimbus.android.ui.pin.PinSection

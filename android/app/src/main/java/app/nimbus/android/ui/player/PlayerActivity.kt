@@ -1,3 +1,6 @@
+// The full-screen video player activity. Owns the engine, picks the stream (direct or converted), and saves
+// progress through sync. Controls are in PlayerUi.kt.
+
 package app.nimbus.android.ui.player
 
 import app.nimbus.android.data.ContinueRules
@@ -1042,6 +1045,8 @@ class PlayerActivity : ComponentActivity() {
         return true
     }
 
+    // Writes this file's progress to sync under progress/<path>. Under 5 s is ignored so a stray open leaves no entry.
+    // "w" (seconds really watched) comes from ContinueRules, so Continue Watching matches the web.
     private fun saveProgress() {
         val app = application as NimbusApp
         val pos = engine.positionMs / 1000.0

@@ -1,3 +1,6 @@
+// Watch party client: models, the clock/drift maths (PartyMath) and the Party object that talks to
+// /api/party/* (join, beat, act, leave). The player side is ui/player/PartySync.kt.
+
 package app.nimbus.android.data
 
 import androidx.compose.runtime.getValue

@@ -1,3 +1,5 @@
+// First-run flow: welcome, connect to a server (QR, discovery or typed address), sign in or use this phone alone.
+
 package app.nimbus.android.ui.onboarding
 
 import app.nimbus.android.data.Anywhere
@@ -142,6 +144,9 @@ private fun finish(app: NimbusApp, baseUrl: String, fingerprint: String?, r: Aut
 }
 
 /** Tries each address the QR / discovery gave us until one answers; then the zero-setup tunnel when the QR has one. */
+// Order matters. A plain-http address with no pinned certificate first asks the server for its https address and
+// certificate, so the code, password and token are not sent in the clear. https is tried before http. An error from a
+// server that did answer stops the loop, since other addresses reach the same server. The tunnel is the last resort.
 private suspend fun tryServers(app: NimbusApp, urls: List<String>, fingerprint: String?, link: PairLink? = null, call: suspend (app.nimbus.android.data.NimbusApi) -> AuthResult): String? {
     var last: String? = "Couldn't find the server"
     var addrs = urls

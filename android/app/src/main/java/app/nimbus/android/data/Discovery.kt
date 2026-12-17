@@ -1,3 +1,5 @@
+// Finds Nimbus servers on the local network (mDNS/NSD) for the Connect screen in onboarding.
+
 package app.nimbus.android.data
 
 import android.content.Context

@@ -1,3 +1,5 @@
+// Full-screen WebView showing a Disqus comments thread for a film, show or episode (config from CommentsUi.kt).
+
 package app.nimbus.android.ui.comments
 
 import android.annotation.SuppressLint

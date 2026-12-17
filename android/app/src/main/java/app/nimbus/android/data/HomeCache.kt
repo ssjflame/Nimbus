@@ -1,3 +1,5 @@
+// On-disk cache of the last Home rows and library, so Home can draw at launch before the server answers.
+
 package app.nimbus.android.data
 
 import android.content.Context

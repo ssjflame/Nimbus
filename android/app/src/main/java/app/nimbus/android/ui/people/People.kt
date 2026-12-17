@@ -1,3 +1,5 @@
+// You -> People, All devices and Servers pages (owners and admins): accounts, device limits, saved servers.
+
 package app.nimbus.android.ui.people
 
 import androidx.compose.foundation.background

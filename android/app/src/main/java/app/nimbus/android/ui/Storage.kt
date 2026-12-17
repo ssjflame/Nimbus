@@ -1,3 +1,5 @@
+// Reads free/total space on this device and shows a storage bar; used where downloads need room.
+
 package app.nimbus.android.ui
 
 import androidx.compose.animation.core.animateFloatAsState

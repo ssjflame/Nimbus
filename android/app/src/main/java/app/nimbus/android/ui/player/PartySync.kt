@@ -1,3 +1,5 @@
+// Keeps the player in step with a watch party (seek, pause, catch-up) and draws who is in it.
+
 package app.nimbus.android.ui.player
 
 import androidx.compose.foundation.background

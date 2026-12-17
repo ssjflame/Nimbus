@@ -1,3 +1,5 @@
+// Shared screen helpers (progress, Continue Watching rules, next episode) and the on-device Downloads screen.
+
 package app.nimbus.android.ui.main
 
 import app.nimbus.android.data.ContinueRules

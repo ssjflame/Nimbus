@@ -1,3 +1,5 @@
+// Confirmation sheet shown before a download starts (sizes, free space) and the queue bar/row actions.
+
 package app.nimbus.android.downloads
 
 import android.content.Context

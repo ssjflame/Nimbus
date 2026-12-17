@@ -1,3 +1,5 @@
+// Checks GitHub Releases for a newer app version and asks once a day whether to download the .apk.
+
 package app.nimbus.android.ui.main
 
 import android.content.Context

@@ -1,3 +1,6 @@
+// Keeps TMDB/fanart/subtitle API keys copied from a server (GET /api/keys), encrypted with the Keystore, for use
+// by "Nimbus on this phone" when no key was typed in.
+
 package app.nimbus.android.data
 
 import android.content.Context

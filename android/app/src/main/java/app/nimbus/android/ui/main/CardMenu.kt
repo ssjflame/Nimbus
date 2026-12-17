@@ -1,3 +1,5 @@
+// Long-press menu on a title card (Continue Watching on/off, Save to..., and the other actions from Details).
+
 package app.nimbus.android.ui.main
 
 import androidx.compose.foundation.clickable

@@ -1,3 +1,5 @@
+// The interface the player uses to drive playback, and its Media3/ExoPlayer implementation.
+
 package app.nimbus.android.ui.player
 
 import android.content.Context

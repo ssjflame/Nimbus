@@ -1,3 +1,5 @@
+// Per-key sync of watch progress, prefs and lists with the server: local changes queue up, then merge by timestamp.
+
 package app.nimbus.android.sync
 
 import kotlinx.serialization.json.Json

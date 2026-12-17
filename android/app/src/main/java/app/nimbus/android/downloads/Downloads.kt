@@ -1,3 +1,5 @@
+// Offline downloads: the DownloadStore (files plus a record of each) and the WorkManager worker that fetches them.
+
 package app.nimbus.android.downloads
 
 import android.app.NotificationChannel

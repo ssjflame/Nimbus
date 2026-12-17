@@ -1,3 +1,5 @@
+// The list of servers this app is signed in to (ServerBook) and the relay of profile changes between them.
+
 package app.nimbus.android.data
 
 import kotlinx.serialization.json.JsonArray

@@ -1,3 +1,5 @@
+// Dialogs and settings sections for profile PINs and the account-password prompt.
+
 package app.nimbus.android.ui.pin
 
 import androidx.compose.foundation.background

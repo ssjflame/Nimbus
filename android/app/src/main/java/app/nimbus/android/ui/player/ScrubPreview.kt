@@ -1,3 +1,5 @@
+// Thumbnail previews shown while dragging the seek bar, from the server's /api/previews sprite sheets.
+
 package app.nimbus.android.ui.player
 
 import android.graphics.Bitmap

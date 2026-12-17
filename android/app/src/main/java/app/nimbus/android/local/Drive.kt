@@ -1,3 +1,5 @@
+// Google Drive client for the phone's own Storage feature: Google sign-in for a token, then Drive's REST API over OkHttp.
+
 package app.nimbus.android.local
 
 import android.app.PendingIntent

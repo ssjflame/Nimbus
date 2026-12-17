@@ -1,3 +1,5 @@
+// Dialogs for sending or cancelling a download request across linked servers, and request status labels.
+
 package app.nimbus.android.ui.main
 
 import androidx.compose.foundation.clickable

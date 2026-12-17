@@ -1,3 +1,5 @@
+// Makes the app window see-through (wallpaper blur) for the Transparent appearance setting.
+
 package app.nimbus.android.ui.theme
 
 import android.app.Activity

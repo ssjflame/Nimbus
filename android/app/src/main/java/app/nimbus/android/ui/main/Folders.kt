@@ -1,3 +1,5 @@
+// Settings -> Folders: list, add, rename and remove the server's library folders (/api/folders, /api/browse).
+
 package app.nimbus.android.ui.main
 
 import androidx.activity.compose.BackHandler

@@ -1,3 +1,5 @@
+// Settings -> Library: permissions, the "Which one is this?" tidy review queue and the shrink queue.
+
 package app.nimbus.android.ui.main
 
 import android.content.Intent
@@ -135,6 +137,8 @@ fun LibraryManagePage(data: BrowseData, layout: Layout, onBack: () -> Unit) {
 
 // ================================================================ "Which one is this?" (tidy review queue)
 
+// Goes through the server's tidy review queue one group at a time. Skip leaves a group's files as they were;
+// the last screen reports how many were filed and how many were left.
 @Composable
 fun ReviewQueuePage(onBack: () -> Unit, onChanged: () -> Unit) {
     val app = app()
@@ -290,6 +294,7 @@ private fun EmptyNote(title: String, body: String) {
 
 // ================================================================ shrink queue
 
+// Polls the server's shrink queue: every 2 s while a job runs, every 6 s otherwise. A 404 means a server without this feature.
 @Composable
 fun ConvertQueuePage(onBack: () -> Unit) {
     val api = app().api

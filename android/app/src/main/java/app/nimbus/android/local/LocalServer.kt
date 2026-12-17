@@ -1,3 +1,6 @@
+// A small NanoHTTPD server on 127.0.0.1 that answers the same /api/* shapes as a computer server, so the
+// same screens work when Nimbus runs only on this phone.
+
 package app.nimbus.android.local
 
 import android.content.Context

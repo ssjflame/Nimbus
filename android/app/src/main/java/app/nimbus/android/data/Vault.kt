@@ -1,3 +1,5 @@
+// Encrypts stored sign-in tokens with an Android Keystore key; used by SessionStore.
+
 package app.nimbus.android.data
 
 import android.security.keystore.KeyGenParameterSpec

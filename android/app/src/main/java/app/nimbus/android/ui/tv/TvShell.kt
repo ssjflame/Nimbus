@@ -1,3 +1,5 @@
+// The TV layout: the left navigation rail, focus handling between rail and pages, and remote-key actions for the player.
+
 @file:OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 
 package app.nimbus.android.ui.tv

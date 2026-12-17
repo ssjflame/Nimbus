@@ -1,3 +1,5 @@
+// The Recommended tab: grids from /api/recs, grouped by reason, with paging and "View more".
+
 package app.nimbus.android.ui.main
 
 import androidx.compose.foundation.clickable

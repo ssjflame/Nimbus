@@ -1,3 +1,5 @@
+// You -> Linked devices and other owner/admin pages; talks to /api/link/* and related admin endpoints.
+
 package app.nimbus.android.ui.admin
 
 import android.content.Intent
@@ -97,6 +99,7 @@ private fun Confirm(title: String, text: String, yes: String, danger: Boolean = 
         dismissButton = { TextButton(onClick = onNo) { Text("Cancel") } })
 }
 
+// Plain black on white (not themed) so any scanner reads it; null if the text can't be encoded.
 private fun qrBitmap(text: String, size: Int = 560): android.graphics.Bitmap? = try {
     val m = com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, size, size)
     val px = IntArray(size * size) { i -> if (m.get(i % size, i / size)) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() }
@@ -116,6 +119,7 @@ private fun size(b: Long?): String = when {
     else -> "${maxOf(1L, b / 1_000_000L)} MB"
 }
 
+// Relative time for a server timestamp in seconds; older than a day shows the date instead.
 private fun ago(t: Double?): String {
     if (t == null || t <= 0) return ""
     val s = maxOf(0.0, System.currentTimeMillis() / 1000.0 - t)
@@ -416,6 +420,7 @@ private fun SelfTestSheet(onClose: () -> Unit) {
 
 private val LADDER = listOf("U" to "Suitable for all", "PG" to "Parental guidance", "12" to "12 and over", "15" to "15 and over", "18" to "Adults only")
 
+// One-word summary for the list: a max rating (or PG when only kids mode is on) wins; a block list or hide-unrated shows as Custom.
 private fun limitLabel(rules: JsonObject?): String {
     if (rules == null) return "No limits"
     val lim = rules.s("maxRating") ?: if (rules["kids"].bool()) "PG" else null
@@ -479,6 +484,8 @@ fun ParentalLimitsPage(onBack: () -> Unit) {
     editing?.let { t -> ParentalEditor(t, onClose = { editing = null }, onSaved = { editing = null; reload++ }) }
 }
 
+// Edits one profile's or account's limits. Changing a profile that has a PIN makes the server answer 403 about the PIN;
+// then askPin collects the current PIN and save() is run again with it.
 @Composable
 private fun ParentalEditor(t: Target, onClose: () -> Unit, onSaved: () -> Unit) {
     val app = app()

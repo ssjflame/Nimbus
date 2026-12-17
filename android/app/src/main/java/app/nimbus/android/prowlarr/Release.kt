@@ -1,3 +1,5 @@
+// Release model: parses a search result's name into tags (resolution, source, HDR...), plus sorting and filters.
+
 package app.nimbus.android.prowlarr
 
 import app.nimbus.android.data.arr

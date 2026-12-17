@@ -1,3 +1,6 @@
+// HTTP client for the Nimbus server: TLS pinning to the server's certificate fingerprint, plus NimbusApi
+// with auth, profile and other basic /api/* calls. Other data/*.kt files add more calls as extensions.
+
 package app.nimbus.android.data
 
 import kotlinx.coroutines.Dispatchers

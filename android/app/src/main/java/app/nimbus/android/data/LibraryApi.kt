@@ -1,3 +1,6 @@
+// NimbusApi calls for managing the library: permissions, download requests, and the tidy/match review
+// queue (/api/tidy/*, /api/requests/*). Used by LibraryManage.kt.
+
 package app.nimbus.android.data
 
 import android.content.ContentResolver

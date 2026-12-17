@@ -1,3 +1,5 @@
+// Full-screen Live TV player: plays /api/live/watch for one channel and lets you change channel or record.
+
 package app.nimbus.android.ui.player
 
 import android.content.Context

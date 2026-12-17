@@ -1,3 +1,6 @@
+// State and logic for one native player window: playback, tracks, subtitles, markers and previews from the
+// server's /api/*. Drives MPVController; the views just read these published values.
+
 import SwiftUI
 import AppKit
 import QuartzCore

@@ -1,3 +1,5 @@
+// Chromecast support: finds TVs and asks the server for a cast ticket (POST /api/cast/start) for the receiver to play.
+
 package app.nimbus.android.ui.player
 
 import android.content.Context

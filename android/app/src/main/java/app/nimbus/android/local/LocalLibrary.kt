@@ -1,3 +1,5 @@
+// The phone's own library for standalone mode: walks the picked folders and builds the title data LocalServer serves.
+
 package app.nimbus.android.local
 
 import android.content.Context

@@ -1,3 +1,5 @@
+// Models and NimbusApi calls for /api/storage/*: destinations, copy jobs and plans. Used by ui/storage/CloudStorage.kt.
+
 package app.nimbus.android.data
 
 import kotlinx.coroutines.Dispatchers

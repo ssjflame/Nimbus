@@ -1,3 +1,6 @@
+// The main Mac window: a title-bar strip over the web UI (WebView), the launch cover, status panels and the
+// button styles shared by native screens.
+
 import SwiftUI
 import AppKit
 

@@ -1,3 +1,5 @@
+// The Home tab plus the grids and play helpers (playableOf, playTitle) other screens reuse.
+
 package app.nimbus.android.ui.main
 
 import androidx.activity.compose.BackHandler

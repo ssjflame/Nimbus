@@ -1,3 +1,6 @@
+// Plain data classes (Title, Episode, Row, Profile, ServerInfo) and the JsonElement helpers used to read
+// the server's JSON leniently.
+
 package app.nimbus.android.data
 
 import kotlinx.serialization.json.JsonArray

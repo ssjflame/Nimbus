@@ -1,3 +1,5 @@
+// Settings -> Watching pages: audio language order, recommendation settings and hidden titles.
+
 package app.nimbus.android.ui.main
 
 import androidx.compose.foundation.background

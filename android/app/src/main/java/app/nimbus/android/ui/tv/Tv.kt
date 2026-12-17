@@ -1,3 +1,5 @@
+// Android TV helpers: TV detection, safe margins and focus memory for remote navigation.
+
 @file:OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
 
 package app.nimbus.android.ui.tv

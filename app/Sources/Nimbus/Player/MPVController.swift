@@ -1,3 +1,6 @@
+// Thin wrapper around libmpv for the native Mac player. PlayerModel owns one and drives it; mpv draws into a
+// CAMetalLayer.
+
 import Foundation
 import QuartzCore
 

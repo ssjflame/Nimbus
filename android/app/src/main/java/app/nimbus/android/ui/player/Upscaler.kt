@@ -1,3 +1,5 @@
+// Optional live upscaling pass on the video (OpenGL via Media3 effects) and the controller that turns it on or off.
+
 package app.nimbus.android.ui.player
 
 import android.content.BroadcastReceiver

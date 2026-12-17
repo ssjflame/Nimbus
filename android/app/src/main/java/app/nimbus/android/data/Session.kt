@@ -1,3 +1,5 @@
+// The signed-in state (server address, token, profile, synced prefs) and its DataStore-backed SessionStore.
+
 package app.nimbus.android.data
 
 import android.content.Context

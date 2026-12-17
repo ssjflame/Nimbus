@@ -1,3 +1,5 @@
+// Launcher activity: shows the splash until first paint, loads the session, hosts the Compose UI and handles pairing links.
+
 package app.nimbus.android.ui
 
 import android.content.Intent

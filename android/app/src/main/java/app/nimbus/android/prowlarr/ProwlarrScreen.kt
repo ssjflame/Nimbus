@@ -1,3 +1,5 @@
+// The Prowlarr release search screen (search, filters, pick and download). Calls go through ProwlarrApi.kt.
+
 package app.nimbus.android.prowlarr
 
 import android.content.ActivityNotFoundException

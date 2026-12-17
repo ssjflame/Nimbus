@@ -1,3 +1,5 @@
+// NimbusApi calls for Prowlarr search and download (/api/prowlarr/*, /api/link/*, /api/vpn/ensure).
+
 package app.nimbus.android.prowlarr
 
 import app.nimbus.android.data.ApiException

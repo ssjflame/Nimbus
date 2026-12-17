@@ -1,3 +1,5 @@
+// The player's on-screen controls and menus, driven by PlayerUiState that PlayerActivity writes to.
+
 package app.nimbus.android.ui.player
 
 import androidx.compose.animation.AnimatedVisibility
@@ -191,11 +193,14 @@ interface PlayerActions {
 }
 
 /** "4K", "1080p", "720p"… for a picture height. */
+// Loose thresholds on purpose: letterboxed films are shorter than their nominal height (a 1080p film may be ~800 px tall).
 internal fun resLabel(h: Int): String = when { h >= 1800 -> "4K"; h >= 1000 -> "1080p"; h >= 700 -> "720p"; h >= 560 -> "576p"; h > 0 -> "${h}p"; else -> "" }
 
 /** What the Quality button and the badge at the top right say: "4K", "Auto · 720p", "1080p (converting)". */
 internal fun qualityBadge(ui: PlayerUiState): String = qualityBadgeBase(ui) + if (ui.upscaleActive) " · ✦ Upscaled" else ""
 
+// A downloaded file wins; Original shows the file's own height; Auto and Highest show the height playing now;
+// "(converting)" appears while the server is converting.
 private fun qualityBadgeBase(ui: PlayerUiState): String = when {
     ui.local -> "Downloaded"
     ui.qualityId == "original" -> resLabel(ui.sourceHeight).ifEmpty { resLabel(ui.playingHeight) }.ifEmpty { "Original" }
@@ -269,6 +274,7 @@ private fun SeekBar(fraction: Float, buffered: Float, modifier: Modifier = Modif
                     previews: Previews? = null, duration: Double = 0.0) {
     var w by remember { mutableStateOf(1f) }
     var dragging by remember { mutableStateOf(false) }
+    // pointerInput(Unit) below is installed once; rememberUpdatedState keeps it calling the newest callbacks
     val scrubNow by androidx.compose.runtime.rememberUpdatedState(onScrub)
     val doneNow by androidx.compose.runtime.rememberUpdatedState(onDone)
     val f = fraction.coerceIn(0f, 1f)

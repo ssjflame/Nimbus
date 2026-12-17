@@ -1,3 +1,5 @@
+// The user's named lists (My List and others): state kept through SyncEngine so they sync with the web and Mac apps.
+
 package app.nimbus.android.data
 
 import app.nimbus.android.sync.SyncEngine

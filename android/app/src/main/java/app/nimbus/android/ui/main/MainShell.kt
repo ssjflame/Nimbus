@@ -1,3 +1,5 @@
+// The signed-in app frame: tabs, window-size Layout, BrowseData and navigation between pages.
+
 package app.nimbus.android.ui.main
 
 import app.nimbus.android.ui.CardMenu
