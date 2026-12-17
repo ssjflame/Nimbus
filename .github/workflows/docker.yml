@@ -45,6 +45,6 @@ jobs:
       - name: Smoke test
         run: |
           docker build -t nimbus-test .
-          docker run -d --name n -p 8080:8080 nimbus-test
+          docker run -d --name nimbus-smoke -p 8080:8080 nimbus-test
           for i in $(seq 1 30); do curl -fs http://localhost:8080/api/status && exit 0; sleep 1; done
-          docker logs n; exit 1
+          docker logs nimbus-smoke; exit 1
