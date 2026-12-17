@@ -1,8 +1,8 @@
-# server-rs — experimental Rust port of the Nimbus server
+# server-rs: the Nimbus server (Rust)
 
-The real server is still the Python one in `../server`. This folder is a port in progress, aimed at a single small
-binary for a NAS. It reads and writes the **same data folder** (accounts.json, profiles.json, state/…), so either
-server can run on the same data.
+This is the server every Nimbus app starts by default. The older Python server in `../server` stays as a fallback (and as
+the oracle the compat suites check against). Both read and write the **same data folder** (accounts.json, profiles.json,
+state/…), so either can run on the same data. See [`../ARCHITECTURE.md`](../ARCHITECTURE.md) for the big picture.
 
     cd server-rs
     cargo build --release

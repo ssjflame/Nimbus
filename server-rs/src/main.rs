@@ -1,4 +1,6 @@
-//! Nimbus server, Rust port (experimental). See COMPAT.md for what is ported; ../server (Python) is the real server.
+//! Nimbus server (Rust), the default core of every Nimbus app. COMPAT.md tracks parity with the older Python server in
+//! ../server, which stays as a fallback and as the oracle the compat suites diff against. ARCHITECTURE.md (repo root)
+//! explains how the modules fit together; each module starts with a `//!` line saying what it does.
 //!
 //! Layout mirrors the Python server so both can run on the same folders:
 //!   NIMBUS_DATA_DIR (default ./data), NIMBUS_CONFIG (default ./config.json, or <data>/config.json when the data dir

@@ -1,25 +1,31 @@
 # Contributing to Nimbus
 
-Thanks for helping. Nimbus is source-available under the PolyForm Noncommercial License 1.0.0 (see [`LICENSE`](LICENSE)).
-By contributing you agree that Albert-Stefan Barbu may use, relicense and sell your contribution as part of Nimbus,
-including under commercial terms.
+Thanks for helping. Nimbus is free software under the GNU Affero General Public License v3.0 (see [`LICENSE`](LICENSE)).
+Start with [`ARCHITECTURE.md`](ARCHITECTURE.md) for how the pieces fit together, and look for issues labelled
+**good first issue**. Questions and ideas are welcome in Discussions.
+
+## Sign off your commits (DCO)
+
+Nimbus uses the [Developer Certificate of Origin](https://developercertificate.org/): a one-line promise that you wrote
+the change (or have the right to submit it) under the project's licence. Add it with `git commit -s`, which appends
+`Signed-off-by: Your Name <you@example.com>`. There's no form to sign and you keep the copyright to your work.
 
 ## Layout
 
 | Folder | What | Build / run |
 |---|---|---|
-| `server/` | Python server (standard library only, Python 3.9+) and the web app in `server/static/` | `python3 server/server.py` |
-| `server-rs/` | Rust port of the server (preview); `server-rs/COMPAT.md` tracks parity | `cd server-rs && cargo run` |
+| `server/` | The web app in `server/static/` (plain HTML, CSS and JavaScript, no build step) and the older Python server, kept as a fallback | open the web app by running the Rust server |
+| `server-rs/` | The server (Rust), the default everywhere; `server-rs/COMPAT.md` tracks parity with the older Python one | `cd server-rs && cargo run` |
 | `app/` | Mac app (SwiftUI + libmpv) | `app/build.sh` (needs Xcode) |
 | `android/` | Android phone, tablet, foldable and TV app (Kotlin, Compose, Media3) | `cd android && ./gradlew assembleDebug` |
 | `desktop/` | Windows and Linux app (Tauri) | see `desktop/README.md` |
 
 ## Ground rules
 
-- **The Python server must run on macOS's system Python 3.9 with LibreSSL** (no `hashlib.scrypt`, no
+- If you do touch the Python fallback, it must run on macOS's system Python 3.9 with LibreSSL (no `hashlib.scrypt`, no
   `ssl.minimum_version`). `server/tests/run_all.sh --shim` imitates it.
-- **Python and Rust behave the same.** A change to one server needs the same change in the other, plus a compat suite
-  under `server-rs/compat/suites/` that runs against both.
+- **New server features go in Rust only.** The Python server is frozen as a fallback and a test oracle. Add a compat
+  suite under `server-rs/compat/suites/` for what you change.
 - **Usability problems are bugs.** Every action needs clear wording, a confirmation if it can't be undone, and an
   empty state.
 - **Security first.** Anything reachable by a member, guest or linked server must check permissions on the server,

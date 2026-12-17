@@ -1,4 +1,16 @@
-# Nimbus ☁️
+<h1 align="center">Nimbus ☁️</h1>
+
+<p align="center"><b>Your own streaming app for the films and shows you already have.</b><br>
+Mac · Android · Android TV · Windows · Linux · web</p>
+
+<p align="center">
+<a href="https://github.com/ssjflame/Nimbus/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ssjflame/Nimbus?color=5b8cff"></a>
+<a href="LICENSE"><img alt="Licence: AGPL-3.0" src="https://img.shields.io/badge/licence-AGPL--3.0-blue"></a>
+<a href="https://github.com/ssjflame/Nimbus/actions/workflows/build-server-rs.yml"><img alt="Server tests" src="https://github.com/ssjflame/Nimbus/actions/workflows/build-server-rs.yml/badge.svg"></a>
+<img alt="Server written in Rust" src="https://img.shields.io/badge/server-Rust-orange">
+</p>
+
+<p align="center"><img src="docs/img/android-phone.png" alt="Nimbus on Android: home, show details, search and lists" width="720"></p>
 
 Your own streaming app for the films and shows you already have, on every screen you own. Browse it like a
 streaming service, press play, and it just works: on your Mac, your phone, your TV, your PC, at home or away.
@@ -44,18 +56,32 @@ SHA-256 checksums in `SHA256SUMS.txt`.
 add your library folders. On your other devices choose **Connect to a server** and scan the QR code or type the
 6-digit code shown on the server.
 
+## Screenshots
+
+<p align="center"><img src="docs/img/android-tablet-tv.png" alt="Nimbus on a tablet and Android TV" width="720"></p>
+
+<sub>Design renders with placeholder titles. Real screenshots of the Mac, Windows and web apps are on their way.</sub>
+
+## Run the server in Docker
+
+For a NAS or an always-on computer: `docker run -d -p 8080:8080 -v nimbus-data:/data -v /path/to/films:/media:ro ghcr.io/ssjflame/nimbus`
+and open `http://<that computer>:8080`. Details in [`docs/docker.md`](docs/docker.md).
+
 ## Project
 
-- [`server-rs/`](server-rs/) the server (Rust) · [`server/`](server/) the web app (and the older Python server)
+How it fits together is in **[`ARCHITECTURE.md`](ARCHITECTURE.md)**.
+
+- [`server-rs/`](server-rs/) the server (Rust) · [`server/static/`](server/static/) the web app · [`server/`](server/) the older Python server
 - [`app/`](app/) Mac app · [`android/`](android/) Android app · [`desktop/`](desktop/) Windows and Linux app
-- [`PRIVACY.md`](PRIVACY.md) what leaves your devices · [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) credits
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) how to help · [`SECURITY.md`](SECURITY.md) · [`PRIVACY.md`](PRIVACY.md) what leaves your devices · [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) credits
 
 Film and TV data and images come from [TMDB](https://www.themoviedb.org/) and [fanart.tv](https://fanart.tv/). This
 product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## Licence
 
-Nimbus © Albert-Stefan Barbu. It's free for personal and other noncommercial use under the
-**[PolyForm Noncommercial License 1.0.0](LICENSE)**: you can use it, study it and change it for yourself and your
-home. Selling Nimbus, or using it in a paid product or service, needs written permission. Third-party components keep
-their own licences ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).
+Nimbus © Albert-Stefan Barbu, released under the **[GNU Affero General Public License v3.0](LICENSE)**. You can use,
+study, change and share it. If you distribute it, or run a modified version as a service for others, you must share
+your changes under the same licence. Third-party components keep their own licences
+([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)). Releases v0.3.9 to v0.3.11 were published under PolyForm
+Noncommercial 1.0.0; everything from here on is AGPL-3.0.

@@ -3,7 +3,7 @@ name = "nimbus-p2p"
 version = "0.1.0"
 edition = "2021"
 description = "Client side of Nimbus's zero-setup remote access: a local HTTP proxy that tunnels to a Nimbus server over iroh"
-license = "PolyForm-Noncommercial-1.0.0"
+license = "AGPL-3.0-only"
 
 [lib]
 name = "nimbus_p2p"

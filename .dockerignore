@@ -1,0 +1,9 @@
+.git
+**/target
+android
+app
+desktop
+design
+docs
+tools
+shaders

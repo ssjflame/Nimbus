@@ -1,0 +1,25 @@
+name: DCO
+
+# Pull requests need a "Signed-off-by:" line on every commit (git commit -s). See CONTRIBUTING.md.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  signoff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Every commit is signed off
+        run: |
+          bad=0
+          for c in $(git rev-list --no-merges ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}); do
+            if ! git show -s --format=%B "$c" | grep -qE '^Signed-off-by: .+ <.+>'; then
+              echo "::error::commit $(git rev-parse --short $c) has no Signed-off-by line (use git commit -s)"; bad=1
+            fi
+          done
+          exit $bad

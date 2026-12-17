@@ -3,7 +3,7 @@ name = "nimbus-desktop"
 version = "0.2.0"
 edition = "2021"
 description = "Nimbus for Windows and Linux (Tauri shell around the Nimbus web UI)"
-license = "PolyForm-Noncommercial-1.0.0"
+license = "AGPL-3.0-only"
 
 [[bin]]
 name = "nimbus-desktop"

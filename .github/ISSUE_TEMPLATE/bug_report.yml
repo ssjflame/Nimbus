@@ -1,0 +1,29 @@
+name: Bug report
+description: Something doesn't work the way it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, what you got instead. Screenshots help.
+    validations: { required: true }
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options: [Mac app, Android app, Android TV, Windows app, Linux app, Web (browser), Server / Docker]
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Nimbus version
+      description: Settings → About, or the release tag you installed.
+    validations: { required: true }
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (optional)
+      description: Settings → Diagnostics, or the server's console output. Remove anything private.
+      render: text

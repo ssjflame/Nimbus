@@ -1,6 +1,6 @@
 # Third-party software in Nimbus
 
-Nimbus itself is © Albert-Stefan Barbu under the PolyForm Noncommercial License 1.0.0 (see [`LICENSE`](LICENSE)); that
+Nimbus itself is © Albert-Stefan Barbu under the GNU Affero General Public License v3.0 (see [`LICENSE`](LICENSE)); that
 licence covers Nimbus's own code only. The apps include, link or run the following projects, each under its own licence,
 which still applies to that project. GPL programs (ffmpeg, the Windows/Linux mpv player) are separate programs shipped
 alongside Nimbus, with their sources listed next to them; the Mac player links the LGPL build of libmpv/FFmpeg (MPVKit).

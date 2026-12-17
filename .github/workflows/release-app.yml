@@ -210,7 +210,7 @@ jobs:
           codesign --force --sign - "$FF/rclone"
           du -sh "$FF"
 
-      # Licence texts travel inside the app (PolyForm Noncommercial for Nimbus, notices for mpv, FFmpeg, iroh, the shaders, …).
+      # Licence texts travel inside the app (AGPL-3.0 for Nimbus, notices for mpv, FFmpeg, iroh, the shaders, …).
       - name: Bundle licence texts
         run: |
           L="app/build/Build/Products/Release/Nimbus.app/Contents/Resources/licenses"

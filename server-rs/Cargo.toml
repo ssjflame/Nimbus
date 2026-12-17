@@ -3,7 +3,7 @@ name = "nimbus-server"
 version = "0.1.0"
 edition = "2021"
 description = "Experimental Rust port of the Nimbus server (the Python server in ../server stays the real one)"
-license = "PolyForm-Noncommercial-1.0.0"
+license = "AGPL-3.0-only"
 
 [[bin]]
 name = "nimbus-server"

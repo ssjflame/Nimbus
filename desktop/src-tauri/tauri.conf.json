@@ -19,7 +19,7 @@
     "category": "Video",
     "shortDescription": "Your own streaming library",
     "longDescription": "Nimbus turns your own films and shows into a Netflix-style library you can watch on every device.",
-    "license": "PolyForm-Noncommercial-1.0.0",
+    "license": "AGPL-3.0-only",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
