@@ -30,3 +30,6 @@ desktop/src-tauri/mpv/shaders/*
 
 # agents testing on the build Mac
 .agentwork/
+
+# local assistant settings
+.claude/
