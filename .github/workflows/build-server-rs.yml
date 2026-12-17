@@ -1,4 +1,4 @@
-name: Build server-rs (experimental Rust server)
+name: Build Rust server
 
 # One build, then every compatibility suite as its own job, so one failing (or flaky) suite never hides the others.
 # To add a suite: drop a file in server-rs/compat/suites/<name>.sh (see server-rs/compat/run_suite.sh). Nothing in
