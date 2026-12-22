@@ -1,9 +1,14 @@
 //! Find a Nimbus server from a pairing code alone (see ../../src/paircode.rs for the server half).
 //!
 //! The server publishes "the server for this code has iroh id X" under a key derived from the code; this side
-//! derives the same key, looks the record up as DNS TXT (`_iroh.<key>.dns.iroh.link`) and returns X, ready for
-//! `start`. Keep `derive_secret` identical to the server's copy: the test vector guards both.
+//! derives the same key, fetches the record over HTTPS from the pkarr relay (DNS is the fallback) and returns X,
+//! ready for `start`. HTTPS first because a "not found" DNS answer gets cached by routers and ISPs: one lookup a
+//! moment too early would make the code look dead for minutes. Keep `derive_secret` identical to the server's
+//! copy: the test vector guards both.
+use iroh::address_lookup::PkarrRelayClient;
 use iroh::dns::DnsResolver;
+use iroh::endpoint_info::EndpointInfo;
+use iroh::tls::{default_provider, CaTlsConfig};
 use iroh::SecretKey;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
@@ -11,6 +16,7 @@ use std::time::Duration;
 pub const DIGITS: usize = 9;
 const ROUNDS: u32 = 50_000;
 const ORIGIN: &str = "dns.iroh.link.";
+const PKARR_RELAY: &str = "https://dns.iroh.link/pkarr";
 const PREFIX: &str = "nimbus1:";
 
 /// "482 913-705" → "482913705"; None unless exactly nine digits.
@@ -33,22 +39,32 @@ pub async fn lookup_code(code: &str) -> Result<(String, Option<String>), String>
     let digits = normalize(code).ok_or_else(|| "A pairing code has 9 digits.".to_string())?;
     let key = derive_secret(&digits).public();
     let resolver = DnsResolver::new();
+    let https = CaTlsConfig::embedded()
+        .client_config(default_provider())
+        .ok()
+        .and_then(|tls| Some(PkarrRelayClient::new(PKARR_RELAY.parse().ok()?, tls, resolver.clone())));
     let mut used = false;
     for wait in [0u64, 2, 3, 5] {
         if wait > 0 {
             tokio::time::sleep(Duration::from_secs(wait)).await;
             resolver.clear_cache();
         }
-        match resolver.lookup_endpoint_by_id(&key, ORIGIN).await {
-            Ok(info) => {
-                let id = info.user_data().map(|u| u.to_string()).unwrap_or_default();
-                if let Some(id) = id.strip_prefix(PREFIX).filter(|s| !s.is_empty()) {
-                    let relay = info.relay_urls().next().map(|r| r.to_string());
-                    return Ok((id.to_string(), relay));
-                }
-                used = true;
+        let mut info: Option<EndpointInfo> = None;
+        if let Some(c) = &https {
+            if let Ok(Ok(packet)) = tokio::time::timeout(Duration::from_secs(8), c.resolve(key)).await {
+                info = EndpointInfo::from_pkarr_signed_packet(&packet).ok();
             }
-            Err(_) => {}
+        }
+        if info.is_none() {
+            info = resolver.lookup_endpoint_by_id(&key, ORIGIN).await.ok();
+        }
+        if let Some(info) = info {
+            let id = info.user_data().map(|u| u.to_string()).unwrap_or_default();
+            if let Some(id) = id.strip_prefix(PREFIX).filter(|s| !s.is_empty()) {
+                let relay = info.relay_urls().next().map(|r| r.to_string());
+                return Ok((id.to_string(), relay));
+            }
+            used = true;
         }
     }
     if used {

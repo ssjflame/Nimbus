@@ -88,12 +88,12 @@ class TvRemoteTest {
         at("1")                                                 // focus starts on the number pad, not on a hidden text box
         at("2", tv.right()); at("3", tv.right()); at("3", tv.right())
         at("6", tv.down()); at("9", tv.down())
-        at("0", tv.down())                                      // OK is greyed out until six digits are in, so Down from 9 lands on 0
+        at("0", tv.down())                                      // OK is greyed out until nine digits are in, so Down from 9 lands on 0
         at("⌫", tv.left()); at("7", tv.up()); at("4", tv.up()); at("1", tv.up())
-        repeat(6) { tv.ok() }                                   // 1 1 1 1 1 1
+        repeat(9) { tv.ok() }                                   // 1 1 1 1 1 1 1 1 1
         tv.down(3); at("0", tv.right()); at("OK", tv.right())   // …and now OK can be reached
         tv.ok()
-        assertTrue("the six digits were submitted", tv.sees("No server found on this Wi-Fi"))
+        assertTrue("the nine digits were submitted", tv.sees("No server found on this Wi-Fi"))
         at("Server address (e.g. 192.168.1.20)", tv.down())
         at("Connect", tv.down())
         at("Sign in with a name and password instead", tv.down())
@@ -108,8 +108,8 @@ class TvRemoteTest {
 
     @Test fun connect_deleteKeyRemovesADigit() {
         tv.show { Onboarding(null, startAt = 1) { } }
-        repeat(6) { tv.ok() }
-        tv.down(3); at("⌫"); tv.ok()                            // five digits left: OK is greyed out again
+        repeat(9) { tv.ok() }
+        tv.down(3); at("⌫"); tv.ok()                            // eight digits left: OK is greyed out again
         at("0", tv.right()); at("0", tv.right()); at("8", tv.up())
         done()
     }
