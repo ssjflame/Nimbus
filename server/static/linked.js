@@ -27,8 +27,8 @@ window.NimbusLinked = (() => {
   function mountSettings(body) {
     if (!body || document.getElementById("linkedSettings")) return;
     const card = el(`<section class="set-card lk-card" id="linkedSettings">
-      <h3>Linked devices <span class="lk-chip"></span></h3>
-      <div class="lk-intro">${DIAGRAM}<p class="set-sub">Link devices to pool their libraries, even across cities. Everything shows up as one library, and each film plays from whichever device has it. Nothing is copied or moved.</p></div>
+      <h3>Combine libraries <span class="lk-chip"></span></h3>
+      <div class="lk-intro">${DIAGRAM}<p class="set-sub">Link Nimbus servers to pool their libraries, even across cities. Everything shows up as one library, and each film plays from whichever device has it. Nothing is copied or moved.</p></div>
       <div class="lk-me"></div>
       <div class="lk-requests"></div>
       <div class="lk-devices"></div>
@@ -171,7 +171,7 @@ window.NimbusLinked = (() => {
       try {
         const c = await api("code", {});
         box.hidden = false;
-        box.innerHTML = `<div class="lk-code-qr">${c.qr || ""}</div><div class="lk-code-txt"><span>On the other device, open Settings → Sharing &amp; remote → Linked devices and type</span>
+        box.innerHTML = `<div class="lk-code-qr">${c.qr || ""}</div><div class="lk-code-txt"><span>On the other device, open Settings → People &amp; devices → Combine libraries and type</span>
           <b class="lk-digits">${esc(c.code)}</b><span class="lk-left"></span>
           <button class="small-btn ghost" type="button" data-copy>Copy link instead</button>${c.openedLan ? `<span class="lk-note">Turned on “home Wi-Fi” access so the other device can reach this one.</span>` : ""}</div>`;
         box.querySelector("[data-copy]").onclick = () => { navigator.clipboard?.writeText(c.link).then(() => say("Link copied. Paste it into the code box on the other device.")).catch(() => {}); };

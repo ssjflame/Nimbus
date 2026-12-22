@@ -308,7 +308,7 @@ class TvRemoteTest {
 
     @Test fun you_pagesOpenAndBackReturnsToTheRow() {
         tv.show { MainShell(size, Tab.Settings) }
-        // the same groups as Settings on the web: You · Playback · Watching · Appearance · People & devices · Sharing & remote · Downloads
+        // the same groups as Settings on the web: You · Playback · Watching · Appearance · People & devices · Downloads
         at("rail:Settings"); at("My ratings", tv.right())
         at("Requests", tv.down()); at("Account & server Home network", tv.down())
         at("Sign-in security Two-factor sign-in, recent sign-ins", tv.down())
@@ -317,11 +317,13 @@ class TvRemoteTest {
         at("Recommendations Allowed rows per movie/show, wild cards, genres to skip", tv.down())
         at("Hidden from my library Titles from linked devices you hid", tv.down())
         at("Activity What people watched, downloaded, added and asked for", tv.down())
-        at("Appearance", tv.down()); at("Devices", tv.down())
-        at("People Roles and what each person may do", tv.down()); at("All devices Limits and profiles for each device", tv.down())
+        at("Appearance", tv.down()); at("Devices Connect a device with a code, or sign one out", tv.down())
+        at("Servers Which server this device uses: switch, add or remove", tv.down())
+        at("People Invite someone, roles and what each person may do", tv.down()); at("All devices Limits and profiles for each device", tv.down())
         at("Parental controls Age limits, blocked titles and PINs for each profile", tv.down())
-        at("Add one of my profiles to this device", tv.down()); at("Servers Switch, add or remove a server", tv.down())
-        at("Linked devices Pool several libraries into one", tv.down()); at("Remote access Works anywhere, how the server is reached", tv.down())
+        at("Remote access Watch away from home: works anywhere, how the server is reached", tv.down())
+        at("Combine libraries Pool several Nimbus servers into one library", tv.down())
+        at("Add one of my profiles to this device", tv.down())
         at("Downloads Wi-Fi only, storage on this device", tv.down()); at("Prowlarr & VPN Search connection, indexers, VPN", tv.down())
         at("Show 3 choices before downloading When you press Get on an episode or season. Off: Nimbus picks the best match and goes straight to “Download … to …?”", tv.down())
         at("Server status Release, core, what it can do, who's connected", tv.down())
@@ -337,9 +339,9 @@ class TvRemoteTest {
         repeat(24) { tv.down() }
         at("Reset this device's settings Appearance, playback and subtitles go back to how they started")   // the D-pad reaches the very bottom of a long page
         at("Playback & subtitles Quality, upscaling and subtitle style on this device", tv.back())
-        tv.down(6); at("Devices"); tv.ok()
-        assertTrue(tv.focused() in setOf("Remove", "Add another device"))
-        at("Devices", tv.back())
+        tv.down(6); at("Devices Connect a device with a code, or sign one out"); tv.ok()
+        assertTrue(tv.focused() in setOf("Remove", "Connect a device"))
+        at("Devices Connect a device with a code, or sign one out", tv.back())
         tv.up(8); at("Account & server Home network"); tv.ok()      // Devices → Appearance → the Watching rows → Audio language → Playback → Sign-in security → Account
         at("Sign out of this device"); at("Delete my account", tv.down())
         at("Account & server Home network", tv.back())

@@ -247,7 +247,7 @@ private fun qrBitmap(text: String, size: Int = 640): android.graphics.Bitmap? = 
     android.graphics.Bitmap.createBitmap(px, size, size, android.graphics.Bitmap.Config.ARGB_8888)
 } catch (e: Exception) { null }
 
-/** Your signed-in devices (remove any of them) and "Add another device": the QR code and the pairing code together. */
+/** Your signed-in devices (remove any of them) and "Connect a device": the QR code and the pairing code together. */
 @Composable
 internal fun DevicesCard() {
     val app = app()
@@ -288,7 +288,7 @@ internal fun DevicesCard() {
             )
         }
         Spacer(Modifier.height(12.dp))
-        QuietButton("Add another device") {
+        QuietButton("Connect a device") {
             scope.launch {
                 try { pair = app.api?.post("/api/pair/start", kotlinx.serialization.json.JsonObject(emptyMap())); error = null } catch (e: Exception) { error = e.message }
             }
@@ -298,7 +298,7 @@ internal fun DevicesCard() {
     val p = pair
     if (p != null) AlertDialog(
         onDismissRequest = { pair = null; scope.launch { load() } }, containerColor = Nimbus.SurfaceHigh,
-        title = { Text("Add another device") },
+        title = { Text("Connect a device") },
         text = {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 val bmp = remember(p) { p.s("qr")?.let { qrBitmap(it) } }
@@ -306,7 +306,7 @@ internal fun DevicesCard() {
                 Spacer(Modifier.height(14.dp))
                 Text(p.s("code") ?: "", color = Nimbus.Text, fontSize = 34.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
                 Spacer(Modifier.height(8.dp))
-                Text("On the new device open Nimbus → Connect to a server, then scan this or type the code. It works once, for 5 minutes.", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
+                Text("On the new device open Nimbus → Connect to a server and type the code (or scan this). Any Wi-Fi or mobile data works. It works once, for 5 minutes, and signs that device in to your account.", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
             }
         },
         confirmButton = { TextButton(onClick = { pair = null; scope.launch { load() } }) { Text("Done") } },

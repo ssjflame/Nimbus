@@ -914,9 +914,17 @@ impl Catalog {
         for f in top_of(prof, "person", 0.35, 3) {
             jobs.push(("/discover/movie".to_string(), json!({"with_people": f.2, "sort_by": "popularity.desc", "vote_count.gte": 50}), Some("movie"), format!("person:{}", f.2), Some(format!("More with {}", f.1))));
         }
+        // nothing to go on yet (a new profile: no ratings, list or history): "Picked for you" starts from what's
+        // popular and trending, so the row is never empty; it turns personal as soon as there are signals
+        let cold = pos.is_empty() && jobs.is_empty();
         if let Some(path) = &spec.path {
             for page in 1..=3 {
                 jobs.push((path.clone(), with_param(&spec.params, "page", json!(page)), spec.kind, "row".to_string(), None));
+            }
+        } else if cold && spec.title != "Popular" && spec.title != "Trending" {
+            for k in ["movie", "tv"] {
+                jobs.push((format!("/trending/{}/week", k), json!({ "page": 1 }), Some(k), "row".to_string(), Some("Popular right now".to_string())));
+                jobs.push((format!("/{}/popular", k), json!({ "page": 1 }), Some(k), "row".to_string(), Some("Popular right now".to_string())));
             }
         } else if spec.title == "Popular" {
             for page in 1..=2 {
@@ -1144,7 +1152,8 @@ impl Catalog {
         let mut items: Vec<Value> = final_ids.iter().filter_map(|i| byid.get(i).cloned()).collect();
         // "View more" asks again with everything it already shows in `exclude`: once the scored pool is used up,
         // keep going with what's popular and trending (further pages the more it has seen), so it never runs dry
-        if items.len() < count && !exclude.is_empty() {
+        // (also on a first ask that came back empty: a row is never blank)
+        if items.len() < count && (!exclude.is_empty() || items.is_empty()) {
             let mut have: HashSet<String> = items.iter().filter_map(|x| x.get("id").and_then(|v| v.as_str()).map(String::from)).collect();
             // many related sources (popular / most-voted / best-rated / newest, per kind, broad genres, then trending),
             // walked page by page across all of them: page 1 of every source, then page 2 ... so it never runs dry

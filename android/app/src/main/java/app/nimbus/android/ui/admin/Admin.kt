@@ -139,7 +139,7 @@ private fun counts(d: JsonObject): String {
         .joinToString(" · ").ifEmpty { "Nothing shared yet" }
 }
 
-/** Sharing & remote → Linked devices: pool several Nimbus libraries into one (server: linked.py / linked.rs). */
+/** People & devices → Combine libraries: pool several Nimbus libraries into one (server: linked.py / linked.rs). */
 @Composable
 fun LinkedDevicesPage(onBack: () -> Unit) {
     val app = app()
@@ -157,8 +157,8 @@ fun LinkedDevicesPage(onBack: () -> Unit) {
     fun act(ok: String? = null, work: suspend () -> Unit) { scope.launch { busy = true; try { work(); if (ok != null) msg = ok to false } catch (e: Exception) { msg = (e.message ?: "That didn't work") to true }; busy = false; load() } }
     LaunchedEffect(Unit) { while (true) { if (unlinking == null && granting == null && sheet == null) load(); delay(4000) } }
 
-    SubPage("Linked devices", onBack, ready = st != null) {
-        Note("Link devices to pool their libraries, even across cities. Everything shows up as one library and each film plays from whichever device has it. Nothing is copied or moved.")
+    SubPage("Combine libraries", onBack, ready = st != null) {
+        Note("Link Nimbus servers to pool their libraries, even across cities. Everything shows up as one library and each film plays from whichever device has it. Nothing is copied or moved.")
         val s = st
         if (s == null) { Text(if (msg == null) "Loading…" else "", Modifier.padding(20.dp), color = Nimbus.Dim) }
         else {
@@ -267,7 +267,7 @@ private fun LinkCodeSheet(c: JsonObject, onClose: () -> Unit) {
     var left by remember { mutableStateOf(0L) }
     LaunchedEffect(c) { while (true) { left = maxOf(0L, (c["expires"].long() ?: 0L) - System.currentTimeMillis() / 1000); if (left == 0L) break; delay(1000) } }
     Sheet("Link another device", onClose = onClose) {
-        Text("On the other device open Settings → Sharing & remote → Linked devices and type", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
+        Text("On the other device open Settings → People & devices → Combine libraries and type", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
         Spacer(Modifier.height(10.dp))
         Text(c.s("code") ?: "", color = Nimbus.Text, fontSize = 34.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
         Text(if (left > 0) "Good for ${left / 60}:${"%02d".format(left % 60)}" else "Run out. Close this and ask for a new code.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
@@ -923,7 +923,7 @@ fun DownloadSetupPage(onBack: () -> Unit) {
 
 /* ------------------------------------------------------------------ Remote access */
 
-/** Sharing & remote → Remote access: the "Works anywhere" switch (zero-setup connections on mobile data or any Wi-Fi),
+/** People & devices → Remote access: the "Works anywhere" switch (zero-setup connections on mobile data or any Wi-Fi),
     who is connected that way, and how the server is reachable. Router / Tailscale modes are set on the computer itself. */
 @Composable
 fun RemoteAccessPage(onBack: () -> Unit) {
@@ -962,7 +962,7 @@ fun RemoteAccessPage(onBack: () -> Unit) {
                 r.s("publicHost")?.let { Hairline(); Line("Public address", it + (r["port"].int()?.let { p -> ":$p" } ?: "")) }
             }
         }
-        Note("Tailscale, port forwarding and home Wi-Fi access are switched under Settings → Sharing & remote on the computer running Nimbus.")
+        Note("Tailscale, port forwarding and home Wi-Fi access are switched under Settings → People & devices → Remote access on the computer running Nimbus.")
         msg?.let { Note(it.first, red = it.second) }
     }
     if (turningOff) Confirm("Turn off Works anywhere?", "Phones and computers away from home stop reaching this server unless Tailscale or port forwarding is set up.", "Turn off",

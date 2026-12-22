@@ -36,20 +36,34 @@
       el.querySelector(".dev-out").onclick = () => { if (confirm(`Sign this Mac out of ${c.server || "the server"}? It will be removed from the server's device list.`)) post({ action: "signOutDevice" }); };
       return el;
     }
+    const byCode = !!app().canConnectCode;
     const el = h(`<section class="set-card acct-set dev-card" id="thisDevice"><h3>This device</h3>
-      <p class="hint">This device shares its library with the devices you connect. To use it with another Nimbus library instead, enter that device's address.</p>
+      <p class="hint">This device shares its own library with the devices you connect. To watch someone else's Nimbus library on it instead, ${byCode
+        ? "type the code from their server (<b>Settings → People &amp; devices → Connect a device</b>), or its address."
+        : "enter that server's address."}</p>
       <form class="dev-connect" novalidate>
-        <input name="addr" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="192.168.1.20:8000" aria-label="Server address">
-        <button type="submit" class="acct-primary sm">Connect to that server</button>
+        <input name="addr" type="text" inputmode="${byCode ? "text" : "url"}" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="${byCode ? "Code (123 456 789) or address" : "192.168.1.20:8000"}" aria-label="${byCode ? "Pairing code or server address" : "Server address"}">
+        <button type="submit" class="acct-primary sm">Connect</button>
       </form>
       <div class="dev-lan"></div><p class="dev-err hint" hidden></p></section>`);
-    const f = el.querySelector("form"), err = el.querySelector(".dev-err");
+    const f = el.querySelector("form"), err = el.querySelector(".dev-err"), btn = f.querySelector("button");
+    const fail = (m) => { err.textContent = m; err.hidden = false; btn.disabled = false; btn.textContent = "Connect"; };
     f.onsubmit = (e) => {
       e.preventDefault();
-      const addr = normAddr(f.addr.value);
       err.hidden = true;
-      if (!addr) { err.textContent = "Enter the server's address, like 192.168.1.20:8000."; err.hidden = false; return; }
-      if (addr === location.origin) { err.textContent = "That's this Mac."; err.hidden = false; return; }
+      const v = f.addr.value.trim(), digits = v.replace(/[\s-]/g, "");
+      if (byCode && /^\d{9}$/.test(digits)) {
+        // the app finds the server from the code alone, on any network (server-rs/src/paircode.rs)
+        btn.disabled = true; btn.textContent = "Finding it…";
+        const on = (ev) => { document.removeEventListener("nimbus:connect-failed", on); fail((ev.detail && (ev.detail.error || ev.detail.message)) || "Couldn't find a server with that code."); };
+        document.addEventListener("nimbus:connect-failed", on);
+        post({ action: "connectCode", code: digits });
+        return;
+      }
+      if (/^\d{6}$/.test(digits)) return fail("That's an older 6-digit code: enter the server's address instead, or make a new code.");
+      const addr = normAddr(v);
+      if (!addr) return fail(byCode ? "Type the 9-digit code, or an address like 192.168.1.20:8000." : "Enter the server's address, like 192.168.1.20:8000.");
+      if (addr === location.origin) return fail("That's this Mac.");
       if (/^nimbus:/i.test(addr)) post({ action: "pairLink", link: addr });
       else post({ action: "connectServer", url: addr, hash: "#/signin" });
     };
@@ -105,9 +119,9 @@
     if (lastRoot && document.body.contains(lastRoot)) mount(lastRoot);
     document.querySelectorAll("#thisDevice .dev-lan").forEach((box) => chips(box, box.closest("section").querySelector("input[name=addr]")));
   });
-  document.addEventListener("nimbus:connect-failed", () => {
+  document.addEventListener("nimbus:connect-failed", (ev) => {
     const err = document.querySelector("#thisDevice .dev-err");
-    if (err) { err.textContent = "Couldn't use that address. Check it and try again."; err.hidden = false; }
+    if (err && !(ev.detail && (ev.detail.error || ev.detail.message))) { err.textContent = "Couldn't use that address. Check it and try again."; err.hidden = false; }
   });
 
   const css = document.createElement("style");

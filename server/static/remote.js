@@ -22,7 +22,7 @@ window.NimbusRemote = (() => {
         `<button type="button" class="rem-mode" role="radio" data-mode="${v}">${l}</button>`).join("")}</div>
       <p class="set-sub rem-mode-sub"></p>
       <div class="rem-p2p" hidden>
-        <label class="rem-check"><input type="checkbox" data-p2p> <span><b>Works anywhere</b> — paired phones and computers reach this server on mobile data or any Wi-Fi, with nothing to set up</span></label>
+        <label class="rem-check"><input type="checkbox" data-p2p> <span><b>Works anywhere</b> — connected phones and computers reach this server on mobile data or any Wi-Fi, with nothing to set up</span></label>
         <div class="rem-p2p-info"></div>
       </div>
       <label class="rem-check"><input type="checkbox" data-lan> <span>Also allow devices on my home Wi-Fi</span></label>

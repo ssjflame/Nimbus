@@ -402,7 +402,7 @@ private fun Connect(
             checking = null
             if (good != null) { picked = s.copy(urls = listOf(good) + s.urls.filter { it != good }); onAddress(good) }
             else if (s.urls.none { it.startsWith("http://") }) { picked = s; onError("${s.name} only accepts secure connections. Scan the QR code shown on it to connect.") }
-            else { picked = null; onError("Found ${s.name}, but $why. On that computer open Nimbus → Settings → Sharing & remote → Remote access and switch on \"Home Wi-Fi\", then tap it again.") }
+            else { picked = null; onError("Found ${s.name}, but $why. On that computer open Nimbus → Settings → People & devices → Remote access and switch on \"Home Wi-Fi\", then tap it again.") }
         }
     }
     val found by remember { Discovery.servers(ctx) }.collectAsState(initial = emptyList())

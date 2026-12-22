@@ -1,17 +1,18 @@
 /* Settings: one layout on every device, grouped by what people are trying to do.
-   You · Playback · Watching · Appearance · People & devices · Sharing & remote · Library · Downloads · This server,
+   You · Playback · Watching · Appearance · People & devices · Library · Downloads · This server,
    then a separate Danger zone. A sticky bar holds a search box (finds any setting by name or by a word people
    actually use: "2fa", "4k", "proton", "sleep"…) and one chip per group.
-   Cards are mounted by a dozen modules, some a moment later; whatever arrives is filed into its group, so the
-   modules don't need to know about this layout. People only see cards they can change (each module decides that).
+   Cards are mounted by a dozen modules, some a moment later; whatever arrives is filed into its group, in the order
+   of CARDS below, so the modules don't need to know about this layout. Everything about connecting lives in one
+   group, People & devices: your devices, what this device is connected to, people, remote access, combined libraries. People only see cards they can change (each module decides that).
    Deep links: #/settings/<group>/<card> (also #/settings?tab=<group>&card=<card>; old ?tab= / ?section= links work).
    NimbusSetNav.mount(page, body, params) · NimbusSetNav.link(group, card) */
 window.NimbusSetNav = (() => {
   const GROUPS = [["you", "You"], ["playback", "Playback"], ["watching", "Watching"], ["appearance", "Appearance"],
-    ["people", "People & devices"], ["sharing", "Sharing & remote"], ["library", "Library"], ["downloads", "Downloads"],
+    ["people", "People & devices"], ["library", "Library"], ["downloads", "Downloads"],
     ["server", "This server"], ["danger", "Danger zone"]];
-  const OLD_TABS = { account: "you", devices: "people", advanced: "server", data: "server" };
-  const OLD_SECTIONS = { vpn: ["downloads", "vpn"], prowlarr: ["downloads", "prowlarr"], remote: ["sharing", "remote"], linked: ["sharing", "linked"],
+  const OLD_TABS = { account: "you", devices: "people", sharing: "people", advanced: "server", data: "server" };
+  const OLD_SECTIONS = { vpn: ["downloads", "vpn"], prowlarr: ["downloads", "prowlarr"], remote: ["people", "remote"], linked: ["people", "linked"],
     quality: ["playback", "quality"], upscaling: ["playback", "upscaling"], security: ["you", "security"], parental: ["watching", "parental"] };
   // every card Nimbus mounts: which group it lives in, a one-line description for cards that don't carry their own,
   // and the words people search with
@@ -29,11 +30,11 @@ window.NimbusSetNav = (() => {
     { key: "hidden", g: "watching", is: (n) => n.matches(".lk-acct"), words: "hidden hide restore linked titles library" },
     { key: "comments", g: "watching", is: (n) => n.matches("#commentsSettings"), words: "comments disqus discussion talk chat reviews spoilers community" },
     { key: "appearance", g: "appearance", is: (n) => n.matches(".th-section"), words: "appearance theme colour color accent dark light background tint animations motion reduce motion" },
-    { key: "devices", g: "people", is: (n) => !!n.querySelector(":scope > .acct-devs"), words: "devices phone tv laptop sign out remove pair add device personal device trusted" },
+    { key: "devices", g: "people", is: (n) => !!n.querySelector(":scope > .acct-devs"), words: "devices phone tv laptop sign out remove pair add device connect a device code girlfriend partner family personal device trusted" },
+    { key: "thisdevice", g: "people", is: (n) => n.matches("#thisDevice"), words: "this device server address connect switch server code join another server other library" },
     { key: "people", g: "people", is: (n) => !!n.querySelector(":scope > .acct-users"), words: "people users invite family friends roles admin member owner permissions download upload delete pin" },
-    { key: "remote", g: "sharing", is: (n) => n.matches("#remoteSettings"), words: "remote access anywhere outside home mobile data 4g 5g tailscale port forwarding internet away https certificate" },
-    { key: "linked", g: "sharing", is: (n) => n.matches("#linkedSettings"), words: "linked devices link pool nas another server merge library save to share" },
-    { key: "thisdevice", g: "sharing", is: (n) => n.matches("#thisDevice"), words: "this device server address connect switch server" },
+    { key: "remote", g: "people", is: (n) => n.matches("#remoteSettings"), words: "remote access anywhere outside home mobile data 4g 5g tailscale port forwarding internet away https certificate" },
+    { key: "linked", g: "people", is: (n) => n.matches("#linkedSettings"), words: "combine libraries linked devices link pool nas another server merge library save to share" },
     { key: "library-page", g: "library", is: (n) => n.matches(".set-libjump"), words: "folders add folder library scan rescan titles drive" },
     { key: "tmdb", g: "library", is: (n) => n.matches("section.set-card") && /^Catalogue/.test(title(n)), words: "tmdb themoviedb api key catalogue metadata posters artwork trailers cast" },
     { key: "fanart", g: "library", is: (n) => n.matches("section.set-card") && /^Artwork/.test(title(n)), words: "fanart artwork thumbnails logos api key" },
@@ -136,9 +137,10 @@ window.NimbusSetNav = (() => {
       if (k) { body.querySelectorAll(`.set-group > [data-set-key="${k}"]`).forEach((old) => { if (old !== n) old.remove(); }); n.dataset.setKey = k; }
       tidyTitle(n, g); addDesc(n, c);
       if (n.parentElement === box[g]) return;
-      if (k === "account" || k === "devices") box[g].querySelector(".set-gh").after(n);   // the account / device list lead their groups
-      else if (k === "library-page") box[g].querySelector(".set-gh").after(n);
-      else box[g].append(n);
+      // in CARDS order (cards Settings doesn't know go last, in the order they arrived)
+      const rank = (x) => { const i = CARDS.indexOf(cardOf(x)); return i < 0 ? CARDS.length : i; };
+      const r = rank(n), next = [...box[g].children].find((x) => !x.matches(".set-gh") && isBlock(x) && rank(x) > r);
+      if (next) next.before(n); else box[g].append(n);
     };
     const tidy = () => {
       const dangerReal = !!body.querySelector('[data-a="del"]');

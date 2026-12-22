@@ -248,25 +248,18 @@ fun SettingsScreen(data: BrowseData, layout: Layout, open: (Title) -> Unit) {
                     if (libRow && storageRow) Hairline()
                     if (storageRow) Item(Icons.Outlined.CloudUpload, "Storage", "Copy or move films to Google Drive, other clouds and drives") { page = "storage" }
                 }
+                // everything about connecting in one place: your devices, which server this one uses, people, reaching it from away
                 Group("People & devices") {
-                    Item(Icons.Outlined.Devices, "Devices") { page = "devices" }
-                    Hairline()
+                    Item(Icons.Outlined.Devices, "Devices", "Connect a device with a code, or sign one out") { page = "devices" }
+                    Hairline(); Item(Icons.Outlined.Devices, "Servers", "Which server this device uses: switch, add or remove") { page = "servers" }
                     if (admin) {
-                        Item(Icons.Outlined.Person, "People", "Roles and what each person may do") { page = "people" }
-                        Hairline()
-                        Item(Icons.Outlined.Devices, "All devices", "Limits and profiles for each device") { page = "alldevices" }
-                        Hairline()
-                        Item(Icons.Outlined.Lock, "Parental controls", "Age limits, blocked titles and PINs for each profile") { page = "parental" }
-                        Hairline()
+                        Hairline(); Item(Icons.Outlined.Person, "People", "Invite someone, roles and what each person may do") { page = "people" }
+                        Hairline(); Item(Icons.Outlined.Devices, "All devices", "Limits and profiles for each device") { page = "alldevices" }
+                        Hairline(); Item(Icons.Outlined.Lock, "Parental controls", "Age limits, blocked titles and PINs for each profile") { page = "parental" }
+                        Hairline(); Item(Icons.Outlined.Devices, "Remote access", "Watch away from home: works anywhere, how the server is reached") { page = "remote" }
+                        Hairline(); Item(Icons.Outlined.Devices, "Combine libraries", "Pool several Nimbus servers into one library") { page = "linked" }
                     }
-                    Item(Icons.Outlined.Person, "Add one of my profiles to this device") { page = "addprofile" }
-                }
-                Group("Sharing & remote") {
-                    Item(Icons.Outlined.Devices, "Servers", "Switch, add or remove a server") { page = "servers" }
-                    if (admin) {
-                        Hairline(); Item(Icons.Outlined.Devices, "Linked devices", "Pool several libraries into one") { page = "linked" }
-                        Hairline(); Item(Icons.Outlined.Devices, "Remote access", "Works anywhere, how the server is reached") { page = "remote" }
-                    }
+                    Hairline(); Item(Icons.Outlined.Person, "Add one of my profiles to this device") { page = "addprofile" }
                 }
             }
             Group("Downloads") {
@@ -681,9 +674,9 @@ internal fun settingsIndex(standalone: Boolean, admin: Boolean): List<SettingEnt
     else {
         list += SettingEntry("Requests", "You", "requests", Icons.Outlined.NotificationsNone, "requests request cancel ask for title")
         list += SettingEntry("Account & server", "You", "account", Icons.Outlined.Person, "account sign out log out delete account password connection remote anywhere personal device trusted pin")
-        list += SettingEntry("Devices", "People & devices", "devices", Icons.Outlined.Devices, "devices phone tv laptop remove sign out pair add device")
+        list += SettingEntry("Devices", "People & devices", "devices", Icons.Outlined.Devices, "devices phone tv laptop remove sign out pair add device connect a device code")
         list += SettingEntry("Add one of my profiles to this device", "People & devices", "addprofile", Icons.Outlined.Person, "profile hand off bring my profile add profile")
-        list += SettingEntry("Servers", "Sharing & remote", "servers", Icons.Outlined.Devices, "servers switch server add server remove join")
+        list += SettingEntry("Servers", "People & devices", "servers", Icons.Outlined.Devices, "servers switch server add server remove join")
         list += SettingEntry("Manage the library", "Library", "managelib", Icons.Outlined.Devices, "library review unmatched match tidy upload shrink convert encode compress delete remove files")
         list += SettingEntry("Sign-in security", "You", "security", Icons.Outlined.Lock, "two factor 2fa authenticator totp recovery codes sign ins security password")
         list += SettingEntry("Show 3 choices before downloading", "Downloads", "", Icons.Outlined.Download, "get episode season download choices three 3 quick best match automatic torrent missing not downloaded")
@@ -692,8 +685,8 @@ internal fun settingsIndex(standalone: Boolean, admin: Boolean): List<SettingEnt
             list += SettingEntry("People", "People & devices", "people", Icons.Outlined.Person, "people users invite roles admin member owner permissions pin")
             list += SettingEntry("All devices", "People & devices", "alldevices", Icons.Outlined.Devices, "limits device limits kids device allowed profiles")
             list += SettingEntry("Parental controls", "People & devices", "parental", Icons.Outlined.Lock, "parental controls age rating kids limits block allow titles pin children")
-            list += SettingEntry("Linked devices", "Sharing & remote", "linked", Icons.Outlined.Devices, "linked devices link pool libraries nas share exclude hide restore grant code")
-            list += SettingEntry("Remote access", "Sharing & remote", "remote", Icons.Outlined.Devices, "remote access works anywhere mobile data tailscale port forwarding relay p2p")
+            list += SettingEntry("Combine libraries", "People & devices", "linked", Icons.Outlined.Devices, "combine libraries linked devices link pool libraries nas share exclude hide restore grant code")
+            list += SettingEntry("Remote access", "People & devices", "remote", Icons.Outlined.Devices, "remote access works anywhere mobile data tailscale port forwarding relay p2p")
             list += SettingEntry("Prowlarr & VPN", "Downloads", "dlsetup", Icons.Outlined.Download, "prowlarr indexers torrent vpn protonvpn search api key")
             list += SettingEntry("Server status", "This server", "serverstatus", Icons.Outlined.Devices, "diagnostics status version release rust python core ffmpeg tmdb connected selfcheck")
             list += SettingEntry("Backups", "This server", "backups", Icons.Outlined.Download, "backup export import restore")
