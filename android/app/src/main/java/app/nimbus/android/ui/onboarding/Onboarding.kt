@@ -199,7 +199,15 @@ fun Onboarding(pendingLink: PairLink?, startAt: Int = 0, onLinkUsed: () -> Unit)
     fun claim(link: PairLink) {
         busy = true; error = null
         scope.launch {
-            error = tryServers(app, link.urls, link.fingerprint, link) { it.claim(link.code, app.deviceName) }
+            var l = link
+            // just the code, no address: find the server from the record it published for the code (works on any network)
+            if (l.urls.isEmpty() && l.p2pId == null) {
+                val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Anywhere.lookup(l.code) }
+                val server = found.getOrNull()
+                if (server == null) { error = found.exceptionOrNull()?.message; busy = false; return@launch }
+                l = l.copy(p2pId = server.first)
+            }
+            error = tryServers(app, l.urls, l.fingerprint, l) { it.claim(l.code, app.deviceName) }
             busy = false
         }
     }
@@ -317,7 +325,10 @@ private fun Header(title: String, sub: String, onBack: () -> Unit) {
     Spacer(Modifier.height(28.dp))
 }
 
-/** Six big boxes backed by one hidden text field: paste works, the keyboard stays numeric, boxes fill as you type. */
+/** Nine big boxes (three groups of three) backed by one hidden text field: paste works, the keyboard stays numeric,
+ *  boxes fill as you type. */
+const val CODE_DIGITS = 9
+
 @Composable
 fun CodeBoxes(code: String, onCode: (String) -> Unit, onDone: () -> Unit) {
     val focus = remember { FocusRequester() }
@@ -325,19 +336,19 @@ fun CodeBoxes(code: String, onCode: (String) -> Unit, onDone: () -> Unit) {
     BasicTextField(
         enabled = !tv,
         value = code,
-        onValueChange = { v -> val d = v.filter { it.isDigit() }.take(6); onCode(d); if (d.length == 6 && code.length < 6) onDone() },
+        onValueChange = { v -> val d = v.filter { it in '0'..'9' }.take(CODE_DIGITS); onCode(d); if (d.length == CODE_DIGITS && code.length < CODE_DIGITS) onDone() },
         modifier = Modifier.focusRequester(focus),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { onDone() }),
         textStyle = TextStyle(color = Color.Transparent), cursorBrush = SolidColor(Color.Transparent),
         decorationBox = {
             BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val gap = 8.dp
-                val w = ((maxWidth - gap * 5 - 10.dp) / 6).coerceIn(34.dp, 50.dp)
+                val gap = 6.dp
+                val w = ((maxWidth - gap * (CODE_DIGITS - 1) - 20.dp) / CODE_DIGITS).coerceIn(26.dp, 44.dp)
                 Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
-                    for (i in 0 until 6) {
-                        if (i == 3) Spacer(Modifier.width(2.dp))
-                        val active = i == code.length.coerceAtMost(5)
+                    for (i in 0 until CODE_DIGITS) {
+                        if (i == 3 || i == 6) Spacer(Modifier.width(4.dp))
+                        val active = i == code.length.coerceAtMost(CODE_DIGITS - 1)
                         Box(
                             Modifier.size(width = w, height = w * 1.24f).clip(RoundedCornerShape(12.dp)).background(Nimbus.Surface)
                                 .border(if (active) 2.dp else 1.dp, if (active) Nimbus.Blue else Nimbus.Line, RoundedCornerShape(12.dp)),
@@ -408,17 +419,20 @@ private fun Connect(
     }
 
     fun submit() {
-        val c = PairLink.normalizeCode(code) ?: return onError("Enter the 6-digit code shown on the server")
+        val c = PairLink.normalizeCode(code) ?: return onError("Enter the 9-digit code shown on the server")
         val urls = picked?.urls ?: PairLink.normalizeAddress(address)?.let { listOf(it) }
+        // nine digits and no address: the code alone finds the server, on this Wi-Fi or anywhere else
+        if (urls == null && c.length == CODE_DIGITS && Anywhere.available) return onClaim(PairLink(emptyList(), c, null, null))
         if (urls == null) return onError(if (found.isEmpty()) "No server found on this Wi-Fi. Type its address below, or scan the QR code" else "Pick your server first")
         onClaim(PairLink(urls, c, picked?.id, null))
     }
+    val codeReady = code.length == CODE_DIGITS || (code.length == 6 && (picked != null || address.isNotBlank()))
 
     val p = picked
     Header(
         if (p != null) "Connect to ${p.name}" else "Connect to your server",
-        if (p != null) "On ${p.name} open Settings → People & devices → Add one of my devices, then type the 6-digit code it shows."
-        else "On the server open Settings → People & devices → Add one of my devices. Scan its QR code or type the 6-digit code.", onBack,
+        if (p != null) "On ${p.name} open Settings → People & devices → Connect a device, then type the code it shows."
+        else "On a device that's already signed in, open Settings → People & devices → Connect a device and type the code it shows. Any Wi-Fi or mobile data works.", onBack,
     )
     if (found.isNotEmpty()) {
         Text("ON THIS WI-FI", Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 8.dp), color = Nimbus.Faint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
@@ -450,17 +464,17 @@ private fun Connect(
     if (LocalTv.current) {
         // TV: an on-screen keyboard is clumsy with a remote, so the digits are right here
         Spacer(Modifier.height(18.dp))
-        NumberPad(onDigit = { d -> if (code.length < 6) { code += d; onError(null) } }, onDelete = { code = code.dropLast(1) }, onDone = if (code.length == 6) ::submit else null, keySize = 46)
+        NumberPad(onDigit = { d -> if (code.length < CODE_DIGITS) { code += d; onError(null) } }, onDelete = { code = code.dropLast(1) }, onDone = if (codeReady) ::submit else null, keySize = 46)
     }
     Spacer(Modifier.height(18.dp))
     if (p == null) {
-        Field(address, { onAddress(it); onError(null) }, "Server address (e.g. 192.168.1.20)", keyboard = KeyboardType.Uri, imeAction = ImeAction.Done, onDone = ::submit)
+        Field(address, { onAddress(it); onError(null) }, if (Anywhere.available) "Server address (optional)" else "Server address (e.g. 192.168.1.20)", keyboard = KeyboardType.Uri, imeAction = ImeAction.Done, onDone = ::submit)
         Spacer(Modifier.height(6.dp))
         if (found.isEmpty()) Text("Looking for servers on this Wi-Fi…", color = Nimbus.Dim, fontSize = 13.sp)
     }
     ErrorText(error)
     Spacer(Modifier.height(16.dp))
-    PrimaryButton("Connect", Modifier.fillMaxWidth(), enabled = code.length == 6, busy = busy, onClick = ::submit)
+    PrimaryButton("Connect", Modifier.fillMaxWidth(), enabled = codeReady, busy = busy, onClick = ::submit)
     if (hasCamera) {
         Spacer(Modifier.height(10.dp))
         QuietButton("Scan the QR code instead", Modifier.fillMaxWidth()) {

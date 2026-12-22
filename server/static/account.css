@@ -136,6 +136,18 @@ html.in-mac-app .acct-top { padding-top: 34px; }
 .acct-code input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .22); transform: translateY(-2px); }
 .acct-code input.has { border-color: rgba(var(--accent-rgb), .55); background: rgba(var(--accent-rgb), .1); }
 .acct-code s { width: clamp(8px, 2vw, 14px); height: 2px; border-radius: 2px; background: rgba(var(--text-rgb, 255,255,255), .25); flex: none; }
+.acct-code-one { display: block; width: 100%; max-width: 340px; height: clamp(58px, 15vw, 68px); margin: 6px auto 18px; padding: 0 14px; text-align: center;
+  font: inherit; font-size: clamp(26px, 7vw, 34px); font-weight: 800; letter-spacing: .12em; font-variant-numeric: tabular-nums; color: var(--text);
+  border-radius: var(--r-lg, 12px); border: 1.5px solid rgba(var(--text-rgb, 255,255,255), .16); background: rgba(var(--text-rgb, 255,255,255), .05);
+  transition: border-color .2s, box-shadow .2s; }
+.acct-code-one::placeholder { color: rgba(var(--text-rgb, 255,255,255), .22); }
+.acct-code-one:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .22); }
+.acct-addr-opt { margin: -6px 0 16px; text-align: center; }
+.acct-addr-opt > summary { display: inline-block; cursor: pointer; list-style: none; font-size: 13.5px; font-weight: 600; color: var(--text-dim); padding: 4px 6px; }
+.acct-addr-opt > summary::-webkit-details-marker { display: none; }
+.acct-addr-opt > summary:hover { color: var(--accent); }
+.acct-addr-opt[open] > summary { margin-bottom: 8px; }
+.acct-addr-opt .acct-field { text-align: left; }
 
 /* done */
 .acct-ic-lg { width: 60px; height: 60px; margin: 4px auto 18px; }

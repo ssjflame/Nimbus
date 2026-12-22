@@ -101,7 +101,7 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
 
     /// Point this Mac at another server. `hash` is where its page should open ("#/pair?c=123456", "#/signin").
     @discardableResult
-    func connect(to address: String, hash: String, fingerprint: String = "", more: [String] = [], p2p: String = "") -> Bool {
+    func connect(to address: String, hash: String, fingerprint: String = "", more: [String] = [], p2p: String = "", relays: [String] = []) -> Bool {
         var urls: [String] = []
         for candidate in [address] + more {
             if let clean = Self.cleanBase(candidate), !urls.contains(clean) { urls.append(clean) }
@@ -113,6 +113,7 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
         var next = RemoteLink()
         next.urls = urls
         next.p2p = tunnelId
+        next.relays = relays.filter { AnywhereTunnel.usableRelay($0) }
         next.fingerprint = RemoteAuth.normalise(fingerprint)
         // Same server as before? Keep its token.
         if let old = link, !old.token.isEmpty,
@@ -142,11 +143,25 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
         var q: [String: String] = [:]
         for item in comps.queryItems ?? [] { q[item.name] = item.value ?? "" }
         let urls = (q["u"] ?? "").split(separator: ",").map(String.init)
-        let code = (q["c"] ?? "").filter { $0.isNumber }
+        let code = (q["c"] ?? "").filter { $0.isASCII && $0.isNumber }
         let tunnelId = RemoteLink.cleanP2P(q["n"])
         guard !urls.isEmpty || !tunnelId.isEmpty else { return false }
-        return connect(to: urls.first ?? "", hash: code.count == 6 ? "#/pair?c=\(code)" : "#/signin",
+        return connect(to: urls.first ?? "", hash: code.count == 6 || code.count == 9 ? "#/pair?c=\(code)" : "#/signin",
                        fingerprint: q["f"] ?? "", more: Array(urls.dropFirst()), p2p: tunnelId)
+    }
+
+    /// Just the 9-digit pairing code: find the server through its published record, then reach it through the
+    /// tunnel from whatever network this Mac is on. Nil when it worked, else a message for the page.
+    func connect(code: String) async -> String? {
+        let found = await Task.detached { AnywhereTunnel.lookup(code: code) }.value
+        switch found {
+        case .failure(let failure):
+            return failure.message
+        case .success(let server):
+            let digits = code.filter { $0.isASCII && $0.isNumber }
+            return connect(to: "", hash: "#/pair?c=\(digits)", p2p: server.id, relays: server.relay.isEmpty ? [] : [server.relay])
+                ? nil : "Couldn't open that server."
+        }
     }
 
     /// Forget the server. `signOut` also revokes this device's token on the server first.
@@ -467,6 +482,7 @@ final class ClientMode: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
     var pageInfo: [String: Any] {
         var info: [String: Any] = [
             "canSwitchServer": true,
+            "canConnectCode": AnywhereTunnel.available,
             "deviceName": Host.current().localizedName ?? "Mac",
             "lanServers": lanServers.map { ["name": $0.name, "url": $0.url] },
             "alsoServe": AppModel.shared.alsoServeLocally,

@@ -90,7 +90,7 @@ private data class AvatarTile(val id: String, val cat: String, val url: String, 
 
 /**
  * A number pad that works with a finger AND a TV remote (every key takes focus): used for the profile PIN and, on TVs,
- * for the 6-digit pairing code, where an on-screen keyboard is clumsy.
+ * for the pairing code, where an on-screen keyboard is clumsy.
  */
 @Composable
 fun NumberPad(onDigit: (Char) -> Unit, onDelete: () -> Unit, onDone: (() -> Unit)? = null, keySize: Int = 60) {

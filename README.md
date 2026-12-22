@@ -94,7 +94,7 @@ The builds are not code-signed or notarised yet, which is why the operating syst
 
 1. Install Nimbus on the computer that holds your films and choose **Set up this device as a server**.
 2. Add your library folders. Nimbus finds titles and downloads artwork and details.
-3. On your other devices choose **Connect to a server** and scan the QR code, or type the 6-digit code the server shows.
+3. On the server open **Settings → People & devices → Connect a device**. On the other device choose **Connect to a server** and type the 9-digit code (or scan the QR). It works from any Wi-Fi or mobile data; no address or port forwarding needed.
 
 Prefer a headless server? One line:
 

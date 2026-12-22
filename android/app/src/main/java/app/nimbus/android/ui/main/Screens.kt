@@ -247,7 +247,7 @@ private fun qrBitmap(text: String, size: Int = 640): android.graphics.Bitmap? = 
     android.graphics.Bitmap.createBitmap(px, size, size, android.graphics.Bitmap.Config.ARGB_8888)
 } catch (e: Exception) { null }
 
-/** Your signed-in devices (remove any of them) and "Add another device": the QR code and the 6-digit code together. */
+/** Your signed-in devices (remove any of them) and "Add another device": the QR code and the pairing code together. */
 @Composable
 internal fun DevicesCard() {
     val app = app()
@@ -272,7 +272,7 @@ internal fun DevicesCard() {
         removing?.let { d ->      // removing signs that device out: ask first
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { removing = null }, containerColor = Nimbus.SurfaceHigh, title = { Text("Remove ${d.s("name") ?: "this device"}?") },
-                text = { Text("It is signed out and needs the 6-digit code to come back.") },
+                text = { Text("It is signed out and needs a new pairing code to come back.") },
                 dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
                 confirmButton = { TextButton(onClick = { removing = null
                     scope.launch {

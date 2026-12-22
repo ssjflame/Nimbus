@@ -136,7 +136,7 @@ pub fn parse_pair_link(link: &str) -> Option<PairLink> {
     for (k, v) in url.query_pairs() {
         match k.as_ref() {
             "u" => out.urls = v.split(',').filter_map(server_base).collect(),
-            "c" => out.code = v.chars().filter(|c| c.is_ascii_digit()).take(6).collect(),
+            "c" => out.code = v.chars().filter(|c| c.is_ascii_digit()).take(9).collect(),
             "s" => out.server = v.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect(),
             "f" => out.fingerprint = v.chars().filter(|c| c.is_ascii_hexdigit()).take(64).collect(),
             "n" => out.p2p = clean_p2p_id(&v),

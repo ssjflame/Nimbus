@@ -18,6 +18,8 @@ use tokio::runtime::Runtime;
 
 pub const ALPN: &[u8] = b"nimbus/http/1";
 
+pub mod paircode;
+
 struct Inner {
     endpoint: Endpoint,
     addr: EndpointAddr,
@@ -173,6 +175,19 @@ pub fn status_json() -> String {
     }
 }
 
+fn json_str(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " "))
+}
+
+/// The server behind a 9-digit pairing code, as JSON: {"id":"…","relay":"…"|null} or {"error":"…"}. Blocks for up
+/// to ~15 s; call it off the main thread.
+pub fn lookup_code_json(code: &str) -> String {
+    match runtime().block_on(paircode::lookup_code(code)) {
+        Ok((id, relay)) => format!("{{\"id\":{},\"relay\":{}}}", json_str(&id), relay.map(|r| json_str(&r)).unwrap_or_else(|| "null".into())),
+        Err(e) => format!("{{\"error\":{}}}", json_str(&e)),
+    }
+}
+
 pub fn last_error() -> String {
     LAST_ERROR.lock().map(|e| e.clone()).unwrap_or_default()
 }
@@ -194,6 +209,14 @@ fn to_c(s: String) -> *mut c_char {
 #[no_mangle]
 pub unsafe extern "C" fn nimbus_p2p_start(server_id: *const c_char, relay: *const c_char, port: u16) -> i32 {
     start_blocking(&cstr(server_id), &cstr(relay), port)
+}
+
+/// The server behind a pairing code (see `lookup_code_json`). Free the result with `nimbus_p2p_free`.
+/// # Safety
+/// `code` must be a valid NUL-terminated string or null.
+#[no_mangle]
+pub unsafe extern "C" fn nimbus_p2p_lookup_code(code: *const c_char) -> *mut c_char {
+    to_c(lookup_code_json(&cstr(code)))
 }
 
 #[no_mangle]
@@ -247,6 +270,12 @@ mod android {
     #[no_mangle]
     pub extern "system" fn Java_app_nimbus_p2p_NimbusP2p_stop<'l>(_env: JNIEnv<'l>, _class: JClass<'l>) {
         super::stop_blocking();
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_app_nimbus_p2p_NimbusP2p_lookupCode<'l>(mut env: JNIEnv<'l>, _class: JClass<'l>, code: JString<'l>) -> jstring {
+        let code = string(&mut env, &code);
+        env.new_string(super::lookup_code_json(&code)).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
     }
 
     #[no_mangle]

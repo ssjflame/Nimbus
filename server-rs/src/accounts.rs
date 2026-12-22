@@ -1101,7 +1101,7 @@ impl Accounts {
             let mut g = self.lock();
             g.pairs.retain(|_, p| !(p.expires < now || p.user == uid));
             let code = loop {
-                let c = format!("{:06}", rand::rngs::OsRng.gen_range(0..1_000_000u32));
+                let c = format!("{:09}", rand::rngs::OsRng.gen_range(0..1_000_000_000u32));
                 if !g.pairs.contains_key(&c) {
                     break c;
                 }
@@ -1109,8 +1109,10 @@ impl Accounts {
             g.pairs.insert(code.clone(), Pair { user: uid.to_string(), expires: now + PAIR_TTL, tries: 0 });
             code
         };
-        json!({"code": format!("{} {}", &code[..3], &code[3..]), "qr": self.pair_link(req, &code), "expires": (now + PAIR_TTL) as i64,
-               "qrSvg": format!("/api/pair/qr.svg?code={}", code)})
+        // so a device on another network can find this server from the code alone (paircode.rs)
+        let anywhere = crate::paircode::announce(&code);
+        json!({"code": crate::paircode::display(&code), "qr": self.pair_link(req, &code), "expires": (now + PAIR_TTL) as i64,
+               "qrSvg": format!("/api/pair/qr.svg?code={}", code), "anywhere": anywhere})
     }
 
     fn pair_claim(&self, req: &Req, b: &Map<String, Value>) -> Result<(String, Value), AuthError> {
@@ -1125,7 +1127,7 @@ impl Accounts {
         let (token, user, dev) = {
             let mut g = self.lock();
             g.pairs.retain(|_, p| p.expires >= now);
-            let p = if code.len() == 6 { g.pairs.remove(&code) } else { None };
+            let p = crate::paircode::normalize(&code).and_then(|c| g.pairs.remove(&c));
             let p = match p {
                 Some(p) => p,
                 None => {
@@ -1148,6 +1150,7 @@ impl Accounts {
             self.save(&mut g);
             (token, user, dev)
         };
+        crate::paircode::withdraw(&code);
         let out = json!({"token": token, "user": public_user(&user), "device": public_device(&dev, Some(&dev), Some(&user)), "server": self.server_info()});
         Ok((token, out))
     }

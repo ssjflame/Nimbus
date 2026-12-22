@@ -44,6 +44,7 @@ mod quietio;
 mod reltags;
 mod tmdb;
 mod p2p;
+mod paircode;
 mod parental;
 mod party;
 mod playinfo;

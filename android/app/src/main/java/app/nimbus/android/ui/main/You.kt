@@ -544,7 +544,7 @@ private fun AccountPage(onBack: () -> Unit) {
     }
     if (signOut) AlertDialog(
         onDismissRequest = { signOut = false }, containerColor = Nimbus.SurfaceHigh,
-        title = { Text("Sign out?") }, text = { Text("This device will need the 6-digit code or your password to connect again. Downloads stay on the device.") },
+        title = { Text("Sign out?") }, text = { Text("This device will need a new pairing code or your password to connect again. Downloads stay on the device.") },
         confirmButton = { TextButton(onClick = { signOut = false; scope.launch { app.api?.logout(); app.session.signOut() } }) { Text("Sign out", color = Nimbus.Red) } },
         dismissButton = { TextButton(onClick = { signOut = false }) { Text("Cancel") } },
     )

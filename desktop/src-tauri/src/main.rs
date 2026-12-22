@@ -701,9 +701,21 @@ fn bridge(app: AppHandle, window: WebviewWindow, msg: Value) -> Value {
             }
             connect(shared, &window, c, &text("hash"), &text("p2p"), &text("fp"))
         }
+        // just the 9-digit pairing code: find the server from its published record, then reach it from anywhere
+        "connectCode" => {
+            let digits: String = text("code").chars().filter(|c| c.is_ascii_digit()).collect();
+            if digits.len() != 9 {
+                let e = "A pairing code has 9 digits.";
+                return json!({"ok": false, "error": e, "event": "nimbus:connect-failed", "detail": {"message": e}});
+            }
+            match anywhere::lookup_code(&digits) {
+                Ok(id) => connect(shared, &window, vec![], &format!("#/pair?c={}", digits), &id, ""),
+                Err(e) => json!({"ok": false, "error": e, "event": "nimbus:connect-failed", "detail": {"message": e}}),
+            }
+        }
         "pairLink" => match rules::parse_pair_link(&text("link")) {
             Some(p) => {
-                let hash = if p.code.len() == 6 { format!("#/pair?c={}", p.code) } else { "#/signin".to_string() };
+                let hash = if p.code.len() == 6 || p.code.len() == 9 { format!("#/pair?c={}", p.code) } else { "#/signin".to_string() };
                 connect(shared, &window, p.urls, &hash, &p.p2p, &p.fingerprint)
             }
             None => json!({"ok": false, "error": "That isn't a Nimbus pairing link", "event": "nimbus:connect-failed"}),

@@ -40,6 +40,34 @@ final class AnywhereTunnel: @unchecked Sendable {
         return u.scheme == "http" && (host == "127.0.0.1" || host == "localhost")
     }
 
+    /// The server behind a 9-digit pairing code (published by the server, see server-rs/src/paircode.rs): its tunnel
+    /// id and relay, or a message for the person typing it. Blocks for up to ~20 s; call it off the main thread.
+    struct LookupFailure: Error { let message: String }
+
+    static func lookup(code: String) -> Result<(id: String, relay: String), LookupFailure> {
+        let digits = code.filter { $0.isASCII && $0.isNumber }
+        guard digits.count == 9 else { return .failure(LookupFailure(message: "A pairing code has 9 digits.")) }
+        guard let bin = binary else { return .failure(LookupFailure(message: "This copy of Nimbus can't connect by code. Enter the server's address instead.")) }
+        let p = Process()
+        p.executableURL = bin
+        p.arguments = ["--lookup", digits]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return .failure(LookupFailure(message: error.localizedDescription)) }
+        let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 25, execute: killer)
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        killer.cancel()
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        if let id = json["id"] as? String, usableId(id) {
+            let relay = (json["relay"] as? String).flatMap { usableRelay($0) ? $0 : nil } ?? ""
+            return .success((id, relay))
+        }
+        return .failure(LookupFailure(message: (json["error"] as? String) ?? "Couldn't find a server with that code. Check it, or make a new one."))
+    }
+
     /// The tunnel's base URL for this server, starting it when needed (or again with `fresh`). Nil when it can't.
     func open(id: String, relays: [String], fresh: Bool = false) -> URL? {
         // The id and relay come from a pairing link or the server's own answer: only an id made of letters and

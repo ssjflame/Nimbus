@@ -3,6 +3,13 @@
 Every release, newest first. Notes are generated from the commits in each release; the full text and downloads are on the
 [Releases page](https://github.com/ssjflame/Nimbus/releases).
 
+## Unreleased
+
+- Connect a device with just a 9-digit code, from any network: no server address, QR or port forwarding. The server
+  publishes a small record keyed by the code that points the new device to it (`server-rs/src/paircode.rs`); the Mac,
+  Windows/Linux and Android apps look it up and connect through the zero-setup tunnel. "Add one of my devices" is now
+  **Connect a device**. Pairing codes are 9 digits (6-digit codes from older servers still work with an address).
+
 ## [v0.3.11](https://github.com/ssjflame/Nimbus/releases/tag/v0.3.11) · 2026-12-16
 
 Changes since v0.3.10.

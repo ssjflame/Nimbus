@@ -22,8 +22,8 @@ data class PairLink(val urls: List<String>, val code: String, val serverId: Stri
             return PairLink(urls, code, params["s"]?.takeIf { it.isNotBlank() }, normalizeFingerprint(params["f"]), p2p)
         }
 
-        /** "482 913" / "482-913" -> "482913"; null unless exactly six digits. */
-        fun normalizeCode(raw: String): String? = raw.filter { it.isDigit() }.takeIf { it.length == 6 }
+        /** "482 913 705" -> "482913705"; null unless nine digits (or six: servers that haven't been updated). */
+        fun normalizeCode(raw: String): String? = raw.filter { it in '0'..'9' }.takeIf { it.length == 9 || it.length == 6 }
 
         fun normalizeFingerprint(raw: String?): String? =
             raw?.filter { it.isLetterOrDigit() }?.lowercase()?.takeIf { it.length == 64 && it.all { c -> c in "0123456789abcdef" } }

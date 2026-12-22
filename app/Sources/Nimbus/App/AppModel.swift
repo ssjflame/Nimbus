@@ -164,6 +164,13 @@ final class AppModel: ObservableObject {
         return true
     }
 
+    /// The page's "Connect to a server" with only a pairing code. Nil when it worked, else a message for the page.
+    func connectToServer(code: String) async -> String? {
+        if let failed = await ClientMode.shared.connect(code: code) { return failed }
+        enterClientMode()
+        return nil
+    }
+
     @discardableResult
     func connectToServer(pairLink: String) -> Bool {
         guard ClientMode.shared.connect(pairLink: pairLink) else { return false }

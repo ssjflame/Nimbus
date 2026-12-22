@@ -96,6 +96,27 @@ try:
         while time.time() < end and (j.get("clients") or [{}])[0].get("path") != want:
             time.sleep(1); s, j, _ = req(SP, "GET", "/api/p2p/status")
         ok("the connection is %s (as this run forces)" % want, (j.get("clients") or [{}])[0].get("path") == want, j)
+    if BIN:   # the Rust server publishes its pairing codes, so a device elsewhere needs nothing but the code
+        s, j, _ = req(SP, "POST", "/api/pair/start", {}, token=token)
+        code = (j.get("code") or "").replace(" ", "")
+        ok("pairing code: 9 digits, findable from anywhere", s == 200 and re.fullmatch(r"\d{9}", code) and j.get("anywhere") is True, j)
+        found, end = {}, time.time() + 60
+        while time.time() < end:
+            r = subprocess.run([PROXY, "--lookup", code], capture_output=True, text=True, timeout=40)
+            try: found = json.loads(r.stdout.strip().splitlines()[-1])
+            except Exception: found = {"error": r.stdout + r.stderr}
+            if found.get("id"): break
+            time.sleep(3)
+        ok("the code alone finds the server's iroh id", found.get("id") == info["id"], found)
+        s, j, _ = req(PP, "POST", "/api/pair/claim", {"code": code, "deviceName": "Girlfriend's laptop", "platform": "mac"})
+        ok("claim the code through the tunnel -> signed in as the code's owner", s == 200 and j.get("token") and (j.get("user") or {}).get("name") == "Jordan", (s, j))
+        t3 = j.get("token")
+        s, j, _ = req(PP, "GET", "/api/library", token=t3)
+        s2, j2, _ = req(SP, "GET", "/api/library", token=token)
+        ids = lambda x: sorted(str(t.get("id") or t.get("title")) for t in (x.get("titles") or []))
+        ok("that device sees the same library as the owner", s == 200 and ids(j) and ids(j) == ids(j2), (s, ids(j)[:5], ids(j2)[:5]))
+        bad = subprocess.run([PROXY, "--lookup", "000000001"], capture_output=True, text=True, timeout=40)
+        ok("an unknown code is reported, not guessed", bad.returncode != 0 and "error" in bad.stdout, bad.stdout)
     log = (app / "qa_server.log").read_text()
     ok("no panics in the server log", "panicked" not in log, log[-800:])
     if not BIN:   # Python + helper: the helper must never outlive its server (or it would run beside the Rust core)

@@ -17,12 +17,31 @@ Relays: by default iroh's public relays (run by number 0, the makers of iroh). T
 in `config.json` (`"remote": {"p2pRelays": ["https://relay.example.com"]}`) or `POST /api/p2p/settings`, and
 restart. `"remote": {"p2p": false}` or `NIMBUS_P2P=0` switches the feature off.
 
+## Pairing with just a code (any network)
+
+"Connect a device" makes a 9-digit code. The new device needs nothing else: no address, no QR, and it can be on
+another Wi-Fi or on mobile data.
+
+1. `POST /api/pair/start` stores the code as before and (`paircode.rs`) publishes a small signed record under a key
+   derived from the code: `nimbus1:<server iroh id>` plus the relay. It goes to n0's pkarr relay
+   (`https://dns.iroh.link/pkarr`), the same service iroh already uses to find the server by its id, and is served
+   as DNS TXT under `_iroh.<key>.dns.iroh.link`. The answer gains `"anywhere": true`.
+2. The new device derives the same key from the typed code (`nimbus_p2p::paircode`, also `nimbus-p2p-proxy
+   --lookup <code>`, the C function `nimbus_p2p_lookup_code` and JNI `NimbusP2p.lookupCode`), reads the server id
+   from the record, opens the tunnel to it and claims the code with `POST /api/pair/claim` as usual.
+3. A used code's record is replaced with an empty one.
+
+The key derivation is 50,000 rounds of SHA-256 over `nimbus-paircode-v1|<digits>`, so trying every code to find
+the live ones isn't practical in the 5 minutes a code lasts. The record holds only the server's iroh id, which is
+not a secret (it is in every pairing QR). Signing in still needs the code itself, which allows 5 wrong guesses.
+`NIMBUS_PAIRCODE_PUBLISH=0` turns publishing off (the code then works only with the server's address).
+
 ## What the server exposes
 
 | Where | What |
 |---|---|
 | `GET /api/auth/state` → `server.p2p` | `{id, relays: [url…], alpn: "nimbus/http/1"}` once the endpoint is up (absent otherwise) |
-| pairing link from `POST /api/pair/start` | gains `&n=<id>` |
+| pairing link from `POST /api/pair/start` | gains `&n=<id>`; the answer has `anywhere: true` when the code was published |
 | `GET /api/p2p/status` (owner / this computer) | `{enabled, running, id, relays, customRelays, clients: [{id, since, path: "direct"\|"relay"\|"connecting", rttMs}]}` |
 | `POST /api/p2p/settings` `{enabled?, relays?}` (owner, not through the tunnel) | saved to config.json; `restartNeeded: true` |
 

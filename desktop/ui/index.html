@@ -48,7 +48,7 @@
   <section id="fallback">
   <p id="lead">Nimbus couldn't start its own library on this computer. You can still watch from another Nimbus device.</p>
   <form id="f">
-    <input id="addr" placeholder="Address of your Nimbus device, e.g. 192.168.1.20:8080" autocomplete="off" spellcheck="false" autofocus>
+    <input id="addr" placeholder="9-digit pairing code, or an address like 192.168.1.20:8080" autocomplete="off" spellcheck="false" autofocus>
     <button type="submit">Connect to a device</button>
     <button type="button" class="ghost" id="retry">Try starting Nimbus here again</button>
   </form>
@@ -97,7 +97,11 @@
     if (!v) return;
     msg.textContent = "";
     try {
-      const r = await post(v.startsWith("nimbus://") ? { action: "pairLink", link: v } : { action: "connectServer", url: v, hash: "#/signin" });
+      const digits = v.replace(/[\s-]/g, "");
+      const isCode = /^\d{9}$/.test(digits);
+      if (isCode) msg.textContent = "Finding your server…";
+      const r = await post(v.startsWith("nimbus://") ? { action: "pairLink", link: v } : isCode ? { action: "connectCode", code: digits } : { action: "connectServer", url: v, hash: "#/signin" });
+      if (isCode && !(r && r.ok === false)) msg.textContent = "";
       if (r && r.ok === false) msg.textContent = r.error || "Couldn't reach that device. Check the address and that both are on the same network.";
     } catch (err) { msg.textContent = String(err); }
   });

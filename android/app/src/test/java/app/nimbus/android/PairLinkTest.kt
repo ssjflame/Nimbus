@@ -35,6 +35,8 @@ class PairLinkTest {
         assertEquals("482913", PairLink.normalizeCode("482 913"))
         assertEquals("482913", PairLink.normalizeCode("482-913"))
         assertNull(PairLink.normalizeCode("48291"))
+        assertEquals("482913705", PairLink.normalizeCode("482 913 705"))
+        assertNull(PairLink.normalizeCode("48291370"))
     }
 
     @Test fun addresses() {

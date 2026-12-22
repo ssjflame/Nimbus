@@ -91,7 +91,7 @@ optional phone-as-server mode.
 
 ## Reaching your server from anywhere
 
-At home, clients find the server on the local network (mDNS) or by the 6-digit code/QR. Away from home they use
+At home, clients find the server on the local network (mDNS). The 9-digit pairing code also works from any network: the server publishes a record keyed by the code that points to its iroh id (`server-rs/src/paircode.rs`). Away from home they use
 **iroh** (`p2p.rs`, `server-rs/P2P.md`): the server dials out to a relay and clients connect to it by public key, so
 no port forwarding or VPN is needed. Linked servers (`linked.rs`) use a key agreement (`linkpake.rs`) to trust each
 other.

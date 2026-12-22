@@ -72,6 +72,14 @@ final class WebBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             if !AppModel.shared.connectToServer(address, hash: hash, fingerprint: (msg["fingerprint"] as? String) ?? "", more: more) {
                 evaluate("document.dispatchEvent(new CustomEvent('nimbus:connect-failed'));")
             }
+        case "connectCode":
+            // account.js "Connect to a server" with just the 9-digit code: works from any network (server-rs/src/paircode.rs)
+            guard let code = msg["code"] as? String, code.count < 40 else { return }
+            Task { @MainActor in
+                if let failed = await AppModel.shared.connectToServer(code: code) {
+                    self.evaluate("document.dispatchEvent(new CustomEvent('nimbus:connect-failed', {detail: \(BridgeScripts.jsJSON(["error": failed]))}));")
+                }
+            }
         case "pairLink":
             // A pasted or scanned pairing link: nimbus://pair?u=…&c=…&f=…
             if let link = msg["link"] as? String { AppModel.shared.connectToServer(pairLink: link) }

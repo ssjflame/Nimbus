@@ -28,7 +28,7 @@
     native: true, desktop: true, platform: S.platform, version: S.version,
     nativePlayer: !!S.mpv, spatialAudio: false,
     canPlay: S.mpv ? ["truehd", "dts", "dts-hd", "eac3", "ac3", "flac", "mkv", "hevc", "av1", "vp9", "hdr10"] : [],
-    canSwitchServer: true, deviceName: S.deviceName, client: S.client, lanServers: [], alsoServe: !!S.alsoServe,
+    canSwitchServer: true, canConnectCode: true, deviceName: S.deviceName, client: S.client, lanServers: [], alsoServe: !!S.alsoServe,
     serverKind: S.serverKind
   });
 

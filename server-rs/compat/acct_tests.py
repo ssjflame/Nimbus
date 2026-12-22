@@ -337,7 +337,7 @@ def main():
         s, j, _ = R("POST", "/api/pair/start")
         ok("pair start needs sign-in", s == 401)
         s, j, _ = R("POST", "/api/pair/start", token=mum_tok)
-        ok("pair start: 6-digit code + link", s == 200 and re.fullmatch(r"\d{3} \d{3}", j["code"]) and j["qr"].startswith("nimbus://pair?"), j)
+        ok("pair start: code + link", s == 200 and re.fullmatch(r"\d{3} \d{3}( \d{3})?", j["code"]) and j["qr"].startswith("nimbus://pair?"), j)   # 9 digits (Rust), 6 (Python)
         code = j["code"]; link = j["qr"]
         ok("link carries urls, code, server id", "c=" + code.replace(" ", "") in link and "s=" in link and "u=http" in link, link)
         ok("expires in ~5 min", 200 < j["expires"] - time.time() <= 301)

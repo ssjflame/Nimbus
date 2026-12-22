@@ -88,6 +88,19 @@ object Anywhere {
         }
     }
 
+    /** The server behind a 9-digit pairing code (published by the server, server-rs/src/paircode.rs): its tunnel id
+     *  and relay, or the message to show. Blocks; call it off the main thread. */
+    fun lookup(code: String): Result<Pair<String, String?>> {
+        if (!available) return Result.failure(Exception("This copy of Nimbus can't connect by code. Type the server's address instead."))
+        val raw = try { NimbusP2p.lookupCode(code) } catch (t: Throwable) {      // an older library without lookupCode
+            return Result.failure(Exception("Update Nimbus to connect with just the code, or type the server's address."))
+        }
+        val j = try { Http.json.parseToJsonElement(raw).obj() } catch (t: Throwable) { null }
+        val id = Failover.cleanId(j?.s("id"))
+        return if (id != null) Result.success(id to j?.s("relay")?.takeIf { it.startsWith("https://") })
+        else Result.failure(Exception(j?.s("error") ?: "Couldn't find a server with that code. Check it, or make a new one."))
+    }
+
     fun stop() {
         synchronized(lock) {
             if (base == null && serverId == null) return

@@ -171,6 +171,19 @@ pub fn open(p2p: &str, relay: &str) -> Result<String, String> {
     }
 }
 
+/// The server behind a 9-digit pairing code (its remote-access id), looked up from the record the server
+/// published for it (server-rs/src/paircode.rs).
+pub fn lookup_code(code: &str) -> Result<String, String> {
+    let code = code.to_string();
+    let out = off_thread(Duration::from_secs(30), move || nimbus_p2p::lookup_code_json(&code))
+        .ok_or_else(|| "Looking up that code took too long. Check this computer is online and try again.".to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&out).map_err(|e| e.to_string())?;
+    match v.get("id").and_then(|x| x.as_str()) {
+        Some(id) if !crate::rules::clean_p2p_id(id).is_empty() => Ok(id.to_string()),
+        _ => Err(v.get("error").and_then(|x| x.as_str()).unwrap_or("Couldn't find a server with that code.").to_string()),
+    }
+}
+
 pub fn close() {
     let _ = off_thread(Duration::from_secs(8), nimbus_p2p::stop_blocking);
 }

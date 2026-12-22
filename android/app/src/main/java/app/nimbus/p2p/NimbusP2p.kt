@@ -15,6 +15,9 @@ object NimbusP2p {
 
     @JvmStatic external fun stop()
 
+    /** The server behind a 9-digit pairing code: {"id":"…","relay":"…"|null} or {"error":"…"}. Blocks (up to ~15 s). */
+    @JvmStatic external fun lookupCode(code: String): String
+
     /** {"running":true,"port":…,"path":"direct"|"relay"|"connecting","rttMs":…} or {"running":false,"error":"…"} */
     @JvmStatic external fun status(): String
 }

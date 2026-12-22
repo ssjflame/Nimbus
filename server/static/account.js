@@ -214,7 +214,7 @@
       };
       const addrField = (val) => local ? `<label class="acct-field"><span>Server address</span>
           <input name="addr" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="192.168.1.20:8000 or nimbus.example.com" value="${esc(val || "")}" required>
-          <small>Shown on the server under Settings → People &amp; devices → Add one of my devices.</small></label>` : "";
+          <small>Shown on the server under Settings → People &amp; devices → Connect a device.</small></label>` : "";
       // Joining another server from this copy of Nimbus: the app switches server natively; a browser just goes there.
       const jump = (addr, hash) => {
         const b = bridge();
@@ -268,49 +268,72 @@
         },
         connect: (data) => {
           const canScan = !!(bridge() && window.NimbusApp && (window.NimbusApp.canScanQR || window.NimbusApp.camera));
+          // the app can find a server from the code alone, on any network (paircode.rs); a browser needs the address
+          const canCode = local && !!(bridge() && window.NimbusApp && window.NimbusApp.canConnectCode);
           const el = h(`<section class="acct-card acct-connect"><button type="button" class="acct-back" aria-label="Back">${ICON.back}<span>Back</span></button>
-            <p class="acct-kicker">${local ? "Connect" : esc((AUTH && AUTH.server && AUTH.server.name) || "Nimbus")}</p><h2>Enter your pairing code</h2>
-            <p class="acct-sub">${data.note ? esc(data.note) : "On a device that's already signed in, open <b>Settings → People &amp; devices → Add one of my devices</b>."}</p>
+            <p class="acct-kicker">${local ? "Connect" : esc((AUTH && AUTH.server && AUTH.server.name) || "Nimbus")}</p><h2>Enter the code</h2>
+            <p class="acct-sub">${data.note ? esc(data.note) : "On a device that's already signed in, open <b>Settings → People &amp; devices → Connect a device</b>." + (canCode || !local ? " It works from any Wi-Fi or mobile data." : "")}</p>
             <form novalidate>
-              ${addrField(data.addr)}
-              <div class="acct-code" role="group" aria-label="6-digit pairing code">${[0, 1, 2, 3, 4, 5].map((i) =>
-                `<input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Digit ${i + 1}" autocomplete="${i ? "off" : "one-time-code"}"${i === 0 && !local ? " autofocus" : ""}>${i === 2 ? "<s></s>" : ""}`).join("")}</div>
+              <input class="acct-code-one" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="off" spellcheck="false"
+                placeholder="000 000 000" maxlength="13" aria-label="Pairing code"${!local || canCode ? " autofocus" : ""}>
+              ${local ? (canCode ? `<details class="acct-addr-opt"${data.addr ? " open" : ""}><summary>Connect by address instead</summary>${addrField(data.addr)}</details>` : addrField(data.addr)) : ""}
               <p class="acct-err" hidden></p>
               ${!local && plainOverNetwork() ? `<p class="acct-plain">This page isn't encrypted, so on shared or public Wi-Fi someone nearby could read the code. At home that's fine; anywhere else, connect with the Nimbus app instead (it encrypts everything).</p>` : ""}
               <button type="submit" class="acct-primary" disabled>Connect${ICON.arrow}</button>
               ${canScan ? `<button type="button" class="acct-ghost acct-scan">${ICON.scan}Scan QR code</button>` : ""}
             </form>
             <div class="acct-alt"><button type="button" data-go="signin">Sign in with a password</button><span>·</span><button type="button" data-go="invite">I have an invite</button></div></section>`);
-          const f = el.querySelector("form"), boxes = [...el.querySelectorAll(".acct-code input")], btn = f.querySelector(".acct-primary");
-          const code = () => boxes.map((b) => b.value).join("");
-          const fill = (digits, from) => { digits.split("").slice(0, 6 - from).forEach((d, i) => (boxes[from + i].value = d)); const n = Math.min(5, from + digits.length); boxes[n].focus(); upd(); };
-          const upd = () => { btn.disabled = code().length !== 6; boxes.forEach((b) => b.classList.toggle("has", !!b.value)); if (code().length === 6 && document.activeElement === boxes[5]) f.requestSubmit ? f.requestSubmit() : btn.click(); };
-          boxes.forEach((b, i) => {
-            b.addEventListener("input", () => { const v = b.value.replace(/\D/g, ""); b.value = ""; showErr(el, ""); if (v) fill(v, i); else upd(); });
-            b.addEventListener("keydown", (e) => {
-              if (e.key === "Backspace" && !b.value && i) { boxes[i - 1].value = ""; boxes[i - 1].focus(); upd(); e.preventDefault(); }
-              if (e.key === "ArrowLeft" && i) boxes[i - 1].focus();
-              if (e.key === "ArrowRight" && i < 5) boxes[i + 1].focus();
-            });
-            b.addEventListener("paste", (e) => { const t = (e.clipboardData.getData("text") || "").replace(/\D/g, ""); if (t) { e.preventDefault(); boxes.forEach((x) => (x.value = "")); fill(t, 0); } });
-            b.addEventListener("focus", () => b.select());
+          const f = el.querySelector("form"), input = f.code, btn = f.querySelector(".acct-primary");
+          const code = () => input.value.replace(/\D/g, "");
+          const addrTyped = () => !!(f.addr && f.addr.value.trim());
+          // 9 digits; 6 still works with an address (servers that haven't been updated make 6-digit codes)
+          const ready = () => code().length === 9 || (code().length === 6 && (!local || addrTyped()));
+          const upd = () => { btn.disabled = !ready(); };
+          const format = () => {
+            const d = code().slice(0, 9);
+            const v = d.replace(/(\d{3})(?=\d)/g, "$1 ");
+            if (input.value !== v) input.value = v;
+            upd();
+          };
+          input.addEventListener("input", () => {
+            showErr(el, ""); format();
+            if (code().length === 9 && !addrTyped() && (!local || canCode)) f.requestSubmit ? f.requestSubmit() : btn.click();
           });
-          if (data.code) { fill(String(data.code).replace(/\D/g, ""), 0); if (!local && code().length === 6) setTimeout(() => f.onsubmit(new Event("submit")), 450); }
+          f.addr?.addEventListener("input", upd);
+          if (data.code) { input.value = String(data.code); format(); if (!local && ready()) setTimeout(() => f.onsubmit(new Event("submit")), 450); }
           let sending = false;
+          const failed = (msg) => {
+            sending = false; busy(f, false); upd();
+            input.focus(); input.select();
+            showErr(el, msg);
+          };
           f.onsubmit = async (e) => {
             e.preventDefault();
-            if (sending || code().length !== 6) return;
+            if (sending || !ready()) return;
             if (local) {
-              const addr = normAddr(f.addr.value);
-              if (!addr) return showErr(el, "Enter the server's address, like 192.168.1.20:8000.");
-              if (addr === location.origin) return showErr(el, "That's this device. Enter the address of the server you want to join.");
-              return jump(addr, "#/pair?c=" + code());
+              if (addrTyped()) {
+                const addr = normAddr(f.addr.value);
+                if (!addr) return showErr(el, "Enter the server's address, like 192.168.1.20:8000.");
+                if (addr === location.origin) return showErr(el, "That's this device. Enter the address of the server you want to join.");
+                return jump(addr, "#/pair?c=" + code());
+              }
+              if (!canCode) return showErr(el, "Enter the server's address too.");
+              if (code().length !== 9) { el.querySelector(".acct-addr-opt")?.setAttribute("open", ""); return showErr(el, "That's an older 6-digit code: enter the server's address too, or make a new code."); }
+              // the app looks the code up and opens the server; this page is replaced when that works
+              sending = true; showErr(el, ""); busy(f, true, "Finding your server…");
+              const done = new Promise((res) => {
+                const on = (ev) => { document.removeEventListener("nimbus:connect-failed", on); res((ev.detail && (ev.detail.error || ev.detail.message)) || "Couldn't find a server with that code. Check it, or make a new one."); };
+                document.addEventListener("nimbus:connect-failed", on);
+                setTimeout(() => { document.removeEventListener("nimbus:connect-failed", on); res("That's taking too long. Check this device is online and try again."); }, 45000);
+              });
+              bridge().postMessage({ action: "connectCode", code: code() });
+              return failed(await done);
             }
             sending = true; showErr(el, ""); busy(f, true, "Connecting…");
             const res = await api("POST", "/api/pair/claim", { code: code(), deviceName: deviceName(), platform: platform() });
             sending = false; busy(f, false);
             if (!res.ok) {
-              boxes.forEach((x) => (x.value = "")); upd(); boxes[0].focus();
+              input.value = ""; upd(); input.focus();
               return showErr(el, res.status === 404 || res.status === 400 || res.status === 403 || res.status === 410 ? errText(res, "That code isn't right or has expired. Get a fresh one and try again.") : errText(res, "Couldn't connect. Try again."));
             }
             signedIn(res);
@@ -525,15 +548,15 @@
   }
   function pairDialog() {
     const me = (AUTH && AUTH.user) || {};
-    const w = dialog("Add one of my devices", `<p class="acct-pair-who">The new device signs in as <b>you${me.name ? ` (${esc(me.name)})` : ""}</b>, with your profiles and history. ${perm(me, "canManageUsers") || me.role === "admin" ? "Is it for someone else? Close this and use <b>Invite someone</b> instead." : "For someone else, ask the owner to invite them."}</p>
+    const w = dialog("Connect a device", `<p class="acct-pair-who">The device signs in to <b>your account${me.name ? ` (${esc(me.name)})` : ""}</b>: the whole library, your profiles and history. Anyone can make their own profile on it. ${perm(me, "canManageUsers") || me.role === "admin" ? "Want them on a separate account instead? Use <b>Invite someone</b>." : ""}</p>
       <div class="acct-pair">
       <div class="acct-qr"><div class="acct-qr-box"><span class="acct-spin lg"></span></div><small>Scan with the Nimbus app</small></div>
       <div class="acct-pair-side"><p class="acct-pair-or">or type this code on the new device</p>
-        <div class="acct-pair-code" aria-live="polite">––– –––</div>
+        <div class="acct-pair-code" aria-live="polite">––– ––– –––</div>
         <div class="acct-pair-time"><i><b></b></i><span></span></div>
         <p class="acct-pair-addr"></p>
         <p class="acct-err" hidden></p></div></div>
-      <ol class="acct-pair-steps"><li>Open Nimbus on the other device.</li><li>Choose <b>Connect to a server</b>.</li><li>Scan the QR code, or enter the 6 digits.</li></ol>`, { wide: true });
+      <ol class="acct-pair-steps"><li>Open Nimbus on the other device.</li><li>Choose <b>Connect to a server</b>.</li><li>Type the code (or scan the QR). Any Wi-Fi or mobile data works.</li></ol>`, { wide: true });
     let timer = null, dead = false;
     w._onclose = () => { dead = true; clearInterval(timer); };
     const box = w.querySelector(".acct-qr-box"), codeEl = w.querySelector(".acct-pair-code"), bar = w.querySelector(".acct-pair-time b"), left = w.querySelector(".acct-pair-time span");
@@ -544,14 +567,18 @@
       if (!res.ok || !res.j.code) { showErr(w, errText(res, "Couldn't make a pairing code. Try again.")); box.innerHTML = ""; return; }
       showErr(w, "");
       const raw = String(res.j.code).replace(/\D/g, "");
-      codeEl.textContent = raw.slice(0, 3) + " " + raw.slice(3);
+      codeEl.textContent = raw.replace(/(\d{3})(?=\d)/g, "$1 ");
       const img = new Image();
       img.alt = "Pairing QR code"; img.onload = () => { if (!dead) { box.innerHTML = ""; box.append(img); } };
       img.onerror = () => { box.innerHTML = `<small class="acct-qr-na">QR unavailable. Use the code.</small>`; };
       img.src = "/api/pair/qr.svg?code=" + encodeURIComponent(raw) + (getToken() ? "" : "") + "&t=" + Date.now();
       let urls = [];
       try { urls = (new URLSearchParams(String(res.j.qr || "").split("?")[1] || "").get("u") || "").split(",").filter(Boolean); } catch {}
-      w.querySelector(".acct-pair-addr").innerHTML = urls.length ? `Server address: <b>${esc(urls[0].replace(/^https?:\/\//, ""))}</b>` : `Server address: <b>${esc(location.host)}</b>`;
+      // the code finds this server from anywhere when the zero-setup tunnel is up; otherwise the address is needed too
+      const addr = esc((urls[0] || location.host).replace(/^https?:\/\//, ""));
+      w.querySelector(".acct-pair-addr").innerHTML = res.j.anywhere === false
+        ? `Remote access is off, so on another network this code needs the server address too: <b>${addr}</b>`
+        : res.j.anywhere ? "" : `Server address: <b>${addr}</b>`;
       let exp = res.j.expires ? (res.j.expires > 1e11 ? res.j.expires : res.j.expires * 1000) : Date.now() + 300000;
       if (exp - Date.now() > 3600000 || exp < Date.now()) exp = Date.now() + 300000;
       const total = Math.max(1000, exp - Date.now());
@@ -685,7 +712,7 @@
       <section class="set-card acct-set"><h3>Devices</h3>
         <p class="hint">Every device signed in to your account. Remove one to sign it out.</p>
         <div class="acct-list acct-devs"><p class="acct-empty">Loading…</p></div>
-        <div class="acct-act"><button type="button" class="acct-primary sm" data-a="pair">Add one of my devices</button>
+        <div class="acct-act"><button type="button" class="acct-primary sm" data-a="pair">Connect a device</button>
           <span class="hint">Signs the device in as you${u.name ? ` (${esc(u.name)})` : ""}. ${boss || u.role === "admin" ? "For someone else, use <b>Invite someone</b>." : "For someone else, ask the owner to invite them."}</span></div></section>
       ${admin ? `<section class="set-card acct-set"><h3>People</h3>
         <p class="hint">Others who can sign in to this server. Everyone can watch and download for offline; you choose who can add to the server.</p>
