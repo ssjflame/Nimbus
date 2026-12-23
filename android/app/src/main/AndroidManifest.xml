@@ -43,6 +43,7 @@
 
         <activity
             android:name=".ui.MainActivity"
+            android:banner="@drawable/tv_banner"
             android:theme="@style/Theme.Nimbus.Starting"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
             android:exported="true"

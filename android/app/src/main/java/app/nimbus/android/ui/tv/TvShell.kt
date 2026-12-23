@@ -4,6 +4,13 @@
 
 package app.nimbus.android.ui.tv
 
+import app.nimbus.android.R
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import app.nimbus.android.ui.main.LiveState
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -71,17 +78,23 @@ fun TvShell(tab: Tab, onTab: (Tab) -> Unit, detailKey: String?, onBack: () -> Un
         if (detailKey == null && was[0]) { repeat(2) { withFrameNanos { } }; TvFocus.restoreTo(returnTo); returnTo = null }
         was[0] = detailKey != null
     }
-    Row(Modifier.fillMaxSize().background(Nimbus.Bg)) {
-        TvRail(tab, tabs, onTab)
-        Box(Modifier.weight(1f).fillMaxHeight()) {
-            Box(Modifier.fillMaxSize().keepAlive(detailKey == null)) { content(Modifier) }
-            if (detailKey != null) Box(Modifier.fillMaxSize().background(Nimbus.Bg)) {
-                BackHandler { onBack() }      // composed after the page, so Back closes the title before anything on the page under it
-                detail()
+    Box(Modifier.fillMaxSize().background(Nimbus.Bg)) {
+        Row(Modifier.fillMaxSize()) {
+            Spacer(Modifier.width(RailWidth).fillMaxHeight())
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                Box(Modifier.fillMaxSize().keepAlive(detailKey == null)) { content(Modifier) }
+                if (detailKey != null) Box(Modifier.fillMaxSize().background(Nimbus.Bg)) {
+                    BackHandler { onBack() }      // composed after the page, so Back closes the title before anything on the page under it
+                    detail()
+                }
             }
         }
+        TvRail(tab, tabs, onTab)      // drawn over the page: it opens out over it with the page names while it has focus
     }
 }
+
+/** The rail's width while closed (the page sits beside it); it opens wider over the page while it has focus. */
+private val RailWidth = 112.dp
 
 /**
  * The rail. Up and Down move between pages, OK opens one, Right goes into the page. Coming back to the rail from the page
@@ -94,28 +107,47 @@ fun TvRail(tab: Tab, tabs: List<Tab>, onTab: (Tab) -> Unit) {
     val had = remember { booleanArrayOf(false) }
     // the page changed while focus is on the rail (Back from another page returns to Home): focus follows to that page's icon
     LaunchedEffect(tab) { if (had[0]) { withFrameNanos { }; TvFocus.request(TvFocus.rail) } }
+    var open by remember { mutableStateOf(false) }
+    val reveal by animateFloatAsState(if (open) 1f else 0f, tween(220), label = "rail")
     Column(
-        Modifier.width(112.dp).fillMaxHeight().background(Nimbus.Bg).padding(start = 40.dp, top = TvSafe.Vertical, bottom = TvSafe.Vertical)
+        Modifier.width(RailWidth + 188.dp * reveal).fillMaxHeight()
+            .background(Brush.horizontalGradient(0f to Nimbus.Bg, 0.55f to Nimbus.Bg.copy(alpha = 0.94f + 0.06f * (1 - reveal)), 1f to Nimbus.Bg.copy(alpha = 1f - reveal)))
+            .padding(start = 40.dp, top = TvSafe.Vertical, bottom = TvSafe.Vertical)
             // however focus got here (the D-pad lands on whichever icon is level with what you left), it moves to the current page's icon
-            .onFocusChanged { st -> if (st.hasFocus && !had[0]) scope.launch { TvFocus.request(TvFocus.rail) }; had[0] = st.hasFocus }
+            .onFocusChanged { st -> if (st.hasFocus && !had[0]) scope.launch { TvFocus.request(TvFocus.rail) }; had[0] = st.hasFocus; open = st.hasFocus }
             .focusProperties { enter = { requesters[tab] ?: FocusRequester.Default } }.focusGroup(),
-        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Wordmark(15); KidsBubble(Modifier.padding(top = 4.dp)); Spacer(Modifier.height(18.dp))
+        // the app's mark, not the full wordmark squeezed into the rail
+        Row(Modifier.height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.padding(start = 14.dp).size(40.dp).clip(RoundedCornerShape(12.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF38C6F4), Color(0xFF4F7BFF), Color(0xFF7B5CFF)))), contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.ic_n), "Nimbus", tint = Color.White, modifier = Modifier.size(40.dp))
+            }
+            if (reveal > 0.01f) Wordmark(20, Modifier.padding(start = 30.dp).graphicsLayer { alpha = reveal })
+        }
+        KidsBubble(Modifier.padding(top = 4.dp, start = 10.dp)); Spacer(Modifier.height(22.dp))
         tabs.forEach { t ->
             val sel = tab == t
             val src = remember { MutableInteractionSource() }
             val focused by src.collectIsFocusedAsState()
-            Column(
-                Modifier.padding(vertical = 3.dp).size(68.dp, 58.dp).clip(RoundedCornerShape(14.dp))
-                    .background(if (focused) Color.White else if (sel) Color(0x1FFFFFFF) else Color.Transparent)
-                    .focusRequester(requesters.getValue(t)).then(if (sel) Modifier.focusRequester(TvFocus.rail) else Modifier).testTag("rail:${t.name}")
-                    .clickable(interactionSource = src, indication = null) { onTab(t) },
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-            ) {
-                val c = if (focused) Color(0xFF0F1218) else if (sel) Color.White else Nimbus.Dim
-                Icon(if (sel) t.icon else t.outline, null, tint = c, modifier = Modifier.size(24.dp))
-                Text(t.label, color = c, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(top = 3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.padding(vertical = 3.dp).size(68.dp, 58.dp).clip(RoundedCornerShape(18.dp))
+                        .background(if (focused) Color.White else if (sel) Color(0x24FFFFFF) else Color.Transparent)
+                        .focusRequester(requesters.getValue(t)).then(if (sel) Modifier.focusRequester(TvFocus.rail) else Modifier).testTag("rail:${t.name}")
+                        .clickable(interactionSource = src, indication = null) { onTab(t) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val c = if (focused) Color(0xFF0F1218) else if (sel) Color.White else Nimbus.Dim
+                    Icon(if (sel || focused) t.icon else t.outline, t.label, tint = c, modifier = Modifier.size(26.dp))
+                    // the page you're on, while the rail is closed: a small bar under its icon
+                    if (sel && !focused) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp).size(16.dp, 3.dp).clip(RoundedCornerShape(2.dp)).background(Nimbus.Sky))
+                }
+                Text(
+                    t.label, maxLines = 1, fontSize = 17.sp, fontWeight = if (focused || sel) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (focused) Color.White else if (sel) Color.White.copy(alpha = 0.9f) else Nimbus.Dim,
+                    modifier = Modifier.padding(start = 18.dp).graphicsLayer { alpha = reveal; translationX = (1 - reveal) * -24f },
+                )
             }
         }
     }
