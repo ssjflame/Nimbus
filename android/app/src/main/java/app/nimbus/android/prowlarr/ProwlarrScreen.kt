@@ -2,6 +2,7 @@
 
 package app.nimbus.android.prowlarr
 
+import app.nimbus.android.ui.tv.tvField
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -349,7 +350,7 @@ private fun LazyListScope.filtered(ui: ProwlarrUi, key: String, found: List<Rele
 private fun SearchMode(ui: ProwlarrUi, actions: ProwlarrActions) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
-            value = ui.query, onValueChange = { ui.query = it }, singleLine = true, modifier = Modifier.weight(1f),
+            value = ui.query, onValueChange = { ui.query = it }, singleLine = true, modifier = Modifier.tvField().weight(1f),
             placeholder = { Text("Search title") }, shape = RoundedCornerShape(12.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { actions.search() }),
         )

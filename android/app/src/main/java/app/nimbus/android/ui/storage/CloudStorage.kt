@@ -2,6 +2,7 @@
 
 package app.nimbus.android.ui.storage
 
+import app.nimbus.android.ui.tv.tvField
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -380,10 +381,10 @@ private fun ConnectDialog(api: NimbusApi?, p: StorageProvider, onDismiss: () -> 
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (session == null) {
-                    OutlinedTextField(name, { name = it }, label = { Text("Name it") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(name, { name = it }, label = { Text("Name it") }, singleLine = true, modifier = Modifier.tvField().fillMaxWidth())
                     p.fields.forEach { f ->
                         Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(values[f.key] ?: "", { values[f.key] = it }, label = { Text(f.label + if (f.optional) " (optional)" else "") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        OutlinedTextField(values[f.key] ?: "", { values[f.key] = it }, label = { Text(f.label + if (f.optional) " (optional)" else "") }, singleLine = true, modifier = Modifier.tvField().fillMaxWidth(),
                             visualTransformation = if (f.secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None)
                     }
                     if (p.oauth) Text("You'll sign in to ${p.name} in your browser.", Modifier.padding(top = 10.dp), color = Nimbus.Faint, fontSize = 12.sp)
@@ -392,7 +393,7 @@ private fun ConnectDialog(api: NimbusApi?, p: StorageProvider, onDismiss: () -> 
                 } else {
                     Text("1. Sign in in the browser that just opened.\n2. It ends on a page that won't load — that's expected.\n3. Copy that page's address and paste it here.", color = Nimbus.Dim, fontSize = 14.sp, lineHeight = 20.sp)
                     Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(address, { address = it }, label = { Text("Address of the page that didn't load") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(address, { address = it }, label = { Text("Address of the page that didn't load") }, singleLine = true, modifier = Modifier.tvField().fillMaxWidth())
                 }
                 note?.let { Text(it, Modifier.padding(top = 8.dp), color = Nimbus.Red, fontSize = 13.sp) }
             }
@@ -445,7 +446,7 @@ private fun EditPlaceDialog(api: NimbusApi?, d: StorageDest, standalone: Boolean
         title = { Text(d.name) },
         text = {
             Column {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.tvField().fillMaxWidth())
                 if (standalone && d.isNativeDrive) {
                     Spacer(Modifier.height(8.dp))
                     Toggle("Show what's on it in my library", "Films and shows in ${d.target.substringBefore(" (")}/movies and /shows play straight from Google Drive", shown) { shown = it }

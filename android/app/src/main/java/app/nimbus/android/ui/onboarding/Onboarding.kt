@@ -2,6 +2,7 @@
 
 package app.nimbus.android.ui.onboarding
 
+import app.nimbus.android.ui.tv.tvField
 import app.nimbus.android.data.Anywhere
 import app.nimbus.android.data.Failover
 import app.nimbus.android.data.Enter
@@ -337,7 +338,7 @@ fun CodeBoxes(code: String, onCode: (String) -> Unit, onDone: () -> Unit) {
         enabled = !tv,
         value = code,
         onValueChange = { v -> val d = v.filter { it in '0'..'9' }.take(CODE_DIGITS); onCode(d); if (d.length == CODE_DIGITS && code.length < CODE_DIGITS) onDone() },
-        modifier = Modifier.focusRequester(focus),
+        modifier = Modifier.tvField().focusRequester(focus),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { onDone() }),
         textStyle = TextStyle(color = Color.Transparent), cursorBrush = SolidColor(Color.Transparent),

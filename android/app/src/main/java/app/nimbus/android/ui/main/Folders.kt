@@ -2,6 +2,7 @@
 
 package app.nimbus.android.ui.main
 
+import app.nimbus.android.ui.tv.tvField
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -218,7 +219,7 @@ private fun FolderDetailsStep(c: BrowseResult, onBack: () -> Unit, onAdded: (Str
             }
         }
         Group {
-            OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth().padding(12.dp), label = { Text("Name") }, singleLine = true)
+            OutlinedTextField(name, { name = it.take(40) }, Modifier.tvField().fillMaxWidth().padding(12.dp), label = { Text("Name") }, singleLine = true)
             Toggle("Tidy & rename files here", "Off: files are never touched — Nimbus still recognises them. On: renames and files them like your library (undoable).", rename) { rename = it }
         }
         error?.let { Text("⚠️ $it", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = Nimbus.Red, fontSize = 13.sp) }

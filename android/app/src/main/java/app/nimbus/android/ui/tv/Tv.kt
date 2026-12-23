@@ -4,6 +4,8 @@
 
 package app.nimbus.android.ui.tv
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import android.content.Context
 import android.content.res.Configuration
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -198,20 +200,26 @@ fun Modifier.tvHomeFocus(): Modifier = composed {
 }
 
 /**
- * A text field on TV. The D-pad always moves on from the field (Compose only does that for some remotes, and not for
+ * A text field on TV. Focus alone never opens the keyboard; OK does. The D-pad always moves on from the field (Compose only does that for some remotes, and not for
  * `adb shell input`; the on-screen keyboard has its own arrows for moving within the text), and OK opens the keyboard.
  */
 fun Modifier.tvField(): Modifier = composed {
     if (!LocalTv.current) return@composed Modifier
     val fm = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    Modifier.onPreviewKeyEvent { e ->
+    val scope = rememberCoroutineScope()
+    val asked = remember { booleanArrayOf(false) }
+    // passing over a box with the D-pad must not open the keyboard (Fire TV opens it on focus): hide it unless OK was pressed
+    Modifier.onFocusChanged { st ->
+        if (st.isFocused && !asked[0]) scope.launch { repeat(3) { withFrameNanos { }; if (!asked[0]) keyboard?.hide() } }
+        if (!st.isFocused) asked[0] = false
+    }.onPreviewKeyEvent { e ->
         when (e.key) {
             Key.DirectionUp -> { if (e.type == KeyEventType.KeyDown) fm.moveFocus(FocusDirection.Up); true }
             Key.DirectionDown -> { if (e.type == KeyEventType.KeyDown) fm.moveFocus(FocusDirection.Down); true }
             Key.DirectionLeft -> { if (e.type == KeyEventType.KeyDown) fm.moveFocus(FocusDirection.Left); true }
             Key.DirectionRight -> { if (e.type == KeyEventType.KeyDown) fm.moveFocus(FocusDirection.Right); true }
-            Key.DirectionCenter -> { if (e.type == KeyEventType.KeyUp) keyboard?.show(); true }
+            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { if (e.type == KeyEventType.KeyUp) { asked[0] = true; keyboard?.show() }; true }
             else -> false
         }
     }

@@ -2,6 +2,7 @@
 
 package app.nimbus.android.ui.admin
 
+import app.nimbus.android.ui.tv.tvField
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -210,7 +211,7 @@ fun LinkedDevicesPage(onBack: () -> Unit) {
             Group("Add a device") {
                 Column(Modifier.padding(16.dp)) {
                     OutlinedTextField(value = code, onValueChange = { code = it.take(120) }, singleLine = true, label = { Text("6-digit code or link from the other device") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii), modifier = Modifier.fillMaxWidth())
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii), modifier = Modifier.tvField().fillMaxWidth())
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Pill("Link", primary = true, enabled = code.isNotBlank() && !busy) {
@@ -248,7 +249,7 @@ fun LinkedDevicesPage(onBack: () -> Unit) {
                 }
             }) { Text("Save") }
         }) {
-            OutlinedTextField(value = users, onValueChange = { users = it }, label = { Text("Nimbus names, separated by commas") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = users, onValueChange = { users = it }, label = { Text("Nimbus names, separated by commas") }, modifier = Modifier.tvField().fillMaxWidth())
             Spacer(Modifier.height(8.dp))
             Text("Everyone on ${p.s("name")} can watch and download what you share. Nobody there can delete or change your files.", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
         }
@@ -327,7 +328,7 @@ private fun SharingSheet(st: JsonObject?, onClose: () -> Unit) {
                 (x?.objs("titles")?.map { (it.s("id") ?: "") to ((it.s("title") ?: "") + (it["year"].int()?.let { y -> " ($y)" } ?: "") + if (it.s("type") == "show") " — show" else "") } ?: emptyList())
         }
         Sheet("Pick a title or folder", onClose = { picking = null }) {
-            OutlinedTextField(value = q, onValueChange = { q = it }, singleLine = true, label = { Text("Search") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = q, onValueChange = { q = it }, singleLine = true, label = { Text("Search") }, modifier = Modifier.tvField().fillMaxWidth())
             opts.filter { q.isBlank() || it.second.contains(q, ignoreCase = true) }.take(60).forEach { (oid, label) ->
                 Text(label, Modifier.fillMaxWidth().clickable { picking = null; post(buildJsonObject { put("scope", id); put("add", oid) }) }.padding(vertical = 10.dp), color = Nimbus.Text)
             }
@@ -548,7 +549,7 @@ private fun ParentalEditor(t: Target, onClose: () -> Unit, onSaved: () -> Unit) 
             val has = r?.get("hasPin").bool()
             Text("Needed to leave this profile or change these controls. " + if (has) "A PIN is set." else "No PIN yet — without one, anyone can switch to another profile.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
             OutlinedTextField(value = pin, onValueChange = { pin = it.filter(Char::isDigit).take(8) }, singleLine = true, label = { Text(if (has) "New PIN" else "Set a PIN (4–8 digits)") },
-                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth())
+                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.tvField().fillMaxWidth())
             if (has) Toggle("Remove the PIN", null, clearPin) { clearPin = it }
         }
         err?.let { Text(it, color = Nimbus.Red, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
@@ -557,7 +558,7 @@ private fun ParentalEditor(t: Target, onClose: () -> Unit, onSaved: () -> Unit) 
         var cur by remember { mutableStateOf("") }
         AlertDialog(onDismissRequest = { askPin = false }, containerColor = Nimbus.SurfaceHigh, title = { Text("Enter the current PIN") },
             text = { Column { Text("Changing the controls on ${t.label} needs its PIN.", color = Nimbus.Dim)
-                OutlinedTextField(value = cur, onValueChange = { cur = it.filter(Char::isDigit).take(8) }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                OutlinedTextField(modifier = Modifier.tvField(), value = cur, onValueChange = { cur = it.filter(Char::isDigit).take(8) }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)) } },
             confirmButton = { TextButton(onClick = { askPin = false; save(cur) }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { askPin = false }) { Text("Cancel") } })
@@ -578,7 +579,7 @@ private fun TitlePicker(onPick: (JsonObject) -> Unit, onClose: () -> Unit) {
         results = try { app.api?.get("/api/catalog/search?q=${enc(q.trim())}")?.objs("results")?.take(12) ?: emptyList() } catch (e: Exception) { emptyList() }
     }
     Sheet("Find a title", onClose = onClose) {
-        OutlinedTextField(value = q, onValueChange = { q = it }, singleLine = true, label = { Text("Title") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = q, onValueChange = { q = it }, singleLine = true, label = { Text("Title") }, modifier = Modifier.tvField().fillMaxWidth())
         results.forEach { t ->
             val tmdb = t["tmdbId"].int()
             val show = t.s("type") == "show"
@@ -693,7 +694,7 @@ fun SecurityPage(onBack: () -> Unit) {
             Text("Can't scan? Enter this key by hand:", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
             Text(b.s("secretPretty") ?: "", Modifier.clickable { clip.setText(AnnotatedString(b.s("secret") ?: "")) }.padding(vertical = 6.dp), color = Nimbus.Text, fontFamily = FontFamily.Monospace, fontSize = 15.sp)
             OutlinedTextField(value = code, onValueChange = { code = it.filter { c -> c.isDigit() || c == ' ' }.take(7) }, singleLine = true, label = { Text("6-digit code from the app") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.tvField().fillMaxWidth())
             err?.let { Text(it, color = Nimbus.Red, fontSize = 13.sp) }
         }
     }
@@ -867,10 +868,10 @@ fun DownloadSetupPage(onBack: () -> Unit) {
             Line(if (cfg?.get("configured").bool()) "Connected" else "Not connected", "Prowlarr searches your indexers so you can find a film or show that isn't on the server.")
             Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                 OutlinedTextField(value = url, onValueChange = { url = it.trim() }, singleLine = true, label = { Text("Prowlarr address, e.g. http://192.168.1.10:9696") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.tvField().fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = key, onValueChange = { key = it.trim() }, singleLine = true, label = { Text(if (cfg?.get("configured").bool()) "API key (leave empty to keep it)" else "API key") },
-                    visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                    visualTransformation = PasswordVisualTransformation(), modifier = Modifier.tvField().fillMaxWidth())
             }
             Pills {
                 Pill("Save", primary = true, enabled = url.isNotBlank() && !busy) { act("Prowlarr is connected.") { app.api?.post("/api/prowlarr/config", buildJsonObject { put("url", url); put("key", key) }); key = "" } }
@@ -884,7 +885,7 @@ fun DownloadSetupPage(onBack: () -> Unit) {
                 Note("Every search (Find, Get, the season finder, Complete the series) leaves out torrents with fewer seeders. 0 shows everything. Usenet isn't affected.")
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                     OutlinedTextField(value = typed, onValueChange = { v -> typed = v.filter { it.isDigit() }.take(6) }, singleLine = true, label = { Text("Minimum seeders") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.tvField().fillMaxWidth())
                 }
                 Pills { Pill("Save", enabled = !busy && typed.toIntOrNull() != null && typed.toIntOrNull() != cur) {
                     act("Saved.") { app.api?.post("/api/prowlarr/minseeders", buildJsonObject { put("value", typed.toInt()) }) }

@@ -2,6 +2,7 @@
 
 package app.nimbus.android.ui.main
 
+import app.nimbus.android.ui.tv.tvField
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -121,7 +122,7 @@ internal fun FilterSheetBody(f: BrowseFilter, catalogue: Boolean, onChange: (Bro
                         OutlinedTextField(
                             value = genreQ, onValueChange = { genreQ = it }, singleLine = true, placeholder = { Text("Search genres", color = Nimbus.Faint) },
                             leadingIcon = { Icon(Icons.Filled.Search, null, tint = Nimbus.Dim) }, shape = RoundedCornerShape(50),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), modifier = Modifier.tvField().fillMaxWidth().padding(bottom = 10.dp),
                         )
                         val q = genreQ.trim().lowercase()
                         val shown = opts.genres.filter { q.isEmpty() || it.name.lowercase().contains(q) }
@@ -179,7 +180,7 @@ internal fun FilterSheetBody(f: BrowseFilter, catalogue: Boolean, onChange: (Bro
                         OutlinedTextField(
                             value = frQ, onValueChange = { frQ = it }, singleLine = true, placeholder = { Text("Search franchises", color = Nimbus.Faint) },
                             leadingIcon = { Icon(Icons.Filled.Search, null, tint = Nimbus.Dim) }, shape = RoundedCornerShape(50),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), modifier = Modifier.tvField().fillMaxWidth().padding(top = 8.dp, bottom = 10.dp),
                         )
                         val list = (frHits ?: franchises).filter { it.first != f.franchise }.take(24)
                         if (frHits != null && list.isEmpty()) Text("No franchise matches “${frQ.trim()}”", color = Nimbus.Faint, fontSize = 13.sp)

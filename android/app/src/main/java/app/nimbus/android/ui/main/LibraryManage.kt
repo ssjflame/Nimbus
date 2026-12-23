@@ -2,6 +2,7 @@
 
 package app.nimbus.android.ui.main
 
+import app.nimbus.android.ui.tv.tvField
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -267,7 +268,7 @@ private fun MatchSearch(initial: String, initialKind: String, onResults: (List<M
             onResults(r); searching = false
         }
     }
-    OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Search by title (add a year to narrow it)") },
+    OutlinedTextField(q, { q = it }, Modifier.tvField().fillMaxWidth(), singleLine = true, placeholder = { Text("Search by title (add a year to narrow it)") },
         leadingIcon = { Icon(Icons.Outlined.Search, null) },
         trailingIcon = { if (searching) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { go() }))
@@ -553,7 +554,7 @@ fun DeletePickPage(data: BrowseData, onBack: () -> Unit, onChanged: () -> Unit) 
     val shown = remember(own, q) { if (q.isBlank()) own else own.filter { it.title.contains(q.trim(), ignoreCase = true) } }
     SubPage("Select and delete", onBack, scroll = false) {
         Column(Modifier.padding(horizontal = 16.dp)) {
-            OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Filter by title") }, leadingIcon = { Icon(Icons.Outlined.Search, null) })
+            OutlinedTextField(q, { q = it }, Modifier.tvField().fillMaxWidth(), singleLine = true, placeholder = { Text("Filter by title") }, leadingIcon = { Icon(Icons.Outlined.Search, null) })
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (chosen.isEmpty()) "${own.size} titles" else "${chosen.size} selected", Modifier.weight(1f), color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
                 val all = shown.isNotEmpty() && shown.all { it.id in chosen }
@@ -638,7 +639,7 @@ fun DeleteDialog(items: List<DeleteItem>, onDismiss: () -> Unit, onDone: (String
             else {
                 p?.s("phrase")?.let { phrase ->
                     Text("Type “$phrase” to confirm", color = Nimbus.Dim, fontSize = 13.sp, lineHeight = 18.sp)
-                    OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !busy, placeholder = { Text(phrase) },
+                    OutlinedTextField(typed, { typed = it }, Modifier.tvField().fillMaxWidth(), singleLine = true, enabled = !busy, placeholder = { Text(phrase) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false))
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
@@ -771,13 +772,13 @@ fun EditTitleDialog(t: Title, onDismiss: () -> Unit, onDone: (String) -> Unit) {
         title = { Text(if (t.isShow) "Edit show" else "Edit film") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Title") }, singleLine = true)
+                OutlinedTextField(title, { title = it }, Modifier.tvField().fillMaxWidth(), label = { Text("Title") }, singleLine = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(year, { v -> year = v.filter { it.isDigit() }.take(4) }, Modifier.weight(1f), label = { Text("Year") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    OutlinedTextField(maturity, { maturity = it.take(12) }, Modifier.weight(1f), label = { Text("Age rating") }, singleLine = true)
+                    OutlinedTextField(year, { v -> year = v.filter { it.isDigit() }.take(4) }, Modifier.tvField().weight(1f), label = { Text("Year") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    OutlinedTextField(maturity, { maturity = it.take(12) }, Modifier.tvField().weight(1f), label = { Text("Age rating") }, singleLine = true)
                 }
-                OutlinedTextField(genres, { genres = it }, Modifier.fillMaxWidth(), label = { Text("Genres (comma separated)") }, singleLine = true)
-                OutlinedTextField(description, { description = it }, Modifier.fillMaxWidth(), label = { Text("Description") }, minLines = 3, maxLines = 8)
+                OutlinedTextField(genres, { genres = it }, Modifier.tvField().fillMaxWidth(), label = { Text("Genres (comma separated)") }, singleLine = true)
+                OutlinedTextField(description, { description = it }, Modifier.tvField().fillMaxWidth(), label = { Text("Description") }, minLines = 3, maxLines = 8)
                 error?.let { Text(it, color = Nimbus.Red, fontSize = 13.sp) }
             }
         },
@@ -847,9 +848,9 @@ fun EpisodeEditorDialog(t: Title, onDismiss: () -> Unit, onDone: (String) -> Uni
                             TextButton(onClick = { update(i) { hidden = false } }) { Text("Restore", color = Nimbus.Sky) }
                         } else {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedTextField(r.season.toString(), { v -> update(i) { season = v.filter { it.isDigit() }.take(3).toIntOrNull() ?: 0 } }, Modifier.width(72.dp), label = { Text("S") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                                OutlinedTextField(r.episode.toString(), { v -> update(i) { episode = v.filter { it.isDigit() }.take(4).toIntOrNull() ?: 0 } }, Modifier.width(80.dp), label = { Text("E") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                                OutlinedTextField(r.title, { v -> update(i) { title = v } }, Modifier.weight(1f), label = { Text("Title") }, singleLine = true)
+                                OutlinedTextField(r.season.toString(), { v -> update(i) { season = v.filter { it.isDigit() }.take(3).toIntOrNull() ?: 0 } }, Modifier.tvField().width(72.dp), label = { Text("S") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                                OutlinedTextField(r.episode.toString(), { v -> update(i) { episode = v.filter { it.isDigit() }.take(4).toIntOrNull() ?: 0 } }, Modifier.tvField().width(80.dp), label = { Text("E") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                                OutlinedTextField(r.title, { v -> update(i) { title = v } }, Modifier.tvField().weight(1f), label = { Text("Title") }, singleLine = true)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(r.file, Modifier.weight(1f), color = Nimbus.Faint, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

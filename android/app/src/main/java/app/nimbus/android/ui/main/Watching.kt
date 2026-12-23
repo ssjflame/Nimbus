@@ -2,6 +2,7 @@
 
 package app.nimbus.android.ui.main
 
+import app.nimbus.android.ui.tv.tvField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -336,7 +337,7 @@ internal fun CommentsSettingsPage(onBack: () -> Unit) {
                     Text("From your Disqus site's settings, like my-nimbus. Empty turns comments off.", color = Nimbus.Faint, fontSize = 12.sp, lineHeight = 16.sp)
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(short, { short = it.trim().lowercase().take(80) }, Modifier.weight(1f), singleLine = true, placeholder = { Text("my-nimbus") })
+                        OutlinedTextField(short, { short = it.trim().lowercase().take(80) }, Modifier.tvField().weight(1f), singleLine = true, placeholder = { Text("my-nimbus") })
                         Spacer(Modifier.width(8.dp))
                         TextButton(onClick = { save(shortname = short) }, enabled = short != (c.shortname ?: "")) { Text("Save") }
                     }

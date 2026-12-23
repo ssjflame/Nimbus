@@ -2,6 +2,7 @@
 
 package app.nimbus.android.ui.main
 
+import app.nimbus.android.ui.tv.tvField
 import app.nimbus.android.data.Anywhere
 import app.nimbus.android.data.Failover
 import app.nimbus.android.data.Party
@@ -705,6 +706,6 @@ internal fun SettingsSearch(query: String, onChange: (String) -> Unit) {
         trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, "Clear search", tint = Nimbus.Dim) } },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         shape = RoundedCornerShape(50),
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp).fillMaxWidth(),
+        modifier = Modifier.tvField().padding(start = 16.dp, end = 16.dp, top = 18.dp).fillMaxWidth(),
     )
 }

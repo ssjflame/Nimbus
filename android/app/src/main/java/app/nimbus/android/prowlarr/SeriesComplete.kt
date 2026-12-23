@@ -2,6 +2,7 @@
 
 package app.nimbus.android.prowlarr
 
+import app.nimbus.android.ui.tv.tvField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -322,7 +323,7 @@ fun SeriesCompleteScreen(t: Title, onDismiss: () -> Unit) {
                     containerColor = Nimbus.SurfaceHigh,
                     title = { Text("Search title") },
                     text = {
-                        OutlinedTextField(value = draft, onValueChange = { if (it.length <= 200) draft = it },
+                        OutlinedTextField(modifier = Modifier.tvField(), value = draft, onValueChange = { if (it.length <= 200) draft = it },
                             singleLine = true, placeholder = { Text(t.title) }, label = { Text("Title to search") })
                     },
                     confirmButton = { TextButton(onClick = { ui.searchTitle = draft.trim(); editSearchTitle = false; start() }) { Text("Search") } },
@@ -429,11 +430,11 @@ private fun MoreFilters(ui: SeriesUi, onDone: (SeriesFilter, Boolean) -> Unit) {
                     Chip("Remux", f["remux"], RemuxText.keys.toList(), anyLabel = "Include", texts = RemuxText) { f = f.with("remux", it) }
                     Chip("Protocol", f["protocol"], listOf("torrent", "usenet")) { f = f.with("protocol", it) }
                 }
-                OutlinedTextField(f["indexer"] ?: "", { f = f.with("indexer", it.trim()) }, label = { Text("Result indexer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(f["minSize"] ?: "", { f = f.with("minSize", it.filter { c -> c.isDigit() || c == '.' }) }, label = { Text("Min GB") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(f["minSeeders"] ?: "", { f = f.with("minSeeders", it.filter(Char::isDigit)) }, label = { Text("At least this many seeders") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(f["maxSize"] ?: "", { f = f.with("maxSize", it.filter { c -> c.isDigit() || c == '.' }) }, label = { Text("Max size per episode (GB)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(f["maxTotal"] ?: "", { f = f.with("maxTotal", it.filter { c -> c.isDigit() || c == '.' }) }, label = { Text("Max total size (GB)") }, supportingText = { Text("Nimbus steps the quality down only as far as it has to.") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(f["indexer"] ?: "", { f = f.with("indexer", it.trim()) }, label = { Text("Result indexer") }, singleLine = true, modifier = Modifier.tvField().fillMaxWidth())
+                OutlinedTextField(f["minSize"] ?: "", { f = f.with("minSize", it.filter { c -> c.isDigit() || c == '.' }) }, label = { Text("Min GB") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.tvField().fillMaxWidth())
+                OutlinedTextField(f["minSeeders"] ?: "", { f = f.with("minSeeders", it.filter(Char::isDigit)) }, label = { Text("At least this many seeders") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.tvField().fillMaxWidth())
+                OutlinedTextField(f["maxSize"] ?: "", { f = f.with("maxSize", it.filter { c -> c.isDigit() || c == '.' }) }, label = { Text("Max size per episode (GB)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.tvField().fillMaxWidth())
+                OutlinedTextField(f["maxTotal"] ?: "", { f = f.with("maxTotal", it.filter { c -> c.isDigit() || c == '.' }) }, label = { Text("Max total size (GB)") }, supportingText = { Text("Nimbus steps the quality down only as far as it has to.") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.tvField().fillMaxWidth())
                 val picked = listOf("resolution" to "Resolution", "source" to "Source", "range" to "HDR", "audio" to "Audio", "codec" to "Codec", "channels" to "Channels", "language" to "Language").filter { f[it.first] != null }
                 if (picked.isNotEmpty()) {
                     Text("Must match exactly", color = Nimbus.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -446,8 +447,8 @@ private fun MoreFilters(ui: SeriesUi, onDone: (SeriesFilter, Boolean) -> Unit) {
                         }
                     }
                 }
-                OutlinedTextField(f["include"] ?: "", { f = f.with("include", it) }, label = { Text("Name must include") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(f["exclude"] ?: "", { f = f.with("exclude", it) }, label = { Text("Leave out names with") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(f["include"] ?: "", { f = f.with("include", it) }, label = { Text("Name must include") }, singleLine = true, modifier = Modifier.tvField().fillMaxWidth())
+                OutlinedTextField(f["exclude"] ?: "", { f = f.with("exclude", it) }, label = { Text("Leave out names with") }, singleLine = true, modifier = Modifier.tvField().fillMaxWidth())
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { specials = !specials }, verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(specials, { specials = it })
                     Text("Include specials (season 0)", color = Nimbus.Text, fontSize = 14.sp)

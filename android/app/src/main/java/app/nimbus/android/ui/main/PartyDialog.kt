@@ -2,6 +2,7 @@
 
 package app.nimbus.android.ui.main
 
+import app.nimbus.android.ui.tv.tvField
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
@@ -78,7 +79,7 @@ fun PartyDialog(app: NimbusApp, onClose: () -> Unit) {
                         code = s.filter { it.isDigit() }.take(6)
                         if (code.length == 6) go { Party.join(app.api!!, profile, code, app.scope) }
                     }, singleLine = true, enabled = !busy, placeholder = { Text("000000") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth())
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.tvField().fillMaxWidth())
                 } else {
                     if (v.host) {
                         Text(v.code.chunked(3).joinToString(" "), fontSize = 36.sp, fontWeight = FontWeight.Bold, color = Nimbus.Text, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)

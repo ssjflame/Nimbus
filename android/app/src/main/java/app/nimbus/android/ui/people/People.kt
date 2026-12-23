@@ -2,6 +2,7 @@
 
 package app.nimbus.android.ui.people
 
+import app.nimbus.android.ui.tv.tvField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -102,7 +103,7 @@ fun PeoplePage(onBack: () -> Unit) {
             onDismissRequest = { inviting = false }, containerColor = Nimbus.SurfaceHigh, title = { Text("Invite someone") },
             text = {
                 Column {
-                    OutlinedTextField(value = name, onValueChange = { name = it.take(30) }, singleLine = true, label = { Text("Their name") })
+                    OutlinedTextField(modifier = Modifier.tvField(), value = name, onValueChange = { name = it.take(30) }, singleLine = true, label = { Text("Their name") })
                     Toggle("Admin", "Can manage the server and its people", admin) { admin = it }
                     Text("They start with no profile: on their device they bring their own or start fresh.", color = Nimbus.Faint, fontSize = 12.sp)
                 }

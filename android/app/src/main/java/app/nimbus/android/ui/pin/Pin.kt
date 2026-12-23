@@ -2,6 +2,7 @@
 
 package app.nimbus.android.ui.pin
 
+import app.nimbus.android.ui.tv.tvField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -75,7 +76,7 @@ fun PasswordDialog(title: String, message: String, confirm: String, danger: Bool
             Column {
                 Text(message, color = Nimbus.Dim, fontSize = 14.sp)
                 Spacer(Modifier.height(12.dp))
-                OutlinedTextField(value = password, onValueChange = { password = it }, singleLine = true, label = { Text("Account password") },
+                OutlinedTextField(modifier = Modifier.tvField(), value = password, onValueChange = { password = it }, singleLine = true, label = { Text("Account password") },
                     visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                 if (error != null) Text(error, color = Nimbus.Red, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
             }
