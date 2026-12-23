@@ -95,7 +95,7 @@ fun TvRail(tab: Tab, tabs: List<Tab>, onTab: (Tab) -> Unit) {
     // the page changed while focus is on the rail (Back from another page returns to Home): focus follows to that page's icon
     LaunchedEffect(tab) { if (had[0]) { withFrameNanos { }; TvFocus.request(TvFocus.rail) } }
     Column(
-        Modifier.width(92.dp).fillMaxHeight().background(Nimbus.Bg).padding(start = 16.dp, top = TvSafe.Vertical, bottom = TvSafe.Vertical)
+        Modifier.width(112.dp).fillMaxHeight().background(Nimbus.Bg).padding(start = 40.dp, top = TvSafe.Vertical, bottom = TvSafe.Vertical)
             // however focus got here (the D-pad lands on whichever icon is level with what you left), it moves to the current page's icon
             .onFocusChanged { st -> if (st.hasFocus && !had[0]) scope.launch { TvFocus.request(TvFocus.rail) }; had[0] = st.hasFocus }
             .focusProperties { enter = { requesters[tab] ?: FocusRequester.Default } }.focusGroup(),
@@ -107,7 +107,7 @@ fun TvRail(tab: Tab, tabs: List<Tab>, onTab: (Tab) -> Unit) {
             val src = remember { MutableInteractionSource() }
             val focused by src.collectIsFocusedAsState()
             Column(
-                Modifier.padding(vertical = 3.dp).size(66.dp, 56.dp).clip(RoundedCornerShape(14.dp))
+                Modifier.padding(vertical = 3.dp).size(68.dp, 58.dp).clip(RoundedCornerShape(14.dp))
                     .background(if (focused) Color.White else if (sel) Color(0x1FFFFFFF) else Color.Transparent)
                     .focusRequester(requesters.getValue(t)).then(if (sel) Modifier.focusRequester(TvFocus.rail) else Modifier).testTag("rail:${t.name}")
                     .clickable(interactionSource = src, indication = null) { onTab(t) },
