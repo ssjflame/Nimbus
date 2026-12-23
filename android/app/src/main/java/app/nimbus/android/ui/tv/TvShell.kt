@@ -4,6 +4,7 @@
 
 package app.nimbus.android.ui.tv
 
+import androidx.compose.ui.zIndex
 import app.nimbus.android.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.graphicsLayer
@@ -79,6 +80,8 @@ fun TvShell(tab: Tab, onTab: (Tab) -> Unit, detailKey: String?, onBack: () -> Un
         was[0] = detailKey != null
     }
     Box(Modifier.fillMaxSize().background(Nimbus.Bg)) {
+        // first in focus order (focus starts on the rail, as before), drawn over the page: it opens out over it while it has focus
+        TvRail(tab, tabs, onTab, Modifier.zIndex(1f))
         Row(Modifier.fillMaxSize()) {
             Spacer(Modifier.width(RailWidth).fillMaxHeight())
             Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -89,7 +92,6 @@ fun TvShell(tab: Tab, onTab: (Tab) -> Unit, detailKey: String?, onBack: () -> Un
                 }
             }
         }
-        TvRail(tab, tabs, onTab)      // drawn over the page: it opens out over it with the page names while it has focus
     }
 }
 
@@ -101,7 +103,7 @@ private val RailWidth = 112.dp
  * always lands on the page you're on, not on whichever icon happens to be level with the card you left.
  */
 @Composable
-fun TvRail(tab: Tab, tabs: List<Tab>, onTab: (Tab) -> Unit) {
+fun TvRail(tab: Tab, tabs: List<Tab>, onTab: (Tab) -> Unit, modifier: Modifier = Modifier) {
     val requesters = remember { Tab.entries.associateWith { FocusRequester() } }
     val scope = rememberCoroutineScope()
     val had = remember { booleanArrayOf(false) }
@@ -110,7 +112,7 @@ fun TvRail(tab: Tab, tabs: List<Tab>, onTab: (Tab) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val reveal by animateFloatAsState(if (open) 1f else 0f, tween(220), label = "rail")
     Column(
-        Modifier.width(RailWidth + 188.dp * reveal).fillMaxHeight()
+        modifier.width(RailWidth + 188.dp * reveal).fillMaxHeight()
             .background(Brush.horizontalGradient(0f to Nimbus.Bg, 0.55f to Nimbus.Bg.copy(alpha = 0.94f + 0.06f * (1 - reveal)), 1f to Nimbus.Bg.copy(alpha = 1f - reveal)))
             .padding(start = 40.dp, top = TvSafe.Vertical, bottom = TvSafe.Vertical)
             // however focus got here (the D-pad lands on whichever icon is level with what you left), it moves to the current page's icon
