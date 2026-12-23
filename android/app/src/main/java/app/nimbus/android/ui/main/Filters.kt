@@ -2,6 +2,8 @@
 
 package app.nimbus.android.ui.main
 
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import app.nimbus.android.ui.tv.tvField
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -60,12 +62,14 @@ internal fun FiltersButton(f: BrowseFilter, modifier: Modifier = Modifier, onCli
 @Composable
 private fun Pick(text: String, state: String, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
+    val focused by src.collectIsFocusedAsState()     // on TV the D-pad needs to see where it is
     val bg = when (state) { "inc" -> Color.White; "exc" -> Nimbus.Red.copy(alpha = 0.22f); else -> Nimbus.SurfaceHigh }
     val fg = when (state) { "inc" -> Color(0xFF0F1218); "exc" -> Color(0xFFFFB4B6); else -> Nimbus.Text }
     Text(
         (when (state) { "inc" -> "✓ "; "exc" -> "✕ "; else -> "" }) + text, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
         modifier = Modifier.pressScale(src, 0.955f).clip(RoundedCornerShape(50)).background(bg)
-            .then(if (state == "exc") Modifier.border(1.dp, Nimbus.Red.copy(alpha = 0.6f), RoundedCornerShape(50)) else Modifier)
+            .then(if (focused) Modifier.border(2.dp, if (state == "inc") Nimbus.Sky else Color.White, RoundedCornerShape(50))
+                else if (state == "exc") Modifier.border(1.dp, Nimbus.Red.copy(alpha = 0.6f), RoundedCornerShape(50)) else Modifier)
             .clickable(interactionSource = src, indication = LocalIndication.current, onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
     )
 }

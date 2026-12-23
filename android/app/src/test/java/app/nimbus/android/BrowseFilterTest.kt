@@ -55,6 +55,14 @@ class BrowseFilterTest {
         assertFalse(f.toggleDecade("old").active)
     }
 
+    @Test fun localMatch_tvGenreNames() {
+        // TMDB TV genres are "Action & Adventure" / "Sci-Fi & Fantasy": the film-style names still match them
+        assertTrue(BrowseFilter(genres = listOf("Action")).matches(title("a", show = true, genres = listOf("Action & Adventure", "Animation"))))
+        assertTrue(BrowseFilter(genres = listOf("Science Fiction")).matches(title("b", show = true, genres = listOf("Sci-Fi & Fantasy"))))
+        assertFalse(BrowseFilter(exclude = listOf("Fantasy")).matches(title("c", show = true, genres = listOf("Sci-Fi & Fantasy"))))
+        assertFalse(BrowseFilter(genres = listOf("Horror")).matches(title("d", show = true, genres = listOf("Action & Adventure"))))
+    }
+
     @Test fun localMatch_isLenient_onlyRejectsOnDataTheTitleHas() {
         val f = BrowseFilter(genres = listOf("Horror"), certs = listOf("15"))
         assertTrue(f.matches(title("a", genres = listOf("Horror", "Drama"), cert = "15")))

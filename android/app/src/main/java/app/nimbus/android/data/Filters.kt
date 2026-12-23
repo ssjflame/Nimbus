@@ -93,8 +93,10 @@ data class BrowseFilter(
     fun matches(t: Title): Boolean {
         if (type == "movie" && t.isShow) return false
         if (type == "show" && !t.isShow) return false
-        if (genres.isNotEmpty() && t.genres.isNotEmpty() && genres.any { g -> t.genres.none { it.equals(g, true) } }) return false
-        if (exclude.isNotEmpty() && exclude.any { g -> t.genres.any { it.equals(g, true) } }) return false
+        // TMDB names TV genres differently ("Action & Adventure", "Sci-Fi & Fantasy"): compare the parts, so "Action" matches both
+        val has = genreParts(t.genres)
+        if (genres.isNotEmpty() && t.genres.isNotEmpty() && genres.any { g -> genreParts(listOf(g)).none { it in has } }) return false
+        if (exclude.isNotEmpty() && exclude.any { g -> genreParts(listOf(g)).any { it in has } }) return false
         if (certs.isNotEmpty()) { val c = normCert(t.ageRating); if (c.isNotEmpty() && c !in certs) return false }
         val y = t.year
         if (yFrom.isNotEmpty() && (y == null || y < (yFrom.toIntOrNull() ?: 0))) return false
@@ -117,6 +119,9 @@ data class BrowseFilter(
     }
 
     companion object {
+        /** Genre names as comparable parts: "Action & Adventure" → action, adventure; "Sci-Fi" → science fiction. */
+        fun genreParts(gs: List<String>): Set<String> = gs.flatMap { it.split("&", "/", ",") }
+            .map { it.trim().lowercase().let { g -> if (g == "sci-fi") "science fiction" else g } }.filter { it.isNotEmpty() }.toSet()
         val CERTS = listOf("U", "PG", "12", "15", "18")
         val DECADES = listOf("2020", "2010", "2000", "1990", "1980", "1970", "old")
         data class Runtime(val key: String, val label: String, val lo: Int, val hi: Int, val tv: Boolean)
