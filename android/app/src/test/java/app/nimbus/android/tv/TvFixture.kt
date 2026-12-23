@@ -181,7 +181,10 @@ class TvFixture(private val rule: ComposeContentTestRule) {
         if (top.size.width != 1920 || top.size.height != 1080) return      // a dialog: its own smaller window, centred by the system
         val b = n.boundsInRoot
         if (b.top >= 1080f) return      // a sheet still sliding up from below the screen
-        if (b.left < 76f || b.right > 1920f - 76f || b.top < 34f || b.bottom > 1080f - 34f) unsafe += "${describe(n)} after $after at $b"
+        // the side menu sits close to the left edge on purpose (Fire TV and modern TVs don't crop; Fire TV has its own screen
+        // size setting): its icons only need to be fully on screen
+        val left = if (describe(n).startsWith("rail:")) 16f else 76f
+        if (b.left < left || b.right > 1920f - 76f || b.top < 34f || b.bottom > 1080f - 34f) unsafe += "${describe(n)} after $after at $b"
     }
 
     /** Presses a remote key on whatever has focus. */

@@ -3,6 +3,7 @@
 
 package app.nimbus.android
 
+import app.nimbus.android.ui.tv.isTv
 import android.app.Application
 import android.os.Build
 import app.nimbus.android.data.Anywhere
@@ -449,6 +450,8 @@ class NimbusApp : Application(), ImageLoaderFactory {
             }
         }
         .components { add(coil.decode.SvgDecoder.Factory()) }      // the built-in avatar library is SVG
-        .crossfade(true)
+        .crossfade(180)
+        // TV sticks are short of memory and decode slowly: 16-bit pictures halve both (posters look the same at TV distance)
+        .allowRgb565(isTv())
         .build()
 }

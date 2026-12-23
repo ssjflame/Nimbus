@@ -297,6 +297,10 @@ fun TvHost(content: @Composable () -> Unit) {
     val margin = with(LocalDensity.current) { (TvSafe.Horizontal + 16.dp).toPx() }      // 16dp more than the margin: a focused card grows, and has a ring
     val intoView = remember(margin) {
         object : BringIntoViewSpec {
+            // a soft glide to the next card rather than a jump (still interruptible when a key is held down)
+            @Suppress("OVERRIDE_DEPRECATION")
+            override val scrollAnimationSpec: androidx.compose.animation.core.AnimationSpec<Float> =
+                androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 420f)
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
                 val m = minOf(margin, ((containerSize - size) / 2f).coerceAtLeast(0f))
                 val before = offset - m; val after = offset + size + m - containerSize

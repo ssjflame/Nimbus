@@ -288,8 +288,9 @@ jobs:
         run: |
           chmod +x gradlew
           export NIMBUS_VERSION_NAME="${TAG#v}" NIMBUS_VERSION_CODE="${{ github.run_number }}"
-          ./gradlew --no-daemon assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/Nimbus-android.apk"
+          # a release build: debug builds of a Compose app run several times slower (lag scrolling on TVs and older phones)
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Nimbus-android.apk"
           # Without this library the phone cannot reach the server off-LAN ("Anywhere").
           unzip -l "$GITHUB_WORKSPACE/Nimbus-android.apk" | grep -q 'lib/arm64-v8a/libnimbus_p2p.so' || { echo "::error::APK lacks libnimbus_p2p.so - remote access would be broken"; exit 1; }
       - name: Attach to the GitHub Release

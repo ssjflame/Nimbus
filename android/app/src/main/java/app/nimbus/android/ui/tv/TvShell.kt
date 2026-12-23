@@ -96,7 +96,7 @@ fun TvShell(tab: Tab, onTab: (Tab) -> Unit, detailKey: String?, onBack: () -> Un
 }
 
 /** The rail's width while closed (the page sits beside it); it opens wider over the page while it has focus. */
-private val RailWidth = 112.dp
+private val RailWidth = 88.dp
 
 /**
  * The rail. Up and Down move between pages, OK opens one, Right goes into the page. Coming back to the rail from the page
@@ -114,27 +114,27 @@ fun TvRail(tab: Tab, tabs: List<Tab>, onTab: (Tab) -> Unit, modifier: Modifier =
     Column(
         modifier.width(RailWidth + 188.dp * reveal).fillMaxHeight()
             .background(Brush.horizontalGradient(0f to Nimbus.Bg, 0.55f to Nimbus.Bg.copy(alpha = 0.94f + 0.06f * (1 - reveal)), 1f to Nimbus.Bg.copy(alpha = 1f - reveal)))
-            .padding(start = 40.dp, top = TvSafe.Vertical, bottom = TvSafe.Vertical)
+            .padding(start = 12.dp, top = TvSafe.Vertical, bottom = TvSafe.Vertical)
             // however focus got here (the D-pad lands on whichever icon is level with what you left), it moves to the current page's icon
             .onFocusChanged { st -> if (st.hasFocus && !had[0]) scope.launch { TvFocus.request(TvFocus.rail) }; had[0] = st.hasFocus; open = st.hasFocus }
             .focusProperties { enter = { requesters[tab] ?: FocusRequester.Default } }.focusGroup(),
     ) {
         // the app's mark, not the full wordmark squeezed into the rail
         Row(Modifier.height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.padding(start = 14.dp).size(40.dp).clip(RoundedCornerShape(12.dp))
+            Box(Modifier.padding(start = 14.dp).size(36.dp).clip(RoundedCornerShape(11.dp))
                 .background(Brush.linearGradient(listOf(Color(0xFF38C6F4), Color(0xFF4F7BFF), Color(0xFF7B5CFF)))), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.ic_n), "Nimbus", tint = Color.White, modifier = Modifier.size(40.dp))
+                Icon(painterResource(R.drawable.ic_n), "Nimbus", tint = Color.White, modifier = Modifier.size(36.dp))
             }
-            if (reveal > 0.01f) Wordmark(20, Modifier.padding(start = 30.dp).graphicsLayer { alpha = reveal })
+            if (reveal > 0.01f) Wordmark(20, Modifier.padding(start = 28.dp).graphicsLayer { alpha = reveal })
         }
-        KidsBubble(Modifier.padding(top = 4.dp, start = 10.dp)); Spacer(Modifier.height(22.dp))
+        KidsBubble(Modifier.padding(top = 4.dp, start = 8.dp)); Spacer(Modifier.height(22.dp))
         tabs.forEach { t ->
             val sel = tab == t
             val src = remember { MutableInteractionSource() }
             val focused by src.collectIsFocusedAsState()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.padding(vertical = 3.dp).size(68.dp, 58.dp).clip(RoundedCornerShape(18.dp))
+                    Modifier.padding(vertical = 3.dp).size(64.dp, 58.dp).clip(RoundedCornerShape(18.dp))
                         .background(if (focused) Color.White else if (sel) Color(0x24FFFFFF) else Color.Transparent)
                         .focusRequester(requesters.getValue(t)).then(if (sel) Modifier.focusRequester(TvFocus.rail) else Modifier).testTag("rail:${t.name}")
                         .clickable(interactionSource = src, indication = null) { onTab(t) },

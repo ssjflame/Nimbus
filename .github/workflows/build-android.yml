@@ -45,7 +45,9 @@ jobs:
           set -o pipefail
           ./gradlew --no-daemon --stacktrace assembleDebug 2>&1 | tee build.log | grep -E '^e: |error:|warning:.*deprecat|FAILED|BUILD|Exception|> Task :app:compile' || true
           grep -q 'BUILD SUCCESSFUL' build.log || { echo "::error::Android build failed"; grep -E '^e: ' build.log | head -60 | while read -r l; do echo "::error::$l"; done; tail -60 build.log; exit 1; }
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/Nimbus-android.apk"
+          # the APK to try is a release build (debug Compose builds are several times slower); same signing key as releases
+          ./gradlew --no-daemon assembleRelease 2>&1 | tail -3
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Nimbus-android.apk"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
